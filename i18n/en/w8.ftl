@@ -46,3 +46,11 @@ w8-call-decline-failed = Couldn't decline the call.
 w8-call-layout-grid = Grid
 w8-call-layout-spotlight = Spotlight
 w8-call-pin-tile = Pin { $name }
+
+# Screen share (8.5): the button, the picker and its errors.
+w8-call-share-screen = Share screen
+w8-call-stop-share = Stop sharing
+w8-call-share-screens = Screens
+w8-call-share-windows = Windows
+w8-call-share-none = No screen to share
+w8-call-share-failed = Couldn't share the screen.

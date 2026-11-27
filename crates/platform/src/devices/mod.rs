@@ -17,9 +17,13 @@ use thiserror::Error;
 mod audio;
 #[cfg(feature = "camera")]
 mod camera;
+#[cfg(feature = "screen-capture")]
+mod screen;
 
 #[cfg(feature = "camera")]
 pub use camera::NokhwaCamera;
+#[cfg(feature = "screen-capture")]
+pub use screen::XcapScreen;
 
 /// The kinds of media device the settings list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -45,3 +45,11 @@ w8-call-decline-failed = Impossible de refuser l’appel.
 w8-call-layout-grid = Grille
 w8-call-layout-spotlight = Projecteur
 w8-call-pin-tile = Épingler { $name }
+
+# Partage d’écran (8.5).
+w8-call-share-screen = Partager l’écran
+w8-call-stop-share = Arrêter le partage
+w8-call-share-screens = Écrans
+w8-call-share-windows = Fenêtres
+w8-call-share-none = Aucun écran à partager
+w8-call-share-failed = Impossible de partager l’écran.

@@ -1,6 +1,6 @@
 //! Fixtures shared by the calls tests: a joined room with given state, and membership events.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
@@ -15,7 +15,10 @@ use tokio::task::JoinHandle;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
 
-use crate::ports::{CameraCapture, CameraSource, PortError, RgbaFrame};
+use crate::api::calls::{ScreenSourceInfo, ScreenSourceKind};
+use crate::ports::{
+    CameraCapture, CameraSource, PortError, RgbaFrame, ScreenCapture, ScreenSource,
+};
 
 /// A camera for the tests: every start sends 2x2 frames every 10 ms until its capture is dropped,
 /// and records the device it was started with. [`FakeCamera::failing`] refuses every start.
@@ -100,6 +103,114 @@ impl CameraSource for FakeCamera {
                     width: 2,
                     height: 2,
                     data: vec![200; 16],
+                };
+                if frames.send(frame).await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        Ok(CameraCapture(Box::new(FakeCapture {
+            task,
+            live: Arc::clone(&self.live),
+        })))
+    }
+}
+
+/// A screen source for the tests: every start sends 2x2 frames every 10 ms until its capture is
+/// dropped, and records the source it was started with. [`FakeScreen::failing`] refuses every start.
+/// [`FakeScreen::end_captures`] ends the running captures on their own (their frames channel closes).
+#[derive(Default)]
+pub(crate) struct FakeScreen {
+    fail: bool,
+    /// Set to end every running capture: its task stops and its frames channel closes.
+    ends: Arc<AtomicBool>,
+    started: StdMutex<Vec<String>>,
+    /// The captures running now: a capture leaves the count when it is dropped.
+    live: Arc<AtomicUsize>,
+    /// The number of running captures seen by each start, oldest first.
+    live_at_start: StdMutex<Vec<usize>>,
+}
+
+impl FakeScreen {
+    /// A screen source whose every start fails.
+    pub(crate) fn failing() -> Self {
+        Self {
+            fail: true,
+            ..Self::default()
+        }
+    }
+
+    /// The sources the screen was started with, oldest first.
+    pub(crate) fn started(&self) -> Vec<String> {
+        self.started
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// For each start, oldest first, how many captures ran when it started.
+    pub(crate) fn live_at_start(&self) -> Vec<usize> {
+        self.live_at_start
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// How many captures run now.
+    pub(crate) fn live(&self) -> usize {
+        self.live.load(Ordering::SeqCst)
+    }
+
+    /// Ends the running captures on their own, as a port does when its capture fails.
+    pub(crate) fn end_captures(&self) {
+        self.ends.store(true, Ordering::SeqCst);
+    }
+}
+
+impl ScreenSource for FakeScreen {
+    fn sources(&self) -> Vec<ScreenSourceInfo> {
+        vec![
+            ScreenSourceInfo {
+                id: "screen:1".to_owned(),
+                name: "Display 1".to_owned(),
+                kind: ScreenSourceKind::Monitor,
+            },
+            ScreenSourceInfo {
+                id: "window:7".to_owned(),
+                name: "Notes".to_owned(),
+                kind: ScreenSourceKind::Window,
+            },
+        ]
+    }
+
+    fn start(
+        &self,
+        source: &str,
+        frames: mpsc::Sender<RgbaFrame>,
+    ) -> Result<ScreenCapture, PortError> {
+        self.started
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(source.to_owned());
+        if self.fail {
+            return Err(PortError::Failed("the fake screen is gone".to_owned()));
+        }
+        self.live_at_start
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(self.live.load(Ordering::SeqCst));
+        self.live.fetch_add(1, Ordering::SeqCst);
+        let ends = Arc::clone(&self.ends);
+        let task = tokio::spawn(async move {
+            loop {
+                if ends.load(Ordering::SeqCst) {
+                    break;
+                }
+                let frame = RgbaFrame {
+                    width: 2,
+                    height: 2,
+                    data: vec![90; 16],
                 };
                 if frames.send(frame).await.is_err() {
                     break;

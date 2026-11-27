@@ -30,8 +30,8 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::video::VideoChannel;
 #[cfg(feature = "calls")]
-use super::video::{LocalCamera, RemoteVideos, publish_camera};
-use crate::ports::CameraSource;
+use super::video::{LocalCamera, LocalScreen, RemoteVideos, publish_camera, publish_screen};
+use crate::ports::{CameraSource, ScreenSource};
 #[cfg(feature = "calls")]
 use livekit::prelude::RemoteTrack;
 #[cfg(feature = "calls")]
@@ -50,6 +50,8 @@ use crate::api::{
     calls::{AudioSettings, CallIntent, LocalMediaVm},
 };
 use crate::ctx::CoreCtx;
+#[cfg(feature = "calls")]
+use tokio::sync::Notify;
 
 use super::CallsError;
 use super::delayed::{DelayedAction, send_delayed_leave, update_delayed};
@@ -159,6 +161,12 @@ pub(crate) struct ActiveCall {
     /// The published camera: its capture and its track publication. `None` when the camera is off.
     #[cfg(feature = "calls")]
     camera: Option<(LocalCamera, LocalTrackPublication)>,
+    /// The published screen share: its capture and its track publication. `None` when not sharing.
+    #[cfg(feature = "calls")]
+    screen: Option<(LocalScreen, LocalTrackPublication)>,
+    /// Notified when the screen capture ends on its own: the room event loop then stops the share.
+    #[cfg(feature = "calls")]
+    screen_ended: Arc<Notify>,
     /// The call keys of an encrypted room. `None` in an unencrypted room.
     #[cfg(feature = "calls")]
     keys: Option<Arc<CallKeys>>,
@@ -182,6 +190,7 @@ impl ActiveCall {
                 keys.stop();
             }
             self.key_handler = None;
+            self.stop_screen().await;
             self.stop_camera().await;
             if let Err(err) = self.live.close().await {
                 debug!("cannot close the LiveKit room: {err}");
@@ -231,6 +240,81 @@ impl ActiveCall {
             } else {
                 Ok(())
             }
+        }
+    }
+
+    /// Starts sharing the screen `source` (an ID from the screen port) in the call, or switches the
+    /// share to it (`Some`), or stops the share (`None`). Starting needs a `port`. When the new source
+    /// cannot start or publish, the call fails and the share is off: a switch has already stopped the
+    /// old capture and unpublished its track. Only one share runs per call: a switch stops the old
+    /// capture before the new one starts, on the same track.
+    pub(crate) async fn set_screen(
+        &mut self,
+        port: Option<&Arc<dyn ScreenSource>>,
+        source: Option<&str>,
+    ) -> Result<(), CallsError> {
+        #[cfg(feature = "calls")]
+        {
+            let Some(id) = source else {
+                self.stop_screen().await;
+                return Ok(());
+            };
+            let port = port.ok_or(CallsError::ScreenUnavailable)?;
+            if let Some((screen, publication)) = self.screen.take() {
+                match screen.switch(port, id, self.frames.clone()).await {
+                    Ok(next) => self.screen = Some((next, publication)),
+                    Err(err) => {
+                        self.unpublish(&publication).await;
+                        return Err(err);
+                    }
+                }
+                return Ok(());
+            }
+            let key = VideoKey {
+                room: self.room_id.clone(),
+                participant: self.identity.clone(),
+                source: VideoSource::Screenshare,
+            };
+            let screen = publish_screen(
+                &self.live,
+                port,
+                key,
+                id,
+                self.frames.clone(),
+                Arc::clone(&self.screen_ended),
+            )
+            .await?;
+            self.screen = Some(screen);
+            Ok(())
+        }
+        #[cfg(not(feature = "calls"))]
+        {
+            let _ = (port, source);
+            Err(CallsError::ScreenUnavailable)
+        }
+    }
+
+    /// Unpublishes the screen track and stops the capture. Does nothing when not sharing.
+    #[cfg(feature = "calls")]
+    async fn stop_screen(&mut self) {
+        if let Some((screen, publication)) = self.screen.take() {
+            self.unpublish(&publication).await;
+            drop(screen);
+        }
+    }
+
+    /// Stops the share when its capture ended on its own. Returns whether it did.
+    #[cfg(feature = "calls")]
+    async fn stop_ended_screen(&mut self) -> bool {
+        if self
+            .screen
+            .as_ref()
+            .is_some_and(|(screen, _)| screen.has_ended())
+        {
+            self.stop_screen().await;
+            true
+        } else {
+            false
         }
     }
 
@@ -299,6 +383,19 @@ impl ActiveCall {
             audio_available: self.has_mic(),
             mic_muted: self.mic_muted(),
             camera_on: self.has_camera(),
+            screen_sharing: self.has_screen(),
+        }
+    }
+
+    /// Whether a screen share track is published.
+    fn has_screen(&self) -> bool {
+        #[cfg(feature = "calls")]
+        {
+            self.screen.is_some()
+        }
+        #[cfg(not(feature = "calls"))]
+        {
+            false
         }
     }
 
@@ -708,7 +805,7 @@ pub(crate) async fn start(
         };
         let initial: Vec<livekit::prelude::RemoteParticipant> =
             live.remote_participants().into_values().collect();
-        let watch = spawn_disconnect_watch(
+        let (watch, screen_ended) = spawn_disconnect_watch(
             events,
             initial,
             Arc::clone(slot),
@@ -732,6 +829,10 @@ pub(crate) async fn start(
             watch: Some(watch),
             #[cfg(feature = "calls")]
             camera,
+            #[cfg(feature = "calls")]
+            screen: None,
+            #[cfg(feature = "calls")]
+            screen_ended,
             #[cfg(feature = "calls")]
             keys,
             #[cfg(feature = "calls")]
@@ -858,8 +959,10 @@ fn spawn_disconnect_watch(
     room_id: RoomId,
     ctx: CoreCtx,
     e2ee: Option<(Arc<CallKeys>, E2eeManager)>,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
+) -> (JoinHandle<()>, Arc<Notify>) {
+    let screen_ended = Arc::new(Notify::new());
+    let ended = Arc::clone(&screen_ended);
+    let task = tokio::spawn(async move {
         let mut seen = SeenParticipants::default();
         // The decoders of the remote video tracks: their entries go when this task ends.
         #[cfg(feature = "calls")]
@@ -870,7 +973,17 @@ fn spawn_disconnect_watch(
                 e2ee::member_joined(keys, &participant.identity().to_string());
             }
         }
-        while let Some(event) = events.recv().await {
+        loop {
+            let event = tokio::select! {
+                event = events.recv() => match event {
+                    Some(event) => event,
+                    None => break,
+                },
+                () = ended.notified() => {
+                    end_ended_screen(&slot, generation, &room_id, &ctx).await;
+                    continue;
+                }
+            };
             match event {
                 livekit::RoomEvent::ParticipantConnected(participant) => {
                     if let Some((keys, _)) = &e2ee {
@@ -966,7 +1079,24 @@ fn spawn_disconnect_watch(
                 _ => {}
             }
         }
-    })
+    });
+    (task, screen_ended)
+}
+
+/// Stops the share of the call of `generation` when its capture ended on its own, and tells the UI
+/// the new local media. A call that already left, or a newer one, is not touched.
+#[cfg(feature = "calls")]
+async fn end_ended_screen(slot: &Slot, generation: u64, room_id: &RoomId, ctx: &CoreCtx) {
+    let mut guard = slot.lock().await;
+    let Some(call) = guard.as_mut().filter(|call| call.generation == generation) else {
+        return;
+    };
+    if call.stop_ended_screen().await {
+        ctx.emit(Event::Calls(CallsEvt::LocalMedia {
+            room: room_id.clone(),
+            media: call.local_media(),
+        }));
+    }
 }
 
 #[cfg(test)]

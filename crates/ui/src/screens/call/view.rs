@@ -7,7 +7,7 @@ use std::sync::Arc;
 use iced::alignment::Vertical;
 use iced::widget::{Space, column, container, row, text};
 use iced::{Border, Color, Element, Length};
-use lattice_core::api::calls::CallIntent;
+use lattice_core::api::calls::{CallIntent, ScreenSourceInfo, ScreenSourceKind};
 
 use super::lobby;
 use super::tiles;
@@ -88,8 +88,13 @@ fn banner<'a>(state: &CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
 /// The in-call view: the tiles above the control bar.
 fn in_call<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
     let canvas = tokens.colors.bg_canvas_default;
+    let mut children = vec![stage(state, tokens)];
+    if let Some(sources) = state.screen_sources.as_deref() {
+        children.push(share_picker(sources, tokens));
+    }
+    children.push(controls(state, tokens));
     container(
-        column![stage(state, tokens), controls(state, tokens),]
+        column(children)
             .spacing(tokens.space.x3)
             .width(Length::Fill)
             .height(Length::Fill),
@@ -112,13 +117,83 @@ fn stage<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, CallMessage>
     }
 }
 
-/// The control bar, centred: microphone, camera, the layout toggle and leave. The buttons are
-/// disabled while a join or a leave waits for its answer.
+/// The share picker above the control bar, centred: a column of the screens and windows to share,
+/// under the headings "Screens" and "Windows", and Cancel. With nothing to share it says so.
+fn share_picker<'a>(sources: &[ScreenSourceInfo], tokens: &Tokens) -> Element<'a, CallMessage> {
+    let colors = &tokens.colors;
+    let heading = |label: String| {
+        text(label)
+            .size(tokens.font.size_body_md)
+            .color(colors.text_secondary)
+    };
+    let mut items: Vec<Element<'a, CallMessage>> = Vec::new();
+    if sources.is_empty() {
+        items.push(
+            text(t!("w8-call-share-none"))
+                .size(tokens.font.size_body_md)
+                .color(colors.text_primary)
+                .into(),
+        );
+    }
+    let groups = [
+        (ScreenSourceKind::Monitor, t!("w8-call-share-screens")),
+        (ScreenSourceKind::Window, t!("w8-call-share-windows")),
+    ];
+    for (kind, label) in groups {
+        let group: Vec<&ScreenSourceInfo> = sources
+            .iter()
+            .filter(|source| source.kind == kind)
+            .collect();
+        if group.is_empty() {
+            continue;
+        }
+        items.push(heading(label).into());
+        for source in group {
+            items.push(
+                button::secondary(
+                    &source.name,
+                    Some(CallMessage::ShareScreen(source.id.clone())),
+                )
+                .into(),
+            );
+        }
+    }
+    items.push(
+        button::tertiary(
+            &t!("w8-call-lobby-cancel"),
+            Some(CallMessage::CloseScreenPicker),
+        )
+        .into(),
+    );
+    let fill = colors.bg_subtle_secondary;
+    let radius = tokens.radius.full;
+    container(
+        column(items)
+            .spacing(tokens.space.x2)
+            .padding(tokens.space.x3),
+    )
+    .center_x(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(fill.into()),
+        border: Border {
+            radius: radius.into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    })
+    .into()
+}
+
+/// The control bar, centred: microphone, camera, share screen, the layout toggle and leave. The
+/// buttons are disabled while a join or a leave waits for its answer.
 fn controls<'a>(state: &CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
     let busy = state.joining.is_some() || state.leaving.is_some();
     let act = |message: CallMessage| (!busy).then_some(message);
 
     let [mic, camera] = media_buttons(tokens, state.local.mic_muted, state.local.camera_on, !busy);
+
+    let (share_label, share_message) = share_action(state.local.screen_sharing);
+    let share_button = button::secondary(&share_label, act(share_message));
 
     // The button names the layout it switches to, as the microphone button names its action.
     let (layout_label, layout) = match state.layout {
@@ -130,7 +205,7 @@ fn controls<'a>(state: &CallScreen, tokens: &Tokens) -> Element<'a, CallMessage>
     let leave = leave_button(tokens, !busy);
 
     container(
-        row![mic, camera, layout_button, leave]
+        row![mic, camera, share_button, layout_button, leave]
             .spacing(tokens.space.x3)
             .align_y(Vertical::Center),
     )
@@ -153,6 +228,16 @@ pub(super) fn leave_button<'a>(tokens: &Tokens, enabled: bool) -> Element<'a, Ca
         &leave_label,
         Position::Top,
     )
+}
+
+/// The share button's label and action: it starts the picker, or stops the share while this device
+/// shares.
+pub(super) fn share_action(sharing: bool) -> (String, CallMessage) {
+    if sharing {
+        (t!("w8-call-stop-share"), CallMessage::StopScreenShare)
+    } else {
+        (t!("w8-call-share-screen"), CallMessage::OpenScreenPicker)
+    }
 }
 
 /// The microphone and camera buttons, in that order: each names the action it does, and is marked

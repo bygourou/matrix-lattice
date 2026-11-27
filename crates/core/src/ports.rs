@@ -6,6 +6,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::api::calls::ScreenSourceInfo;
+
 /// Error from an OS port.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PortError {
@@ -92,6 +94,31 @@ pub trait CameraSource: Send + Sync + 'static {
 impl std::fmt::Debug for dyn CameraSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("CameraSource")
+    }
+}
+
+/// A running screen capture: the capture stops when this is dropped. Same guard as [`CameraCapture`].
+pub type ScreenCapture = CameraCapture;
+
+/// The system screens and windows that can be shared (W8 calls). Implemented in `platform`.
+pub trait ScreenSource: Send + Sync + 'static {
+    /// The screens and windows that can be shared now, with the IDs `start` accepts. Blocking: call
+    /// it off the async runtime.
+    fn sources(&self) -> Vec<ScreenSourceInfo>;
+
+    /// Starts capturing `source` (an ID from `sources`) and sends every decoded frame to `frames`
+    /// (frames are dropped when the channel is full). Same contract as [`CameraSource::start`]: the
+    /// capture may open on its own thread, and a failure there ends it (the channel closes).
+    fn start(
+        &self,
+        source: &str,
+        frames: tokio::sync::mpsc::Sender<RgbaFrame>,
+    ) -> Result<ScreenCapture, PortError>;
+}
+
+impl std::fmt::Debug for dyn ScreenSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ScreenSource")
     }
 }
 

@@ -26,9 +26,9 @@ use std::collections::HashMap;
 
 #[cfg(feature = "calls")]
 use crate::api::calls::CallParticipantVm;
-use crate::api::calls::{AudioDeviceVm, AudioSettings};
+use crate::api::calls::{AudioDeviceVm, AudioSettings, ScreenSourceInfo};
 use crate::api::{DeviceId, UserId};
-use crate::ports::CameraSource;
+use crate::ports::{CameraSource, ScreenSource};
 
 /// What a join starts the media with: the microphone muted or not, and the audio settings.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -170,6 +170,21 @@ pub(crate) async fn list_cameras(port: Option<Arc<dyn CameraSource>>) -> Vec<Aud
             .collect(),
         Err(err) => {
             debug!("cannot list the cameras: {err}");
+            Vec::new()
+        }
+    }
+}
+
+/// The screens and windows of `port`, listed off the async runtime. Without a port, or when the
+/// listing fails, none.
+pub(crate) async fn list_screens(port: Option<Arc<dyn ScreenSource>>) -> Vec<ScreenSourceInfo> {
+    let Some(port) = port else {
+        return Vec::new();
+    };
+    match tokio::task::spawn_blocking(move || port.sources()).await {
+        Ok(sources) => sources,
+        Err(err) => {
+            debug!("cannot list the screens: {err}");
             Vec::new()
         }
     }

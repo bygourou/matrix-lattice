@@ -153,6 +153,14 @@ impl AreaHandler for CallsHandler {
             CallsCmd::SetAudioSettings { request, settings } => {
                 self.set_audio_settings(ctx, request, settings).await;
             }
+            CallsCmd::ListScreenSources { request } => {
+                self.list_screen_sources(ctx, request).await;
+            }
+            CallsCmd::SetScreenShare {
+                request,
+                room,
+                source,
+            } => self.set_screen_share(ctx, request, room, source).await,
         }
     }
 }
@@ -427,6 +435,47 @@ impl CallsHandler {
             .clone()
     }
 
+    /// Lists the screens and windows that can be shared: answered by `ScreenSources`, empty without a
+    /// screen source.
+    async fn list_screen_sources(&self, ctx: &CoreCtx, request: RequestId) {
+        let sources = media::list_screens(ctx.screen()).await;
+        ctx.emit(Event::Calls(CallsEvt::ScreenSources { request, sources }));
+    }
+
+    /// Starts, switches or stops the screen share of this device in the call of `room`, answered with
+    /// the local media. Starting without a screen source is `ScreenUnavailable`, checked before the
+    /// call: a device that is not in the call gets `NotJoined` once a source is there.
+    async fn set_screen_share(
+        &self,
+        ctx: &CoreCtx,
+        request: RequestId,
+        room_id: RoomId,
+        source: Option<String>,
+    ) {
+        let port = ctx.screen();
+        if source.is_some() && port.is_none() {
+            return ctx.error(
+                Area::Calls,
+                Some(request),
+                CallsError::ScreenUnavailable.kind(),
+            );
+        }
+        let slot = self.slot(&room_id);
+        let mut guard = slot.lock().await;
+        let Some(call) = guard.as_mut() else {
+            return ctx.error(Area::Calls, Some(request), CallsError::NotJoined.kind());
+        };
+        // A failed switch has already torn the old share down, so the media is sent either way.
+        let result = call.set_screen(port.as_ref(), source.as_deref()).await;
+        ctx.emit(Event::Calls(CallsEvt::LocalMedia {
+            room: room_id,
+            media: call.local_media(),
+        }));
+        if let Err(err) = result {
+            ctx.error(Area::Calls, Some(request), err.kind());
+        }
+    }
+
     /// Lists the microphones, speakers and cameras. Without a device, or without the calls feature,
     /// the lists are empty: this is never an error.
     async fn list_audio_devices(&self, ctx: &CoreCtx, request: RequestId) {
@@ -602,8 +651,9 @@ mod tests {
 
     use crate::api::RequestId;
     use crate::api::calls::{AudioDeviceVm, AudioSettings, VideoFrames};
-    use crate::calls::test_support::{FakeCamera, ROOM};
+    use crate::calls::test_support::{FakeCamera, FakeScreen, ROOM};
     use crate::ctx::AreaHandler;
+    use crate::ports::ScreenSource;
     use crate::test_util::{await_event, test_config};
     use std::sync::OnceLock;
     use tokio::sync::watch;
@@ -743,6 +793,7 @@ mod tests {
             broadcast::Sender::new(16),
             watch::Sender::new(Arc::default()),
             slot,
+            Arc::default(),
         );
         let mut events = ctx.subscribe_events();
         let request = RequestId::next();
@@ -816,6 +867,7 @@ mod tests {
             broadcast::Sender::new(64),
             watch::Sender::new(Arc::default()),
             slot,
+            Arc::default(),
         );
         let server = MatrixMockServer::new().await;
         let user: OwnedUserId = "@alice:localhost".parse().unwrap();
@@ -1223,5 +1275,164 @@ mod tests {
             "the spawned task ran while the camera started"
         );
         assert!(preview_answer(&mut events, request).await);
+    }
+
+    /// A context whose screen source is `screen`, with no camera.
+    fn screen_ctx(dir: &Path, screen: Option<Arc<FakeScreen>>) -> CoreCtx {
+        let slot = Arc::new(OnceLock::new());
+        if let Some(screen) = screen {
+            let port: Arc<dyn ScreenSource> = screen;
+            let _ = slot.set(port);
+        }
+        CoreCtx::with_media(
+            test_config(dir),
+            broadcast::Sender::new(64),
+            watch::Sender::new(Arc::default()),
+            Arc::default(),
+            slot,
+        )
+    }
+
+    /// Awaits the error answer to `request`, and returns its kind.
+    async fn error_answer(
+        events: &mut broadcast::Receiver<Event>,
+        request: RequestId,
+    ) -> crate::api::ErrorKind {
+        let event = await_event(events, Duration::from_secs(5), |event| {
+            matches!(event, Event::Error { request: Some(answered), .. } if *answered == request)
+        })
+        .await
+        .expect("the command is answered with an error");
+        match event {
+            Event::Error { kind, .. } => kind,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn list_screen_sources_with_port_lists_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = screen_ctx(dir.path(), Some(Arc::new(FakeScreen::default())));
+        let mut events = ctx.subscribe_events();
+        let request = RequestId::next();
+
+        CallsHandler::default()
+            .handle(CallsCmd::ListScreenSources { request }, &ctx)
+            .await;
+
+        let event = await_event(&mut events, Duration::from_secs(5), |event| {
+            matches!(event, Event::Calls(CallsEvt::ScreenSources { .. }))
+        })
+        .await
+        .expect("the screens are answered");
+        match event {
+            Event::Calls(CallsEvt::ScreenSources {
+                request: answered,
+                sources,
+            }) if answered == request => {
+                let ids: Vec<&str> = sources.iter().map(|s| s.id.as_str()).collect();
+                assert_eq!(ids, vec!["screen:1", "window:7"]);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn list_screen_sources_without_port_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = screen_ctx(dir.path(), None);
+        let mut events = ctx.subscribe_events();
+        let request = RequestId::next();
+
+        CallsHandler::default()
+            .handle(CallsCmd::ListScreenSources { request }, &ctx)
+            .await;
+
+        let event = await_event(&mut events, Duration::from_secs(5), |event| {
+            matches!(event, Event::Calls(CallsEvt::ScreenSources { .. }))
+        })
+        .await
+        .expect("the screens are answered");
+        match event {
+            Event::Calls(CallsEvt::ScreenSources {
+                request: answered,
+                sources,
+            }) if answered == request => assert!(sources.is_empty()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn set_screen_share_without_port_is_screen_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = screen_ctx(dir.path(), None);
+        let mut events = ctx.subscribe_events();
+        let request = RequestId::next();
+
+        CallsHandler::default()
+            .handle(
+                CallsCmd::SetScreenShare {
+                    request,
+                    room: RoomId::from(ROOM),
+                    source: Some("screen:1".to_owned()),
+                },
+                &ctx,
+            )
+            .await;
+
+        assert_eq!(
+            error_answer(&mut events, request).await,
+            CallsError::ScreenUnavailable.kind()
+        );
+    }
+
+    #[tokio::test]
+    async fn set_screen_share_not_joined_is_not_joined() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = screen_ctx(dir.path(), Some(Arc::new(FakeScreen::default())));
+        let mut events = ctx.subscribe_events();
+        let request = RequestId::next();
+
+        CallsHandler::default()
+            .handle(
+                CallsCmd::SetScreenShare {
+                    request,
+                    room: RoomId::from(ROOM),
+                    source: Some("screen:1".to_owned()),
+                },
+                &ctx,
+            )
+            .await;
+
+        assert_eq!(
+            error_answer(&mut events, request).await,
+            CallsError::NotJoined.kind()
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_screen_share_not_joined_is_not_joined() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = Arc::new(FakeScreen::default());
+        let ctx = screen_ctx(dir.path(), Some(Arc::clone(&fake)));
+        let mut events = ctx.subscribe_events();
+        let request = RequestId::next();
+
+        CallsHandler::default()
+            .handle(
+                CallsCmd::SetScreenShare {
+                    request,
+                    room: RoomId::from(ROOM),
+                    source: None,
+                },
+                &ctx,
+            )
+            .await;
+
+        assert_eq!(
+            error_answer(&mut events, request).await,
+            CallsError::NotJoined.kind()
+        );
+        assert!(fake.started().is_empty(), "no capture starts on a stop");
     }
 }

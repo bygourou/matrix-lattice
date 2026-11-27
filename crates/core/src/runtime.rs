@@ -46,6 +46,7 @@ impl Core {
             endpoint.events.clone(),
             endpoint.video_frames.clone(),
             endpoint.camera.clone(),
+            endpoint.screen.clone(),
         );
         let handlers = Handlers::default();
         handlers.start(&ctx);

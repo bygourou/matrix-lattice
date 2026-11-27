@@ -55,6 +55,9 @@ pub enum CallsError {
     /// The call keys cannot be made, installed or sent.
     #[error("call encryption failed: {0}")]
     Encryption(String),
+    /// No screen can be shared: none is configured, or the source cannot start.
+    #[error("no screen can be shared")]
+    ScreenUnavailable,
 }
 
 impl CallsError {
@@ -75,6 +78,7 @@ impl CallsError {
             | Self::Live(_)
             | Self::NotJoined
             | Self::CameraUnavailable
+            | Self::ScreenUnavailable
             | Self::Encryption(_) => ErrorKind::Other(self.to_string()),
         }
     }

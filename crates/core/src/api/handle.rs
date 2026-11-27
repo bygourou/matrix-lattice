@@ -9,7 +9,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 use super::calls::VideoFrames;
 use super::list::{LIST_CAPACITY, list_channel};
 use super::{Command, Event, ListKey, ListStream, ListSubscription};
-use crate::ports::CameraSource;
+use crate::ports::{CameraSource, ScreenSource};
 
 /// Capacity of the global event broadcast. A slow subscriber lags instead of blocking.
 pub const EVENT_CAPACITY: usize = 1024;
@@ -23,12 +23,15 @@ pub struct CoreHandle {
     video_frames: watch::Sender<VideoFrames>,
     /// The camera, set once by the app (see [`CoreHandle::set_camera_source`]).
     camera: Arc<OnceLock<Arc<dyn CameraSource>>>,
+    /// The screen source, set once by the app (see [`CoreHandle::set_screen_source`]).
+    screen: Arc<OnceLock<Arc<dyn ScreenSource>>>,
 }
 
 impl fmt::Debug for CoreHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CoreHandle")
             .field("camera", &self.camera)
+            .field("screen", &self.screen)
             .finish_non_exhaustive()
     }
 }
@@ -45,12 +48,15 @@ pub struct CoreEndpoint {
     pub video_frames: watch::Sender<VideoFrames>,
     /// The camera set by [`CoreHandle::set_camera_source`]; empty until then.
     pub camera: Arc<OnceLock<Arc<dyn CameraSource>>>,
+    /// The screen source set by [`CoreHandle::set_screen_source`]; empty until then.
+    pub screen: Arc<OnceLock<Arc<dyn ScreenSource>>>,
 }
 
 impl fmt::Debug for CoreEndpoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CoreEndpoint")
             .field("camera", &self.camera)
+            .field("screen", &self.screen)
             .finish_non_exhaustive()
     }
 }
@@ -68,12 +74,14 @@ impl CoreHandle {
         let (lists, list_rx) = mpsc::unbounded_channel();
         let video_frames = watch::Sender::new(Arc::new(BTreeMap::new()));
         let camera = Arc::new(OnceLock::new());
+        let screen = Arc::new(OnceLock::new());
         let handle = CoreHandle {
             commands,
             events: events.clone(),
             lists,
             video_frames: video_frames.clone(),
             camera: Arc::clone(&camera),
+            screen: Arc::clone(&screen),
         };
         let endpoint = CoreEndpoint {
             commands: command_rx,
@@ -81,6 +89,7 @@ impl CoreHandle {
             lists: list_rx,
             video_frames,
             camera,
+            screen,
         };
         (handle, endpoint)
     }
@@ -89,6 +98,12 @@ impl CoreHandle {
     /// before it see no camera; a later call is ignored.
     pub fn set_camera_source(&self, camera: Arc<dyn CameraSource>) {
         let _ = self.camera.set(camera);
+    }
+
+    /// Sets the screen source of the core (app wiring: call once, right after start). Calls made
+    /// before it see no screen source; a later call is ignored.
+    pub fn set_screen_source(&self, screen: Arc<dyn ScreenSource>) {
+        let _ = self.screen.set(screen);
     }
 
     /// Sends a command to the core. Never blocks.
@@ -246,6 +261,35 @@ mod tests {
         ) -> Result<CameraCapture, PortError> {
             Err(PortError::Unavailable("no camera in this test".to_owned()))
         }
+    }
+
+    /// A screen source that lists nothing and refuses every start: only its identity matters here.
+    struct NoScreen;
+
+    impl ScreenSource for NoScreen {
+        fn sources(&self) -> Vec<crate::api::calls::ScreenSourceInfo> {
+            Vec::new()
+        }
+
+        fn start(
+            &self,
+            _source: &str,
+            _frames: mpsc::Sender<RgbaFrame>,
+        ) -> Result<CameraCapture, PortError> {
+            Err(PortError::Unavailable("no screen in this test".to_owned()))
+        }
+    }
+
+    #[test]
+    fn set_screen_source_reaches_endpoint() {
+        let (handle, endpoint) = CoreHandle::channel();
+        assert!(endpoint.screen.get().is_none());
+        let screen: Arc<dyn ScreenSource> = Arc::new(NoScreen);
+
+        handle.set_screen_source(Arc::clone(&screen));
+
+        let seen = endpoint.screen.get().expect("the screen source is set");
+        assert!(Arc::ptr_eq(seen, &screen));
     }
 
     #[test]

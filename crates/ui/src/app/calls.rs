@@ -122,7 +122,8 @@ fn calls_room(evt: &CallsEvt) -> Option<&RoomId> {
         CallsEvt::Pong { .. }
         | CallsEvt::AudioDevices { .. }
         | CallsEvt::AudioSettingsSet { .. }
-        | CallsEvt::CameraDeviceSet { .. } => None,
+        | CallsEvt::CameraDeviceSet { .. }
+        | CallsEvt::ScreenSources { .. } => None,
     }
 }
 

@@ -408,3 +408,10 @@ Sequence (all 200): `GET /_matrix/client/unstable/org.matrix.msc4143/rtc/transpo
   `Camera` is NOT Send in our build (`camera-sync-impl` off): own it on one dedicated thread, send RGBA frames out.
   Existing: `platform/src/devices/camera.rs` lists cameras only. No YUYV/RGB24→I420 converter in libwebrtc: decode
   to RGBA first.
+- **Screen share (8.5):** `NativeVideoSource::new(VideoResolution, is_screencast: bool)` (`libwebrtc-0.3.55/src/video_source.rs:86`);
+  the screen uses `true`. Track `LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(src))`, published with
+  `TrackPublishOptions { source: TrackSource::Screenshare, .. }` (`livekit-0.10.0/src/room/track/mod.rs:66`; `src/room/options.rs:584`:
+  screenshare defaults to `MaintainResolution`). Remote side: the same `TrackSource::Screenshare` maps to `VideoSource::Screenshare`.
+- Encoder setup uses the resolution given at publish (`compute_video_encodings(width, height, options)`, `options.rs:223`), so
+  the screen source is hinted 1920x1080. `push_to_track` builds each I420 buffer at the frame's own size (`calls/video.rs`), so a
+  window of another size is sent as it comes. Unverified: the encoder's behaviour on a size change mid-track (needs a live test).

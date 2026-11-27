@@ -14,10 +14,10 @@
 #![cfg_attr(not(feature = "calls"), allow(dead_code))]
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError};
 
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 
@@ -45,7 +45,7 @@ use crate::api::RoomId;
 #[cfg(feature = "calls")]
 use crate::api::calls::VideoSource;
 use crate::api::calls::{VideoFrameVm, VideoFrames, VideoKey};
-use crate::ports::{CameraCapture, CameraSource, RgbaFrame};
+use crate::ports::{CameraCapture, CameraSource, RgbaFrame, ScreenCapture, ScreenSource};
 
 /// How many captured frames may wait for the pump: a full queue drops the new frame in the capture.
 const FRAME_QUEUE: usize = 2;
@@ -54,6 +54,14 @@ const FRAME_QUEUE: usize = 2;
 const CAMERA_RESOLUTION: VideoResolution = VideoResolution {
     width: 1280,
     height: 720,
+};
+
+/// The resolution hint of the published screen track. The encoder is set up for it; the frames
+/// are converted at their own size, so a window of another size is sent as it is.
+#[cfg(feature = "calls")]
+const SCREEN_RESOLUTION: VideoResolution = VideoResolution {
+    width: 1920,
+    height: 1080,
 };
 
 /// The id of the next writer. Ids are unique for the whole process, so two channels never mix them.
@@ -189,6 +197,8 @@ struct Shared {
     id: u64,
     /// False once the writer is closed: no frame is written after that.
     open: StdMutex<bool>,
+    /// Set when the capture ended on its own (its frames channel closed), before the end is signalled.
+    ended: AtomicBool,
     /// The LiveKit source of the published camera, when there is one.
     #[cfg(feature = "calls")]
     source: StdMutex<Option<NativeVideoSource>>,
@@ -199,6 +209,7 @@ impl Shared {
         Self {
             id: NEXT_WRITER.fetch_add(1, Ordering::Relaxed),
             open: StdMutex::new(true),
+            ended: AtomicBool::new(false),
             #[cfg(feature = "calls")]
             source: StdMutex::new(None),
         }
@@ -248,7 +259,13 @@ impl LocalCamera {
             };
         let shared = Arc::new(Shared::new());
         channel.claim(&key, &shared);
-        let pump = tokio::spawn(pump(rx, key.clone(), channel.clone(), Arc::clone(&shared)));
+        let pump = tokio::spawn(pump(
+            rx,
+            key.clone(),
+            channel.clone(),
+            Arc::clone(&shared),
+            None,
+        ));
         Ok(LocalCamera {
             key,
             channel,
@@ -292,14 +309,131 @@ impl Drop for LocalCamera {
     }
 }
 
+/// One running local screen capture: the screen share of a call. Its frames are the newest frame
+/// of `key`. Dropping it stops the capture and removes that entry (if it still owns it).
+pub(crate) struct LocalScreen {
+    key: VideoKey,
+    channel: VideoChannel,
+    shared: Arc<Shared>,
+    /// Notified when this capture ends on its own; the call then stops the share.
+    ended: Arc<Notify>,
+    /// Keeps the capture running: dropped (so stopped) with the screen.
+    _capture: ScreenCapture,
+    pump: JoinHandle<()>,
+}
+
+impl LocalScreen {
+    /// Starts capturing `source` (an ID from the screen port) and writes its frames as `key`. When
+    /// the capture ends on its own, `ended` is notified (see [`LocalScreen::has_ended`]). The port's
+    /// start may block, so it runs on the blocking pool. Fails with `ScreenUnavailable` when the
+    /// source cannot start.
+    pub(crate) async fn start(
+        source: &Arc<dyn ScreenSource>,
+        id: &str,
+        key: VideoKey,
+        channel: VideoChannel,
+        ended: Arc<Notify>,
+    ) -> Result<LocalScreen, CallsError> {
+        let (tx, rx) = mpsc::channel(FRAME_QUEUE);
+        let port = Arc::clone(source);
+        let id = id.to_owned();
+        let capture = match tokio::task::spawn_blocking(move || port.start(&id, tx)).await {
+            Ok(Ok(capture)) => capture,
+            Ok(Err(err)) => {
+                warn!("cannot start the screen share: {err}");
+                return Err(CallsError::ScreenUnavailable);
+            }
+            Err(err) => {
+                warn!("the screen share start did not finish: {err}");
+                return Err(CallsError::ScreenUnavailable);
+            }
+        };
+        let shared = Arc::new(Shared::new());
+        channel.claim(&key, &shared);
+        let pump = tokio::spawn(pump(
+            rx,
+            key.clone(),
+            channel.clone(),
+            Arc::clone(&shared),
+            Some(Arc::clone(&ended)),
+        ));
+        Ok(LocalScreen {
+            key,
+            channel,
+            shared,
+            ended,
+            _capture: capture,
+            pump,
+        })
+    }
+
+    /// Whether the capture ended on its own (the port closed its frames). Its entry is gone then;
+    /// the share must be stopped.
+    pub(crate) fn has_ended(&self) -> bool {
+        self.shared.ended.load(Ordering::SeqCst)
+    }
+
+    /// Stops this capture, then starts `id` in its place on the same key. The old capture is
+    /// signalled to stop before the new one starts; its thread may linger up to one poll interval.
+    /// The LiveKit source (when attached) moves to the new capture. On failure the old capture is
+    /// gone and nothing runs: the caller unpublishes the track.
+    pub(crate) async fn switch(
+        self,
+        source: &Arc<dyn ScreenSource>,
+        id: &str,
+        channel: VideoChannel,
+    ) -> Result<LocalScreen, CallsError> {
+        let key = self.key.clone();
+        let ended = Arc::clone(&self.ended);
+        #[cfg(feature = "calls")]
+        let live = self.detach();
+        drop(self);
+        let next = LocalScreen::start(source, id, key, channel, ended).await?;
+        #[cfg(feature = "calls")]
+        if let Some(live) = live {
+            next.attach(live);
+        }
+        Ok(next)
+    }
+
+    /// Feeds the frames of this screen to `source`, the LiveKit source of the published track.
+    #[cfg(feature = "calls")]
+    pub(crate) fn attach(&self, source: NativeVideoSource) {
+        *self
+            .shared
+            .source
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(source);
+    }
+
+    /// Stops feeding the LiveKit source, and returns it (to move it to a new capture).
+    #[cfg(feature = "calls")]
+    pub(crate) fn detach(&self) -> Option<NativeVideoSource> {
+        self.shared
+            .source
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+}
+
+impl Drop for LocalScreen {
+    fn drop(&mut self) {
+        // The pump stops first, then the entry goes: the capture stops with `_capture`.
+        self.pump.abort();
+        self.channel.close(&self.key, &self.shared);
+    }
+}
+
 /// Moves the frames of the capture to the channel, for as long as the capture runs. A frame of
 /// the wrong size is dropped. When the capture ends on its own (the camera failed), the entry goes
-/// too, so the last frame does not stay on screen.
+/// too, so the last frame does not stay on screen. `ended` (a screen) is notified then.
 async fn pump(
     mut rx: mpsc::Receiver<RgbaFrame>,
     key: VideoKey,
     channel: VideoChannel,
     shared: Arc<Shared>,
+    ended: Option<Arc<Notify>>,
 ) {
     while let Some(frame) = rx.recv().await {
         if !frame_is_valid(frame.width, frame.height, frame.data.len()) {
@@ -329,7 +463,11 @@ async fn pump(
         };
         channel.write(&key, &shared, vm);
     }
+    shared.ended.store(true, Ordering::SeqCst);
     channel.close(&key, &shared);
+    if let Some(ended) = ended {
+        ended.notify_one();
+    }
 }
 
 /// Converts an RGBA frame to I420 and captures it on the LiveKit source. Runs per frame on a runtime
@@ -380,6 +518,35 @@ pub(crate) async fn publish_camera(
         .map_err(|err| CallsError::Live(err.to_string()))?;
     camera.attach(source);
     Ok((camera, publication))
+}
+
+/// Starts the screen `source` and publishes it in `live` as the screen track of this device. The
+/// screen is returned with its publication; when either step fails, nothing is left running.
+#[cfg(feature = "calls")]
+pub(crate) async fn publish_screen(
+    live: &livekit::Room,
+    source: &Arc<dyn ScreenSource>,
+    key: VideoKey,
+    id: &str,
+    channel: VideoChannel,
+    ended: Arc<Notify>,
+) -> Result<(LocalScreen, LocalTrackPublication), CallsError> {
+    let screen = LocalScreen::start(source, id, key, channel, ended).await?;
+    // Screenshare: the encoder favours sharp text over frame rate (`is_screencast`).
+    let track_source = NativeVideoSource::new(SCREEN_RESOLUTION, true);
+    let track =
+        LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(track_source.clone()));
+    let options = TrackPublishOptions {
+        source: TrackSource::Screenshare,
+        ..Default::default()
+    };
+    let publication = live
+        .local_participant()
+        .publish_track(LocalTrack::Video(track), options)
+        .await
+        .map_err(|err| CallsError::Live(err.to_string()))?;
+    screen.attach(track_source);
+    Ok((screen, publication))
 }
 
 /// The remote video tracks of one call: each is decoded to RGBA by its own task, and its entry
@@ -793,5 +960,152 @@ mod tests {
             data: vec![200; 16],
         };
         push_to_track(&source, &frame);
+    }
+
+    fn screen_key() -> VideoKey {
+        VideoKey {
+            room: RoomId::from("!a:localhost"),
+            participant: "@alice:localhost:PHONE".to_owned(),
+            source: VideoSource::Screenshare,
+        }
+    }
+
+    #[tokio::test]
+    async fn screen_frames_are_written_under_the_screenshare_key() {
+        let fake = Arc::new(crate::calls::test_support::FakeScreen::default());
+        let port: Arc<dyn ScreenSource> = fake.clone();
+        let channel = channel();
+        let mut frames = channel.frames().subscribe();
+        let key = screen_key();
+
+        let _screen = LocalScreen::start(
+            &port,
+            "screen:1",
+            key.clone(),
+            channel.clone(),
+            Arc::default(),
+        )
+        .await
+        .expect("the screen starts");
+
+        let seen = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            frames.wait_for(|map| map.contains_key(&key)),
+        )
+        .await
+        .expect("a frame arrives")
+        .expect("the channel is open");
+        assert_eq!(seen.get(&key).map(|f| (f.width, f.height)), Some((2, 2)));
+        assert_eq!(fake.started(), vec!["screen:1".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn screen_switch_stops_first_capture_before_second_starts() {
+        let fake = Arc::new(crate::calls::test_support::FakeScreen::default());
+        let port: Arc<dyn ScreenSource> = fake.clone();
+        let channel = channel();
+
+        let first = LocalScreen::start(
+            &port,
+            "screen:1",
+            screen_key(),
+            channel.clone(),
+            Arc::default(),
+        )
+        .await
+        .expect("the first screen starts");
+        let second = first
+            .switch(&port, "window:7", channel.clone())
+            .await
+            .expect("the switch starts the window");
+
+        assert_eq!(
+            fake.started(),
+            vec!["screen:1".to_owned(), "window:7".to_owned()]
+        );
+        assert_eq!(
+            fake.live_at_start(),
+            vec![0, 0],
+            "the first capture is gone at the second start"
+        );
+        assert_eq!(fake.live(), 1);
+        drop(second);
+        assert_eq!(fake.live(), 0);
+    }
+
+    #[tokio::test]
+    async fn screen_failing_start_is_screen_unavailable() {
+        let port: Arc<dyn ScreenSource> =
+            Arc::new(crate::calls::test_support::FakeScreen::failing());
+
+        let result =
+            LocalScreen::start(&port, "screen:1", screen_key(), channel(), Arc::default()).await;
+
+        assert!(matches!(result, Err(CallsError::ScreenUnavailable)));
+    }
+
+    #[tokio::test]
+    async fn screen_drop_stops_capture_and_clears_frame() {
+        let fake = Arc::new(crate::calls::test_support::FakeScreen::default());
+        let port: Arc<dyn ScreenSource> = fake.clone();
+        let channel = channel();
+        let mut frames = channel.frames().subscribe();
+        let key = screen_key();
+        let screen = LocalScreen::start(
+            &port,
+            "screen:1",
+            key.clone(),
+            channel.clone(),
+            Arc::default(),
+        )
+        .await
+        .expect("the screen starts");
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            frames.wait_for(|map| map.contains_key(&key)),
+        )
+        .await
+        .expect("a frame arrives")
+        .expect("the channel is open");
+
+        drop(screen);
+
+        assert_eq!(fake.live(), 0);
+        assert!(!channel.frames().borrow().contains_key(&key));
+    }
+
+    #[tokio::test]
+    async fn screen_that_ends_on_its_own_is_signalled() {
+        let fake = Arc::new(crate::calls::test_support::FakeScreen::default());
+        let port: Arc<dyn ScreenSource> = fake.clone();
+        let channel = channel();
+        let mut frames = channel.frames().subscribe();
+        let key = screen_key();
+        let ended = Arc::new(Notify::new());
+        let screen = LocalScreen::start(
+            &port,
+            "screen:1",
+            key.clone(),
+            channel.clone(),
+            ended.clone(),
+        )
+        .await
+        .expect("the screen starts");
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            frames.wait_for(|map| map.contains_key(&key)),
+        )
+        .await
+        .expect("a frame arrives")
+        .expect("the channel is open");
+        assert!(!screen.has_ended());
+
+        fake.end_captures();
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), ended.notified())
+            .await
+            .expect("the end is signalled");
+        assert!(screen.has_ended());
+        assert!(!channel.frames().borrow().contains_key(&key));
     }
 }

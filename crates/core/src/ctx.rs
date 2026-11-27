@@ -12,7 +12,7 @@ use crate::api::calls::VideoFrames;
 use crate::api::{Area, ErrorKind, Event, EventId, ListSubscription, RequestId, RoomId, UserId};
 use crate::calls::video::VideoChannel;
 use crate::lists::ListRegistry;
-use crate::ports::{CameraSource, CoreConfig, SecretStore, UrlOpener};
+use crate::ports::{CameraSource, CoreConfig, ScreenSource, SecretStore, UrlOpener};
 use crate::settings::{SettingsError, SettingsStore};
 use crate::timeline::taps::Attachment;
 
@@ -123,6 +123,8 @@ struct Inner {
     video: VideoChannel,
     /// The camera for calls and the preview: set once by the app (see `CoreHandle::set_camera_source`).
     camera: Arc<OnceLock<Arc<dyn CameraSource>>>,
+    /// The screen source for calls: set once by the app (see `CoreHandle::set_screen_source`).
+    screen: Arc<OnceLock<Arc<dyn ScreenSource>>>,
 }
 
 impl Drop for Inner {
@@ -145,17 +147,19 @@ impl CoreCtx {
             events,
             watch::Sender::new(Arc::default()),
             Arc::default(),
+            Arc::default(),
         )
     }
 
     /// Builds the context around the core's event sender, the video frames channel the handle
-    /// reads (see `CoreHandle::video_frames`), and the camera slot the handle sets (see
-    /// `CoreHandle::set_camera_source`).
+    /// reads (see `CoreHandle::video_frames`), the camera slot and the screen slot the handle sets
+    /// (see `CoreHandle::set_camera_source` and `CoreHandle::set_screen_source`).
     pub fn with_media(
         config: CoreConfig,
         events: broadcast::Sender<Event>,
         video_frames: watch::Sender<VideoFrames>,
         camera: Arc<OnceLock<Arc<dyn CameraSource>>>,
+        screen: Arc<OnceLock<Arc<dyn ScreenSource>>>,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -163,6 +167,7 @@ impl CoreCtx {
                 events,
                 video: VideoChannel::new(video_frames),
                 camera,
+                screen,
                 client: watch::Sender::new(None),
                 taps: broadcast::Sender::new(TAP_CAPACITY),
                 lists: ListRegistry::default(),
@@ -189,6 +194,11 @@ impl CoreCtx {
     /// app sets none.
     pub(crate) fn camera(&self) -> Option<Arc<dyn CameraSource>> {
         self.inner.camera.get().cloned()
+    }
+
+    /// The screen source for calls, once the app has set it; `None` before, or when the app sets none.
+    pub(crate) fn screen(&self) -> Option<Arc<dyn ScreenSource>> {
+        self.inner.screen.get().cloned()
     }
 
     /// Ports and directories the core was started with.

@@ -106,6 +106,25 @@ pub enum CallsCmd {
         /// The settings to store.
         settings: AudioSettings,
     },
+    /// Lists the screens and windows that can be shared: answered by [`CallsEvt::ScreenSources`].
+    /// Empty without a screen source; never an error.
+    ListScreenSources {
+        /// Echoed back in the answer.
+        request: RequestId,
+    },
+    /// Starts sharing the screen source `source` (an ID from [`CallsEvt::ScreenSources`]) in the call
+    /// of `room`, or switches the share to it; `None` stops the share. Answered by
+    /// [`CallsEvt::LocalMedia`], also on failure. Starting fails with `ScreenUnavailable` when there is
+    /// no screen source or it cannot start, and with `NotJoined` when this device is not in the call.
+    /// A failed switch leaves the share off: the old one was already stopped. Only one share runs per call.
+    SetScreenShare {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room of the call.
+        room: RoomId,
+        /// The screen or window to share; `None` stops the share.
+        source: Option<String>,
+    },
 }
 
 /// Events from the calls area.
@@ -232,6 +251,13 @@ pub enum CallsEvt {
         /// The request being answered.
         request: RequestId,
     },
+    /// Answer to [`CallsCmd::ListScreenSources`].
+    ScreenSources {
+        /// The request being answered.
+        request: RequestId,
+        /// The screens and windows, ids for [`CallsCmd::SetScreenShare`]; empty without a screen source.
+        sources: Vec<ScreenSourceInfo>,
+    },
 }
 
 /// The media a call starts with: audio only, or audio and video.
@@ -283,6 +309,28 @@ pub struct LocalMediaVm {
     pub mic_muted: bool,
     /// Whether a camera track is published.
     pub camera_on: bool,
+    /// Whether a screen share track is published.
+    pub screen_sharing: bool,
+}
+
+/// A screen or a window that can be shared, as the UI lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenSourceInfo {
+    /// The ID [`CallsCmd::SetScreenShare`] takes; the platform gives it.
+    pub id: String,
+    /// The name the OS gives the screen or the window.
+    pub name: String,
+    /// Whether this is a whole screen or one window.
+    pub kind: ScreenSourceKind,
+}
+
+/// What a [`ScreenSourceInfo`] shares: a whole screen, or one window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScreenSourceKind {
+    /// A whole screen.
+    Monitor,
+    /// One window.
+    Window,
 }
 
 /// A remote participant of a call, as the UI shows it.

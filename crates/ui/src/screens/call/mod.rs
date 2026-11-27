@@ -27,8 +27,8 @@ use iced::Task;
 use iced::widget::Column;
 use iced::widget::image::Handle;
 use lattice_core::api::calls::{
-    CallIntent, CallParticipantVm, CallsCmd, CallsEvt, LocalMediaVm, RoomCallVm, VideoFrames,
-    VideoKey,
+    CallIntent, CallParticipantVm, CallsCmd, CallsEvt, LocalMediaVm, RoomCallVm, ScreenSourceInfo,
+    VideoFrames, VideoKey,
 };
 use lattice_core::api::{Command, DeviceId, Event, RequestId, RoomId, UserId};
 
@@ -41,6 +41,16 @@ pub struct State;
 /// Screen messages.
 #[derive(Debug, Clone)]
 pub enum Message {}
+
+/// The local media of a device that is not in a call: nothing on, nothing shared.
+fn no_media() -> LocalMediaVm {
+    LocalMediaVm {
+        audio_available: false,
+        mic_muted: false,
+        camera_on: false,
+        screen_sharing: false,
+    }
+}
 
 impl State {
     /// Handles a message.
@@ -102,6 +112,12 @@ pub struct CallScreen {
     error: Option<String>,
     /// The lobby of the call, while it is open (see [`lobby::Lobby`]).
     lobby: Option<lobby::Lobby>,
+    /// The screens and windows to share, while the share picker is open (its listing answered).
+    screen_sources: Option<Vec<ScreenSourceInfo>>,
+    /// The listing of the screens waiting for its answer.
+    listing: Option<RequestId>,
+    /// The screen share command waiting for its answer, with the state it asks for (`true` shares).
+    sharing: Option<(RequestId, bool)>,
     /// Commands waiting for the app to send them.
     outbox: Vec<Command>,
 }
@@ -128,6 +144,14 @@ pub enum CallMessage {
     ToggleCamera,
     /// The user pressed the leave button.
     Leave,
+    /// The user pressed Share screen: lists the screens and windows, and opens the picker.
+    OpenScreenPicker,
+    /// The user cancelled the share picker.
+    CloseScreenPicker,
+    /// The user picked a screen or window (its picker ID) to share.
+    ShareScreen(String),
+    /// The user pressed Stop sharing.
+    StopScreenShare,
     /// The user chose a layout.
     SetLayout(CallLayout),
     /// The user clicked a tile (its identity) or the pinned one again (`None` unpins). Pinning
@@ -153,11 +177,7 @@ impl CallScreen {
             joining: None,
             joining_lobby: None,
             leaving: None,
-            local: LocalMediaVm {
-                audio_available: false,
-                mic_muted: false,
-                camera_on: false,
-            },
+            local: no_media(),
             participants: BTreeMap::new(),
             speakers: BTreeSet::new(),
             layout: CallLayout::Grid,
@@ -166,6 +186,9 @@ impl CallScreen {
             frames: BTreeMap::new(),
             error: None,
             lobby: None,
+            screen_sources: None,
+            listing: None,
+            sharing: None,
             outbox: Vec::new(),
         }
     }
@@ -213,6 +236,10 @@ impl CallScreen {
             CallMessage::ToggleMic => self.toggle_mic(),
             CallMessage::ToggleCamera => self.toggle_camera(),
             CallMessage::Leave => self.leave(),
+            CallMessage::OpenScreenPicker => self.open_screen_picker(),
+            CallMessage::CloseScreenPicker => self.screen_sources = None,
+            CallMessage::ShareScreen(id) => self.share_screen(Some(id)),
+            CallMessage::StopScreenShare => self.share_screen(None),
             CallMessage::SetLayout(layout) => self.layout = layout,
             CallMessage::Pin(identity) => self.pin(identity),
             // The app opens the room of the call (see `App::call_view_message`).
@@ -302,6 +329,36 @@ impl CallScreen {
         self.leaving = Some(request);
     }
 
+    /// Queues the listing of the screens and windows that can be shared, when this device is in the
+    /// call. The answer opens the picker.
+    fn open_screen_picker(&mut self) {
+        if !self.can_act() {
+            return;
+        }
+        let request = RequestId::next();
+        self.outbox
+            .push(Command::Calls(CallsCmd::ListScreenSources { request }));
+        self.listing = Some(request);
+    }
+
+    /// Queues the share of `source` (`None` stops the share). The picker closes; the answer is the
+    /// new local media, or an error.
+    fn share_screen(&mut self, source: Option<String>) {
+        if !self.can_act() {
+            return;
+        }
+        self.screen_sources = None;
+        let request = RequestId::next();
+        let on = source.is_some();
+        self.outbox.push(Command::Calls(CallsCmd::SetScreenShare {
+            request,
+            room: self.room.clone(),
+            source,
+        }));
+        self.sharing = Some((request, on));
+        self.error = None;
+    }
+
     /// Pins `identity`, or unpins: a tile pinned again is unpinned, another one is pinned and the
     /// view switches to the spotlight.
     fn pin(&mut self, identity: Option<String>) {
@@ -369,6 +426,17 @@ impl CallScreen {
             CallsEvt::Left { room, .. } if self.is_ours(room) => self.left(),
             CallsEvt::LocalMedia { room, media } if self.is_ours(room) => {
                 self.local = media.clone();
+                // Only the answer to the share itself settles it: another media change is not one.
+                if self
+                    .sharing
+                    .is_some_and(|(_, on)| on == media.screen_sharing)
+                {
+                    self.sharing = None;
+                }
+            }
+            CallsEvt::ScreenSources { request, sources } if self.listing == Some(*request) => {
+                self.listing = None;
+                self.screen_sources = Some(sources.clone());
             }
             CallsEvt::ParticipantChanged { room, participant } if self.is_ours(room) => {
                 self.participants
@@ -406,6 +474,9 @@ impl CallScreen {
         } else if self.leaving == Some(request) {
             self.leaving = None;
             self.error = Some(t!("w8-call-leave-failed"));
+        } else if matches!(self.sharing, Some((pending, _)) if pending == request) {
+            self.sharing = None;
+            self.error = Some(t!("w8-call-share-failed"));
         } else {
             self.lobby_error(request);
         }
@@ -420,6 +491,10 @@ impl CallScreen {
         self.speakers.clear();
         self.video.clear();
         self.frames.clear();
+        self.screen_sources = None;
+        self.listing = None;
+        self.sharing = None;
+        self.local = no_media();
     }
 
     /// A remote participant left: its speaking state and its video go too.

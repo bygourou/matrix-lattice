@@ -25,7 +25,7 @@ const STRIP_TILE_WIDTH: f32 = 160.0;
 pub fn grid<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
     let tiles: Vec<Element<'a, CallMessage>> = order(state)
         .into_iter()
-        .map(|identity| tile_for(state, identity, tokens, false))
+        .map(|identity| tile_for(state, identity, tokens, shows_share(state, identity)))
         .collect();
     let columns = columns_for(tiles.len());
     let gap = tokens.space.x2;
@@ -65,10 +65,15 @@ pub fn spotlight<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, Call
         .into_iter()
         .filter(|identity| *identity != focus.as_deref())
         .map(|identity| {
-            container(tile_for(state, identity, tokens, false))
-                .width(Length::Fixed(STRIP_TILE_WIDTH))
-                .height(Length::Fixed(STRIP_HEIGHT))
-                .into()
+            container(tile_for(
+                state,
+                identity,
+                tokens,
+                shows_share(state, identity),
+            ))
+            .width(Length::Fixed(STRIP_TILE_WIDTH))
+            .height(Length::Fixed(STRIP_HEIGHT))
+            .into()
         })
         .collect();
     if !cells.is_empty() {
@@ -116,6 +121,12 @@ pub fn spotlight_focus(state: &CallScreen) -> Option<String> {
         .or(first)
         .cloned()
         .or_else(|| own.map(str::to_owned))
+}
+
+/// Whether the tile of `identity` shows its screen share rather than its camera: this device's own
+/// tile while this device shares its screen. Remote tiles keep their camera outside the spotlight.
+pub(super) fn shows_share(state: &CallScreen, identity: Option<&str>) -> bool {
+    state.local.screen_sharing && identity.is_some() && identity == state.own_identity.as_deref()
 }
 
 /// The devices of the grid and of the strip: this device first (`None` while its identity is not

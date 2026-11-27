@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lattice_core::api::calls::{
-    AudioDeviceVm, CallIntent, CallMemberVm, CallParticipantVm, RoomCallVm, VideoFrameVm,
-    VideoFrames, VideoKey, VideoSource,
+    AudioDeviceVm, CallIntent, CallMemberVm, CallParticipantVm, RoomCallVm, ScreenSourceInfo,
+    ScreenSourceKind, VideoFrameVm, VideoFrames, VideoKey, VideoSource,
 };
 use lattice_core::api::{DeviceId, EventId, RoomId, UserId};
 use ui::screens::call::IncomingCall;
@@ -83,6 +83,41 @@ pub fn camera_key(room: &RoomId, identity: &str) -> VideoKey {
         participant: identity.to_owned(),
         source: VideoSource::Camera,
     }
+}
+
+/// The screen share key of a LiveKit identity in `room`.
+pub fn screen_key(room: &RoomId, identity: &str) -> VideoKey {
+    VideoKey {
+        room: room.clone(),
+        participant: identity.to_owned(),
+        source: VideoSource::Screenshare,
+    }
+}
+
+/// The screens and windows the picker lists: two screens, and two windows with titles.
+pub fn screen_sources() -> Vec<ScreenSourceInfo> {
+    vec![
+        ScreenSourceInfo {
+            id: "monitor:1".to_owned(),
+            name: "Built-in display".to_owned(),
+            kind: ScreenSourceKind::Monitor,
+        },
+        ScreenSourceInfo {
+            id: "monitor:2".to_owned(),
+            name: "External display".to_owned(),
+            kind: ScreenSourceKind::Monitor,
+        },
+        ScreenSourceInfo {
+            id: "window:7".to_owned(),
+            name: "Terminal — lattice".to_owned(),
+            kind: ScreenSourceKind::Window,
+        },
+        ScreenSourceInfo {
+            id: "window:9".to_owned(),
+            name: "Browser — Design review".to_owned(),
+            kind: ScreenSourceKind::Window,
+        },
+    ]
 }
 
 /// A synthetic camera frame: a gradient, `seed` shifts its colours so two frames differ.

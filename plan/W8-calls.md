@@ -85,8 +85,15 @@ Start with a 1-day spike (8.0) before committing to the rest.
   Manual (Em): header Video → lobby shows your camera; switch camera/mic, toggle camera off/on, Cancel (camera light off); Video → Join → in call with the chosen media.
   Manual 8.4d (Em): in a 3+ person call, toggle Spotlight, click a tile to pin/unpin; open another room → PiP bottom-right, mic/leave work, click → back to the call.
   Manual 8.4c (Em): from Element, call a DM with Lattice → toast + ringtone; Decline stops it (Element sees decline); call again → Join opens the lobby; × silences; caller hangs up → toast goes.
-- [ ] **8.5 Screen share** (M4) — capture per OS (`xcap`, platform feature `screen-capture`; `scap` was dropped in
-  W0.1, `links = "alsa"` clash; PipeWire portal on
-  Wayland), publish as screenshare track.
+- [ ] **8.5 Screen share** (M4) — core + UI DONE (2026-11-27): port `ScreenSource` (`ListScreenSources`,
+  `SetScreenShare`, `LocalMediaVm.screen_sharing`), `LocalScreen`/`publish_screen` (screencast, `TrackSource::Screenshare`),
+  share stops on leave, on failure and when the capture ends; in-call "Share screen" picker (screens/windows), own share
+  in the self tile. Platform `XcapScreen` (`platform/src/devices/screen.rs`, monitors via xcap video recorder, windows
+  polled at 10 fps) + app wiring behind feature `screen-capture` are written but NOT compiled:
+  **Blocked / needs W9:** `libpipewire-0.3-dev` missing on the dev machine (libspa-sys); add it to `tools/install-deps`
+  and build `-p platform --features screen-capture`, then `-p app --features calls,screen-capture`.
+  Gaps: camera has the same self-ending capture gap; no share control in the PiP; Wayland window list is empty-ish
+  (xcap: not fully supported).
+  Manual 8.5 (Em): in a call, Share screen → pick a monitor → Element sees it; Stop sharing; pick a window.
 - [ ] **8.6 Legacy 1:1 VoIP** (optional) — `m.call.*` events with `webrtc` crate, only
   if needed for interop with old clients.

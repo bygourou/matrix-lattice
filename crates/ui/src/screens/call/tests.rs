@@ -3,11 +3,12 @@ use std::sync::Arc;
 
 use lattice_core::api::calls::{
     AudioDeviceVm, AudioSettings, CallIntent, CallParticipantVm, CallsCmd, CallsEvt, LocalMediaVm,
-    VideoFrameVm, VideoFrames, VideoKey, VideoSource,
+    ScreenSourceInfo, ScreenSourceKind, VideoFrameVm, VideoFrames, VideoKey, VideoSource,
 };
 use lattice_core::api::{Area, Command, DeviceId, ErrorKind, Event, RequestId, RoomId, UserId};
 
-use super::tiles::{frame_for, local_frame, spotlight_focus};
+use super::tiles::{frame_for, local_frame, shows_share, spotlight_focus};
+use super::view::share_action;
 use super::{CallLayout, CallMessage, CallScreen};
 use crate::t;
 
@@ -86,6 +87,47 @@ fn local(mic_muted: bool) -> LocalMediaVm {
         audio_available: true,
         mic_muted,
         camera_on: false,
+        screen_sharing: false,
+    }
+}
+
+/// The local media of a device that shares its screen.
+fn sharing() -> LocalMediaVm {
+    LocalMediaVm {
+        screen_sharing: true,
+        ..local(false)
+    }
+}
+
+/// A screen or window of the picker.
+fn source(id: &str, kind: ScreenSourceKind) -> ScreenSourceInfo {
+    ScreenSourceInfo {
+        id: id.to_owned(),
+        name: format!("{id} name"),
+        kind,
+    }
+}
+
+/// The request of the screen listing sent by the picker, after the command is taken.
+fn list_request(state: &mut CallScreen) -> RequestId {
+    match only_command(state) {
+        Command::Calls(CallsCmd::ListScreenSources { request }) => request,
+        other => panic!("expected a screen listing, got {other:?}"),
+    }
+}
+
+/// The request and source of the screen share command sent by the picker.
+fn share_command(state: &mut CallScreen) -> (RequestId, Option<String>) {
+    match only_command(state) {
+        Command::Calls(CallsCmd::SetScreenShare {
+            request,
+            room: shared_room,
+            source,
+        }) => {
+            assert_eq!(shared_room, room());
+            (request, source)
+        }
+        other => panic!("expected a screen share, got {other:?}"),
     }
 }
 
@@ -1008,4 +1050,229 @@ fn view_builds_in_both_layouts() {
     let _ = state.view();
     let _ = state.update(CallMessage::Pin(Some(ALICE.to_owned())));
     let _ = state.view();
+}
+
+#[test]
+fn open_picker_lists_then_fills_it() {
+    let mut state = joined(local(false));
+    let _ = state.update(CallMessage::OpenScreenPicker);
+    let request = list_request(&mut state);
+    assert!(
+        state.screen_sources.is_none(),
+        "the picker waits for the listing"
+    );
+
+    let sources = vec![
+        source("monitor:1", ScreenSourceKind::Monitor),
+        source("window:7", ScreenSourceKind::Window),
+    ];
+    state.on_event(&Event::Calls(CallsEvt::ScreenSources {
+        request,
+        sources: sources.clone(),
+    }));
+    assert_eq!(state.screen_sources, Some(sources));
+    assert!(state.listing.is_none());
+    let _ = state.view();
+}
+
+#[test]
+fn screen_listing_of_other_request_is_ignored() {
+    let mut state = joined(local(false));
+    let _ = state.update(CallMessage::OpenScreenPicker);
+    let request = list_request(&mut state);
+    state.on_event(&Event::Calls(CallsEvt::ScreenSources {
+        request: RequestId(request.0.wrapping_add(1)),
+        sources: vec![source("monitor:1", ScreenSourceKind::Monitor)],
+    }));
+    assert!(state.screen_sources.is_none());
+    assert_eq!(state.listing, Some(request));
+}
+
+#[test]
+fn empty_picker_builds_with_nothing_to_share() {
+    let mut state = joined(local(false));
+    let _ = state.update(CallMessage::OpenScreenPicker);
+    let request = list_request(&mut state);
+    state.on_event(&Event::Calls(CallsEvt::ScreenSources {
+        request,
+        sources: Vec::new(),
+    }));
+    assert_eq!(state.screen_sources, Some(Vec::new()));
+    let _ = state.view();
+}
+
+#[test]
+fn cancel_closes_the_picker_without_a_command() {
+    let mut state = joined(local(false));
+    let _ = state.update(CallMessage::OpenScreenPicker);
+    let request = list_request(&mut state);
+    state.on_event(&Event::Calls(CallsEvt::ScreenSources {
+        request,
+        sources: vec![source("monitor:1", ScreenSourceKind::Monitor)],
+    }));
+
+    let _ = state.update(CallMessage::CloseScreenPicker);
+    assert!(state.screen_sources.is_none());
+    assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn share_screen_sends_the_command_with_the_id() {
+    let mut state = joined(local(false));
+    let _ = state.update(CallMessage::OpenScreenPicker);
+    let request = list_request(&mut state);
+    state.on_event(&Event::Calls(CallsEvt::ScreenSources {
+        request,
+        sources: vec![source("window:7", ScreenSourceKind::Window)],
+    }));
+
+    let _ = state.update(CallMessage::ShareScreen("window:7".to_owned()));
+    let (share, source) = share_command(&mut state);
+    assert_eq!(source.as_deref(), Some("window:7"));
+    assert_eq!(state.sharing.map(|(id, _)| id), Some(share));
+    assert!(state.screen_sources.is_none(), "picking closes the picker");
+}
+
+#[test]
+fn stop_sharing_sends_no_source() {
+    let mut state = joined(sharing());
+    let _ = state.update(CallMessage::StopScreenShare);
+    let (share, source) = share_command(&mut state);
+    assert_eq!(source, None);
+    assert_eq!(state.sharing.map(|(id, _)| id), Some(share));
+}
+
+#[test]
+fn share_error_shows_the_banner_and_keeps_the_call() {
+    let mut state = joined(local(false));
+    let _ = state.update(CallMessage::ShareScreen("monitor:1".to_owned()));
+    let (share, _) = share_command(&mut state);
+
+    state.on_event(&network_error(share));
+    assert!(state.sharing.is_none());
+    assert!(state.error.is_some());
+    assert!(state.in_call());
+}
+
+#[test]
+fn local_media_answers_the_share() {
+    let mut state = joined(local(false));
+    let _ = state.update(CallMessage::ShareScreen("monitor:1".to_owned()));
+    let _ = share_command(&mut state);
+    state.on_event(&Event::Calls(CallsEvt::LocalMedia {
+        room: room(),
+        media: sharing(),
+    }));
+    assert!(state.sharing.is_none());
+    assert!(state.local.screen_sharing);
+}
+
+#[test]
+fn camera_media_does_not_settle_a_pending_share() {
+    let mut state = joined(local(false));
+    let _ = state.update(CallMessage::ShareScreen("monitor:1".to_owned()));
+    let (share, _) = share_command(&mut state);
+    let camera_on = LocalMediaVm {
+        camera_on: true,
+        ..local(false)
+    };
+    state.on_event(&Event::Calls(CallsEvt::LocalMedia {
+        room: room(),
+        media: camera_on,
+    }));
+    assert_eq!(state.sharing.map(|(id, _)| id), Some(share));
+
+    state.on_event(&network_error(share));
+    assert!(state.sharing.is_none());
+    assert!(state.error.is_some(), "the share error is still shown");
+}
+
+#[test]
+fn leaving_resets_the_local_media() {
+    let mut state = joined(sharing());
+    state.on_event(&Event::Calls(CallsEvt::Left {
+        request: None,
+        room: room(),
+    }));
+    assert_eq!(
+        state.local,
+        LocalMediaVm {
+            audio_available: false,
+            mic_muted: false,
+            camera_on: false,
+            screen_sharing: false,
+        }
+    );
+}
+
+#[test]
+fn share_button_follows_screen_sharing() {
+    let (label, message) = share_action(false);
+    assert_eq!(label, t!("w8-call-share-screen"));
+    assert!(matches!(message, CallMessage::OpenScreenPicker));
+
+    let (label, message) = share_action(true);
+    assert_eq!(label, t!("w8-call-stop-share"));
+    assert!(matches!(message, CallMessage::StopScreenShare));
+}
+
+#[test]
+fn share_commands_need_the_call() {
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::OpenScreenPicker);
+    let _ = state.update(CallMessage::ShareScreen("monitor:1".to_owned()));
+    let _ = state.update(CallMessage::StopScreenShare);
+    assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn leaving_drops_the_picker_and_pending_share() {
+    let mut state = joined(local(false));
+    let _ = state.update(CallMessage::OpenScreenPicker);
+    let request = list_request(&mut state);
+    state.on_event(&Event::Calls(CallsEvt::ScreenSources {
+        request,
+        sources: vec![source("monitor:1", ScreenSourceKind::Monitor)],
+    }));
+    let _ = state.update(CallMessage::OpenScreenPicker);
+    let _ = state.take_outbox();
+
+    state.on_event(&Event::Calls(CallsEvt::Left {
+        request: None,
+        room: room(),
+    }));
+    assert!(state.screen_sources.is_none());
+    assert!(state.listing.is_none());
+    assert!(state.sharing.is_none());
+}
+
+#[test]
+fn own_screen_share_is_the_self_tile_picture_while_sharing() {
+    let mut state = joined(sharing());
+    let own = "@me:example.org:LATTICE";
+    state.set_own(
+        UserId("@me:example.org".to_owned()),
+        DeviceId("LATTICE".to_owned()),
+    );
+    let _ = state.update(CallMessage::Frames(frames(vec![
+        (key(&room(), own), frame(1)),
+        (screen_share_key(&room(), own), frame(2)),
+    ])));
+
+    assert!(shows_share(&state, Some(own)));
+    let share = frame_for(&state, Some(own), true).map(|handle| handle.id());
+    let camera = frame_for(&state, Some(own), false).map(|handle| handle.id());
+    assert!(share.is_some() && camera.is_some());
+    assert_ne!(
+        share, camera,
+        "the self tile shows the share, not the camera"
+    );
+    let _ = state.view();
+}
+
+#[test]
+fn remote_tiles_keep_their_camera_in_the_grid() {
+    let state = with_remotes(&[ALICE]);
+    assert!(!shows_share(&state, Some(ALICE)));
+    assert!(!shows_share(&state, Some("@me:example.org:LATTICE")));
 }

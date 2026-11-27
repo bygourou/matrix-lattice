@@ -16,8 +16,9 @@ use crate::registry::{Page, PageMsg, PageView};
 const ROOM_NAME: &str = "Design review";
 
 /// The page, with fixtures `none` (default), `ongoing`, `joining`, `audio`, `video`, `many`,
-/// `error`, `spotlight` (the video call in the spotlight layout) and `pip` (the card of the video
-/// call, alone).
+/// `error`, `spotlight` (the video call in the spotlight layout), `pip` (the card of the video
+/// call, alone) and `sharing` (the video call, this device sharing its screen, the share picker
+/// open).
 pub fn page() -> Page {
     Page {
         name: "call",
@@ -31,6 +32,7 @@ pub fn page() -> Page {
             "error",
             "spotlight",
             "pip",
+            "sharing",
         ],
         build,
     }
@@ -46,12 +48,14 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "error" => failed_join(),
         "spotlight" => spotlight(),
         "pip" => video(),
+        "sharing" => sharing(),
         _ => CallScreen::new(fixtures::room()),
     };
     let media = LocalMediaVm {
         audio_available: true,
         mic_muted: false,
-        camera_on: matches!(fixture, "video" | "spotlight" | "pip"),
+        camera_on: matches!(fixture, "video" | "spotlight" | "pip" | "sharing"),
+        screen_sharing: fixture == "sharing",
     };
     page_of(state, media, Hardware::default(), fixture == "pip")
 }
@@ -141,6 +145,7 @@ fn joined(intent: CallIntent, remotes: usize) -> CallScreen {
             audio_available: true,
             mic_muted: false,
             camera_on: video,
+            screen_sharing: false,
         },
     }));
     for (index, name) in fixtures::NAMES.iter().take(remotes).enumerate() {
@@ -184,6 +189,37 @@ fn video() -> CallScreen {
             fixtures::frame(200),
         ),
     ])));
+    state
+}
+
+/// The video call with this device sharing its screen, and the share picker open on the screens
+/// and windows. The picker is listed by the fake core as the page is built.
+fn sharing() -> CallScreen {
+    let mut state = joined(CallIntent::Video, 2);
+    let room = fixtures::room();
+    let local = fixtures::local_identity();
+    state.on_event(&Event::Calls(CallsEvt::LocalMedia {
+        room: room.clone(),
+        media: LocalMediaVm {
+            audio_available: true,
+            mic_muted: false,
+            camera_on: true,
+            screen_sharing: true,
+        },
+    }));
+    let _ = state.update(CallMessage::Frames(fixtures::frames(vec![
+        (fixtures::camera_key(&room, &local), fixtures::frame(40)),
+        (fixtures::screen_key(&room, &local), fixtures::frame(90)),
+        (
+            fixtures::camera_key(&room, &fixtures::identity(fixtures::NAMES[0])),
+            fixtures::frame(120),
+        ),
+        (
+            fixtures::camera_key(&room, &fixtures::identity(fixtures::NAMES[1])),
+            fixtures::frame(200),
+        ),
+    ])));
+    let _ = state.update(CallMessage::OpenScreenPicker);
     state
 }
 
@@ -267,6 +303,7 @@ impl CallPage {
                     audio_available: true,
                     mic_muted: *mic_muted,
                     camera_on: *camera_on,
+                    screen_sharing: false,
                 };
                 vec![
                     Event::Calls(CallsEvt::Joined {
@@ -310,6 +347,16 @@ impl CallPage {
                 vec![Event::Calls(CallsEvt::AudioSettingsSet {
                     request: *request,
                 })]
+            }
+            Command::Calls(CallsCmd::ListScreenSources { request }) => {
+                vec![Event::Calls(CallsEvt::ScreenSources {
+                    request: *request,
+                    sources: fixtures::screen_sources(),
+                })]
+            }
+            Command::Calls(CallsCmd::SetScreenShare { room, source, .. }) => {
+                self.media.screen_sharing = source.is_some();
+                vec![self.local_media(room)]
             }
             Command::Calls(CallsCmd::SetCameraDevice { request, .. }) => {
                 vec![Event::Calls(CallsEvt::CameraDeviceSet {
@@ -410,5 +457,52 @@ mod tests {
         }
         // Alone: the screen (its banner and tiles) is not in the card.
         assert!(!out.contains("Spotlight"), "{out}");
+    }
+
+    #[test]
+    fn sharing_shows_the_picker_and_the_stop_button() {
+        let out = dump("sharing");
+        for wanted in [
+            "Screens",
+            "Windows",
+            "Built-in display",
+            "Terminal \u{2014} lattice",
+            "Stop sharing",
+            "Cancel",
+        ] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+        assert!(!out.contains("Share screen"), "{out}");
+    }
+
+    #[test]
+    fn share_button_opens_the_picker_and_picking_shares() {
+        let out = scripted(
+            "audio",
+            "click \"Share screen\"\nclick \"External display\"\n",
+        );
+        assert!(out.contains("cmd: Calls(ListScreenSources"), "{out}");
+        assert!(out.contains("cmd: Calls(SetScreenShare"), "{out}");
+        assert!(out.contains("Stop sharing"), "{out}");
+    }
+
+    #[test]
+    fn cancel_closes_the_picker_without_sharing() {
+        let out = scripted("audio", "click \"Share screen\"\nclick \"Cancel\"\n");
+        // The transcript shows the tree after each message: the last one is after the cancel.
+        let last = out
+            .rsplit("msg: CloseScreenPicker")
+            .next()
+            .unwrap_or_default();
+        assert!(!last.contains("Built-in display"), "{out}");
+        assert!(last.contains("Share screen"), "{out}");
+        assert!(!out.contains("SetScreenShare"), "{out}");
+    }
+
+    #[test]
+    fn stop_sharing_sends_no_source() {
+        let out = scripted("sharing", "click \"Stop sharing\"\n");
+        assert!(out.contains("SetScreenShare { request: RequestId"), "{out}");
+        assert!(out.contains("source: None"), "{out}");
     }
 }
