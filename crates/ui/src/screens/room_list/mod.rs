@@ -1358,6 +1358,7 @@ mod tests {
             .iter()
             .map(|item| match item {
                 Item::Action { label, .. } => label.clone(),
+                Item::Account { label, .. } => label.clone(),
                 Item::Separator => "---".to_owned(),
                 Item::Header(label) => label.clone(),
             })

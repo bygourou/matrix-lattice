@@ -36,6 +36,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/en/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/en/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/en/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/en/w14.ftl")),
 ];
 
 const CS: &[(&str, &str)] = &[
@@ -44,6 +45,7 @@ const CS: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/cs/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/cs/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/cs/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/cs/w14.ftl")),
 ];
 
 const CY: &[(&str, &str)] = &[
@@ -60,6 +62,7 @@ const DA: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/da/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/da/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/da/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/da/w14.ftl")),
 ];
 
 const DE: &[(&str, &str)] = &[
@@ -68,6 +71,7 @@ const DE: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/de/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/de/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/de/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/de/w14.ftl")),
 ];
 
 const EL: &[(&str, &str)] = &[
@@ -100,6 +104,7 @@ const ET: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/et/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/et/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/et/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/et/w14.ftl")),
 ];
 
 const FA: &[(&str, &str)] = &[
@@ -116,6 +121,7 @@ const FI: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/fi/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/fi/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/fi/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/fi/w14.ftl")),
 ];
 
 const FR: &[(&str, &str)] = &[
@@ -124,6 +130,7 @@ const FR: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/fr/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/fr/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/fr/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/fr/w14.ftl")),
 ];
 
 const GL: &[(&str, &str)] = &[
@@ -140,6 +147,7 @@ const HE: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/he/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/he/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/he/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/he/w14.ftl")),
 ];
 
 const HR: &[(&str, &str)] = &[
@@ -148,6 +156,7 @@ const HR: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/hr/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/hr/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/hr/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/hr/w14.ftl")),
 ];
 
 const HU: &[(&str, &str)] = &[
@@ -156,6 +165,7 @@ const HU: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/hu/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/hu/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/hu/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/hu/w14.ftl")),
 ];
 
 const HY: &[(&str, &str)] = &[
@@ -164,6 +174,7 @@ const HY: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/hy/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/hy/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/hy/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/hy/w14.ftl")),
 ];
 
 const ID: &[(&str, &str)] = &[
@@ -172,6 +183,7 @@ const ID: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/id/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/id/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/id/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/id/w14.ftl")),
 ];
 
 const IS: &[(&str, &str)] = &[
@@ -188,6 +200,7 @@ const IT: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/it/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/it/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/it/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/it/w14.ftl")),
 ];
 
 const JA: &[(&str, &str)] = &[
@@ -196,6 +209,7 @@ const JA: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/ja/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/ja/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/ja/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/ja/w14.ftl")),
 ];
 
 const KA: &[(&str, &str)] = &[
@@ -204,6 +218,7 @@ const KA: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/ka/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/ka/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/ka/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/ka/w14.ftl")),
 ];
 
 const KO: &[(&str, &str)] = &[
@@ -212,6 +227,7 @@ const KO: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/ko/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/ko/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/ko/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/ko/w14.ftl")),
 ];
 
 const LO: &[(&str, &str)] = &[
@@ -220,6 +236,7 @@ const LO: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/lo/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/lo/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/lo/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/lo/w14.ftl")),
 ];
 
 const LT: &[(&str, &str)] = &[
@@ -236,6 +253,7 @@ const LV: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/lv/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/lv/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/lv/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/lv/w14.ftl")),
 ];
 
 const MG: &[(&str, &str)] = &[
@@ -244,6 +262,7 @@ const MG: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/mg/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/mg/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/mg/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/mg/w14.ftl")),
 ];
 
 const NB: &[(&str, &str)] = &[
@@ -252,6 +271,7 @@ const NB: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/nb/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/nb/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/nb/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/nb/w14.ftl")),
 ];
 
 const NL: &[(&str, &str)] = &[
@@ -268,6 +288,7 @@ const PL: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/pl/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/pl/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/pl/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/pl/w14.ftl")),
 ];
 
 const PT: &[(&str, &str)] = &[
@@ -276,6 +297,7 @@ const PT: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/pt/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/pt/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/pt/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/pt/w14.ftl")),
 ];
 
 const PT_BR: &[(&str, &str)] = &[
@@ -284,6 +306,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/pt-BR/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/pt-BR/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/pt-BR/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/pt-BR/w14.ftl")),
 ];
 
 const RU: &[(&str, &str)] = &[
@@ -292,6 +315,7 @@ const RU: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/ru/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/ru/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/ru/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/ru/w14.ftl")),
 ];
 
 const SK: &[(&str, &str)] = &[
@@ -300,6 +324,7 @@ const SK: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/sk/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/sk/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/sk/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/sk/w14.ftl")),
 ];
 
 const SQ: &[(&str, &str)] = &[
@@ -316,6 +341,7 @@ const SV: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/sv/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/sv/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/sv/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/sv/w14.ftl")),
 ];
 
 const TR: &[(&str, &str)] = &[
@@ -324,6 +350,7 @@ const TR: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/tr/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/tr/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/tr/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/tr/w14.ftl")),
 ];
 
 const UK: &[(&str, &str)] = &[
@@ -332,6 +359,7 @@ const UK: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/uk/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/uk/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/uk/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/uk/w14.ftl")),
 ];
 
 const VI: &[(&str, &str)] = &[
@@ -348,6 +376,7 @@ const ZH_HANS: &[(&str, &str)] = &[
     ("w8.ftl", include_str!("../../../../i18n/zh-Hans/w8.ftl")),
     ("w10.ftl", include_str!("../../../../i18n/zh-Hans/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/zh-Hans/w11.ftl")),
+    ("w14.ftl", include_str!("../../../../i18n/zh-Hans/w14.ftl")),
 ];
 
 const ZH_HANT: &[(&str, &str)] = &[

@@ -20,6 +20,7 @@ use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::{Command, CryptoCmd, CryptoEvt, Event, MxcUri, RequestId};
 
 use crate::app;
+use crate::app::accounts::AccountSummary;
 use crate::extensions::MenuItem;
 use crate::screens::user_settings::Section as SettingsSection;
 use crate::widgets::toast::{self, Toast, Toasts};
@@ -123,6 +124,17 @@ pub struct Panes<'a> {
     pub room: Element<'a, app::Message>,
     /// The right panel, `None` while it is closed (the app does not build it then).
     pub right_panel: Option<Element<'a, app::Message>>,
+}
+
+/// The accounts of the user menu, as the app gives them. The default has none.
+#[derive(Default)]
+pub struct AccountsMenu<'a> {
+    /// The accounts the app runs, the one shown included.
+    pub list: &'a [AccountSummary],
+    /// Whether another account can be added (the host starts a core for it).
+    pub can_add: bool,
+    /// Whether switching and adding wait: the account shown is in a call or a live location share.
+    pub blocked: bool,
 }
 
 /// Screen messages.
@@ -415,6 +427,7 @@ impl State {
         user_id: &str,
         name: Option<&str>,
         avatar: Option<&MxcUri>,
+        accounts: AccountsMenu<'_>,
         extra_items: Vec<MenuItem>,
         badges: Vec<Element<'a, app::Message>>,
     ) -> Element<'a, app::Message> {
@@ -423,6 +436,7 @@ impl State {
             user_id,
             name,
             avatar,
+            accounts,
             extra_items,
             badges,
         )
@@ -875,7 +889,12 @@ mod tests {
 
     #[test]
     fn all_settings_item_opens_user_settings() {
-        let items = view::user_menu_items("@me:example.org", Some("Me"), Vec::new());
+        let items = view::user_menu_items(
+            "@me:example.org",
+            Some("Me"),
+            &AccountsMenu::default(),
+            Vec::new(),
+        );
         let message = chosen(&items)
             .into_iter()
             .find(|m| matches!(m, Message::OpenSettings))
@@ -887,7 +906,12 @@ mod tests {
 
     #[test]
     fn user_menu_feedback_opens_dialog() {
-        let items = view::user_menu_items("@me:example.org", None, Vec::new());
+        let items = view::user_menu_items(
+            "@me:example.org",
+            None,
+            &AccountsMenu::default(),
+            Vec::new(),
+        );
         let message = chosen(&items)
             .into_iter()
             .find(|m| matches!(m, Message::OpenFeedback))
@@ -899,7 +923,12 @@ mod tests {
 
     #[test]
     fn notifications_item_opens_that_section() {
-        let items = view::user_menu_items("@me:example.org", None, Vec::new());
+        let items = view::user_menu_items(
+            "@me:example.org",
+            None,
+            &AccountsMenu::default(),
+            Vec::new(),
+        );
         let sections = [SettingsSection::Notifications, SettingsSection::Security];
         for section in sections {
             let message = chosen(&items)
@@ -917,7 +946,12 @@ mod tests {
 
     #[test]
     fn user_menu_sign_out_opens_dialog() {
-        let items = view::user_menu_items("@me:example.org", None, Vec::new());
+        let items = view::user_menu_items(
+            "@me:example.org",
+            None,
+            &AccountsMenu::default(),
+            Vec::new(),
+        );
         let message = chosen(&items)
             .into_iter()
             .find(|m| matches!(m, Message::OpenSignOut))
@@ -929,7 +963,12 @@ mod tests {
 
     #[test]
     fn sign_out_is_the_last_item_after_a_separator() {
-        let items = view::user_menu_items("@me:example.org", None, Vec::new());
+        let items = view::user_menu_items(
+            "@me:example.org",
+            None,
+            &AccountsMenu::default(),
+            Vec::new(),
+        );
         let n = items.len();
         assert!(matches!(items[n - 2], Item::Separator));
         assert!(matches!(
@@ -950,7 +989,12 @@ mod tests {
             on_select: None,
             destructive: false,
         };
-        let items = view::user_menu_items("@me:example.org", None, vec![extra]);
+        let items = view::user_menu_items(
+            "@me:example.org",
+            None,
+            &AccountsMenu::default(),
+            vec![extra],
+        );
         let n = items.len();
         assert!(matches!(
             &items[n - 3],

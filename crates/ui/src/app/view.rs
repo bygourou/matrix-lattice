@@ -22,8 +22,8 @@ impl App {
                 self.composer.view(&self.extensions, &ctx),
             ))
         };
-        // The user menu: our name and avatar, then the extension items after the built-in ones
-        // and the extension badges over the avatar.
+        // The user menu: our name and avatar, the accounts, then the extension items after the
+        // built-in ones and the extension badges over the avatar.
         let (user_id, name, avatar, extra_items, badges) = match self.own_user() {
             Some(user) => {
                 let target = UserMenuTarget { user: user.clone() };
@@ -37,9 +37,15 @@ impl App {
             }
             None => ("", None, None, Vec::new(), Vec::new()),
         };
-        let user_menu = self
-            .shell
-            .user_menu(user_id, name, avatar, extra_items, badges);
+        let accounts = self.accounts_summary();
+        let accounts_menu = screens::shell::AccountsMenu {
+            list: &accounts,
+            can_add: self.can_add_account(),
+            blocked: self.switch_blocked(),
+        };
+        let user_menu =
+            self.shell
+                .user_menu(user_id, name, avatar, accounts_menu, extra_items, badges);
         let panes = screens::shell::Panes {
             space_bar_slots,
             user_menu,

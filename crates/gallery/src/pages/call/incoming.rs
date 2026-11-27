@@ -74,9 +74,14 @@ impl PageView for IncomingPage {
     fn view(&self) -> Element<'_, PageMsg> {
         let panes = Panes {
             space_bar_slots: Vec::new(),
-            user_menu: self
-                .state
-                .user_menu(OWN_USER, Some(OWN_NAME), None, Vec::new(), Vec::new()),
+            user_menu: self.state.user_menu(
+                OWN_USER,
+                Some(OWN_NAME),
+                None,
+                ui::screens::shell::AccountsMenu::default(),
+                Vec::new(),
+                Vec::new(),
+            ),
             room_list: text("room list").into(),
             room: text("room").into(),
             right_panel: None,

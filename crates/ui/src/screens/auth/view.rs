@@ -287,8 +287,13 @@ fn login<'a>(state: &'a State, tokens: &Tokens) -> Element<'a, Message> {
         .unwrap_or_default();
     let edit: Element<'a, Message> =
         button::link(&t!("auth-edit"), (!busy).then_some(Message::OpenPicker)).into();
+    let title = if state.adding {
+        t!("w14-add-account-title")
+    } else {
+        t!("auth-title")
+    };
     let mut items: Vec<Element<'a, Message>> = vec![
-        heading(tokens, t!("auth-title")),
+        heading(tokens, title),
         row![
             column![
                 text(t!("auth-homeserver"))
@@ -309,6 +314,10 @@ fn login<'a>(state: &'a State, tokens: &Tokens) -> Element<'a, Message> {
         None => {}
     }
     items.extend(error_line(state.error.as_ref(), Form::Login));
+    // An add is cancelled from its login form: the shown account comes back (see `Outcome::CancelAdd`).
+    if state.adding {
+        items.push(button::secondary(&t!("auth-cancel"), Some(Message::CancelAdd)).into());
+    }
     column(items).spacing(tokens.space.x4).into()
 }
 

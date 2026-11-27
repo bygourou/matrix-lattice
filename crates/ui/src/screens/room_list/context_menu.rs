@@ -115,6 +115,27 @@ pub(super) fn to_app(menu: Menu<Message>) -> Vec<MenuItem> {
                 on_select: on_select.map(app::Message::RoomList),
                 destructive,
             },
+            // The room list never builds account rows; if one arrives it keeps its shape and
+            // only its message is wrapped like the others.
+            Item::Account {
+                avatar,
+                label,
+                sub,
+                dot,
+                checked,
+                enabled,
+                hint,
+                on_select,
+            } => Item::Account {
+                avatar,
+                label,
+                sub,
+                dot,
+                checked,
+                enabled,
+                hint,
+                on_select: on_select.map(app::Message::RoomList),
+            },
             Item::Separator => Item::Separator,
             Item::Header(label) => Item::Header(label),
         })

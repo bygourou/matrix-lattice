@@ -27,12 +27,14 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `forgot_error` (the server refuses a weak password), and the QR sign-in fixtures `qr_waiting`
 /// (the code is being made), `qr_code` (the code to scan), `qr_check_code` (the other device
 /// scanned it: the check code), `qr_approval` (the check code is sent: the confirmation code)
-/// and `qr_unsupported` (the server refuses the QR sign-in).
+/// and `qr_unsupported` (the server refuses the QR sign-in), and `add_account` (the login form of
+/// adding an account: the heading "Add an account" and Cancel).
 pub fn page() -> Page {
     Page {
         name: "auth",
         fixtures: &[
             "restoring",
+            "add_account",
             "login",
             "login_long",
             "login_oidc",
@@ -161,7 +163,11 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         fixture: fixture.to_owned(),
         log: Vec::new(),
     };
-    page.state.init();
+    if fixture == "add_account" {
+        page.state.start_add();
+    } else {
+        page.state.init();
+    }
     page.pump();
     for message in steps(fixture) {
         let _ = page.state.update(message);
@@ -394,6 +400,14 @@ mod tests {
         let out = dump("login");
         assert!(out.contains(fixtures::HOMESERVER), "{out}");
         assert!(out.contains("Continue with GitHub"), "{out}");
+    }
+
+    #[test]
+    fn add_account_shows_the_add_heading_and_cancel() {
+        let out = dump("add_account");
+        for wanted in ["Add an account", "Cancel"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
     }
 
     #[test]

@@ -667,7 +667,7 @@ impl App {
         }
         self.accounts.adding = Some(key);
         self.screen = Screen::Auth;
-        self.auth.restore();
+        self.auth.start_add();
         cleared
     }
 

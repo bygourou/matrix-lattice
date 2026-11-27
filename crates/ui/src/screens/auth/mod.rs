@@ -62,6 +62,9 @@ pub struct State {
     outbox: Vec<Command>,
     /// Set once the session is up.
     outcome: Option<Outcome>,
+    /// Whether the screen adds an account (see [`State::start_add`]): its heading says so, and Cancel
+    /// hands the add back to the app.
+    adding: bool,
 }
 
 /// What the screen shows. Its `Debug` hides the values the user typed (see the `Debug` impl).
@@ -104,6 +107,8 @@ pub enum Outcome {
     SignedIn(Account),
     /// The session ended (logged out or soft-logged-out): the app shows the auth screen.
     ShowAuth,
+    /// The user cancelled adding an account: the app goes back to the account it showed.
+    CancelAdd,
 }
 
 /// A way to sign in that a homeserver offers, as the login form shows it.
@@ -137,6 +142,8 @@ pub enum Message {
     QrLogin,
     /// The user pressed Cancel while waiting for the browser or in a QR sign-in.
     CancelBrowser,
+    /// The user pressed Cancel on the login form of an add: the add is cancelled.
+    CancelAdd,
     /// The user typed in the check code of a QR sign-in.
     CheckCodeChanged(String),
     /// The user copied the URL the browser did not open.
@@ -190,8 +197,22 @@ impl State {
         self.info = None;
         self.password.clear();
         self.qr_reset();
+        self.adding = false;
         let request = RequestId::next();
         self.start(SessionCmd::RestoreSession { request }, request);
+    }
+
+    /// Starts adding an account: the app asked a fresh core, which answers `LoginRequired`, so the
+    /// login form shows, with the heading "Add an account" and a Cancel button.
+    pub fn start_add(&mut self) {
+        self.restore();
+        self.adding = true;
+    }
+
+    /// The Cancel button of an add: stops a running login, and hands the add back to the app.
+    fn cancel_add(&mut self) {
+        self.cancel_running_login();
+        self.outcome = Some(Outcome::CancelAdd);
     }
 
     /// Handles a message.
@@ -218,6 +239,7 @@ impl State {
             Message::OidcSignUp => self.oidc_login(true),
             Message::QrLogin => self.qr_login(),
             Message::CancelBrowser => self.cancel_browser(),
+            Message::CancelAdd => self.cancel_add(),
             Message::CheckCodeChanged(typed) => self.check_code_changed(typed),
             Message::CopyUrl => return self.copy_url(),
             Message::OpenPicker => self.open_picker(),
@@ -459,7 +481,12 @@ impl State {
 
     /// Takes the outcome of the flow, once: the app switches screen on `SignedIn`.
     pub fn take_outcome(&mut self) -> Option<Outcome> {
-        self.outcome.take()
+        let outcome = self.outcome.take();
+        // A sign-in or a cancel ends the add: the screen is an ordinary login again.
+        if matches!(outcome, Some(Outcome::SignedIn(_) | Outcome::CancelAdd)) {
+            self.adding = false;
+        }
+        outcome
     }
 
     /// Applies a core event. Only the answer to the request the screen waits for counts; other
@@ -678,6 +705,7 @@ impl fmt::Debug for State {
             .field("error", &self.error)
             .field("outbox", &self.outbox)
             .field("outcome", &self.outcome)
+            .field("adding", &self.adding)
             .finish()
     }
 }
@@ -702,6 +730,7 @@ impl fmt::Debug for Message {
             Message::OidcSignUp => f.write_str("OidcSignUp"),
             Message::QrLogin => f.write_str("QrLogin"),
             Message::CancelBrowser => f.write_str("CancelBrowser"),
+            Message::CancelAdd => f.write_str("CancelAdd"),
             Message::CheckCodeChanged(_) => {
                 f.debug_tuple("CheckCodeChanged").field(&REDACTED).finish()
             }
@@ -874,6 +903,40 @@ mod tests {
             Command::Session(SessionCmd::RestoreSession { .. })
         ));
         assert_eq!(state.step, Step::Restoring);
+    }
+
+    #[test]
+    fn add_mode_cancel_hands_the_add_back() {
+        let mut state = State::default();
+        state.start_add();
+        let request = sent_request(&mut state);
+        // A fresh core has no saved session: the login form, in add mode.
+        state.on_event(&Event::Session(SessionEvt::LoginRequired { request }));
+        assert!(state.adding);
+        let _ = state.update(Message::CancelAdd);
+        assert_eq!(state.take_outcome(), Some(Outcome::CancelAdd));
+        assert!(!state.adding);
+    }
+
+    #[test]
+    fn restore_leaves_the_add_mode() {
+        let mut state = State::default();
+        state.start_add();
+        state.restore();
+        assert!(!state.adding);
+    }
+
+    #[test]
+    fn signing_in_ends_the_add_mode() {
+        let mut state = State::default();
+        state.start_add();
+        let request = sent_request(&mut state);
+        state.on_event(&Event::Session(SessionEvt::Restored {
+            request,
+            account: account(),
+        }));
+        assert_eq!(state.take_outcome(), Some(Outcome::SignedIn(account())));
+        assert!(!state.adding);
     }
 
     #[test]

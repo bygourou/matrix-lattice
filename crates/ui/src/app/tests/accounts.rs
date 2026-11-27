@@ -281,6 +281,58 @@ fn add_then_cancel_stops_fresh_core() {
 }
 
 #[test]
+fn cancel_on_the_add_form_returns_to_the_shell() {
+    let started = Arc::new(Mutex::new(Vec::<CoreEndpoint>::new()));
+    let starts = started.clone();
+    let host = Host {
+        accounts: Some(AccountsPort {
+            start: Arc::new(move |req| {
+                assert_eq!(req, AccountSlotReq::Fresh);
+                let (handle, endpoint) = CoreHandle::channel();
+                starts.lock().unwrap().push(endpoint);
+                handle
+            }),
+            stop: Arc::new(|_core| {}),
+        }),
+        ..Host::default()
+    };
+    let (handle, mut endpoint) = CoreHandle::channel();
+    let mut app = App::with_host(Some(handle), host);
+    let request = restore_request(&mut endpoint);
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
+        request,
+        account: account(),
+    })));
+    assert_eq!(app.screen, Screen::Shell);
+    let shown = app.accounts.active;
+
+    let _ = app.update(Message::AddAccount);
+    let adding = app.accounts.adding.expect("the add runs");
+    let mut fresh = started.lock().unwrap().pop().expect("one fresh core");
+    let fresh_request = restore_request(&mut fresh);
+    // The fresh core has no saved session: the login form of the add shows.
+    let _ = app.update(Message::Core(
+        adding,
+        Event::Session(SessionEvt::LoginRequired {
+            request: fresh_request,
+        }),
+    ));
+    assert_eq!(app.screen, Screen::Auth);
+
+    let _ = app.update(Message::Auth(crate::screens::auth::Message::CancelAdd));
+
+    assert_eq!(app.accounts.adding, None, "the add is cancelled");
+    assert_eq!(app.accounts.active, shown, "the shown account comes back");
+    // The shown account restores its session again, and the shell comes back.
+    let request = restore_request(&mut endpoint);
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
+        request,
+        account: account(),
+    })));
+    assert_eq!(app.screen, Screen::Shell, "Cancel returns to the shell");
+}
+
+#[test]
 fn switch_blocked_during_call() {
     let (mut app, _a, mut endpoint_b, _key_a, key_b) = two_accounts(Host::default());
     app.live_shares.start(live_start("!a:x"), Instant::now());

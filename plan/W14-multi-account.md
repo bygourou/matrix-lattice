@@ -99,7 +99,7 @@ App
   list (switch and add both ask the core through it). Ring label is `Room (account)` as literal text: `w14.ftl` is not
   loaded (`i18n/langs.rs` is outside w14's globs). Presence to every slot is not done. Background `Restored`/
   `LoginRequired` answers are kept for the staggered restore. Tests: ui 3586 (`--ship` 3589), app 13, gallery 864 green.
-- [ ] 3 UI menu and auth: `menu::Item::Account` (`widgets/menu.rs:69`), Accounts group, Add account, trigger dot,
+- [x] 3 UI menu and auth: `menu::Item::Account` (`widgets/menu.rs:69`), Accounts group, Add account, trigger dot,
   auth add mode with Cancel. Files: `widgets/menu.rs`, `screens/shell/{mod,view}.rs`, `screens/auth/mod.rs`,
   `i18n/en/w14.ftl`, `app.rs`. Tests: menu lists accounts (active checked), streamer mode hides ids, add item asks
   auth add mode, add mode cancel returns to shell.
@@ -108,7 +108,7 @@ App
   Measure RSS/idle CPU with 1/3/5 accounts → `plan/sdk-notes/session.md`.
 - [x] 5 Platform (`0dae797`; phase 4 must decode clicks with `parse_click_payload` in glue.rs): `Notification` (`platform/src/notifications/mod.rs:206`) gains `account_label` (Linux summary
   suffix, macOS subtitle, Windows attribution); click returns `(account, room)`. Can run alongside 1a-2b.
-- [ ] 6 Gallery: shell `user_menu_accounts` (3 accounts, unread, highlight), auth `add_account` fixtures.
+- [x] 6 Gallery: shell `user_menu_accounts` (3 accounts, unread, highlight), auth `add_account` fixtures.
 Order: 1a → 1b → 2a → 2b → {3, 4} → 6; 5 in parallel.
 
 ## Risks

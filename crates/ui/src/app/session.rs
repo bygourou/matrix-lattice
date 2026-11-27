@@ -6,6 +6,7 @@ impl App {
     pub(super) fn auth_outcome(&mut self) -> Task<Message> {
         match self.auth.take_outcome() {
             Some(AuthOutcome::SignedIn(_)) => self.enter_shell(),
+            Some(AuthOutcome::CancelAdd) => self.cancel_add_account(),
             Some(AuthOutcome::ShowAuth) => {
                 self.screen = Screen::Auth;
                 self.overlay = None;

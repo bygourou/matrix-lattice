@@ -33,9 +33,14 @@ use iced::{
     Vector,
 };
 
+use lattice_core::api::MxcUri;
+
+use super::avatar::Avatar;
+use super::badge;
 use super::icon::{self, Icon};
 use super::motion;
 use super::separator;
+use super::tooltip::{self, Position};
 use crate::theme::{self, Tokens, fonts};
 
 /// How far an open list starts below its place, in logical pixels: it slides up into it.
@@ -64,6 +69,9 @@ pub const ANCHOR_GAP: f32 = 4.0;
 /// Size of an action's icon, in logical pixels.
 const ICON_SIZE: f32 = 16.0;
 
+/// Side of an account's avatar in its row, in logical pixels.
+const ACCOUNT_AVATAR_SIZE: f32 = 24.0;
+
 /// One entry of a menu.
 #[derive(Clone)]
 pub enum Item<M> {
@@ -74,6 +82,20 @@ pub enum Item<M> {
         icon: Option<Icon>,
         on_select: Option<M>,
         destructive: bool,
+    },
+    /// An account of the account switcher: its avatar, its label with its user id under it, its
+    /// dot, and a check mark on the account shown. Disabled (`enabled: false`), it is drawn with
+    /// `text_disabled` and `hint` is its tooltip; `on_select` is sent when it is chosen while
+    /// enabled.
+    Account {
+        avatar: AccountAvatar,
+        label: String,
+        sub: String,
+        dot: Dot,
+        checked: bool,
+        enabled: bool,
+        hint: Option<String>,
+        on_select: Option<M>,
     },
     /// A thin rule between groups of actions.
     Separator,
@@ -99,15 +121,114 @@ impl<M> Menu<M> {
     }
 }
 
-/// Whether an item can be chosen: only an action with a message can.
+/// Whether an item can be chosen: an action with a message, or an enabled account with one.
 pub fn item_enabled<M>(item: &Item<M>) -> bool {
-    matches!(
-        item,
-        Item::Action {
-            on_select: Some(_),
-            ..
+    match item {
+        Item::Action { on_select, .. } => on_select.is_some(),
+        Item::Account {
+            enabled, on_select, ..
+        } => *enabled && on_select.is_some(),
+        Item::Separator | Item::Header(_) => false,
+    }
+}
+
+/// The dot of an account: unread messages, a highlight (a mention or a keyword), or none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Dot {
+    /// Nothing unread.
+    #[default]
+    None,
+    /// Unread messages, and no highlight.
+    Unread,
+    /// A highlight: a mention or a keyword.
+    Highlight,
+}
+
+impl Dot {
+    /// The dot of `unread` messages, with `highlight` when one of them is a highlight.
+    pub fn of(unread: u32, highlight: bool) -> Self {
+        if highlight {
+            Self::Highlight
+        } else if unread > 0 {
+            Self::Unread
+        } else {
+            Self::None
         }
-    )
+    }
+}
+
+/// The dot drawn for `dot`: 8 px, as the room list draws its unread dots. `None` for no dot.
+pub fn dot_element<'a, M: 'a>(dot: Dot) -> Option<Element<'a, M>> {
+    match dot {
+        Dot::None => None,
+        Dot::Unread => Some(badge::unread_dot()),
+        Dot::Highlight => Some(badge::dot(badge::Kind::Mention)),
+    }
+}
+
+/// What the avatar of an account row is drawn from: the user id, the display name, the picture.
+#[derive(Debug, Clone)]
+pub struct AccountAvatar {
+    /// The user id of the account.
+    pub user_id: String,
+    /// The display name of the account, if known.
+    pub name: Option<String>,
+    /// The picture of the account, if known.
+    pub mxc: Option<MxcUri>,
+}
+
+/// The row of an account: its avatar, its label with `sub` under it, its dot, and a check mark
+/// when it is the account shown. `on_press` is sent when the row is pressed (`None` disables it).
+fn account_row<'a, M: Clone + 'a>(
+    avatar: AccountAvatar,
+    label: String,
+    sub: String,
+    dot: Dot,
+    checked: bool,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    let tokens = theme::active();
+    let c = &tokens.colors;
+    let face: Element<'a, M> = Avatar::new(&avatar.user_id, avatar.name.as_deref())
+        .mxc(avatar.mxc.as_ref())
+        .size(ACCOUNT_AVATAR_SIZE)
+        .view();
+    let mut lines: Vec<Element<'a, M>> = vec![text(label).size(tokens.font.size_body_md).into()];
+    if !sub.is_empty() {
+        lines.push(
+            text(sub)
+                .size(tokens.font.size_body_sm)
+                .color(c.text_secondary)
+                .into(),
+        );
+    }
+    let mut parts: Vec<Element<'a, M>> = vec![face, column(lines).width(Length::Fill).into()];
+    parts.extend(dot_element(dot));
+    if checked {
+        parts.push(icon::icon(Icon::Check, ICON_SIZE, c.icon_primary));
+    }
+    let content = row(parts)
+        .spacing(tokens.space.x2)
+        .width(Length::Fill)
+        .align_y(Alignment::Center);
+    // The same minimum height as an action row (see `list`).
+    let content = row![content, Space::new().height(ITEM_HEIGHT)]
+        .width(Length::Fill)
+        .align_y(Alignment::Center);
+    let padding = Padding {
+        top: tokens.space.x1,
+        right: tokens.space.x4,
+        bottom: tokens.space.x1,
+        left: tokens.space.x3,
+    };
+    let style_tokens = tokens.clone();
+    button(content)
+        .width(Length::Fill)
+        .height(Length::Shrink)
+        .padding(padding)
+        .on_press_maybe(on_press)
+        .style(move |_, status| row_style(&style_tokens, status, false))
+        .into()
 }
 
 /// The open state of a context menu: the window position it opened at, if open.
@@ -399,6 +520,23 @@ fn list<'a, M: Clone + 'a>(menu: Menu<M>) -> Element<'a, M> {
                     .on_press_maybe(on_select)
                     .style(move |_, status| row_style(&style_tokens, status, destructive))
                     .into()
+            }
+            Item::Account {
+                avatar,
+                label,
+                sub,
+                dot,
+                checked,
+                enabled,
+                hint,
+                on_select,
+            } => {
+                let on_press = if enabled { on_select } else { None };
+                let row = account_row(avatar, label, sub, dot, checked, on_press);
+                match (enabled, hint) {
+                    (false, Some(hint)) => tooltip::tooltip(row, &hint, Position::Right),
+                    _ => row,
+                }
             }
             Item::Separator => container(separator::horizontal())
                 .width(Length::Fill)
@@ -759,6 +897,60 @@ mod tests {
 
         let disabled = row_style(&tokens, Status::Disabled, true);
         assert_eq!(disabled.text_color, c.text_disabled);
+    }
+
+    fn account_row_item(checked: bool, enabled: bool, on_select: Option<u8>) -> Item<u8> {
+        Item::Account {
+            avatar: AccountAvatar {
+                user_id: "@bob:example.org".to_owned(),
+                name: Some("Bob".to_owned()),
+                mxc: None,
+            },
+            label: "Bob".to_owned(),
+            sub: "@bob:example.org".to_owned(),
+            dot: Dot::Unread,
+            checked,
+            enabled,
+            hint: Some("End the call first".to_owned()),
+            on_select,
+        }
+    }
+
+    fn account(enabled: bool, on_select: Option<u8>) -> Item<u8> {
+        account_row_item(false, enabled, on_select)
+    }
+
+    #[test]
+    fn account_is_chosen_only_when_enabled_and_sending() {
+        assert!(item_enabled(&account(true, Some(1))));
+        assert!(
+            !item_enabled(&account(false, Some(1))),
+            "disabled stays disabled"
+        );
+        assert!(
+            !item_enabled(&account(true, None)),
+            "no message, nothing to send"
+        );
+    }
+
+    #[test]
+    fn dot_follows_unread_and_highlight() {
+        assert_eq!(Dot::of(0, false), Dot::None);
+        assert_eq!(Dot::of(3, false), Dot::Unread);
+        assert_eq!(Dot::of(0, true), Dot::Highlight);
+        assert_eq!(Dot::of(3, true), Dot::Highlight);
+        assert!(dot_element::<u8>(Dot::None).is_none());
+        assert!(dot_element::<u8>(Dot::Unread).is_some());
+        assert!(dot_element::<u8>(Dot::Highlight).is_some());
+    }
+
+    /// The account rows build with and without a check mark, and disabled with a tooltip: the list
+    /// is laid out from them without a panic.
+    #[test]
+    fn account_rows_build_checked_and_disabled() {
+        let shown = account_row_item(true, true, Some(1));
+        let menu = Menu::new(vec![shown, Item::Separator, account(false, Some(2))]);
+        let _list: Element<'_, u8> = list(menu);
     }
 
     #[test]

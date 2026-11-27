@@ -7,7 +7,8 @@ use iced::Element;
 use iced::widget::text;
 use lattice_core::api::{CryptoEvt, Event, RoomsEvt};
 use ui::app;
-use ui::screens::shell::{Message, Panes, State};
+use ui::app::accounts::AccountSummary;
+use ui::screens::shell::{AccountsMenu, Message, Panes, State};
 use ui::widgets::toast::{self, Toast};
 
 use crate::fixtures::screens::shell as fixtures;
@@ -21,7 +22,9 @@ const OWN_NAME: &str = "Em";
 /// The page, with fixtures `default` (running, every crypto step done), `offline` (the sync
 /// is offline), `error` (the sync failed), `verify` (this device is not verified), `recovery`
 /// (recovery is not set up), `right_panel_open` (the right panel is open), `toasts` (three
-/// toasts) and `user_menu_open` (the user menu is open).
+/// toasts), `user_menu_open` (the user menu is open) and `user_menu_accounts` (the user menu open
+/// over three accounts: the one shown, one with unread messages, one with a highlight; "Add account"
+/// offered).
 pub fn page() -> Page {
     Page {
         name: "shell",
@@ -34,6 +37,7 @@ pub fn page() -> Page {
             "right_panel_open",
             "toasts",
             "user_menu_open",
+            "user_menu_accounts",
         ],
         build,
     }
@@ -54,11 +58,13 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         state.push_toast(Toast::new(2, toast::Kind::Success, "Backup is up to date"));
         state.push_toast(Toast::new(3, toast::Kind::Error, "Could not load the room"));
     }
-    if fixture == "user_menu_open" {
+    if fixture == "user_menu_open" || fixture == "user_menu_accounts" {
         let _ = state.update(Message::UserMenu(true));
     }
     Box::new(ShellPage {
         state,
+        accounts: fixtures::accounts(fixture),
+        can_add: fixture == "user_menu_accounts",
         log: Vec::new(),
     })
 }
@@ -66,6 +72,10 @@ fn build(fixture: &str) -> Box<dyn PageView> {
 /// The page: the screen, its messages wrapped as [`PageMsg`], and the log of its commands.
 struct ShellPage {
     state: State,
+    /// The accounts of the user menu (see [`fixtures::accounts`]).
+    accounts: Vec<AccountSummary>,
+    /// Whether the user menu offers "Add account".
+    can_add: bool,
     /// Commands and intents queued since the last [`PageView::take_log`].
     log: Vec<String>,
 }
@@ -74,9 +84,18 @@ impl PageView for ShellPage {
     fn view(&self) -> Element<'_, PageMsg> {
         let panes = Panes {
             space_bar_slots: Vec::new(),
-            user_menu: self
-                .state
-                .user_menu(OWN_USER, Some(OWN_NAME), None, Vec::new(), Vec::new()),
+            user_menu: self.state.user_menu(
+                OWN_USER,
+                Some(OWN_NAME),
+                None,
+                AccountsMenu {
+                    list: &self.accounts,
+                    can_add: self.can_add,
+                    blocked: false,
+                },
+                Vec::new(),
+                Vec::new(),
+            ),
             room_list: text("room list").into(),
             room: text("room").into(),
             right_panel: self
@@ -173,6 +192,21 @@ mod tests {
             "Feedback",
             "Notifications",
             "Security & Privacy",
+        ] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+    }
+
+    #[test]
+    fn user_menu_accounts_lists_the_accounts_and_add() {
+        let out = dump("user_menu_accounts");
+        for wanted in [
+            "Accounts",
+            "Em",
+            "Bob",
+            "@bob:example.org",
+            "Work",
+            "Add account",
         ] {
             assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
         }

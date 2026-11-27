@@ -390,7 +390,11 @@ impl App {
         if label.is_empty() {
             name
         } else {
-            format!("{name} ({label})")
+            t!(
+                "w14-ring-title",
+                room = name.as_str(),
+                account = label.as_str()
+            )
         }
     }
 

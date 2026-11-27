@@ -8,8 +8,9 @@ use iced::widget::{Space, column, container, mouse_area, opaque, row, stack, tex
 use iced::{Background, Border, Color, Element, Length, Padding, mouse};
 use lattice_core::api::MxcUri;
 
-use super::{Banner, Message, Panes, Splitter, State};
+use super::{AccountsMenu, Banner, Message, Panes, Splitter, State};
 use crate::app;
+use crate::app::accounts::AccountSummary;
 use crate::extensions::MenuItem;
 use crate::screens::extras::streamer;
 use crate::screens::user_settings::Section as SettingsSection;
@@ -19,7 +20,7 @@ use crate::widgets::accessible;
 use crate::widgets::avatar::Avatar;
 use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
-use crate::widgets::menu::{self, Item, Menu};
+use crate::widgets::menu::{self, AccountAvatar, Dot, Item, Menu};
 use crate::widgets::tooltip::{self, Position};
 
 /// Width of the space bar column, in logical pixels (Element's space panel).
@@ -159,20 +160,26 @@ fn space_bar<'a>(
 }
 
 /// The user menu: the own avatar as its trigger, with `badges` drawn over it at the bottom right
-/// (in order), and the menu of the account, then `extra_items` after a separator. Closing the
-/// menu (Escape, a press outside, a chosen item) is sent by the menu itself.
+/// (in order), then the dot of the background accounts; the menu of the account, its accounts, then
+/// `extra_items` after a separator. Closing the menu (Escape, a press outside, a chosen item) is
+/// sent by the menu itself.
 pub(super) fn user_menu<'a>(
     open: bool,
     user_id: &str,
     name: Option<&str>,
     avatar: Option<&MxcUri>,
+    accounts: AccountsMenu<'_>,
     extra_items: Vec<MenuItem>,
-    badges: Vec<Element<'a, app::Message>>,
+    mut badges: Vec<Element<'a, app::Message>>,
 ) -> Element<'a, app::Message> {
     let tokens = theme::active();
     let hovered = tokens.colors.bg_action_tertiary_hovered;
     let pressed = tokens.colors.bg_action_tertiary_selected;
     let radius = tokens.radius.full;
+    // A background account with unread messages puts its dot on the trigger, after the others.
+    if let Some(dot) = menu::dot_element(trigger_dot(accounts.list)) {
+        badges.push(dot);
+    }
 
     let avatar: Element<'a, app::Message> = Avatar::new(user_id, name)
         .mxc(avatar)
@@ -212,7 +219,7 @@ pub(super) fn user_menu<'a>(
         });
 
     let label = t!("w11-user-menu");
-    let items = user_menu_items(user_id, name, extra_items);
+    let items = user_menu_items(user_id, name, &accounts, extra_items);
     tooltip::tooltip(
         accessible::labelled(
             menu::menu_button(trigger, Menu::new(items), open, true, |open| {
@@ -225,12 +232,13 @@ pub(super) fn user_menu<'a>(
     )
 }
 
-/// The entries of the user menu: the name (or the user ID), the user ID under a name, the settings
-/// pages, then `extra_items` after a separator when there are any, and last, after a separator,
-/// Sign out (destructive).
+/// The entries of the user menu: the name (or the user ID), the user ID under a name, the accounts
+/// group (see [`accounts_items`]), the settings pages, then `extra_items` after a separator when
+/// there are any, and last, after a separator, Sign out (destructive).
 pub(super) fn user_menu_items(
     user_id: &str,
     name: Option<&str>,
+    accounts: &AccountsMenu<'_>,
     extra_items: Vec<MenuItem>,
 ) -> Vec<MenuItem> {
     let mut items = vec![Item::Header(
@@ -245,6 +253,7 @@ pub(super) fn user_menu_items(
             destructive: false,
         });
     }
+    items.extend(accounts_items(accounts));
     items.push(settings_item(
         t!("w11-user-menu-all-settings"),
         Icon::Settings,
@@ -277,6 +286,68 @@ pub(super) fn user_menu_items(
         destructive: true,
     });
     items
+}
+
+/// The accounts group of the user menu: a heading, one row per account, then "Add account" when
+/// another account can be added (disabled while the account shown is in a call or a live share),
+/// then a separator. Nothing when there is no account to show and none to add.
+fn accounts_items(accounts: &AccountsMenu<'_>) -> Vec<MenuItem> {
+    if accounts.list.is_empty() && !accounts.can_add {
+        return Vec::new();
+    }
+    let mut items = vec![Item::Header(t!("w14-accounts"))];
+    items.extend(accounts.list.iter().map(account_item));
+    if accounts.can_add {
+        items.push(Item::Action {
+            label: t!("w14-add-account"),
+            icon: Some(Icon::Plus),
+            on_select: (!accounts.blocked).then_some(app::Message::AddAccount),
+            destructive: false,
+        });
+    }
+    items.push(Item::Separator);
+    items
+}
+
+/// The row of `account`: its name (or its user ID) with the user ID under it, both hidden in
+/// streamer mode. The account shown is checked. Another account is chosen when switching is
+/// allowed; otherwise its row is disabled, with the hint why.
+fn account_item(account: &AccountSummary) -> MenuItem {
+    let id = account
+        .user
+        .as_ref()
+        .map_or_else(String::new, ToString::to_string);
+    let name = account.name.clone().filter(|name| !name.is_empty());
+    let label = streamer::name(name.as_deref().unwrap_or(&id)).into_owned();
+    let sub = if name.is_some() {
+        streamer::name(&id).into_owned()
+    } else {
+        String::new()
+    };
+    let enabled = account.active || account.switch_allowed;
+    Item::Account {
+        avatar: AccountAvatar {
+            user_id: id,
+            name,
+            mxc: account.avatar.clone(),
+        },
+        label,
+        sub,
+        dot: Dot::of(account.unread, account.highlight),
+        checked: account.active,
+        enabled,
+        hint: (!enabled).then(|| t!("w14-switch-blocked")),
+        on_select: enabled.then_some(app::Message::SwitchAccount(account.key)),
+    }
+}
+
+/// The dot of the trigger: the unread messages of the background accounts, with a highlight when
+/// one of them has one. The account shown is read in the room list, so it has no dot here.
+fn trigger_dot(accounts: &[AccountSummary]) -> Dot {
+    let background = || accounts.iter().filter(|account| !account.active);
+    let unread = background().fold(0u32, |sum, account| sum.saturating_add(account.unread));
+    let highlight = background().any(|account| account.highlight);
+    Dot::of(unread, highlight)
 }
 
 /// A user menu entry that asks the shell for `message`.
@@ -428,7 +499,10 @@ fn banner_text(banner: Banner) -> (Icon, String, Option<String>, Option<String>)
 
 #[cfg(test)]
 mod tests {
+    use lattice_core::api::UserId;
+
     use super::*;
+    use crate::app::accounts::AccountKey;
 
     /// A translucent canvas (a glass theme's panel) stays translucent in a pane: the backdrop shows
     /// through the room list, the room and the right panel as through the space bar.
@@ -459,7 +533,12 @@ mod tests {
     fn user_menu_hides_the_name_and_the_id_in_streamer_mode() {
         use crate::widgets::avatar::set_streamer_mode;
         set_streamer_mode(true);
-        let items = user_menu_items("@me:example.org", Some("Me"), Vec::new());
+        let items = user_menu_items(
+            "@me:example.org",
+            Some("Me"),
+            &AccountsMenu::default(),
+            Vec::new(),
+        );
         set_streamer_mode(false);
         // The header, then the user ID line under the name; the settings follow.
         let labels: Vec<String> = match items.as_slice() {
@@ -472,5 +551,134 @@ mod tests {
             labels,
             vec![streamer::MASK.to_owned(), streamer::MASK.to_owned()]
         );
+    }
+
+    /// An account of the switcher, for the tests of the menu.
+    fn summary(
+        key: u64,
+        user: &str,
+        name: &str,
+        active: bool,
+        switch_allowed: bool,
+    ) -> AccountSummary {
+        AccountSummary {
+            key: AccountKey(key),
+            user: Some(UserId::from(user.to_owned())),
+            name: Some(name.to_owned()),
+            avatar: None,
+            unread: 0,
+            highlight: false,
+            active,
+            switch_allowed,
+        }
+    }
+
+    /// The account rows of a user menu, in order.
+    fn account_rows(items: &[MenuItem]) -> Vec<&MenuItem> {
+        items
+            .iter()
+            .filter(|item| matches!(item, Item::Account { .. }))
+            .collect()
+    }
+
+    fn menu_for(list: &[AccountSummary], can_add: bool, blocked: bool) -> Vec<MenuItem> {
+        let accounts = AccountsMenu {
+            list,
+            can_add,
+            blocked,
+        };
+        user_menu_items("@me:example.org", Some("Me"), &accounts, Vec::new())
+    }
+
+    #[test]
+    fn accounts_list_the_one_shown_checked_and_the_others_switchable() {
+        let list = [
+            summary(0, "@me:example.org", "Me", true, false),
+            summary(1, "@bob:example.org", "Bob", false, true),
+        ];
+        let items = menu_for(&list, false, false);
+        let rows = account_rows(&items);
+        assert_eq!(rows.len(), 2);
+        let checked: Vec<bool> = rows
+            .iter()
+            .map(|item| matches!(item, Item::Account { checked: true, .. }))
+            .collect();
+        assert_eq!(checked, vec![true, false]);
+        assert!(matches!(
+            rows[1],
+            Item::Account {
+                enabled: true,
+                on_select: Some(app::Message::SwitchAccount(AccountKey(1))),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn switch_is_disabled_with_the_hint_while_blocked() {
+        let list = [
+            summary(0, "@me:example.org", "Me", true, false),
+            summary(1, "@bob:example.org", "Bob", false, false),
+        ];
+        let items = menu_for(&list, false, true);
+        let bob = account_rows(&items)[1].clone();
+        assert!(matches!(
+            bob,
+            Item::Account {
+                enabled: false,
+                on_select: None,
+                hint: Some(hint),
+                ..
+            } if hint == "End the call first"
+        ));
+    }
+
+    #[test]
+    fn streamer_mode_hides_the_account_names_and_ids() {
+        use crate::widgets::avatar::set_streamer_mode;
+        let list = [summary(1, "@bob:example.org", "Bob", false, true)];
+        set_streamer_mode(true);
+        let items = menu_for(&list, false, false);
+        set_streamer_mode(false);
+        assert!(matches!(
+            account_rows(&items)[0],
+            Item::Account { label, sub, .. } if label == streamer::MASK && sub == streamer::MASK
+        ));
+    }
+
+    #[test]
+    fn add_account_is_offered_only_when_it_can_be_added() {
+        let is_add = |item: &MenuItem| {
+            matches!(
+                item,
+                Item::Action {
+                    on_select: Some(app::Message::AddAccount),
+                    ..
+                }
+            )
+        };
+        let list = [summary(0, "@me:example.org", "Me", true, false)];
+        assert!(menu_for(&list, true, false).iter().any(is_add));
+        assert!(!menu_for(&list, false, false).iter().any(is_add));
+        // Blocked by a call: the item is there, drawn disabled.
+        let blocked = menu_for(&list, true, true);
+        assert!(blocked.iter().any(|item| matches!(
+            item,
+            Item::Action { label, on_select: None, .. } if label.as_str() == t!("w14-add-account")
+        )));
+        assert!(!blocked.iter().any(is_add));
+    }
+
+    #[test]
+    fn trigger_dot_comes_from_the_background_accounts_only() {
+        let mut shown = summary(0, "@me:example.org", "Me", true, false);
+        shown.unread = 4;
+        shown.highlight = true;
+        let mut bob = summary(1, "@bob:example.org", "Bob", false, true);
+        bob.unread = 2;
+        assert_eq!(trigger_dot(&[shown.clone(), bob.clone()]), Dot::Unread);
+        bob.highlight = true;
+        assert_eq!(trigger_dot(&[shown.clone(), bob]), Dot::Highlight);
+        assert_eq!(trigger_dot(&[shown]), Dot::None);
     }
 }
