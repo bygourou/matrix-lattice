@@ -107,7 +107,7 @@ pub enum CallsCmd {
         settings: AudioSettings,
     },
     /// Lists the screens and windows that can be shared: answered by [`CallsEvt::ScreenSources`].
-    /// Empty without a screen source; never an error.
+    /// Empty without a screen source; a listing that fails is an `Error` event with this request.
     ListScreenSources {
         /// Echoed back in the answer.
         request: RequestId,
@@ -311,6 +311,9 @@ pub struct LocalMediaVm {
     pub camera_on: bool,
     /// Whether a screen share track is published.
     pub screen_sharing: bool,
+    /// Whether this build and platform have a screen source to share (false: the UI hides the share
+    /// button). Set when the call joins.
+    pub screen_share_available: bool,
 }
 
 /// A screen or a window that can be shared, as the UI lists it.

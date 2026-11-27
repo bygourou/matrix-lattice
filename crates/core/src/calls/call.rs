@@ -146,6 +146,8 @@ pub(crate) struct ActiveCall {
     identity: String,
     /// The latest-frame channel of the video.
     frames: VideoChannel,
+    /// Whether a screen source was there when the call joined: the UI offers the share only then.
+    screen_available: bool,
     presence: Presence,
     #[cfg(feature = "calls")]
     live: livekit::Room,
@@ -419,6 +421,7 @@ impl ActiveCall {
             mic_muted: self.mic_muted(),
             camera_on: self.has_camera(),
             screen_sharing: self.has_screen(),
+            screen_share_available: self.screen_available,
         }
     }
 
@@ -857,6 +860,7 @@ pub(crate) async fn start(
             room_id: room_id.clone(),
             identity: member_id,
             frames: ctx.video_channel(),
+            screen_available: ctx.screen().is_some(),
             presence,
             live,
             #[cfg(feature = "calls")]

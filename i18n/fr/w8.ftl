@@ -49,3 +49,4 @@ w8-call-share-screens = Écrans
 w8-call-share-windows = Fenêtres
 w8-call-share-none = Aucun écran à partager
 w8-call-share-failed = Impossible de partager l’écran.
+w8-call-share-list-failed = Impossible de lister les écrans et fenêtres à partager.

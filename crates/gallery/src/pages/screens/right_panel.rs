@@ -628,6 +628,8 @@ mod tests {
     fn member_invited_has_no_message_action() {
         let out = dump("member_invited");
         assert!(!out.contains("Send message"), "{out}");
+        // The panel says the member is invited, not joined.
+        assert!(out.contains("Invited"), "{out}");
     }
 
     #[test]

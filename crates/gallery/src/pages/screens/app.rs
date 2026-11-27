@@ -6,6 +6,7 @@
 //! channel nothing answers. Fixtures are plain `lattice_core::api` data; no network.
 
 use iced::Element;
+use lattice_core::api::rooms::Membership;
 use lattice_core::api::{CoreEndpoint, CoreHandle, CryptoEvt, Event, ListDiff, RequestId, RoomId};
 use lattice_core::api::{ExtrasEvt, RoomsEvt, SessionEvt};
 use ui::app::{App, Message, Screen};
@@ -99,7 +100,9 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     }
     // The lists: the space bar, then the room list, which also lists the room that is open.
     app.spaces.on_spaces(ListDiff::Reset(spaces::spaces(false)));
+    // The fixture's invite to "Design review" is the room the page opens: the list shows it once.
     let mut rooms = room_list::rooms("default");
+    rooms.retain(|room| room.membership != Membership::Invited);
     rooms.push(room::joined_room());
     let _ = app.room_list.on_diff(ListDiff::Reset(rooms));
     // The row click of the room list: the app opens the room and gives the right panel its summary.

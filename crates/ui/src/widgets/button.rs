@@ -285,9 +285,9 @@ fn effective(enabled: bool, status: Status) -> Status {
 
 /// The background and text colours of a button of `kind` in `status`.
 ///
-/// Disabled: the filled kinds (primary, destructive primary) keep a filled box in
-/// `bg_canvas_disabled`; the outlined and text kinds (secondary, tertiary, destructive
-/// secondary) have a transparent background. Every disabled kind uses `text_disabled`.
+/// Disabled: every kind except the text button (tertiary) keeps a box in `bg_canvas_disabled`, so a
+/// disabled outlined button reads as disabled next to an enabled one. The tertiary kind has a
+/// transparent background. Every disabled kind uses `text_disabled`.
 /// Compound has no hovered or pressed token for some variants: the destructive primary and
 /// tertiary pressed states reuse the nearest token.
 pub fn status_colours(tokens: &Tokens, kind: Kind, status: Status) -> (Color, Color) {
@@ -295,8 +295,8 @@ pub fn status_colours(tokens: &Tokens, kind: Kind, status: Status) -> (Color, Co
     let disabled = Status::Disabled;
     if status == disabled {
         let background = match kind {
-            Kind::Primary | Kind::DestructivePrimary => c.bg_canvas_disabled,
-            _ => c.transparent,
+            Kind::Tertiary => c.transparent,
+            _ => c.bg_canvas_disabled,
         };
         return (background, c.text_disabled);
     }
@@ -427,7 +427,7 @@ mod tests {
             (
                 Kind::Secondary,
                 Status::Disabled,
-                c.transparent,
+                c.bg_canvas_disabled,
                 c.text_disabled,
             ),
             (
@@ -499,7 +499,7 @@ mod tests {
             (
                 Kind::DestructiveSecondary,
                 Status::Disabled,
-                c.transparent,
+                c.bg_canvas_disabled,
                 c.text_disabled,
             ),
         ];
@@ -513,13 +513,13 @@ mod tests {
     }
 
     #[test]
-    fn disabled_fills_only_the_filled_kinds() {
+    fn disabled_fills_every_kind_but_tertiary() {
         for tokens in [Tokens::light(), Tokens::dark()] {
             let c = &tokens.colors;
             for kind in KINDS {
-                let filled = matches!(kind, Kind::Primary | Kind::DestructivePrimary);
+                let boxed = !matches!(kind, Kind::Tertiary);
                 let (background, text) = status_colours(&tokens, kind, Status::Disabled);
-                let expected = if filled {
+                let expected = if boxed {
                     c.bg_canvas_disabled
                 } else {
                     c.transparent

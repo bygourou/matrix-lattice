@@ -9,8 +9,9 @@ Matching is by English text, never by key:
   the placeholders are replaced by a neutral marker (`%(name)s` on the Element side, `{ $name }`
   on ours).
 - A message with a `$count` select (`one` and `other` only) is expanded into its `one` and
-  `other` texts. It matches an Element plural leaf whose `other` text is equal and whose `one`
-  text is equal, with the count replaced by 1 on both sides.
+  `other` texts. Other selects (`[2]`, `[3+]`) are not imported: write them in _manual (the
+  `w6-tile-summary-*` messages are). It matches an Element plural leaf whose `other` text is
+  equal and whose `one` text is equal, with the count replaced by 1 on both sides.
 - Placeholders are paired by name when the names are equal (`%(count)s` with `{ $count }`), then
   the other names by their order in the English text.
 - For each English message, the first Element key (in en_EN order) that has a non-empty

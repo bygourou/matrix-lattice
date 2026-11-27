@@ -143,7 +143,7 @@ Size: S < 1 h, M ≈ half a day, L > 1 day. Parallel = safe alongside another ta
   `timeline/registry.rs`, `extras/gif.rs`, `rooms/room_list.rs`, `ui/extensions/w10.rs`, `user_settings/account.rs`. Gain:
   about half the tokens to read these files; smaller diffs. M, one file per commit. Parallel: one core file at a time;
   owners (w2, w3, w4, w10) idle.
-- [ ] **T7. Separate generated tokens.** Move `Colors`, `Space`, `Font` (from `tools/gen_tokens.py`) out of
+- [x] **T7. Separate generated tokens.** _Done: `tokens/mod.rs` 3551 → 740 lines (hand-written: Radius, Shadows, Tokens, COLOR_NAMES, tests); `tokens/generated.rs` 2820 lines (Colors, Space, Font). `tools/gen_tokens.py` writes generated.rs and the four palettes, never mod.rs; a rerun leaves them byte-identical._ Move `Colors`, `Space`, `Font` (from `tools/gen_tokens.py`) out of
   `ui/src/theme/tokens/mod.rs` into `tokens/generated.rs`; keep `Radius` and the rest by hand. Gain: a 3.5k-line file
   becomes a generated file nobody edits. S. Parallel: yes while w5 is idle.
 - [x] **T8. One home per rule.** _Done: slot/timeout text only in testing.md; AGENTS rule 6 and the role files link to it; bare-cargo text points at the hook._ Slot and 600000 ms rule only in testing.md; hard rules only in AGENTS.md; role files
