@@ -122,6 +122,20 @@ impl std::fmt::Debug for dyn ScreenSource {
     }
 }
 
+/// Which saved account a core works on: restore, re-authentication and the browser re-login read
+/// it, and logout without a client erases it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum AccountSlot {
+    /// The saved account with this user ID; the others are not read, and not erased by its logout.
+    Saved(String),
+    /// No saved account: restore answers `LoginRequired` without touching the keyring, and logout
+    /// without a client erases nothing.
+    Fresh,
+    /// The first account of the index (the single-account behaviour; the default).
+    #[default]
+    FirstSaved,
+}
+
 /// Runtime configuration injected by `app`.
 #[derive(Clone)]
 pub struct CoreConfig {
@@ -138,6 +152,9 @@ pub struct CoreConfig {
     /// keeps reqwest's defaults: `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` from the environment,
     /// then the OS proxy settings. An invalid value is logged and ignored.
     pub proxy: Option<String>,
+    /// The saved account this core works on; [`AccountSlot::FirstSaved`] keeps the single-account
+    /// behaviour.
+    pub account: AccountSlot,
 }
 
 impl std::fmt::Debug for CoreConfig {
@@ -145,6 +162,7 @@ impl std::fmt::Debug for CoreConfig {
         f.debug_struct("CoreConfig")
             .field("data_dir", &self.data_dir)
             .field("cache_dir", &self.cache_dir)
+            .field("account", &self.account)
             .finish_non_exhaustive()
     }
 }

@@ -135,7 +135,7 @@ Size: S < 1 h, M ≈ half a day, L > 1 day. Parallel = safe alongside another ta
 - [ ] **T4. Measure, then pin call/video deps in hack.** `cargo tree -d` and `tools/check -p app` timings (W9). If shared
   crates build twice, pin the missing features via `tools/gen-hack`. Files: `crates/hack/Cargo.toml`. Gain: unknown; may
   remove a second build per `app` check. M. Parallel: no (Cargo, W9).
-- [ ] **T5. Make ownership honest.** Remove the w6 notifications glob; decide with Em whether overlapping `ui/src/*` globs
+- [x] **T5. Make ownership honest.** Done: retired w1-w7/w10 globs, added w13/w14, check-ownership warns on stale globs. Remove the w6 notifications glob; decide with Em whether overlapping `ui/src/*` globs
   stay or lanes get their own files; make `tools/check-ownership` warn on globs matching nothing. Files:
   `plan/ownership.txt` (W9), `tools/check-ownership`. Gain: real hook coverage. S (cleanup) / M (disjoint). Parallel: no.
 - [x] **T6. Move inline tests out of the test-heavy files.** _Done: 10 files, one commit each; `tools/check -p core` and `-p ui` green. Lines before→after: item 1586→546, members 1731→510, poll 2649→908, themes 1805→584, store 2553→1112, registry 2918→1335, gif 1968→778, room_list 1507→557, w10 1585→616, account 1875→1144._ `tools/split-module.py` creates `tests.rs` submodules, in this

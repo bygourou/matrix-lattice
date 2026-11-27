@@ -208,36 +208,78 @@ pub(super) async fn update_session(
     keyring(ctx, move |secrets| secrets.set(&key, &json)).await
 }
 
+/// A saved account with its store passphrase and store directory.
+pub(super) type Loaded = (SavedSession, String, PathBuf);
+
 /// Every saved account, with its store passphrase and store directory. An account whose
 /// keyring entries are missing, or whose saved session does not parse, is skipped with a warning.
-pub(super) async fn load_all(
-    ctx: &CoreCtx,
-) -> Result<Vec<(SavedSession, String, PathBuf)>, SessionError> {
-    let data_dir = ctx.config().data_dir.clone();
+pub(super) async fn load_all(ctx: &CoreCtx) -> Result<Vec<Loaded>, SessionError> {
     let mut accounts = Vec::new();
-    for entry in read_index(&data_dir).await? {
-        let (session_key, passphrase_key) = (
-            session_secret(&entry.user_id),
-            passphrase_secret(&entry.user_id),
-        );
-        let (json, passphrase) = keyring(ctx, move |secrets| -> Result<_, PortError> {
-            Ok((secrets.get(&session_key)?, secrets.get(&passphrase_key)?))
-        })
-        .await?;
-        let (Some(json), Some(passphrase)) = (json, passphrase) else {
-            tracing::warn!(user = %entry.user_id, "saved account has no keyring entry, skipped");
-            continue;
-        };
-        let session: SavedSession = match serde_json::from_str(&json) {
-            Ok(session) => session,
-            Err(err) => {
-                tracing::warn!(user = %entry.user_id, error = %err, "saved session is corrupt, skipped");
-                continue;
-            }
-        };
-        accounts.push((session, passphrase, data_dir.join(&entry.store_dir)));
+    for entry in read_index(&ctx.config().data_dir).await? {
+        accounts.extend(load_entry(ctx, &entry).await?);
     }
     Ok(accounts)
+}
+
+/// The saved account `user_id`, read as [`load_all`] reads each one: its index entry and its two
+/// keyring keys only. `None` when it is not in the index or its keyring entries are unusable.
+pub(super) async fn load_one(ctx: &CoreCtx, user_id: &str) -> Result<Option<Loaded>, SessionError> {
+    match read_index(&ctx.config().data_dir)
+        .await?
+        .into_iter()
+        .find(|entry| entry.user_id == user_id)
+    {
+        Some(entry) => load_entry(ctx, &entry).await,
+        None => Ok(None),
+    }
+}
+
+/// Reads one index entry's session and passphrase from the keyring. `None` (with a warning) when
+/// the keyring entries are missing or the saved session does not parse.
+async fn load_entry(ctx: &CoreCtx, entry: &IndexEntry) -> Result<Option<Loaded>, SessionError> {
+    let (session_key, passphrase_key) = (
+        session_secret(&entry.user_id),
+        passphrase_secret(&entry.user_id),
+    );
+    let (json, passphrase) = keyring(ctx, move |secrets| -> Result<_, PortError> {
+        Ok((secrets.get(&session_key)?, secrets.get(&passphrase_key)?))
+    })
+    .await?;
+    let (Some(json), Some(passphrase)) = (json, passphrase) else {
+        tracing::warn!(user = %entry.user_id, "saved account has no keyring entry, skipped");
+        return Ok(None);
+    };
+    let session: SavedSession = match serde_json::from_str(&json) {
+        Ok(session) => session,
+        Err(err) => {
+            tracing::warn!(user = %entry.user_id, error = %err, "saved session is corrupt, skipped");
+            return Ok(None);
+        }
+    };
+    Ok(Some((
+        session,
+        passphrase,
+        ctx.config().data_dir.join(&entry.store_dir),
+    )))
+}
+
+/// The user IDs of the accounts in the account index, without the keyring (for `app`, before any
+/// core starts). A missing or unreadable index lists nothing.
+pub fn saved_accounts(data_dir: &Path) -> Vec<String> {
+    match std::fs::read(data_dir.join(INDEX_FILE)) {
+        Ok(bytes) => match serde_json::from_slice::<Vec<IndexEntry>>(&bytes) {
+            Ok(entries) => entries.into_iter().map(|entry| entry.user_id).collect(),
+            Err(err) => {
+                tracing::warn!(error = %err, "account index is corrupt, treated as empty");
+                Vec::new()
+            }
+        },
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(err) => {
+            tracing::warn!(error = %err, "reading the account index failed");
+            Vec::new()
+        }
+    }
 }
 
 /// Erases everything saved for `user_id`: keyring entries, index entry and store directory.

@@ -270,7 +270,7 @@ fn check_redirect(query: &str, state: &str) -> Result<(), SessionError> {
 /// The saved account a browser re-login logs in again. It must be an OAuth account, since its
 /// device was registered through the browser, and its store must be there.
 async fn reauth_target(ctx: &CoreCtx) -> Result<Reauth, SessionError> {
-    let Some((saved, passphrase, store_dir)) = restore::first_saved(ctx).await? else {
+    let Some((saved, passphrase, store_dir)) = restore::slot_saved(ctx).await? else {
         return Err(SessionError::NoSavedAccount);
     };
     if saved.oauth_client_id.is_none() {
