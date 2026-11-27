@@ -3,6 +3,7 @@ w8-call-mute = マイクをミュート
 w8-call-unmute = マイクのミュートを解除
 w8-call-dismiss = 閉じる
 w8-call-microphone = マイク
+w8-call-lobby-camera = カメラ
 w8-call-default-device = 既定値
 w8-call-lobby-join = 参加
 w8-call-lobby-cancel = キャンセル

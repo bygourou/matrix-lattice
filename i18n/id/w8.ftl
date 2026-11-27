@@ -4,6 +4,7 @@ w8-call-unmute = Suarakan mikrofon
 w8-call-muted = Dibisukan
 w8-call-dismiss = Abaikan
 w8-call-microphone = Mikrofon
+w8-call-lobby-camera = Kamera
 w8-call-default-device = Bawaan
 w8-call-lobby-join = Bergabung
 w8-call-lobby-cancel = Batalkan

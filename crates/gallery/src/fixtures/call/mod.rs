@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lattice_core::api::calls::{
-    CallIntent, CallMemberVm, CallParticipantVm, RoomCallVm, VideoFrameVm, VideoFrames, VideoKey,
-    VideoSource,
+    AudioDeviceVm, CallIntent, CallMemberVm, CallParticipantVm, RoomCallVm, VideoFrameVm,
+    VideoFrames, VideoKey, VideoSource,
 };
 use lattice_core::api::{DeviceId, RoomId, UserId};
 
@@ -102,4 +102,41 @@ pub fn frame(seed: u8) -> VideoFrameVm {
 /// The frames of the video tracks, by key.
 pub fn frames(entries: Vec<(VideoKey, VideoFrameVm)>) -> VideoFrames {
     Arc::new(entries.into_iter().collect::<BTreeMap<_, _>>())
+}
+
+/// The audio devices and cameras a device lists, as the core answers `ListAudioDevices`.
+#[derive(Debug, Clone, Default)]
+pub struct Devices {
+    /// The microphones.
+    pub inputs: Vec<AudioDeviceVm>,
+    /// The speakers.
+    pub outputs: Vec<AudioDeviceVm>,
+    /// The cameras.
+    pub cameras: Vec<AudioDeviceVm>,
+}
+
+/// Two microphones, two speakers and two cameras.
+pub fn devices() -> Devices {
+    Devices {
+        inputs: vec![
+            device("mic-builtin", "Built-in microphone"),
+            device("mic-usb", "USB headset"),
+        ],
+        outputs: vec![
+            device("spk-builtin", "Built-in speakers"),
+            device("spk-usb", "USB headset"),
+        ],
+        cameras: vec![
+            device("cam-builtin", "Integrated webcam"),
+            device("cam-usb", "USB camera"),
+        ],
+    }
+}
+
+/// A device with its ID and its name.
+fn device(id: &str, name: &str) -> AudioDeviceVm {
+    AudioDeviceVm {
+        id: id.to_owned(),
+        name: name.to_owned(),
+    }
 }

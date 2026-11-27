@@ -81,6 +81,12 @@ pub trait CameraSource: Send + Sync + 'static {
         device: Option<&str>,
         frames: tokio::sync::mpsc::Sender<RgbaFrame>,
     ) -> Result<CameraCapture, PortError>;
+
+    /// The cameras as (id, name), the ids `start` accepts; blocking, call it off the async runtime.
+    /// Default: none.
+    fn devices(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 impl std::fmt::Debug for dyn CameraSource {

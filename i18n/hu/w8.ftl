@@ -4,6 +4,7 @@ w8-call-unmute = Mikrofon némításának feloldása
 w8-call-muted = Némítva
 w8-call-dismiss = Eltüntetés
 w8-call-microphone = Mikrofon
+w8-call-lobby-camera = Kamera
 w8-call-default-device = Alapértelmezett
 w8-call-lobby-join = Csatlakozás
 w8-call-lobby-cancel = Mégse

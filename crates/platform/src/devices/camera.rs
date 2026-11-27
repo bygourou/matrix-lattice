@@ -57,6 +57,18 @@ pub fn list() -> Result<Vec<MediaDevice>, DevicesError> {
 pub struct NokhwaCamera;
 
 impl CameraSource for NokhwaCamera {
+    /// The cameras of [`list`] as (id, name). A listing that fails is no camera.
+    fn devices(&self) -> Vec<(String, String)> {
+        list()
+            .map(|devices| {
+                devices
+                    .into_iter()
+                    .map(|device| (device.id, device.name))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Opens the camera on a new thread named `camera-capture` and waits up to five seconds for
     /// the open result; an open failure or a timeout is an `Err`.
     ///

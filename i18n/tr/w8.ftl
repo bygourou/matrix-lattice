@@ -4,6 +4,7 @@ w8-call-unmute = Mikrofonun sesini aç
 w8-call-muted = Sessiz
 w8-call-dismiss = Kapat
 w8-call-microphone = Mikrofon
+w8-call-lobby-camera = Kamera
 w8-call-default-device = Varsayılan
 w8-call-lobby-join = Katıl
 w8-call-lobby-cancel = İptal

@@ -4,6 +4,7 @@ w8-call-unmute = Увімкнути мікрофон
 w8-call-muted = Звук вимкнено
 w8-call-dismiss = Відхилити
 w8-call-microphone = Мікрофон
+w8-call-lobby-camera = Камера
 w8-call-default-device = Типово
 w8-call-lobby-join = Приєднатися
 w8-call-lobby-cancel = Скасувати

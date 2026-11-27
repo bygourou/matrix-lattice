@@ -531,13 +531,9 @@ fn lobby_select_input_sets_audio_settings() {
 }
 
 #[test]
-fn lobby_preview_off_reports_camera_unavailable() {
+fn lobby_preview_error_reports_camera_unavailable() {
     let (mut state, request) = video_lobby();
-    state.on_event(&Event::Calls(CallsEvt::CameraPreview {
-        request,
-        room: room(),
-        on: false,
-    }));
+    state.on_event(&network_error(request));
     assert!(state.lobby.as_ref().is_some_and(|lobby| !lobby.camera_on));
     assert_eq!(
         state.error.as_deref(),
@@ -561,11 +557,79 @@ fn audio_devices_fill_lobby_lists() {
         request,
         inputs: vec![mic.clone()],
         outputs: Vec::new(),
+        cameras: Vec::new(),
     }));
     let lobby = state.lobby.as_ref();
     assert_eq!(lobby.map(|lobby| lobby.inputs.clone()), Some(vec![mic]));
     assert!(lobby.is_some_and(|lobby| lobby.outputs.is_empty()));
     assert!(lobby.is_some_and(|lobby| lobby.devices_request.is_none()));
+}
+
+#[test]
+fn audio_devices_fill_lobby_cameras() {
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Video));
+    let request = match state
+        .take_outbox()
+        .into_iter()
+        .find(|command| matches!(command, Command::Calls(CallsCmd::ListAudioDevices { .. })))
+    {
+        Some(Command::Calls(CallsCmd::ListAudioDevices { request })) => request,
+        other => panic!("expected ListAudioDevices, got {other:?}"),
+    };
+    let camera = AudioDeviceVm {
+        id: "cam-1".to_owned(),
+        name: "Webcam".to_owned(),
+    };
+    state.on_event(&Event::Calls(CallsEvt::AudioDevices {
+        request,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        cameras: vec![camera.clone()],
+    }));
+    assert_eq!(
+        state.lobby.as_ref().map(|lobby| lobby.cameras.clone()),
+        Some(vec![camera])
+    );
+}
+
+#[test]
+fn lobby_select_camera_sets_camera_device() {
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Audio));
+    let _ = state.take_outbox();
+
+    let _ = state.update(CallMessage::SelectCamera("cam-2".to_owned()));
+    let request = match only_command(&mut state) {
+        Command::Calls(CallsCmd::SetCameraDevice { request, device }) => {
+            assert_eq!(device, Some("cam-2".to_owned()));
+            request
+        }
+        other => panic!("expected SetCameraDevice, got {other:?}"),
+    };
+    assert_eq!(
+        state.lobby.as_ref().map(|lobby| lobby.camera.clone()),
+        Some(Some("cam-2".to_owned()))
+    );
+    assert!(
+        state
+            .lobby
+            .as_ref()
+            .is_some_and(|lobby| lobby.camera_device == Some(request))
+    );
+
+    // The default camera is sent as no device.
+    let _ = state.update(CallMessage::SelectCamera(String::new()));
+    match only_command(&mut state) {
+        Command::Calls(CallsCmd::SetCameraDevice { device, .. }) => assert_eq!(device, None),
+        other => panic!("expected SetCameraDevice, got {other:?}"),
+    }
+    assert!(
+        state
+            .lobby
+            .as_ref()
+            .is_some_and(|lobby| lobby.camera.is_none())
+    );
 }
 
 #[test]
@@ -605,4 +669,127 @@ fn wants_frames_in_lobby_with_camera() {
         frame(2),
     )])));
     assert!(local_frame(&state).is_some());
+}
+
+#[test]
+fn lobby_cancel_ignores_late_preview() {
+    let (mut state, request) = video_lobby();
+    let _ = state.update(CallMessage::CancelLobby);
+    let _ = state.take_outbox();
+
+    // The "on" answer of the cancelled preview arrives after the cancel: no lobby takes it.
+    state.on_event(&Event::Calls(CallsEvt::CameraPreview {
+        request,
+        room: room(),
+        on: true,
+    }));
+    assert!(!state.in_lobby());
+    assert!(!state.wants_frames());
+    assert!(state.error.is_none());
+    assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn lobby_camera_device_error_turns_camera_off() {
+    let (mut state, _) = video_lobby();
+    let _ = state.update(CallMessage::SelectCamera("cam-2".to_owned()));
+    let request = match only_command(&mut state) {
+        Command::Calls(CallsCmd::SetCameraDevice { request, .. }) => request,
+        other => panic!("expected SetCameraDevice, got {other:?}"),
+    };
+
+    state.on_event(&network_error(request));
+    assert!(
+        state
+            .lobby
+            .as_ref()
+            .is_some_and(|lobby| !lobby.camera_on && lobby.camera_device.is_none())
+    );
+    assert_eq!(
+        state.error.as_deref(),
+        Some(t!("w8-call-camera-unavailable").as_str())
+    );
+}
+
+#[test]
+fn lobby_audio_settings_error_shown() {
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Audio));
+    let _ = state.take_outbox();
+
+    // The settings are stored: the request is done, and no error is shown.
+    let _ = state.update(CallMessage::SelectInput("mic-2".to_owned()));
+    let stored = match only_command(&mut state) {
+        Command::Calls(CallsCmd::SetAudioSettings { request, .. }) => request,
+        other => panic!("expected SetAudioSettings, got {other:?}"),
+    };
+    assert!(
+        state
+            .lobby
+            .as_ref()
+            .is_some_and(|lobby| lobby.settings_request == Some(stored))
+    );
+    state.on_event(&Event::Calls(CallsEvt::AudioSettingsSet {
+        request: stored,
+    }));
+    assert!(
+        state
+            .lobby
+            .as_ref()
+            .is_some_and(|lobby| lobby.settings_request.is_none())
+    );
+    assert!(state.error.is_none());
+
+    // The next choice fails: the lobby stays open and says so.
+    let _ = state.update(CallMessage::SelectOutput("spk-1".to_owned()));
+    let request = match only_command(&mut state) {
+        Command::Calls(CallsCmd::SetAudioSettings { request, .. }) => request,
+        other => panic!("expected SetAudioSettings, got {other:?}"),
+    };
+    state.on_event(&network_error(request));
+    assert!(state.in_lobby());
+    assert_eq!(
+        state.error.as_deref(),
+        Some(t!("w8-call-lobby-device-failed").as_str())
+    );
+}
+
+#[test]
+fn lobby_restored_after_join_failure() {
+    let (mut state, _) = video_lobby();
+    let _ = state.update(CallMessage::ToggleMic);
+    let _ = state.take_outbox();
+
+    let _ = state.update(CallMessage::Join(CallIntent::Video));
+    let join = join_request(&mut state);
+    assert!(!state.in_lobby());
+
+    state.on_event(&network_error(join));
+    assert!(state.in_lobby());
+    assert_eq!(
+        state.error.as_deref(),
+        Some(t!("w8-call-join-failed").as_str())
+    );
+    // The lobby keeps its microphone choice, and its camera is on again with a new preview.
+    let restart = camera_request(&state.take_outbox(), true);
+    assert!(
+        state.lobby.as_ref().is_some_and(|lobby| lobby.mic_muted
+            && lobby.camera_on
+            && lobby.preview == Some(restart))
+    );
+}
+
+#[test]
+fn joined_drops_the_lobby_of_the_join() {
+    let (mut state, _) = video_lobby();
+    let _ = state.update(CallMessage::Join(CallIntent::Video));
+    let join = join_request(&mut state);
+    state.on_event(&Event::Calls(CallsEvt::Joined {
+        request: join,
+        room: room(),
+    }));
+    assert!(state.in_call());
+    assert!(!state.in_lobby());
+    assert!(state.joining_lobby.is_none());
+    assert!(state.take_outbox().is_empty());
 }

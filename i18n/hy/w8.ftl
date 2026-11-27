@@ -4,6 +4,7 @@ w8-call-unmute = Ապախլացնել խոսափողը
 w8-call-muted = Խլացված
 w8-call-dismiss = Հեռացնել
 w8-call-microphone = Խոսափող
+w8-call-lobby-camera = Տեսախցիկ
 w8-call-default-device = Լռելյայն
 w8-call-lobby-join = Միանալ
 w8-call-lobby-cancel = Չեղարկել

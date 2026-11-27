@@ -3,6 +3,7 @@ w8-call-mute = Slå mikrofonen fra
 w8-call-unmute = Aktiver mikrofonen
 w8-call-dismiss = Afvis
 w8-call-microphone = Mikrofon
+w8-call-lobby-camera = Kamera
 w8-call-default-device = Standard
 w8-call-lobby-join = Deltag
 w8-call-lobby-cancel = Afbryd

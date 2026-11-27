@@ -3,6 +3,7 @@ w8-call-mute = 麥克風靜音
 w8-call-unmute = 取消麥克風靜音
 w8-call-dismiss = 關閉
 w8-call-microphone = 麥克風
+w8-call-lobby-camera = 相機
 w8-call-default-device = 預設
 w8-call-lobby-join = 加入
 w8-call-lobby-cancel = 取消

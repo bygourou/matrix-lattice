@@ -33,15 +33,51 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "error" => failed_join(),
         _ => CallScreen::new(fixtures::room()),
     };
-    Box::new(CallPage {
+    let media = LocalMediaVm {
+        audio_available: true,
+        mic_muted: false,
+        camera_on: fixture == "video",
+    };
+    page_with(state, media, Hardware::default())
+}
+
+/// What the fake core knows of the device beyond the call: the audio devices and cameras it lists,
+/// and whether its camera opens.
+pub(super) struct Hardware {
+    /// The devices the core lists.
+    pub(super) devices: fixtures::Devices,
+    /// Whether the camera starts; when it does not, turning it on fails.
+    pub(super) camera_opens: bool,
+}
+
+impl Default for Hardware {
+    fn default() -> Self {
+        Self {
+            devices: fixtures::devices(),
+            camera_opens: true,
+        }
+    }
+}
+
+/// The page of `state`, with the local `media` and the `hardware` the fake core answers with. The
+/// commands `state` already queued (a lobby's device listing, say) are answered, as the core would.
+pub(super) fn page_with(
+    state: CallScreen,
+    media: LocalMediaVm,
+    hardware: Hardware,
+) -> Box<dyn PageView> {
+    let mut page = CallPage {
         state,
-        media: LocalMediaVm {
-            audio_available: true,
-            mic_muted: false,
-            camera_on: fixture == "video",
-        },
+        media,
         log: Vec::new(),
-    })
+        hardware,
+    };
+    for command in page.state.take_outbox() {
+        for event in page.answers(&command) {
+            page.state.on_event(&event);
+        }
+    }
+    Box::new(page)
 }
 
 /// A state where the room has a call of two devices, and this device is not in it.
@@ -150,6 +186,8 @@ struct CallPage {
     media: LocalMediaVm,
     /// Commands queued since the last [`PageView::take_log`].
     log: Vec<String>,
+    /// The devices and the camera the fake core has.
+    hardware: Hardware,
 }
 
 impl PageView for CallPage {
@@ -204,9 +242,41 @@ impl CallPage {
                 self.media.mic_muted = *muted;
                 vec![self.local_media(room)]
             }
-            Command::Calls(CallsCmd::SetCameraOn { room, on, .. }) => {
-                self.media.camera_on = *on;
-                vec![self.local_media(room)]
+            Command::Calls(CallsCmd::SetCameraOn { request, room, on }) => {
+                if self.state.in_call() {
+                    self.media.camera_on = *on;
+                    vec![self.local_media(room)]
+                } else if *on && !self.hardware.camera_opens {
+                    vec![Event::Error {
+                        area: Area::Calls,
+                        request: Some(*request),
+                        kind: ErrorKind::Other("camera unavailable".to_owned()),
+                    }]
+                } else {
+                    vec![Event::Calls(CallsEvt::CameraPreview {
+                        request: *request,
+                        room: room.clone(),
+                        on: *on,
+                    })]
+                }
+            }
+            Command::Calls(CallsCmd::ListAudioDevices { request }) => {
+                vec![Event::Calls(CallsEvt::AudioDevices {
+                    request: *request,
+                    inputs: self.hardware.devices.inputs.clone(),
+                    outputs: self.hardware.devices.outputs.clone(),
+                    cameras: self.hardware.devices.cameras.clone(),
+                })]
+            }
+            Command::Calls(CallsCmd::SetAudioSettings { request, .. }) => {
+                vec![Event::Calls(CallsEvt::AudioSettingsSet {
+                    request: *request,
+                })]
+            }
+            Command::Calls(CallsCmd::SetCameraDevice { request, .. }) => {
+                vec![Event::Calls(CallsEvt::CameraDeviceSet {
+                    request: *request,
+                })]
             }
             Command::Calls(CallsCmd::Leave { request, room }) => {
                 vec![Event::Calls(CallsEvt::Left {
@@ -266,7 +336,8 @@ mod tests {
 
     #[test]
     fn script_join_sends_the_join() {
-        let out = scripted("ongoing", "click \"Join voice\"\n");
+        // The banner opens the lobby; the lobby's Join is the one that joins.
+        let out = scripted("ongoing", "click \"Join voice\"\nclick \"Join\"\n");
         assert!(out.contains("cmd: Calls(Join"), "{out}");
     }
 }

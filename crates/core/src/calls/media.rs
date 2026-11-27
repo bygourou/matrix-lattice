@@ -7,6 +7,8 @@
 
 #![cfg_attr(not(feature = "calls"), allow(dead_code))]
 
+use std::sync::Arc;
+
 use tracing::debug;
 #[cfg(feature = "calls")]
 use tracing::warn;
@@ -26,6 +28,7 @@ use std::collections::HashMap;
 use crate::api::calls::CallParticipantVm;
 use crate::api::calls::{AudioDeviceVm, AudioSettings};
 use crate::api::{DeviceId, UserId};
+use crate::ports::CameraSource;
 
 /// What a join starts the media with: the microphone muted or not, and the audio settings.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -152,6 +155,24 @@ pub(crate) async fn list_audio_devices() -> (Vec<AudioDeviceVm>, Vec<AudioDevice
 #[cfg(not(feature = "calls"))]
 pub(crate) async fn list_audio_devices() -> (Vec<AudioDeviceVm>, Vec<AudioDeviceVm>) {
     (Vec::new(), Vec::new())
+}
+
+/// The cameras of `port`, listed off the async runtime. Without a port, or when the listing fails,
+/// none.
+pub(crate) async fn list_cameras(port: Option<Arc<dyn CameraSource>>) -> Vec<AudioDeviceVm> {
+    let Some(port) = port else {
+        return Vec::new();
+    };
+    match tokio::task::spawn_blocking(move || port.devices()).await {
+        Ok(devices) => devices
+            .into_iter()
+            .map(|(id, name)| AudioDeviceVm { id, name })
+            .collect(),
+        Err(err) => {
+            debug!("cannot list the cameras: {err}");
+            Vec::new()
+        }
+    }
 }
 
 /// Publishes the microphone of `audio` in `live`, muted when `mic_muted`. `None` when the publish

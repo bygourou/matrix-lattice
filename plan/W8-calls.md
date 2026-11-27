@@ -65,37 +65,16 @@ Start with a 1-day spike (8.0) before committing to the rest.
   sender user and `member.id == member_id`. Keys go out as unpadded base64 (like matrix-js-sdk).
   Gaps: no "key recent enough" reuse on join; C++ sender key index after `set_key` unconfirmed; no live test yet.
   Manual (Em): encrypted DM call Lattice ↔ Element Call, both hear/see each other; a third member leaves, media keeps flowing.
-- [ ] **8.4 Call UI** (M4) — lobby (device preview), grid/spotlight layouts, controls, PiP
-  window, incoming call toast with ringtone.
-  Split (2026-11-26): 8.4a in-call view (banner "call in progress" + Join, participant grid with video/avatar,
-  speaking, muted, controls mic/camera/leave) built in `screens/call/` as `CallScreen`/`CallMessage` (the unit
-  stub `call::State` stays: other lanes build it literally), then app wiring in `app/*`; 8.4b lobby (preview,
-  device choice); 8.4c incoming toast + ringtone; 8.4d spotlight + PiP.
-  8.4a DONE (2026-11-26): `CallScreen` + app wiring (`app/calls.rs`: one screen per watched room, Watch/Unwatch
-  on room switch, a screen holding a call or a join survives the switch, frames subscription only in a call,
-  call view 3:2 above the room, banner above it otherwise). Local tile = own identity `user:device`. Gallery
-  page `call` (none, ongoing, joining, audio, video, many, error). Checks: ui 3483, gallery 843.
-  Gaps: the gallery page shows no own picture (no `set_own`); the banner says "0 participants" while a join is
-  pending with no members yet; logout clears the screens without UnwatchRoom.
-  Header buttons DONE (2026-11-27): voice/video in the room header → `room::Intent::StartCall` → `App::start_call`
-  joins the open room's call directly (ignored while in/joining it); 8.4b routes them through the lobby.
-  Next: 8.4b lobby.
-  **Done by W9:** `plan/features.md` got under a "Calls (W8)" heading: "8.2b camera:
-  local preview, camera publish, remote video frames" and "8.4a in-call UI: call-in-progress banner with Join,
-  participant grid with video, speaking and mute, mic/camera/leave controls".
-  **Hand-over (2026-11-26, session at context limit):** head `7eab451` + this note. Next session: 8.4b lobby
-  (screens/call: preview via SetCameraOn on a room not joined, CameraPreview, device lists from ListAudioDevices
-  and SetCameraDevice, Join with mic/camera toggles), then 8.4c toast, 8.4d; 8.3-B when W9 adds getrandom.
-  **Unblocked by W9 (2026-11-27, `room/update.rs` now W8-owned):** the header call buttons are built in `room/header.rs` (W8) but its call
-  site and the room `Message` match are in `room/update.rs` (W6, exhaustive match): wiring them needs either
-  `room/update.rs` ownership for one change or W9 to pass `Some(msg)` for voice/video and map it to the app.
-  **Gap (W5):** no mic-off, video-off or hang-up icons in `widgets/icon.rs`; the controls use MicOn/VideoCall/Close
-  with the state in the label.
-  **Done by W9 (2026-11-27, `reference` symlinked into this worktree):** `tools/import_element_i18n.py` could not read `reference/` in the agent sandbox: `i18n/fr/w8.ftl`
-  and `crates/ui/src/i18n/langs.rs` must be regenerated outside it (W9 or Em).
-  **Blocked / needs W9 (2026-11-27):** `plan/features.md` is still not in w8's `plan/ownership.txt` (the hook blocks
-  it). Lines to add under "Calls (W8)":
-  - 8.4a header call buttons: voice/video in a joined room's header start (join) the room's call.
+- [ ] **8.4 Call UI** (M4) — split: 8.4a in-call view, 8.4b lobby, 8.4c incoming toast + ringtone, 8.4d spotlight + PiP.
+  8.4a DONE (`7eab451`, header buttons `02d9f3a`): `screens/call` `CallScreen`, wiring `app/calls.rs`, gallery page `call`.
+  8.4b DONE (2026-11-27): `screens/call/lobby.rs`, opened by header voice/video and banner Join; preview via `SetCameraOn`
+  on a room not joined; mic/speaker/camera dropdowns (`AudioDevices.cameras`, `CameraSource::devices()`); toggles,
+  Join/Cancel; a failed join restores the lobby; a stray "on" preview is turned off. Gallery page `call-lobby`.
+  Gaps: dropdowns show "Default" even after an earlier choice (core doesn't report it); no mic-off/video-off/hang-up
+  icons (W5); logout clears screens without UnwatchRoom. Next: 8.4c.
+  Blocked / needs W9: plan/features.md not w8-owned; add under "Calls (W8)": "8.4a header call buttons: voice/video in a
+  room header open the call lobby." and "8.4b call lobby: camera preview, mic/speaker/camera choice, toggles, Join or Cancel."
+  Manual (Em): header Video → lobby shows your camera; switch camera/mic, toggle camera off/on, Cancel (camera light off); Video → Join → in call with the chosen media.
 - [ ] **8.5 Screen share** (M4) — capture per OS (`xcap`, platform feature `screen-capture`; `scap` was dropped in
   W0.1, `links = "alsa"` clash; PipeWire portal on
   Wayland), publish as screenshare track.

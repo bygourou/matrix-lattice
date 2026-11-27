@@ -4,6 +4,7 @@ w8-call-unmute = Riaccendi il microfono
 w8-call-muted = Silenziato
 w8-call-dismiss = Chiudi
 w8-call-microphone = Microfono
+w8-call-lobby-camera = Videocamera
 w8-call-default-device = Predefinito
 w8-call-lobby-join = Entra
 w8-call-lobby-cancel = Annulla

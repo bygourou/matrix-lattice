@@ -3,6 +3,7 @@ w8-call-mute = Mykistä mikrofoni
 w8-call-unmute = Poista mikrofonin mykistys
 w8-call-dismiss = Hylkää
 w8-call-microphone = Mikrofoni
+w8-call-lobby-camera = Kamera
 w8-call-default-device = Oletus
 w8-call-lobby-join = Liity
 w8-call-lobby-cancel = Peruuta

@@ -4,6 +4,7 @@ w8-call-unmute = Eemalda mikrofoni summutamine
 w8-call-muted = Summutatud
 w8-call-dismiss = Loobu
 w8-call-microphone = Mikrofon
+w8-call-lobby-camera = Kaamera
 w8-call-default-device = Tavaline
 w8-call-lobby-join = Liitu
 w8-call-lobby-cancel = Loobu

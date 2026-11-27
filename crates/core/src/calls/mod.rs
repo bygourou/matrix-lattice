@@ -427,14 +427,16 @@ impl CallsHandler {
             .clone()
     }
 
-    /// Lists the microphones and speakers. Without a device, or without the calls feature, the lists
-    /// are empty: this is never an error.
+    /// Lists the microphones, speakers and cameras. Without a device, or without the calls feature,
+    /// the lists are empty: this is never an error.
     async fn list_audio_devices(&self, ctx: &CoreCtx, request: RequestId) {
         let (inputs, outputs) = media::list_audio_devices().await;
+        let cameras = media::list_cameras(ctx.camera()).await;
         ctx.emit(Event::Calls(CallsEvt::AudioDevices {
             request,
             inputs,
             outputs,
+            cameras,
         }));
     }
 
@@ -599,7 +601,7 @@ mod tests {
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
 
     use crate::api::RequestId;
-    use crate::api::calls::{AudioSettings, VideoFrames};
+    use crate::api::calls::{AudioDeviceVm, AudioSettings, VideoFrames};
     use crate::calls::test_support::{FakeCamera, ROOM};
     use crate::ctx::AreaHandler;
     use crate::test_util::{await_event, test_config};
@@ -704,8 +706,65 @@ mod tests {
         assert!(
             matches!(
                 &event,
-                Event::Calls(CallsEvt::AudioDevices { request: answered, inputs, outputs })
-                    if *answered == request && inputs.is_empty() && outputs.is_empty()
+                Event::Calls(CallsEvt::AudioDevices { request: answered, inputs, outputs, cameras })
+                    if *answered == request && inputs.is_empty() && outputs.is_empty() && cameras.is_empty()
+            ),
+            "{event:?}"
+        );
+    }
+
+    /// A camera source that lists one camera and nothing else.
+    struct ListedCamera;
+
+    impl CameraSource for ListedCamera {
+        fn start(
+            &self,
+            _device: Option<&str>,
+            _frames: tokio::sync::mpsc::Sender<crate::ports::RgbaFrame>,
+        ) -> Result<crate::ports::CameraCapture, crate::ports::PortError> {
+            Err(crate::ports::PortError::Failed(
+                "not started in this test".to_owned(),
+            ))
+        }
+
+        fn devices(&self) -> Vec<(String, String)> {
+            vec![("2".to_owned(), "Front camera".to_owned())]
+        }
+    }
+
+    #[tokio::test]
+    async fn list_audio_devices_includes_cameras() {
+        let dir = tempfile::tempdir().unwrap();
+        let slot = Arc::new(OnceLock::new());
+        let port: Arc<dyn CameraSource> = Arc::new(ListedCamera);
+        let _ = slot.set(port);
+        let ctx = CoreCtx::with_media(
+            test_config(dir.path()),
+            broadcast::Sender::new(16),
+            watch::Sender::new(Arc::default()),
+            slot,
+        );
+        let mut events = ctx.subscribe_events();
+        let request = RequestId::next();
+
+        CallsHandler::default()
+            .handle(CallsCmd::ListAudioDevices { request }, &ctx)
+            .await;
+
+        let event = await_event(&mut events, Duration::from_secs(5), |event| {
+            matches!(event, Event::Calls(CallsEvt::AudioDevices { .. }))
+        })
+        .await
+        .expect("the devices are answered");
+        assert!(
+            matches!(
+                &event,
+                Event::Calls(CallsEvt::AudioDevices { request: answered, cameras, .. })
+                    if *answered == request
+                        && *cameras == vec![AudioDeviceVm {
+                            id: "2".to_owned(),
+                            name: "Front camera".to_owned(),
+                        }]
             ),
             "{event:?}"
         );

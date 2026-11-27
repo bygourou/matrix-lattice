@@ -3,6 +3,7 @@ w8-call-mute = ປິດສຽງໄມໂຄຣໂຟນ
 w8-call-unmute = ເປີດສຽງໄມໂຄຣໂຟນ
 w8-call-dismiss = ຍົກເລີກ
 w8-call-microphone = ໄມໂຄຣໂຟນ
+w8-call-lobby-camera = ກ້ອງຖ່າຍຮູບ
 w8-call-default-device = ຄ່າເລີ່ມຕົ້ນ
 w8-call-lobby-join = ເຂົ້າຮ່ວມ
 w8-call-lobby-cancel = ຍົກເລີກ

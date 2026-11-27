@@ -1,6 +1,7 @@
 //! The call lobby (8.4b): opened by the banner or the header buttons instead of a join. It shows this
-//! device's camera preview, the microphone and camera toggles, the microphone and speaker choice,
-//! and Join and Cancel. Its media choices are local until Join, which takes them.
+//! device's camera preview, the microphone and camera toggles, the microphone, speaker and camera
+//! choice, and Join and Cancel. The microphone and camera toggles are local until Join, which takes
+//! them. The device choices are applied at once: the core stores them for this and later calls.
 
 use std::fmt;
 
@@ -41,8 +42,16 @@ pub(super) struct Lobby {
     pub(super) input: Option<String>,
     /// The speaker chosen, by ID; `None` is the system default.
     pub(super) output: Option<String>,
+    /// The cameras, once listed.
+    pub(super) cameras: Vec<AudioDeviceVm>,
+    /// The camera chosen, by ID; `None` is the system default.
+    pub(super) camera: Option<String>,
     /// The device listing waiting for its answer.
     pub(super) devices_request: Option<RequestId>,
+    /// The camera choice waiting for its answer.
+    pub(super) camera_device: Option<RequestId>,
+    /// The audio settings waiting for their answer.
+    pub(super) settings_request: Option<RequestId>,
 }
 
 /// Which device a choice sets.
@@ -50,6 +59,7 @@ pub(super) struct Lobby {
 pub(super) enum Device {
     Input,
     Output,
+    Camera,
 }
 
 impl Device {
@@ -58,6 +68,7 @@ impl Device {
         match self {
             Device::Input => CallMessage::SelectInput(id),
             Device::Output => CallMessage::SelectOutput(id),
+            Device::Camera => CallMessage::SelectCamera(id),
         }
     }
 }
@@ -95,7 +106,11 @@ impl CallScreen {
             outputs: Vec::new(),
             input: None,
             output: None,
+            cameras: Vec::new(),
+            camera: None,
             devices_request: Some(devices_request),
+            camera_device: None,
+            settings_request: None,
         });
         self.error = None;
     }
@@ -137,26 +152,75 @@ impl CallScreen {
         }
     }
 
-    /// Chooses the microphone or the speaker of the lobby (`""` is the system default), and sends
-    /// both current choices as the audio settings.
+    /// Chooses the microphone, the speaker or the camera of the lobby (`""` is the system default).
+    /// The microphone and the speaker send both current choices as the audio settings; the camera
+    /// is sent on its own.
     pub(super) fn select_device(&mut self, device: Device, id: String) {
+        let chosen = (!id.is_empty()).then_some(id);
+        match device {
+            Device::Input => self.choose_audio(|lobby| lobby.input = chosen),
+            Device::Output => self.choose_audio(|lobby| lobby.output = chosen),
+            Device::Camera => self.select_camera(chosen),
+        }
+    }
+
+    /// Applies a microphone or speaker choice to the lobby, and sends both current choices as the
+    /// audio settings. The answer is awaited as `settings_request`.
+    fn choose_audio(&mut self, choose: impl FnOnce(&mut Lobby)) {
         let Some(lobby) = self.lobby.as_mut() else {
             return;
         };
-        let chosen = (!id.is_empty()).then_some(id);
-        match device {
-            Device::Input => lobby.input = chosen,
-            Device::Output => lobby.output = chosen,
-        }
+        choose(lobby);
         let settings = AudioSettings {
             input: lobby.input.clone(),
             output: lobby.output.clone(),
         };
         let request = RequestId::next();
+        lobby.settings_request = Some(request);
         self.outbox.push(Command::Calls(CallsCmd::SetAudioSettings {
             request,
             settings,
         }));
+    }
+
+    /// Chooses the camera of the lobby (`None` is the default camera). The core restarts a running
+    /// preview on it.
+    fn select_camera(&mut self, chosen: Option<String>) {
+        let Some(lobby) = self.lobby.as_mut() else {
+            return;
+        };
+        let device = chosen.clone();
+        lobby.camera = chosen;
+        let request = RequestId::next();
+        lobby.camera_device = Some(request);
+        self.outbox.push(Command::Calls(CallsCmd::SetCameraDevice {
+            request,
+            device,
+        }));
+    }
+
+    /// The answer to the audio settings of the lobby: they are stored, the choice is done.
+    pub(super) fn audio_settings_set(&mut self, request: RequestId) {
+        let Some(lobby) = self.lobby.as_mut() else {
+            return;
+        };
+        if lobby.settings_request == Some(request) {
+            lobby.settings_request = None;
+        }
+    }
+
+    /// Whether the lobby of this screen wants the camera preview: it is open and its camera is on.
+    /// A preview turned on otherwise is stray. Any request counts: the core has one preview, and an
+    /// older answer arriving while a newer "on" is pending must not turn the camera off.
+    pub fn lobby_wants_camera(&self) -> bool {
+        self.lobby.as_ref().is_some_and(|lobby| lobby.camera_on)
+    }
+
+    /// Opens the lobby again after its join failed, with the media it had. A camera on in it is
+    /// turned on again, as its preview was stopped by the join.
+    pub(super) fn restore_lobby(&mut self, mut lobby: Lobby) {
+        lobby.preview = lobby.camera_on.then(|| self.preview_request(true));
+        self.lobby = Some(lobby);
     }
 
     /// The answer listing the devices: it fills the lists of the lobby waiting for it.
@@ -165,6 +229,7 @@ impl CallScreen {
         request: RequestId,
         inputs: &[AudioDeviceVm],
         outputs: &[AudioDeviceVm],
+        cameras: &[AudioDeviceVm],
     ) {
         let Some(lobby) = self.lobby.as_mut() else {
             return;
@@ -175,33 +240,46 @@ impl CallScreen {
         lobby.devices_request = None;
         lobby.inputs = inputs.to_vec();
         lobby.outputs = outputs.to_vec();
+        lobby.cameras = cameras.to_vec();
     }
 
-    /// The answer to the lobby's camera command. A camera that could not turn on is off, and says so.
-    pub(super) fn camera_preview(&mut self, request: RequestId, on: bool) {
+    /// The answer to a camera choice of the lobby: the device is stored, the choice is done.
+    pub(super) fn camera_device_set(&mut self, request: RequestId) {
         let Some(lobby) = self.lobby.as_mut() else {
             return;
         };
-        if lobby.preview != Some(request) {
-            return;
+        if lobby.camera_device == Some(request) {
+            lobby.camera_device = None;
         }
-        lobby.preview = None;
-        if !on && lobby.camera_on {
-            lobby.camera_on = false;
-            self.error = Some(t!("w8-call-camera-unavailable"));
+    }
+
+    /// The answer to the lobby's current camera command. Its camera is on or off as the command
+    /// said; a camera that could not start is reported by its error instead.
+    pub(super) fn camera_preview(&mut self, request: RequestId) {
+        let Some(lobby) = self.lobby.as_mut() else {
+            return;
+        };
+        if lobby.preview == Some(request) {
+            lobby.preview = None;
         }
     }
 
     /// The error answering the lobby's requests, if it is one. The devices stay empty; a camera
-    /// that failed is off and reported. Returns nothing: other requests are not the lobby's.
+    /// that failed is off and reported; a device choice that failed is reported. Other requests are
+    /// not the lobby's, and nothing is done for them.
     pub(super) fn lobby_error(&mut self, request: RequestId) {
         let Some(lobby) = self.lobby.as_mut() else {
             return;
         };
         if lobby.devices_request == Some(request) {
             lobby.devices_request = None;
-        } else if lobby.preview == Some(request) {
+        } else if lobby.settings_request == Some(request) {
+            lobby.settings_request = None;
+            self.error = Some(t!("w8-call-lobby-device-failed"));
+        } else if lobby.preview == Some(request) || lobby.camera_device == Some(request) {
+            // A camera choice whose restart failed leaves the camera off, as a failed preview does.
             lobby.preview = None;
+            lobby.camera_device = None;
             lobby.camera_on = false;
             self.error = Some(t!("w8-call-camera-unavailable"));
         }
@@ -274,7 +352,7 @@ pub(super) fn view<'a>(
     .width(Length::Fill)
     .center_x(Length::Fill);
 
-    let devices = row![
+    let mut devices = row![
         device_field(
             t!("w8-call-microphone"),
             &lobby.inputs,
@@ -291,6 +369,15 @@ pub(super) fn view<'a>(
         ),
     ]
     .spacing(tokens.space.x3);
+    if !lobby.cameras.is_empty() {
+        devices = devices.push(device_field(
+            t!("w8-call-lobby-camera"),
+            &lobby.cameras,
+            lobby.camera.as_deref(),
+            Device::Camera,
+            tokens,
+        ));
+    }
 
     let cancel = button::tertiary(&t!("w8-call-lobby-cancel"), Some(CallMessage::CancelLobby));
     let join = button::primary(
@@ -339,9 +426,13 @@ fn preview<'a>(state: &'a CallScreen, lobby: &Lobby, tokens: &Tokens) -> Element
             .height(Length::Fill)
             .into(),
         None => container(
-            text(t!("w8-call-camera-is-off"))
-                .size(tokens.font.size_body_md)
-                .color(tokens.colors.text_secondary),
+            text(if lobby.camera_on {
+                t!("w8-call-lobby-camera-starting")
+            } else {
+                t!("w8-call-camera-is-off")
+            })
+            .size(tokens.font.size_body_md)
+            .color(tokens.colors.text_secondary),
         )
         .center(Length::Fill)
         .into(),

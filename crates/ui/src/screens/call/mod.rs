@@ -66,6 +66,8 @@ pub struct CallScreen {
     joined: bool,
     /// The join waiting for its answer.
     joining: Option<RequestId>,
+    /// The lobby the pending join was sent from: it is open again if the join fails.
+    joining_lobby: Option<lobby::Lobby>,
     /// The leave waiting for its answer.
     leaving: Option<RequestId>,
     /// The local media of this device in the call.
@@ -100,6 +102,8 @@ pub enum CallMessage {
     SelectInput(String),
     /// The user chose the speaker of the lobby, by device ID (`""` is the system default).
     SelectOutput(String),
+    /// The user chose the camera of the lobby, by device ID (`""` is the default camera).
+    SelectCamera(String),
     /// The user pressed the microphone button.
     ToggleMic,
     /// The user pressed the camera button.
@@ -122,6 +126,7 @@ impl CallScreen {
             call: None,
             joined: false,
             joining: None,
+            joining_lobby: None,
             leaving: None,
             local: LocalMediaVm {
                 audio_available: false,
@@ -177,6 +182,7 @@ impl CallScreen {
             CallMessage::CancelLobby => self.cancel_lobby(),
             CallMessage::SelectInput(id) => self.select_device(lobby::Device::Input, id),
             CallMessage::SelectOutput(id) => self.select_device(lobby::Device::Output, id),
+            CallMessage::SelectCamera(id) => self.select_device(lobby::Device::Camera, id),
             CallMessage::ToggleMic => self.toggle_mic(),
             CallMessage::ToggleCamera => self.toggle_camera(),
             CallMessage::Leave => self.leave(),
@@ -194,7 +200,11 @@ impl CallScreen {
             return;
         }
         let (intent, mic_muted, camera_on) = match self.close_lobby() {
-            Some(lobby) => (lobby.intent, lobby.mic_muted, lobby.camera_on),
+            Some(lobby) => {
+                let media = (lobby.intent.clone(), lobby.mic_muted, lobby.camera_on);
+                self.joining_lobby = Some(lobby);
+                media
+            }
             None => {
                 let camera_on = matches!(intent, CallIntent::Video);
                 (intent, false, camera_on)
@@ -311,6 +321,7 @@ impl CallScreen {
             {
                 self.joined = true;
                 self.joining = None;
+                self.joining_lobby = None;
             }
             CallsEvt::Left { room, .. } if self.is_ours(room) => self.left(),
             CallsEvt::LocalMedia { room, media } if self.is_ours(room) => {
@@ -326,14 +337,17 @@ impl CallScreen {
             CallsEvt::Speakers { room, identities } if self.is_ours(room) => {
                 self.speakers = identities.iter().cloned().collect();
             }
-            CallsEvt::CameraPreview { request, room, on } if self.is_ours(room) => {
-                self.camera_preview(*request, *on);
+            CallsEvt::CameraPreview { request, room, .. } if self.is_ours(room) => {
+                self.camera_preview(*request);
             }
             CallsEvt::AudioDevices {
                 request,
                 inputs,
                 outputs,
-            } => self.audio_devices(*request, inputs, outputs),
+                cameras,
+            } => self.audio_devices(*request, inputs, outputs, cameras),
+            CallsEvt::AudioSettingsSet { request } => self.audio_settings_set(*request),
+            CallsEvt::CameraDeviceSet { request } => self.camera_device_set(*request),
             _ => {}
         }
     }
@@ -343,6 +357,9 @@ impl CallScreen {
         if self.joining == Some(request) {
             self.joining = None;
             self.error = Some(t!("w8-call-join-failed"));
+            if let Some(lobby) = self.joining_lobby.take() {
+                self.restore_lobby(lobby);
+            }
         } else if self.leaving == Some(request) {
             self.leaving = None;
             self.error = Some(t!("w8-call-leave-failed"));

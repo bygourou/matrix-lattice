@@ -91,9 +91,9 @@ pub enum CallsCmd {
         /// The camera, by its platform ID; `None` is the default camera.
         device: Option<String>,
     },
-    /// Lists the audio devices: answered by [`CallsEvt::AudioDevices`]. Empty lists when there is no
-    /// audio device or the build has no calls feature; never an error. Outside a call it briefly
-    /// opens the platform audio (may trigger the OS microphone permission prompt).
+    /// Lists the audio devices and the cameras: answered by [`CallsEvt::AudioDevices`]. Empty lists
+    /// when there is no audio device or the build has no calls feature; never an error. Outside a
+    /// call it briefly opens the platform audio (may trigger the OS microphone permission prompt).
     ListAudioDevices {
         /// Echoed back in the answer.
         request: RequestId,
@@ -209,6 +209,8 @@ pub enum CallsEvt {
         inputs: Vec<AudioDeviceVm>,
         /// The speakers.
         outputs: Vec<AudioDeviceVm>,
+        /// The cameras, ids for `SetCameraDevice`; empty without a camera source.
+        cameras: Vec<AudioDeviceVm>,
     },
     /// Answer to [`CallsCmd::SetAudioSettings`].
     AudioSettingsSet {

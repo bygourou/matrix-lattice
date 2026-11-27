@@ -4,6 +4,7 @@ w8-call-unmute = 마이크 음소거 해제
 w8-call-muted = 음소거
 w8-call-dismiss = 버리기
 w8-call-microphone = 마이크
+w8-call-lobby-camera = 카메라
 w8-call-default-device = 기본
 w8-call-lobby-join = 참가
 w8-call-lobby-cancel = 취소

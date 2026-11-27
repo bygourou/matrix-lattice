@@ -3,6 +3,7 @@ w8-call-mute = Microfoon dempen
 w8-call-unmute = Microfoon inschakelen
 w8-call-dismiss = Sluiten
 w8-call-microphone = Microfoon
+w8-call-lobby-camera = Camera
 w8-call-default-device = Standaard
 w8-call-lobby-join = Deelnemen
 w8-call-lobby-cancel = Annuleer

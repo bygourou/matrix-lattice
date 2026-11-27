@@ -101,6 +101,19 @@ fn calls_room(evt: &CallsEvt) -> Option<&RoomId> {
     }
 }
 
+/// The camera preview of `event` that no lobby wants: an answer that turned the camera on for a
+/// lobby closed since, or whose camera was turned off since. Returns its room. The core runs each
+/// camera command on its own, so an "on" answer can arrive after the "off" that cancelled it.
+fn stray_preview(screens: &BTreeMap<RoomId, CallScreen>, event: &Event) -> Option<RoomId> {
+    let Event::Calls(CallsEvt::CameraPreview { room, on: true, .. }) = event else {
+        return None;
+    };
+    let wanted = screens
+        .get(room)
+        .is_some_and(CallScreen::lobby_wants_camera);
+    (!wanted).then(|| room.clone())
+}
+
 /// Gives a core event to the screens it concerns: a calls event to the screen of its room, an error
 /// and the room-less answers (the device lists, the settings, the camera) to every screen (each one
 /// matches its own request). Returns the commands the screens queued.
@@ -174,9 +187,18 @@ impl App {
 
     /// Applies a core event to the call screens: a calls event goes to the screen of its room, an
     /// error to every screen (each one matches its own request). Their commands are sent. A call
-    /// that ended outside the open room drops that room's screen.
+    /// that ended outside the open room drops that room's screen. A stray camera preview is turned
+    /// off again.
     pub(super) fn calls_event(&mut self, event: &Event) {
-        let mut cmds = route_event(&mut self.call_screens, event);
+        let mut cmds = Vec::new();
+        if let Some(room) = stray_preview(&self.call_screens, event) {
+            cmds.push(Command::Calls(CallsCmd::SetCameraOn {
+                request: RequestId::next(),
+                room,
+                on: false,
+            }));
+        }
+        cmds.extend(route_event(&mut self.call_screens, event));
         if let Event::Calls(CallsEvt::Left { room, .. }) = event {
             cmds.extend(drop_ended(
                 &mut self.call_screens,
@@ -494,5 +516,47 @@ mod tests {
             ] if *room == a
         ));
         assert!(!screens.contains_key(&a));
+    }
+
+    #[test]
+    fn late_preview_without_lobby_turns_camera_off() {
+        let design = room("!design:lattice.test");
+        let (mut app, mut endpoint) = app_in_room("!design:lattice.test");
+        let _ = drain(&mut endpoint);
+
+        // The lobby of a video call starts its preview.
+        let _ = app.start_call(CallIntent::Video);
+        let preview = drain(&mut endpoint)
+            .iter()
+            .find_map(|command| match command {
+                Command::Calls(CallsCmd::SetCameraOn {
+                    request, on: true, ..
+                }) => Some(*request),
+                _ => None,
+            })
+            .expect("the lobby starts its preview");
+
+        // The preview answer of the lobby's current request is not stray.
+        app.calls_event(&Event::Calls(CallsEvt::CameraPreview {
+            request: preview,
+            room: design.clone(),
+            on: true,
+        }));
+        assert!(drain(&mut endpoint).is_empty());
+
+        // The lobby is cancelled, then the "on" answer of an older request comes late: it is turned
+        // off again.
+        let _ = app.call_view_message(design.clone(), CallMessage::CancelLobby);
+        let _ = drain(&mut endpoint);
+        app.calls_event(&Event::Calls(CallsEvt::CameraPreview {
+            request: preview,
+            room: design.clone(),
+            on: true,
+        }));
+        let commands = drain(&mut endpoint);
+        assert!(matches!(
+            commands.as_slice(),
+            [Command::Calls(CallsCmd::SetCameraOn { room, on: false, .. })] if *room == design
+        ));
     }
 }

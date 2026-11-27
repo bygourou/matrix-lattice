@@ -3,6 +3,7 @@ w8-call-mute = Þagga niður í hljóðnema
 w8-call-unmute = Kveikja á hljóðnema
 w8-call-dismiss = Hunsa
 w8-call-microphone = Hljóðnemi
+w8-call-lobby-camera = Myndavél
 w8-call-default-device = Sjálfgefið
 w8-call-lobby-join = Taka þátt
 w8-call-lobby-cancel = Hætta við
