@@ -4,6 +4,7 @@
 //! are plain `lattice_core::api` data; no network, no camera.
 
 use iced::Element;
+use iced::widget::{container, text};
 use lattice_core::api::calls::{CallIntent, CallsCmd, CallsEvt, LocalMediaVm};
 use lattice_core::api::{Area, Command, ErrorKind, Event, RequestId};
 use ui::screens::call::pip;
@@ -17,8 +18,8 @@ const ROOM_NAME: &str = "Design review";
 
 /// The page, with fixtures `none` (default), `ongoing`, `joining`, `audio`, `video`, `many`,
 /// `error`, `spotlight` (the video call in the spotlight layout), `pip` (the card of the video
-/// call, alone) and `sharing` (the video call, this device sharing its screen, the share picker
-/// open).
+/// call, alone), `sharing` (the video call, this device sharing its screen, the share picker
+/// open) and `no-screen` (the video call with no screen source: no share button).
 pub fn page() -> Page {
     Page {
         name: "call",
@@ -33,6 +34,7 @@ pub fn page() -> Page {
             "spotlight",
             "pip",
             "sharing",
+            "no-screen",
         ],
         build,
     }
@@ -44,6 +46,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "joining" => joining(),
         "audio" => joined(CallIntent::Audio, 2),
         "video" => video(),
+        "no-screen" => no_screen(),
         "many" => joined(CallIntent::Audio, fixtures::NAMES.len()),
         "error" => failed_join(),
         "spotlight" => spotlight(),
@@ -56,6 +59,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         mic_muted: false,
         camera_on: matches!(fixture, "video" | "spotlight" | "pip" | "sharing"),
         screen_sharing: fixture == "sharing",
+        screen_share_available: fixture != "no-screen",
     };
     page_of(state, media, Hardware::default(), fixture == "pip")
 }
@@ -146,6 +150,7 @@ fn joined(intent: CallIntent, remotes: usize) -> CallScreen {
             mic_muted: false,
             camera_on: video,
             screen_sharing: false,
+            screen_share_available: true,
         },
     }));
     for (index, name) in fixtures::NAMES.iter().take(remotes).enumerate() {
@@ -172,6 +177,22 @@ fn spotlight() -> CallScreen {
 }
 
 /// A video call: the camera of this device and of two remote participants is on.
+/// The video call with no screen source: the share button is not offered.
+fn no_screen() -> CallScreen {
+    let mut state = video();
+    state.on_event(&Event::Calls(CallsEvt::LocalMedia {
+        room: fixtures::room(),
+        media: LocalMediaVm {
+            audio_available: true,
+            mic_muted: false,
+            camera_on: true,
+            screen_sharing: false,
+            screen_share_available: false,
+        },
+    }));
+    state
+}
+
 fn video() -> CallScreen {
     let mut state = joined(CallIntent::Video, 2);
     let room = fixtures::room();
@@ -205,6 +226,7 @@ fn sharing() -> CallScreen {
             mic_muted: false,
             camera_on: true,
             screen_sharing: true,
+            screen_share_available: true,
         },
     }));
     let _ = state.update(CallMessage::Frames(fixtures::frames(vec![
@@ -266,6 +288,12 @@ impl PageView for CallPage {
         if self.card {
             return pip::pip(&self.state, ROOM_NAME).map(PageMsg::new);
         }
+        // The real call view draws nothing without a call; the gallery says so.
+        if self.state.is_idle() {
+            return container(text("No call in this room."))
+                .padding(16.0)
+                .into();
+        }
         self.state.view().map(PageMsg::new)
     }
 
@@ -304,6 +332,7 @@ impl CallPage {
                     mic_muted: *mic_muted,
                     camera_on: *camera_on,
                     screen_sharing: false,
+                    screen_share_available: self.media.screen_share_available,
                 };
                 vec![
                     Event::Calls(CallsEvt::Joined {
@@ -452,11 +481,23 @@ mod tests {
     #[test]
     fn pip_shows_the_card_of_the_call() {
         let out = dump("pip");
-        for wanted in ["Design review", "Mute microphone", "Leave call"] {
+        for wanted in [
+            "Design review",
+            "Mute microphone",
+            "Leave call",
+            "Share screen",
+        ] {
             assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
         }
         // Alone: the screen (its banner and tiles) is not in the card.
         assert!(!out.contains("Spotlight"), "{out}");
+    }
+
+    #[test]
+    fn no_screen_source_hides_the_share_button() {
+        let out = dump("no-screen");
+        assert!(out.contains("Spotlight"), "{out}");
+        assert!(!out.contains("Share screen"), "{out}");
     }
 
     #[test]

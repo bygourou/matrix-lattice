@@ -175,17 +175,19 @@ pub(crate) async fn list_cameras(port: Option<Arc<dyn CameraSource>>) -> Vec<Aud
     }
 }
 
-/// The screens and windows of `port`, listed off the async runtime. Without a port, or when the
-/// listing fails, none.
-pub(crate) async fn list_screens(port: Option<Arc<dyn ScreenSource>>) -> Vec<ScreenSourceInfo> {
+/// The screens and windows of `port`, listed off the async runtime. Without a port, none. A listing
+/// that does not run to its end (the blocking task failed) is an error, with its message.
+pub(crate) async fn list_screens(
+    port: Option<Arc<dyn ScreenSource>>,
+) -> Result<Vec<ScreenSourceInfo>, String> {
     let Some(port) = port else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     match tokio::task::spawn_blocking(move || port.sources()).await {
-        Ok(sources) => sources,
+        Ok(sources) => Ok(sources),
         Err(err) => {
             debug!("cannot list the screens: {err}");
-            Vec::new()
+            Err(err.to_string())
         }
     }
 }

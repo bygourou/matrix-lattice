@@ -229,8 +229,17 @@ fn controls<'a>(state: &CallScreen, tokens: &Tokens) -> Element<'a, CallMessage>
 
     let leave = leave_button(tokens, !busy);
 
+    let mut items: Vec<Element<'a, CallMessage>> = vec![mic, camera];
+    // No share without a screen source to share (the core reports it); a share in progress keeps
+    // its button to stop it.
+    if state.local.screen_share_available || state.local.screen_sharing {
+        items.push(share_button.into());
+    }
+    items.push(layout_button.into());
+    items.push(leave);
+
     container(
-        row![mic, camera, share_button, layout_button, leave]
+        row(items)
             .spacing(tokens.space.x3)
             .align_y(Vertical::Center),
     )

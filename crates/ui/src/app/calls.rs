@@ -492,8 +492,12 @@ impl App {
         if matches!(message, CallMessage::ReturnToCall) {
             return self.open_room(&room);
         }
+        // The share of the card opens the room too: the share picker is drawn in the call view.
+        let open = (matches!(message, CallMessage::OpenScreenPicker)
+            && self.room.current() != Some(&room))
+        .then(|| self.open_room(&room));
         let Some(screen) = self.call_screens.get_mut(&room) else {
-            return Task::none();
+            return open.unwrap_or_else(Task::none);
         };
         let task = screen
             .update(message)
@@ -502,7 +506,10 @@ impl App {
         for cmd in cmds {
             self.send(cmd);
         }
-        task
+        match open {
+            Some(open) => Task::batch([open, task]),
+            None => task,
+        }
     }
 
     /// The call the picture-in-picture card shows: the first joined call (in room order) whose room

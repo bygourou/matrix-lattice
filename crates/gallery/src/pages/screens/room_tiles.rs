@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use iced::Element;
-use iced::widget::column;
 use iced::widget::image::Handle;
+use iced::widget::{column, container, text};
 use lattice_core::api::media::MapTileError;
 use lattice_core::api::timeline::{TimelineCmd, TimelineEvt, TimelineItem};
 use lattice_core::api::{Area, Command, ErrorKind, Event, MediaCmd, MediaEvt, RoomId};
@@ -319,7 +319,14 @@ impl PageView for TilesPage {
             .iter()
             .map(|item| self.state.view(item, &self.room, &self.ext, &ctx))
             .collect();
-        let content: Element<'_, app::Message> = column(rows).into();
+        // The real timeline shows no rows for an empty room either; the gallery says so.
+        let content: Element<'_, app::Message> = if rows.is_empty() {
+            container(text("No events in this room."))
+                .padding(16.0)
+                .into()
+        } else {
+            column(rows).into()
+        };
         content.map(PageMsg::new)
     }
 

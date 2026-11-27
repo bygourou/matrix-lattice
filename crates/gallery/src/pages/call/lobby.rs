@@ -58,6 +58,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         mic_muted: false,
         camera_on: false,
         screen_sharing: false,
+        screen_share_available: true,
     };
     page_with(state, media, hardware)
 }

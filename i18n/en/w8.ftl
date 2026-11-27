@@ -59,3 +59,4 @@ w8-call-share-screens = Screens
 w8-call-share-windows = Windows
 w8-call-share-none = No screen to share
 w8-call-share-failed = Couldn't share the screen.
+w8-call-share-list-failed = Couldn't list the screens and windows to share.

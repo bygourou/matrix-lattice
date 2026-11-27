@@ -446,10 +446,16 @@ impl CallsHandler {
     }
 
     /// Lists the screens and windows that can be shared: answered by `ScreenSources`, empty without a
-    /// screen source.
+    /// screen source. A listing that fails is an error of the request.
     async fn list_screen_sources(&self, ctx: &CoreCtx, request: RequestId) {
-        let sources = media::list_screens(ctx.screen()).await;
-        ctx.emit(Event::Calls(CallsEvt::ScreenSources { request, sources }));
+        match media::list_screens(ctx.screen()).await {
+            Ok(sources) => ctx.emit(Event::Calls(CallsEvt::ScreenSources { request, sources })),
+            Err(message) => ctx.error(
+                Area::Calls,
+                Some(request),
+                crate::api::ErrorKind::Other(message),
+            ),
+        }
     }
 
     /// Starts, switches or stops the screen share of this device in the call of `room`, answered with
@@ -1346,6 +1352,58 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// A screen port whose listing panics: the blocking task fails.
+    struct FailingScreen;
+
+    impl ScreenSource for FailingScreen {
+        fn sources(&self) -> Vec<crate::api::calls::ScreenSourceInfo> {
+            panic!("the listing fails")
+        }
+
+        fn start(
+            &self,
+            _source: &str,
+            _frames: tokio::sync::mpsc::Sender<crate::ports::RgbaFrame>,
+        ) -> Result<crate::ports::ScreenCapture, crate::ports::PortError> {
+            panic!("no capture in this test")
+        }
+    }
+
+    #[tokio::test]
+    async fn list_screen_sources_that_fails_is_an_error_of_the_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let slot = Arc::new(OnceLock::new());
+        let port: Arc<dyn ScreenSource> = Arc::new(FailingScreen);
+        let _ = slot.set(port);
+        let ctx = CoreCtx::with_media(
+            test_config(dir.path()),
+            broadcast::Sender::new(64),
+            watch::Sender::new(Arc::default()),
+            Arc::default(),
+            slot,
+        );
+        let mut events = ctx.subscribe_events();
+        let request = RequestId::next();
+
+        CallsHandler::default()
+            .handle(CallsCmd::ListScreenSources { request }, &ctx)
+            .await;
+
+        let event = await_event(&mut events, Duration::from_secs(5), |event| {
+            matches!(event, Event::Error { request: Some(answered), .. } if *answered == request)
+        })
+        .await
+        .expect("the listing is answered with an error");
+        assert!(matches!(
+            event,
+            Event::Error {
+                area: Area::Calls,
+                kind: crate::api::ErrorKind::Other(_),
+                ..
+            }
+        ));
     }
 
     #[tokio::test]

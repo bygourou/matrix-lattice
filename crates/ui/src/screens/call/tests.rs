@@ -88,6 +88,7 @@ fn local(mic_muted: bool) -> LocalMediaVm {
         mic_muted,
         camera_on: false,
         screen_sharing: false,
+        screen_share_available: true,
     }
 }
 
@@ -1201,6 +1202,7 @@ fn leaving_resets_the_local_media() {
             mic_muted: false,
             camera_on: false,
             screen_sharing: false,
+            screen_share_available: false,
         }
     );
 }
@@ -1223,6 +1225,21 @@ fn share_commands_need_the_call() {
     let _ = state.update(CallMessage::ShareScreen("monitor:1".to_owned()));
     let _ = state.update(CallMessage::StopScreenShare);
     assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn failed_listing_is_an_error_of_the_picker() {
+    let mut state = joined(local(false));
+    let _ = state.update(CallMessage::OpenScreenPicker);
+    let request = list_request(&mut state);
+    state.on_event(&Event::Error {
+        area: Area::Calls,
+        request: Some(request),
+        kind: ErrorKind::Other("listing".to_owned()),
+    });
+    assert!(state.screen_sources.is_none());
+    assert!(state.listing.is_none());
+    assert_eq!(state.error, Some(t!("w8-call-share-list-failed")));
 }
 
 #[test]

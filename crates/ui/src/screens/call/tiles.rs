@@ -325,11 +325,28 @@ fn tile<'a>(
         .height(Length::Fill)
         .clip(true)
         .into(),
-        None => container(Avatar::new(id, Some(name)).size(avatar::LG).view())
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center(Length::Fill)
-            .into(),
+        None => {
+            // The avatar's disc is dark in the dark theme, close to the tile's fill: a ring in the
+            // interactive border token keeps its edge visible. The padding keeps the ring outside the
+            // disc: a border is painted under its content.
+            let ring = colors.border_interactive_primary;
+            let radius = tokens.radius.full;
+            let disc = container(Avatar::new(id, Some(name)).size(avatar::LG).view())
+                .padding(1.0)
+                .style(move |_| container::Style {
+                    border: Border {
+                        color: ring,
+                        width: 1.0,
+                        radius: radius.into(),
+                    },
+                    ..container::Style::default()
+                });
+            container(disc)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center(Length::Fill)
+                .into()
+        }
     };
 
     let mut label = row![

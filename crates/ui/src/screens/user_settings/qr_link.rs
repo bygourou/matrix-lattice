@@ -365,7 +365,8 @@ pub fn view<'a>(grant: &'a Grant, tokens: &Tokens) -> Element<'a, Message> {
         );
     } else {
         let cancel = (!grant.is_cancelling()).then_some(Message::CancelLink);
-        items.push(button::tertiary(&t!("auth-cancel"), cancel).into());
+        // A link, not a tertiary button: its padding would indent the label off the column's edge.
+        items.push(button::link(&t!("auth-cancel"), cancel).into());
     }
     column(items)
         .spacing(tokens.space.x2)
