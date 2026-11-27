@@ -3,3 +3,7 @@ w8-call-mute = Izslēgt mikrofonu
 w8-call-unmute = Ieslēgt mikrofonu
 w8-call-muted = Apklusināti
 w8-call-dismiss = Atmest
+w8-call-microphone = Mikrofons
+w8-call-default-device = Noklusējuma
+w8-call-lobby-join = Pievienoties
+w8-call-lobby-cancel = Atcelt

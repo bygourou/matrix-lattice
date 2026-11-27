@@ -8,6 +8,7 @@
 //! [`Command`]s, the app sends what [`CallScreen::take_outbox`] returns, and the core's events come
 //! back to [`CallScreen::on_event`].
 
+mod lobby;
 mod tiles;
 mod view;
 
@@ -79,6 +80,8 @@ pub struct CallScreen {
     frames: BTreeMap<VideoKey, Arc<[u8]>>,
     /// The error to show, as text.
     error: Option<String>,
+    /// The lobby of the call, while it is open (see [`lobby::Lobby`]).
+    lobby: Option<lobby::Lobby>,
     /// Commands waiting for the app to send them.
     outbox: Vec<Command>,
 }
@@ -86,8 +89,17 @@ pub struct CallScreen {
 /// Messages of the call screen.
 #[derive(Debug, Clone)]
 pub enum CallMessage {
-    /// The user pressed a Join button, with the media to start with.
+    /// The user pressed a Join button. With a lobby open, the join takes the lobby's media; without
+    /// one, it starts with `intent`.
     Join(CallIntent),
+    /// The user pressed a call button (voice or video): opens the lobby for `intent`.
+    OpenLobby(CallIntent),
+    /// The user pressed Cancel in the lobby.
+    CancelLobby,
+    /// The user chose the microphone of the lobby, by device ID (`""` is the system default).
+    SelectInput(String),
+    /// The user chose the speaker of the lobby, by device ID (`""` is the system default).
+    SelectOutput(String),
     /// The user pressed the microphone button.
     ToggleMic,
     /// The user pressed the camera button.
@@ -121,6 +133,7 @@ impl CallScreen {
             video: BTreeMap::new(),
             frames: BTreeMap::new(),
             error: None,
+            lobby: None,
             outbox: Vec::new(),
         }
     }
@@ -160,6 +173,10 @@ impl CallScreen {
     pub fn update(&mut self, message: CallMessage) -> Task<CallMessage> {
         match message {
             CallMessage::Join(intent) => self.join(intent),
+            CallMessage::OpenLobby(intent) => self.open_lobby(intent),
+            CallMessage::CancelLobby => self.cancel_lobby(),
+            CallMessage::SelectInput(id) => self.select_device(lobby::Device::Input, id),
+            CallMessage::SelectOutput(id) => self.select_device(lobby::Device::Output, id),
             CallMessage::ToggleMic => self.toggle_mic(),
             CallMessage::ToggleCamera => self.toggle_camera(),
             CallMessage::Leave => self.leave(),
@@ -169,27 +186,39 @@ impl CallScreen {
         Task::none()
     }
 
-    /// Queues the join with `intent`: the microphone starts unmuted, the camera on for a video call.
-    /// Nothing happens while the call is joined or a join is pending.
+    /// Queues the join. With a lobby open, the join takes the lobby's intent, microphone and camera,
+    /// and the lobby closes. Without one, it starts with `intent`: the microphone unmuted, the camera
+    /// on for a video call. Nothing happens while the call is joined or a join is pending.
     fn join(&mut self, intent: CallIntent) {
         if self.joined || self.joining.is_some() {
             return;
         }
-        let camera_on = matches!(intent, CallIntent::Video);
+        let (intent, mic_muted, camera_on) = match self.close_lobby() {
+            Some(lobby) => (lobby.intent, lobby.mic_muted, lobby.camera_on),
+            None => {
+                let camera_on = matches!(intent, CallIntent::Video);
+                (intent, false, camera_on)
+            }
+        };
         let request = RequestId::next();
         self.outbox.push(Command::Calls(CallsCmd::Join {
             request,
             room: self.room.clone(),
             intent,
-            mic_muted: false,
+            mic_muted,
             camera_on,
         }));
         self.joining = Some(request);
         self.error = None;
     }
 
-    /// Queues the inverse of the microphone state, when this device is in the call.
+    /// Flips the microphone of the lobby, or queues the inverse of the microphone state when this
+    /// device is in the call.
     fn toggle_mic(&mut self) {
+        if self.lobby.is_some() {
+            self.toggle_lobby_mic();
+            return;
+        }
         if !self.can_act() {
             return;
         }
@@ -201,8 +230,13 @@ impl CallScreen {
         }));
     }
 
-    /// Queues the inverse of the camera state, when this device is in the call.
+    /// Flips the camera of the lobby (its preview), or queues the inverse of the camera state when
+    /// this device is in the call.
     fn toggle_camera(&mut self) {
+        if self.lobby.is_some() {
+            self.toggle_lobby_camera();
+            return;
+        }
         if !self.can_act() {
             return;
         }
@@ -292,11 +326,19 @@ impl CallScreen {
             CallsEvt::Speakers { room, identities } if self.is_ours(room) => {
                 self.speakers = identities.iter().cloned().collect();
             }
+            CallsEvt::CameraPreview { request, room, on } if self.is_ours(room) => {
+                self.camera_preview(*request, *on);
+            }
+            CallsEvt::AudioDevices {
+                request,
+                inputs,
+                outputs,
+            } => self.audio_devices(*request, inputs, outputs),
             _ => {}
         }
     }
 
-    /// The error answering the pending join or leave, if it is one.
+    /// The error answering the pending join, leave or lobby request, if it is one.
     fn on_error(&mut self, request: RequestId) {
         if self.joining == Some(request) {
             self.joining = None;
@@ -304,6 +346,8 @@ impl CallScreen {
         } else if self.leaving == Some(request) {
             self.leaving = None;
             self.error = Some(t!("w8-call-leave-failed"));
+        } else {
+            self.lobby_error(request);
         }
     }
 

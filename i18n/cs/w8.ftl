@@ -3,3 +3,7 @@ w8-call-mute = Ztlumit mikrofon
 w8-call-unmute = Zrušit ztlumení mikrofonu
 w8-call-muted = Ztišeno
 w8-call-dismiss = Zavřít
+w8-call-microphone = Mikrofon
+w8-call-default-device = Výchozí
+w8-call-lobby-join = Vstoupit
+w8-call-lobby-cancel = Storno

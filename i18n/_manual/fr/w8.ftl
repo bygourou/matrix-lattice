@@ -18,3 +18,13 @@ w8-call-muted = Micro coupé
 w8-call-join-failed = Impossible de rejoindre l’appel.
 w8-call-leave-failed = Impossible de quitter l’appel.
 w8-call-dismiss = Fermer
+
+# Salle d’attente de l’appel (8.4b).
+w8-call-lobby-title = Rejoindre l’appel
+w8-call-camera-is-off = Votre caméra est éteinte
+w8-call-microphone = Microphone
+w8-call-speaker = Haut-parleur
+w8-call-default-device = Par défaut
+w8-call-lobby-join = Rejoindre
+w8-call-lobby-cancel = Annuler
+w8-call-camera-unavailable = Caméra indisponible

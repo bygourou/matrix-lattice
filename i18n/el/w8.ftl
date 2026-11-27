@@ -2,3 +2,7 @@
 w8-call-mute = Σίγαση μικροφώνου
 w8-call-unmute = Κατάργηση σίγασης μικροφώνου
 w8-call-dismiss = Απόρριψη
+w8-call-microphone = Μικρόφωνο
+w8-call-default-device = Προεπιλογή
+w8-call-lobby-join = Συμμετοχή
+w8-call-lobby-cancel = Ακύρωση

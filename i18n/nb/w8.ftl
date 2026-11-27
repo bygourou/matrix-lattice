@@ -3,3 +3,7 @@ w8-call-mute = Demp mikrofonen
 w8-call-unmute = Opphev demping av mikrofonen
 w8-call-muted = Dempet
 w8-call-dismiss = Avvis
+w8-call-microphone = Mikrofon
+w8-call-default-device = Standard
+w8-call-lobby-join = Bli med
+w8-call-lobby-cancel = Avbryt

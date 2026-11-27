@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lattice_core::api::calls::{
-    CallIntent, CallParticipantVm, CallsCmd, CallsEvt, LocalMediaVm, VideoFrameVm, VideoFrames,
-    VideoKey, VideoSource,
+    AudioDeviceVm, AudioSettings, CallIntent, CallParticipantVm, CallsCmd, CallsEvt, LocalMediaVm,
+    VideoFrameVm, VideoFrames, VideoKey, VideoSource,
 };
 use lattice_core::api::{Area, Command, DeviceId, ErrorKind, Event, RequestId, RoomId, UserId};
 
 use super::tiles::local_frame;
 use super::{CallMessage, CallScreen};
+use crate::t;
 
 fn room() -> RoomId {
     RoomId("!call:example.org".to_owned())
@@ -340,4 +341,268 @@ fn local_tile_uses_own_identity_frame() {
             .get(&key(&room(), own))
             .map(|handle| handle.id()),
     );
+}
+
+/// The request of the camera command set to `on`, among `commands`.
+fn camera_request(commands: &[Command], on: bool) -> RequestId {
+    commands
+        .iter()
+        .find_map(|command| match command {
+            Command::Calls(CallsCmd::SetCameraOn {
+                request, on: sent, ..
+            }) if *sent == on => Some(*request),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no camera command set to {on} in {commands:?}"))
+}
+
+/// A state with the lobby open for a video call, and the request of its camera command.
+fn video_lobby() -> (CallScreen, RequestId) {
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Video));
+    let request = camera_request(&state.take_outbox(), true);
+    (state, request)
+}
+
+#[test]
+fn lobby_audio_lists_devices_without_preview() {
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Audio));
+    let commands = state.take_outbox();
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Calls(CallsCmd::ListAudioDevices { .. })]
+    ));
+    assert!(state.in_lobby());
+    assert!(!state.wants_frames());
+}
+
+#[test]
+fn open_lobby_video_starts_preview() {
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Video));
+    let commands = state.take_outbox();
+    assert!(
+        commands
+            .iter()
+            .any(|command| matches!(command, Command::Calls(CallsCmd::ListAudioDevices { .. })))
+    );
+    let request = camera_request(&commands, true);
+    assert_eq!(
+        state.lobby.as_ref().and_then(|lobby| lobby.preview),
+        Some(request)
+    );
+    assert!(state.wants_frames());
+}
+
+#[test]
+fn lobby_ignored_in_call() {
+    let mut state = joined(local(false));
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Video));
+    assert!(!state.in_lobby());
+    assert!(state.take_outbox().is_empty());
+
+    // A join pending is a call too: no lobby either.
+    let mut pending = CallScreen::new(room());
+    let _ = pending.update(CallMessage::Join(CallIntent::Audio));
+    let _ = pending.take_outbox();
+    let _ = pending.update(CallMessage::OpenLobby(CallIntent::Video));
+    assert!(!pending.in_lobby());
+    assert!(pending.take_outbox().is_empty());
+}
+
+#[test]
+fn lobby_toggle_mic_sends_nothing() {
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Audio));
+    let _ = state.take_outbox();
+
+    let _ = state.update(CallMessage::ToggleMic);
+    assert!(state.take_outbox().is_empty());
+    assert!(state.lobby.as_ref().is_some_and(|lobby| lobby.mic_muted));
+
+    let _ = state.update(CallMessage::ToggleMic);
+    assert!(state.take_outbox().is_empty());
+    assert!(state.lobby.as_ref().is_some_and(|lobby| !lobby.mic_muted));
+}
+
+#[test]
+fn lobby_toggle_camera_switches_preview() {
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Audio));
+    let _ = state.take_outbox();
+
+    let _ = state.update(CallMessage::ToggleCamera);
+    match only_command(&mut state) {
+        Command::Calls(CallsCmd::SetCameraOn {
+            room: target, on, ..
+        }) => {
+            assert_eq!(target, room());
+            assert!(on, "the preview must start");
+        }
+        other => panic!("expected SetCameraOn, got {other:?}"),
+    }
+    assert!(state.lobby.as_ref().is_some_and(|lobby| lobby.camera_on));
+
+    let _ = state.update(CallMessage::ToggleCamera);
+    match only_command(&mut state) {
+        Command::Calls(CallsCmd::SetCameraOn {
+            room: target, on, ..
+        }) => {
+            assert_eq!(target, room());
+            assert!(!on, "the preview must stop");
+        }
+        other => panic!("expected SetCameraOn, got {other:?}"),
+    }
+    assert!(state.lobby.as_ref().is_some_and(|lobby| !lobby.camera_on));
+}
+
+#[test]
+fn lobby_join_uses_lobby_media() {
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Audio));
+    let _ = state.update(CallMessage::ToggleMic);
+    let _ = state.update(CallMessage::ToggleCamera);
+    let _ = state.take_outbox();
+
+    let _ = state.update(CallMessage::Join(CallIntent::Audio));
+    match only_command(&mut state) {
+        Command::Calls(CallsCmd::Join {
+            room: target,
+            intent,
+            mic_muted,
+            camera_on,
+            ..
+        }) => {
+            assert_eq!(target, room());
+            assert_eq!(intent, CallIntent::Audio);
+            assert!(mic_muted, "the lobby's muted microphone is joined muted");
+            assert!(camera_on, "the lobby's camera is joined on");
+        }
+        other => panic!("expected a join, got {other:?}"),
+    }
+    assert!(!state.in_lobby());
+}
+
+#[test]
+fn lobby_cancel_stops_preview() {
+    let (mut state, _) = video_lobby();
+    let _ = state.update(CallMessage::CancelLobby);
+    match only_command(&mut state) {
+        Command::Calls(CallsCmd::SetCameraOn { on, .. }) => assert!(!on),
+        other => panic!("expected SetCameraOn, got {other:?}"),
+    }
+    assert!(!state.in_lobby());
+    assert!(!state.wants_frames());
+}
+
+#[test]
+fn lobby_select_input_sets_audio_settings() {
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Audio));
+    let _ = state.take_outbox();
+
+    let _ = state.update(CallMessage::SelectInput("mic-2".to_owned()));
+    match only_command(&mut state) {
+        Command::Calls(CallsCmd::SetAudioSettings { settings, .. }) => assert_eq!(
+            settings,
+            AudioSettings {
+                input: Some("mic-2".to_owned()),
+                output: None,
+            }
+        ),
+        other => panic!("expected SetAudioSettings, got {other:?}"),
+    }
+
+    let _ = state.update(CallMessage::SelectOutput("spk-1".to_owned()));
+    let _ = state.update(CallMessage::SelectOutput(String::new()));
+    let commands = state.take_outbox();
+    // The last choice is the default speaker: the microphone stays chosen.
+    match commands.last() {
+        Some(Command::Calls(CallsCmd::SetAudioSettings { settings, .. })) => assert_eq!(
+            *settings,
+            AudioSettings {
+                input: Some("mic-2".to_owned()),
+                output: None,
+            }
+        ),
+        other => panic!("expected SetAudioSettings, got {other:?}"),
+    }
+}
+
+#[test]
+fn lobby_preview_off_reports_camera_unavailable() {
+    let (mut state, request) = video_lobby();
+    state.on_event(&Event::Calls(CallsEvt::CameraPreview {
+        request,
+        room: room(),
+        on: false,
+    }));
+    assert!(state.lobby.as_ref().is_some_and(|lobby| !lobby.camera_on));
+    assert_eq!(
+        state.error.as_deref(),
+        Some(t!("w8-call-camera-unavailable").as_str())
+    );
+}
+
+#[test]
+fn audio_devices_fill_lobby_lists() {
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Audio));
+    let request = match only_command(&mut state) {
+        Command::Calls(CallsCmd::ListAudioDevices { request }) => request,
+        other => panic!("expected ListAudioDevices, got {other:?}"),
+    };
+    let mic = AudioDeviceVm {
+        id: "mic-1".to_owned(),
+        name: "Microphone".to_owned(),
+    };
+    state.on_event(&Event::Calls(CallsEvt::AudioDevices {
+        request,
+        inputs: vec![mic.clone()],
+        outputs: Vec::new(),
+    }));
+    let lobby = state.lobby.as_ref();
+    assert_eq!(lobby.map(|lobby| lobby.inputs.clone()), Some(vec![mic]));
+    assert!(lobby.is_some_and(|lobby| lobby.outputs.is_empty()));
+    assert!(lobby.is_some_and(|lobby| lobby.devices_request.is_none()));
+}
+
+#[test]
+fn banner_join_opens_lobby() {
+    // The banner's Join buttons send OpenLobby (the view itself is not inspected here): a call
+    // another device runs is joined through the lobby, not at once.
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Video));
+    let commands = state.take_outbox();
+    assert!(state.in_lobby());
+    assert!(
+        commands
+            .iter()
+            .all(|command| !matches!(command, Command::Calls(CallsCmd::Join { .. })))
+    );
+}
+
+#[test]
+fn wants_frames_in_lobby_with_camera() {
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Audio));
+    let _ = state.take_outbox();
+    assert!(!state.wants_frames());
+
+    let _ = state.update(CallMessage::ToggleCamera);
+    let _ = state.take_outbox();
+    assert!(state.wants_frames());
+
+    // The lobby shows this device's own frame, under its own identity.
+    let own = "@me:example.org:LATTICE";
+    state.set_own(
+        UserId("@me:example.org".to_owned()),
+        DeviceId("LATTICE".to_owned()),
+    );
+    let _ = state.update(CallMessage::Frames(frames(vec![(
+        key(&room(), own),
+        frame(2),
+    )])));
+    assert!(local_frame(&state).is_some());
 }
