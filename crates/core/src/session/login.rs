@@ -7,6 +7,7 @@ use matrix_sdk::{AuthSession, Client};
 use crate::api::session::{Account, Password};
 use crate::api::{Area, DeviceId, Event, RequestId, SessionEvt, UserId};
 use crate::ctx::CoreCtx;
+use crate::ports::AccountSlot;
 
 use super::SessionError;
 use super::SessionLock;
@@ -204,15 +205,20 @@ pub(super) async fn erase_client(client: Client, ctx: &CoreCtx, backoff: &[Durat
     }
 }
 
-/// Without a running client, erases every account of the index.
+/// Without a running client, erases the account of the core's slot: its own for `Saved`, nothing
+/// for `Fresh`, every account of the index for `FirstSaved`.
 async fn erase_saved_accounts(ctx: &CoreCtx, backoff: &[Duration]) {
-    match store::saved_user_ids(ctx).await {
-        Ok(user_ids) => {
-            for user_id in user_ids {
-                erase_at_logout_or_warn(ctx, &user_id, backoff).await;
+    match &ctx.config().account {
+        AccountSlot::Saved(user_id) => erase_at_logout_or_warn(ctx, user_id, backoff).await,
+        AccountSlot::Fresh => {}
+        AccountSlot::FirstSaved => match store::saved_user_ids(ctx).await {
+            Ok(user_ids) => {
+                for user_id in user_ids {
+                    erase_at_logout_or_warn(ctx, &user_id, backoff).await;
+                }
             }
-        }
-        Err(err) => tracing::warn!(error = %err, "reading the saved accounts failed"),
+            Err(err) => tracing::warn!(error = %err, "reading the saved accounts failed"),
+        },
     }
 }
 
@@ -254,7 +260,7 @@ mod tests {
     use crate::Core;
     use crate::api::{Command, ErrorKind, Event, ListKey, SessionCmd};
     use crate::ctx::AreaHandler;
-    use crate::ports::SecretStore;
+    use crate::ports::{AccountSlot, CoreConfig, SecretStore};
     use crate::session::SessionHandler;
     use crate::test_util::{self, await_event};
 
@@ -542,6 +548,47 @@ mod tests {
         ctx.lists()
             .spawn(ListKey::RoomList, std::future::pending::<()>());
         assert!(ctx.lists().is_active(&ListKey::RoomList));
+    }
+
+    #[tokio::test]
+    async fn logout_without_client_erases_only_own_account() {
+        const ALICE: &str = "@alice:example.org";
+        let dir = tempfile::tempdir().unwrap();
+        let config = CoreConfig {
+            account: AccountSlot::Saved(ALICE.to_owned()),
+            ..test_util::test_config(dir.path())
+        };
+        let (events, mut rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(config, events);
+        for user_id in [ALICE, "@bob:example.org"] {
+            let saved = store::SavedSession {
+                user_id: user_id.to_owned(),
+                device_id: user_id.to_owned(),
+                homeserver_url: "https://example.org/".to_owned(),
+                access_token: "a".to_owned(),
+                refresh_token: None,
+                oauth_client_id: None,
+            };
+            store::save(&ctx, &saved, "pass").await.unwrap();
+        }
+        let request = RequestId::next();
+
+        SessionHandler::default()
+            .handle(SessionCmd::Logout { request }, &ctx)
+            .await;
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Session(SessionEvt::LoggedOut { .. }))
+        })
+        .await;
+
+        assert!(got.is_some());
+        let left = store::load_all(&ctx).await.unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].0.user_id, "@bob:example.org");
+        assert_eq!(
+            ctx.secrets().get(&format!("{ALICE}/session")).unwrap(),
+            None
+        );
     }
 
     #[tokio::test]

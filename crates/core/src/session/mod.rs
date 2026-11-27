@@ -21,6 +21,8 @@ mod store;
 pub use error::SessionError;
 /// Finishes the erases a previous logout could not do. Call before any store is opened.
 pub use store::erase_pending;
+/// The user IDs of the saved accounts, from the index only (no keyring).
+pub use store::saved_accounts;
 
 use std::sync::Arc;
 

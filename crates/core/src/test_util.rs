@@ -3,13 +3,14 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::broadcast::{self, error::RecvError};
 
 use crate::api::Event;
-use crate::ports::{CoreConfig, PortError, SecretStore, UrlOpener};
+use crate::ports::{AccountSlot, CoreConfig, PortError, SecretStore, UrlOpener};
 
 /// In-memory [`SecretStore`] for tests; never touches a real keyring.
 #[derive(Debug, Default)]
@@ -31,6 +32,36 @@ impl SecretStore for MemorySecrets {
         let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         map.remove(key);
         Ok(())
+    }
+}
+
+/// [`SecretStore`] over [`MemorySecrets`] that counts the reads: a test checks that a path never
+/// touches the keyring.
+#[derive(Debug, Default)]
+pub struct CountingSecrets {
+    inner: MemorySecrets,
+    gets: AtomicUsize,
+}
+
+impl CountingSecrets {
+    /// The number of `get` calls so far.
+    pub fn gets(&self) -> usize {
+        self.gets.load(Ordering::SeqCst)
+    }
+}
+
+impl SecretStore for CountingSecrets {
+    fn get(&self, key: &str) -> Result<Option<String>, PortError> {
+        self.gets.fetch_add(1, Ordering::SeqCst);
+        self.inner.get(key)
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), PortError> {
+        self.inner.set(key, value)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), PortError> {
+        self.inner.delete(key)
     }
 }
 
@@ -66,6 +97,7 @@ pub fn test_config(dir: &Path) -> CoreConfig {
         secrets: Arc::new(MemorySecrets::default()),
         url_opener: Arc::new(RecordingOpener::default()),
         proxy: None,
+        account: AccountSlot::FirstSaved,
     }
 }
 

@@ -11,6 +11,7 @@ use tokio::sync::broadcast::{self, error::RecvError, error::TryRecvError};
 use crate::api::session::{Account, Password};
 use crate::api::{Area, Event, RequestId, SessionEvt};
 use crate::ctx::CoreCtx;
+use crate::ports::AccountSlot;
 
 use super::login::{self, account_of};
 use super::store::{self, SavedSession};
@@ -54,7 +55,7 @@ async fn restore_session(ctx: &CoreCtx, lock: &SessionLock) -> Result<Answer, Se
     // Before any store is opened: finish the erases a previous logout could not do. (The live
     // client check above comes first: a live store is never erased.)
     store::erase_pending(&ctx.config().data_dir).await;
-    let Some((saved, passphrase, store_dir)) = first_saved(ctx).await? else {
+    let Some((saved, passphrase, store_dir)) = slot_saved(ctx).await? else {
         return Ok(Answer::LoginRequired);
     };
     // Checked before the store is opened, since opening creates the directory. Without its store
@@ -141,7 +142,7 @@ async fn reauth_session(
         return Err(SessionError::AlreadyLoggedIn);
     }
     store::erase_pending(&ctx.config().data_dir).await;
-    let Some((saved, passphrase, store_dir)) = first_saved(ctx).await? else {
+    let Some((saved, passphrase, store_dir)) = slot_saved(ctx).await? else {
         return Err(SessionError::NoSavedAccount);
     };
     if saved.oauth_client_id.is_some() {
@@ -276,11 +277,16 @@ async fn save_tokens(ctx: &CoreCtx, client: &Client) -> Result<(), SessionError>
     store::update_session(ctx, &saved).await
 }
 
-/// The first saved account, with its store passphrase and store directory.
-pub(super) async fn first_saved(
+/// The saved account of the core's [`AccountSlot`], with its store passphrase and store directory.
+/// `Fresh` has none and reads no keyring; `FirstSaved` is the first account of the index.
+pub(super) async fn slot_saved(
     ctx: &CoreCtx,
 ) -> Result<Option<(SavedSession, String, std::path::PathBuf)>, SessionError> {
-    Ok(store::load_all(ctx).await?.into_iter().next())
+    match &ctx.config().account {
+        AccountSlot::Saved(user_id) => store::load_one(ctx, user_id).await,
+        AccountSlot::Fresh => Ok(None),
+        AccountSlot::FirstSaved => Ok(store::load_all(ctx).await?.into_iter().next()),
+    }
 }
 
 /// Opens the persistent client of a saved account.
@@ -354,6 +360,7 @@ fn unknown_token(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
@@ -364,7 +371,7 @@ mod tests {
     use super::*;
     use crate::api::{ErrorKind, RequestId, SessionCmd};
     use crate::ctx::AreaHandler;
-    use crate::ports::CoreConfig;
+    use crate::ports::{AccountSlot, CoreConfig, SecretStore};
     use crate::session::SessionHandler;
     use crate::test_util::{self, await_event};
 
@@ -1127,6 +1134,151 @@ mod tests {
         assert!(extra.is_none(), "{extra:?}");
         assert!(ctx.client().is_none());
         assert_eq!(store::load_all(&ctx).await.unwrap().len(), 1);
+    }
+
+    /// Saves `saved` and its store directory, as a login does, whichever account it is.
+    async fn seed_account(ctx: &CoreCtx, saved: SavedSession) {
+        let user_id = saved.user_id.clone();
+        store::save(ctx, &saved, &store::new_passphrase())
+            .await
+            .unwrap();
+        tokio::fs::create_dir_all(store::store_dir(&ctx.config().data_dir, &user_id))
+            .await
+            .unwrap();
+    }
+
+    const OTHER: &str = "@other_monkey:matrix.org";
+    const OTHER_DEVICE: &str = "OTHERDEVICE";
+
+    #[tokio::test]
+    async fn restore_saved_slot_opens_that_account_not_the_first() {
+        let server = bare_server().await;
+        mock_whoami(
+            &server,
+            200,
+            json!({ "user_id": OTHER, "device_id": OTHER_DEVICE }),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let config = CoreConfig {
+            account: AccountSlot::Saved(OTHER.to_owned()),
+            ..test_util::test_config(dir.path())
+        };
+        let (ctx, mut rx) = ctx_with(config);
+        // The first account of the index is USER; the slot asks for OTHER.
+        seed_account(&ctx, saved_session(&server.server().uri())).await;
+        seed_account(
+            &ctx,
+            SavedSession {
+                user_id: OTHER.to_owned(),
+                device_id: OTHER_DEVICE.to_owned(),
+                ..saved_session(&server.server().uri())
+            },
+        )
+        .await;
+        let request = RequestId::next();
+
+        restore(&ctx, request).await;
+
+        let got = answer(&mut rx).await;
+        assert!(
+            matches!(
+                &got,
+                Some(Event::Session(SessionEvt::Restored { request: r, account }))
+                    if *r == request && account.user_id.as_str() == OTHER
+            ),
+            "{got:?}"
+        );
+        assert_eq!(
+            ctx.client()
+                .unwrap()
+                .user_id()
+                .map(|id| id.as_str().to_owned()),
+            Some(OTHER.to_owned())
+        );
+        shut_down(&ctx);
+    }
+
+    #[tokio::test]
+    async fn fresh_slot_answers_login_required_without_keyring() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = Arc::new(test_util::CountingSecrets::default());
+        let base = CoreConfig {
+            secrets: secrets.clone() as Arc<dyn SecretStore>,
+            ..test_util::test_config(dir.path())
+        };
+        // A saved account is in the keyring, so a read would have something to find.
+        let (seeding, _seed_rx) = ctx_with(base.clone());
+        seed(&seeding, "http://127.0.0.1:9").await;
+        let reads_before = secrets.gets();
+        let (ctx, mut rx) = ctx_with(CoreConfig {
+            account: AccountSlot::Fresh,
+            ..base
+        });
+        let request = RequestId::next();
+
+        restore(&ctx, request).await;
+
+        assert_eq!(
+            answer(&mut rx).await,
+            Some(Event::Session(SessionEvt::LoginRequired { request }))
+        );
+        assert_eq!(secrets.gets(), reads_before, "the keyring was read");
+        assert!(ctx.client().is_none());
+    }
+
+    #[tokio::test]
+    async fn reauth_uses_slot_account() {
+        let server = bare_server().await;
+        Mock::given(method("POST"))
+            .and(path("/_matrix/client/v3/login"))
+            .and(body_partial_json(json!({ "device_id": OTHER_DEVICE })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "user_id": OTHER,
+                "access_token": "new-token",
+                "device_id": OTHER_DEVICE,
+            })))
+            .expect(1)
+            .mount(server.server())
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let config = CoreConfig {
+            account: AccountSlot::Saved(OTHER.to_owned()),
+            ..test_util::test_config(dir.path())
+        };
+        let (ctx, mut rx) = ctx_with(config);
+        seed_account(&ctx, saved_session(&server.server().uri())).await;
+        seed_account(
+            &ctx,
+            SavedSession {
+                user_id: OTHER.to_owned(),
+                device_id: OTHER_DEVICE.to_owned(),
+                ..saved_session(&server.server().uri())
+            },
+        )
+        .await;
+        let request = RequestId::next();
+
+        SessionHandler::default()
+            .handle(
+                SessionCmd::ReauthPassword {
+                    request,
+                    password: Password("secret".to_owned()),
+                },
+                &ctx,
+            )
+            .await;
+
+        let got = answer(&mut rx).await;
+        assert!(
+            matches!(
+                &got,
+                Some(Event::Session(SessionEvt::LoggedIn { account, .. }))
+                    if account.user_id.as_str() == OTHER && account.device_id.as_str() == OTHER_DEVICE
+            ),
+            "{got:?}"
+        );
+        shut_down(&ctx);
     }
 
     #[tokio::test]

@@ -73,8 +73,8 @@ App
   passes the label and account.
 
 ## Phases (one commit each; `tools/check -p <crate>`, `--ship` for core/ui)
-- [ ] 1a Core: `AccountSlot`; restore/reauth/oidc read their slot; logout without client erases only its own
-  account; `saved_accounts`. Files: `ports.rs`, `session/{restore,oidc,login,store,mod}.rs`, `lib.rs`,
+- [x] 1a Core: `AccountSlot`; restore/reauth/oidc read their slot; logout without client erases only its own
+  account; `saved_accounts`. Done: `app/src/main.rs:147` CoreConfig literal still needs `account`. Files: `ports.rs`, `session/{restore,oidc,login,store,mod}.rs`, `lib.rs`,
   `test_util.rs`. Tests: restore_saved_slot_opens_that_account_not_the_first, fresh_slot_answers_login_required_
   without_keyring (counting SecretStore fake), logout_without_client_erases_only_own_account, reauth_uses_slot_account.
 - [ ] 1b Core: `SharedStores` (index/marker lock, shared settings, claim); login and restore claim before erasing
