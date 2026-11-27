@@ -44,3 +44,9 @@ Use this file to resume the lead (W9) role after a context reset. Backlog: `plan
 - Warnings like `git ... could not lock .git/config` from the sandbox are harmless.
 - The weekly limit on agents can stop a run partway. When that happens, commit the work-in-progress to a side branch
   (`ws/<lane>-<feature>-wip`), reset the lane branch to its last reviewed commit, and give the WIP branch to the next session.
+
+## Incident 2026-11-27 22:16 (machine crash)
+167 loose git objects were left empty and the lattice-w8 worktree had emptied files. `ws/w8-calls` pointed at an
+empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto main (`bd0e045`), the empty objects
+(unreachable from every branch) deleted, `git fsck` clean. Backups to delete once satisfied:
+`~/Desktop/element-rust-git-backup-2026-11-27` (copy of .git before repair), `~/Desktop/lattice-w8-crashed-src.tgz`.
