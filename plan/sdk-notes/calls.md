@@ -148,7 +148,11 @@ impl Encryption {                                         // encryption/mod.rs:1
 }
 ```
 
-- Gated alternative: `encrypt_and_send_raw_to_device` (`encryption/mod.rs:2315`, `experimental-send-custom-to-device`).
+- **Correction (2026-11-27):** the method above is in an `impl Client` block (not `Encryption`) gated by
+  `#[cfg(feature = "experimental-send-custom-to-device")]` (`encryption/mod.rs:891`), and so is
+  `encrypt_and_send_raw_to_device` (:2315). The default build has no way to Olm-send a custom to-device event
+  (sdk `Device` derefs to `DeviceData`; crypto `Device::encrypt_event_raw` is not reachable). Needs
+  `matrix-sdk/experimental-send-custom-to-device` in core's `calls` feature (W9).
 - **SPIKE:** building `ToDeviceEventType` from a custom string; casting a custom payload to `Raw<AnyToDeviceEventContent>`; the receive dispatch for custom to-device types; whether the default build sends unknown types.
 
 ### Keys in LiveKit (livekit 0.10.0)

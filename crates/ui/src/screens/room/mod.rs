@@ -24,6 +24,7 @@ use std::time::Duration;
 use chrono::TimeZone;
 use iced::widget::{self, Column, container, row, stack, text};
 use iced::{Element, Length, Subscription, Task, event, window};
+use lattice_core::api::calls::CallIntent;
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::rooms::{Membership, RoomSummary};
 use lattice_core::api::timeline::{
@@ -252,6 +253,8 @@ pub enum Message {
     OpenSearch,
     /// The header's notifications bell.
     OpenNotifications,
+    /// The header's voice or video call button.
+    StartCall(CallIntent),
     /// The home page's "Send a Direct Message" button.
     StartChat,
     /// The home page's "Explore Public Rooms" button.
@@ -281,6 +284,8 @@ pub enum Intent {
     OpenSearch,
     /// Open the notifications page of the right panel (the header's bell).
     OpenNotifications,
+    /// Start a call of the open room: voice is an audio call, video a video call.
+    StartCall(CallIntent),
     /// Start a chat (the home page's button): the room list's "Start new chat" entry.
     StartChat,
     /// Explore the public rooms (the home page's button): the room list's "Explore public rooms".

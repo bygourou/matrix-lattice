@@ -351,6 +351,7 @@ impl App {
                 Task::none()
             }
             Intent::OpenNotifications => self.open_notifications(),
+            Intent::StartCall(intent) => self.start_call(intent),
             Intent::OpenPermalink(link) => self.open_permalink(&link),
             Intent::OpenEvent(room, event) => self.open_event(room, event),
             Intent::UploadFiles(paths) => read_files(paths),
