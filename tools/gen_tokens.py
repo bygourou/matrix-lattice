@@ -6,8 +6,8 @@ Usage (from the repo root):
     python3 -I tools/gen_tokens.py --check    # exit 1 if they differ from what would be generated
     python3 -I tools/gen_tokens.py <css_dir> <out_dir>
 
-Writes mod.rs (Colors / Space / Font generated, Tokens / Radius / tests from the template)
-and light.rs, dark.rs, light_hc.rs, dark_hc.rs (one palette fn each). The output is run
+Writes generated.rs (Colors / Space / Font) and light.rs, dark.rs, light_hc.rs, dark_hc.rs
+(one palette fn each). mod.rs is hand-written and this script never writes it. The output is run
 through rustfmt (edition 2024) so that `--check` compares exact text.
 
 To bump Compound: copy its `assets/web/css/` into reference/compound-tokens (tools/fetch-reference),
@@ -297,21 +297,17 @@ def generate(css_dir, out_dir):
         lines += ["        ],", "    }", "}", ""]
         files[out_dir / f"{key}.rs"] = "\n".join(lines)
 
-    # mod.rs: generated Colors / Space / Font, hand-written Tokens / Radius / tests.
+    # generated.rs: Colors / Space / Font. The hand-written mod.rs re-exports them.
     out = []
     out.append(
-        "//! Theme tokens (W5.2, D11): a runtime `Tokens` value that widgets read instead of\n"
-        "//! constants, so a theme can override any token. Palettes live in the sibling files.\n"
-        "//!\n"
-        f"//! `Colors`, `Space` and `Font` are generated from `@vector-im/compound-design-tokens`\n"
-        f"//! {VERSION} by tools/gen_tokens.py. `Radius` is ours: Compound has no radius tokens.\n"
+        f"//! Generated from @vector-im/compound-design-tokens {VERSION} by tools/gen_tokens.py.\n"
+        "//! Do not edit: run `python3 -I tools/gen_tokens.py`. Hand-written code lives in mod.rs.\n"
         "\n"
-        "mod dark;\nmod dark_hc;\nmod light;\nmod light_hc;\n\n"
         "use iced::Color;\nuse iced::font::Weight;\n\n"
     )
     out.append(
         f"/// Slots below this index are primitives; the rest are semantic aliases.\n"
-        f"const PRIMITIVES: usize = {len(prim_names)};\n\n"
+        f"pub(super) const PRIMITIVES: usize = {len(prim_names)};\n\n"
         "/// Every Compound colour token, one field per `--cpd-color-*` name (prefix dropped,\n"
         "/// `-` replaced by `_`): the primitives, and the semantic aliases resolved for the\n"
         "/// palette (`cpd-common-semantic.css` plus the theme overrides). Themes override a\n"
@@ -323,10 +319,10 @@ def generate(css_dir, out_dir):
         out.append(f"    /// `--cpd-color-{n}`\n    pub {f}: Color,\n")
     out.append(
         "    /// Bit `i` is set when slot `i` (a semantic alias) was set by name.\n"
-        f"    explicit: [u64; {EXPLICIT_WORDS}],\n"
+        f"    pub(super) explicit: [u64; {EXPLICIT_WORDS}],\n"
         "    /// The theme's cascade: `(semantic, primitive)` for each semantic alias that\n"
         "    /// resolves to a primitive in this theme.\n"
-        "    aliases: &'static [(&'static str, &'static str)],\n"
+        "    pub(super) aliases: &'static [(&'static str, &'static str)],\n"
         "}\n\n"
         "/// Equality and Debug look at the colour values only: the cascade table and the\n"
         "/// explicit flags record how the colours were set, not what they are.\n"
@@ -351,7 +347,7 @@ def generate(css_dir, out_dir):
     out.append(
         "            _ => return None,\n        })\n    }\n\n"
         "    /// The slot of a token by its full CSS name, with its index (primitives first).\n"
-        "    fn slot(&mut self, css_name: &str) -> Option<(usize, &mut Color)> {\n"
+        "    pub(super) fn slot(&mut self, css_name: &str) -> Option<(usize, &mut Color)> {\n"
         "        Some(match css_name {\n"
     )
     for i, (f, n) in enumerate(zip(fields, names)):
@@ -428,195 +424,12 @@ def generate(css_dir, out_dir):
         out.append(f"        {name}: {val},\n")
     out.append("    };\n}\n\n")
 
-    # Radius (ours) and Tokens (hand-written).
-    out.append(
-        "/// Corner radii in px. Not from Compound (it has no radius tokens): our own scale.\n"
-        "#[derive(Clone, Copy, Debug, PartialEq)]\npub struct Radius {\n"
-        "    /// No rounding.\n    pub none: f32,\n    /// Small (chips, inputs).\n    pub sm: f32,\n"
-        "    /// Medium (buttons, cards).\n    pub md: f32,\n    /// Large (dialogs).\n    pub lg: f32,\n"
-        "    /// Extra large.\n    pub xl: f32,\n    /// Fully round (pills, avatars).\n    pub full: f32,\n"
-        "}\n\nimpl Radius {\n    /// Lattice's default radii.\n    pub const DEFAULT: Self = Self {\n"
-        "        none: 0.0,\n        sm: 4.0,\n        md: 8.0,\n        lg: 12.0,\n        xl: 16.0,\n"
-        "        full: 9999.0,\n    };\n}\n\n"
-        "/// The active theme: colours, spacing, type scale and radii. Widgets read the active\n"
-        "/// value, never constants; a theme overrides any field.\n"
-        "#[derive(Clone, Debug, PartialEq)]\npub struct Tokens {\n"
-        "    /// Colour tokens.\n    pub colors: Colors,\n    /// Spacing scale.\n    pub space: Space,\n"
-        "    /// Type scale.\n    pub font: Font,\n    /// Corner radii.\n    pub radius: Radius,\n}\n\n"
-        "impl Tokens {\n"
-        "    /// Compound light.\n    pub const fn light() -> Self {\n        Self::with_colors(light::palette())\n    }\n\n"
-        "    /// Compound dark.\n    pub const fn dark() -> Self {\n        Self::with_colors(dark::palette())\n    }\n\n"
-        "    /// Compound light, high contrast.\n    pub const fn light_hc() -> Self {\n"
-        "        Self::with_colors(light_hc::palette())\n    }\n\n"
-        "    /// Compound dark, high contrast.\n    pub const fn dark_hc() -> Self {\n"
-        "        Self::with_colors(dark_hc::palette())\n    }\n\n"
-        "    const fn with_colors(colors: Colors) -> Self {\n"
-        "        Self {\n            colors,\n            space: Space::COMPOUND,\n"
-        "            font: Font::COMPOUND,\n            radius: Radius::DEFAULT,\n        }\n    }\n}\n\n"
-        "impl Default for Tokens {\n    fn default() -> Self {\n        Self::light()\n    }\n}\n\n"
-        "#[cfg(test)]\nmod tests {\n    use super::*;\n\n"
-        "    /// Every `--cpd-color-*` name, in field order (generated).\n"
-        "    const NAMES: &[&str] = &[\n"
-    )
-    for n in names:
-        out.append(f'        "--cpd-color-{n}",\n')
-    out.append("    ];\n\n")
-    out.append(TESTS_TAIL)
-    files[out_dir / "mod.rs"] = "".join(out)
+    files[out_dir / "generated.rs"] = "".join(out)
 
     print(f"colours={len(names)} (primitives {len(prim_names)}, semantic {len(sem_names)}) "
           f"aliases={[len(alias_pairs[k]) for k in PALETTES_KEYS]} "
           f"space={len(space_vals)} font={len(font_fields)}")
     return {path: format_rust(text) for path, text in files.items()}
-
-
-TESTS_TAIL = r'''    fn rgb(r: u8, g: u8, b: u8) -> Color {
-        Color::from_rgb8(r, g, b)
-    }
-
-    #[test]
-    fn light_theme_bg_is_white() {
-        assert_eq!(Tokens::light().colors.theme_bg, rgb(255, 255, 255));
-    }
-
-    #[test]
-    fn dark_theme_bg_matches_css() {
-        assert_eq!(Tokens::dark().colors.theme_bg, rgb(0x10, 0x13, 0x17));
-    }
-
-    #[test]
-    fn get_and_set_roundtrip_by_css_name() {
-        let mut colors = Tokens::light().colors;
-        let red = rgb(255, 0, 0);
-        assert!(colors.set("--cpd-color-theme-bg", red));
-        assert_eq!(colors.get("--cpd-color-theme-bg"), Some(red));
-        assert_eq!(colors.theme_bg, red);
-    }
-
-    #[test]
-    fn every_colour_name_roundtrips_through_get_and_set() {
-        let probe = rgb(1, 2, 3);
-        assert_eq!(NAMES.len(), 419);
-        for name in NAMES {
-            // A fresh theme per name: a primitive override cascades into its aliases.
-            let mut colors = Tokens::light().colors;
-            assert!(colors.set(name, probe), "{name}");
-            assert_eq!(colors.get(name), Some(probe), "{name}");
-        }
-    }
-
-    #[test]
-    fn set_unknown_name_returns_false() {
-        let mut colors = Tokens::light().colors;
-        let before = colors.clone();
-        assert!(!colors.set("--cpd-color-nope", rgb(0, 0, 0)));
-        assert_eq!(colors, before);
-        assert_eq!(colors.get("--cpd-color-nope"), None);
-    }
-
-    #[test]
-    fn set_to_same_colour_keeps_colors_equal() {
-        // Setting a token to the value it already has changes the explicit flags and the
-        // cascade bookkeeping, not the colours: the values still compare equal.
-        let before = Tokens::light().colors;
-        let mut colors = before.clone();
-        assert!(colors.set("--cpd-color-text-primary", before.text_primary));
-        assert!(colors.set("--cpd-color-gray-1400", before.gray_1400));
-        assert_eq!(colors, before);
-    }
-
-    #[test]
-    fn palettes_differ_between_light_and_dark() {
-        assert_ne!(Tokens::light().colors, Tokens::dark().colors);
-    }
-
-    #[test]
-    fn space_scale_is_4px_and_x2_is_8px() {
-        let space = Tokens::default().space;
-        assert_eq!(space.scale, 4.0);
-        assert_eq!(space.x2, 8.0);
-    }
-
-    #[test]
-    fn high_contrast_palettes_differ_from_base() {
-        assert_ne!(Tokens::light_hc().colors, Tokens::light().colors);
-        assert_ne!(Tokens::dark_hc().colors, Tokens::dark().colors);
-    }
-
-    #[test]
-    fn text_primary_resolves_in_light_and_dark() {
-        let light = Tokens::light().colors.text_primary;
-        let dark = Tokens::dark().colors.text_primary;
-        assert_eq!(light, Tokens::light().colors.gray_1400);
-        assert_ne!(light, dark);
-    }
-
-    #[test]
-    fn semantic_alias_get_matches_field() {
-        let colors = Tokens::dark().colors;
-        assert_eq!(
-            colors.get("--cpd-color-text-primary"),
-            Some(colors.text_primary)
-        );
-        assert_eq!(
-            colors.get("--cpd-color-bg-canvas-default"),
-            Some(colors.bg_canvas_default)
-        );
-        assert_eq!(
-            colors.get("--cpd-color-bg-canvas-default-level-1"),
-            Some(colors.bg_canvas_default_level_1)
-        );
-    }
-
-    #[test]
-    fn overriding_primitive_cascades_to_semantic() {
-        // text-primary, icon-primary and bg-action-primary-rest all resolve to gray-1400.
-        let mut colors = Tokens::light().colors;
-        let probe = rgb(1, 2, 3);
-        assert!(colors.set("--cpd-color-gray-1400", probe));
-        assert_eq!(colors.text_primary, probe);
-        assert_eq!(colors.icon_primary, probe);
-        assert_eq!(colors.bg_action_primary_rest, probe);
-    }
-
-    #[test]
-    fn explicit_semantic_override_survives_primitive_override() {
-        let mut colors = Tokens::light().colors;
-        let explicit = rgb(1, 2, 3);
-        let primitive = rgb(4, 5, 6);
-        assert!(colors.set("--cpd-color-text-primary", explicit));
-        assert!(colors.set("--cpd-color-gray-1400", primitive));
-        assert_eq!(colors.text_primary, explicit);
-        assert_eq!(colors.icon_primary, primitive);
-    }
-
-    #[test]
-    fn override_does_not_touch_unrelated_semantics() {
-        // text-secondary is gray-900, border-focused is blue-900: neither follows gray-1400.
-        let before = Tokens::light().colors;
-        let mut colors = before.clone();
-        assert!(colors.set("--cpd-color-gray-1400", rgb(1, 2, 3)));
-        assert_eq!(colors.text_secondary, before.text_secondary);
-        assert_eq!(colors.border_focused, before.border_focused);
-        assert_eq!(colors.bg_canvas_default, before.bg_canvas_default);
-    }
-
-    #[test]
-    fn cascade_follows_theme_specific_alias() {
-        // bg-canvas-default-level-1 is gray-300 in dark, theme-bg in light.
-        let probe = rgb(1, 2, 3);
-        let mut dark = Tokens::dark().colors;
-        assert!(dark.set("--cpd-color-gray-300", probe));
-        assert_eq!(dark.bg_canvas_default_level_1, probe);
-
-        let mut light = Tokens::light().colors;
-        assert!(light.set("--cpd-color-gray-300", probe));
-        assert_ne!(light.bg_canvas_default_level_1, probe);
-        assert!(light.set("--cpd-color-theme-bg", probe));
-        assert_eq!(light.bg_canvas_default_level_1, probe);
-    }
-}
-'''
 
 
 def main():
