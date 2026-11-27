@@ -329,6 +329,12 @@ fn wix_upgrade_code_is_a_guid_and_stable() {
 }
 
 /// Text of `packaging/<rel>`.
+/// The release workflow, installed at `.github/workflows/release.yml`.
+fn release_workflow_text() -> String {
+    let path = repo_root().join(".github/workflows/release.yml");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
 fn packaging_text(rel: &str) -> String {
     let path = repo_root().join("packaging").join(rel);
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
@@ -417,7 +423,7 @@ fn entitlements_plist_is_wellformed_and_minimal() {
 
 #[test]
 fn release_workflow_triggers_on_tags_and_pins_packager() {
-    let text = packaging_text("ci/release.yml");
+    let text = release_workflow_text();
     assert!(
         text.contains("tags:"),
         "release workflow has no tag trigger"
@@ -550,7 +556,7 @@ fn step_body(body: &str, name: &str) -> String {
 
 #[test]
 fn release_workflow_run_blocks_never_expand_expressions() {
-    let text = packaging_text("ci/release.yml");
+    let text = release_workflow_text();
     let runs = run_texts(&text);
     // The scanner is checked too: a broken parser would find nothing and pass silently.
     assert!(runs.len() >= 12, "only {} run blocks found", runs.len());
@@ -564,7 +570,7 @@ fn release_workflow_run_blocks_never_expand_expressions() {
 
 #[test]
 fn release_jobs_package_the_expected_formats() {
-    let text = packaging_text("ci/release.yml");
+    let text = release_workflow_text();
     let expected = [
         ("linux", vec!["appimage", "deb", "pacman"]),
         ("windows", vec!["nsis", "wix"]),
@@ -598,7 +604,7 @@ fn release_jobs_package_the_expected_formats() {
 
 #[test]
 fn release_jobs_upload_the_expected_outputs() {
-    let text = packaging_text("ci/release.yml");
+    let text = release_workflow_text();
     let expected = [
         (
             "linux",
@@ -627,7 +633,7 @@ fn release_jobs_upload_the_expected_outputs() {
 
 #[test]
 fn release_macos_secrets_only_on_tags() {
-    let text = packaging_text("ci/release.yml");
+    let text = release_workflow_text();
     let body = job_body(&text, "macos");
     let lines: Vec<&str> = body
         .lines()
@@ -652,7 +658,7 @@ fn release_macos_secrets_only_on_tags() {
 
 #[test]
 fn release_workflow_never_uses_tools_cargo() {
-    let text = packaging_text("ci/release.yml");
+    let text = release_workflow_text();
     assert!(
         !text.contains("tools/cargo"),
         "CI must use plain cargo, not tools/cargo"
@@ -661,7 +667,7 @@ fn release_workflow_never_uses_tools_cargo() {
 
 #[test]
 fn release_workflow_packages_from_the_config_file() {
-    let text = packaging_text("ci/release.yml");
+    let text = release_workflow_text();
     // No generated configuration: every packaging call reads the committed file.
     assert!(
         !text.contains("packager.ci.json"),
@@ -964,7 +970,7 @@ fn release_overlays_build_with_the_updater_feature() {
             .as_str()
             .is_some_and(|dir| dir.ends_with("/stage/bin"))
     );
-    let text = packaging_text("ci/release.yml");
+    let text = release_workflow_text();
     assert!(
         text.contains("cargo build --release -p app --locked --features updater"),
         "the macOS job must build with --features updater"
@@ -1028,7 +1034,7 @@ fn gstreamer_pins_are_complete_and_the_workflow_uses_the_scripts() {
             "not a sha256: {hash}"
         );
     }
-    let text = packaging_text("ci/release.yml");
+    let text = release_workflow_text();
     for script in [
         "install_gstreamer.py",
         "stage_gstreamer.py",
