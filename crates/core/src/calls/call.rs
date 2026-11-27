@@ -54,6 +54,8 @@ use crate::ctx::CoreCtx;
 use super::CallsError;
 use super::delayed::{DelayedAction, send_delayed_leave, update_delayed};
 #[cfg(feature = "calls")]
+use super::e2ee::{self, CallKeys};
+#[cfg(feature = "calls")]
 use super::focus::{self, GrantRequest};
 use super::media::JoinMedia;
 #[cfg(feature = "calls")]
@@ -66,7 +68,13 @@ use super::membership::{join_content, state_key};
 #[cfg(feature = "calls")]
 use livekit::PlatformAudio;
 #[cfg(feature = "calls")]
+use livekit::e2ee::E2eeOptions;
+#[cfg(feature = "calls")]
+use livekit::e2ee::manager::E2eeManager;
+#[cfg(feature = "calls")]
 use livekit::prelude::LocalTrackPublication;
+#[cfg(feature = "calls")]
+use matrix_sdk::event_handler::EventHandlerDropGuard;
 
 /// The state event type of the ring or notification that starts a call (MSC4075).
 pub(crate) const NOTIFICATION_EVENT_TYPE: &str = "org.matrix.msc4075.rtc.notification";
@@ -151,6 +159,12 @@ pub(crate) struct ActiveCall {
     /// The published camera: its capture and its track publication. `None` when the camera is off.
     #[cfg(feature = "calls")]
     camera: Option<(LocalCamera, LocalTrackPublication)>,
+    /// The call keys of an encrypted room. `None` in an unencrypted room.
+    #[cfg(feature = "calls")]
+    keys: Option<Arc<CallKeys>>,
+    /// The to-device handler that installs the call keys of others. Dropped with the call.
+    #[cfg(feature = "calls")]
+    key_handler: Option<EventHandlerDropGuard>,
 }
 
 impl ActiveCall {
@@ -164,6 +178,10 @@ impl ActiveCall {
             if let Some(watch) = self.watch.take() {
                 watch.abort();
             }
+            if let Some(keys) = &self.keys {
+                keys.stop();
+            }
+            self.key_handler = None;
             self.stop_camera().await;
             if let Err(err) = self.live.close().await {
                 debug!("cannot close the LiveKit room: {err}");
@@ -639,6 +657,17 @@ pub(crate) async fn start(
             room_id.as_str(),
             intent,
         );
+        // In an encrypted room the own call key is made before the connect: the LiveKit room encrypts
+        // with it from the start.
+        let keys = if room.encryption_state().is_encrypted() {
+            Some(Arc::new(CallKeys::new(
+                client.clone(),
+                ruma_room.clone(),
+                member_id.clone(),
+            )?))
+        } else {
+            None
+        };
         let (presence, (live, events)) = publish_presence(
             &room,
             &key,
@@ -646,9 +675,17 @@ pub(crate) async fn start(
             membership,
             intent,
             Pace::LIVE,
-            connect_live(&grant.url, &grant.jwt),
+            connect_live(
+                &grant.url,
+                &grant.jwt,
+                keys.as_ref().map(|keys| keys.options()),
+            ),
         )
         .await?;
+        let manager = keys.as_ref().map(|_| live.e2ee_manager().clone());
+        let key_handler = keys
+            .as_ref()
+            .map(|keys| e2ee::install_key_handler(client, keys));
         #[cfg(feature = "calls")]
         let (audio, mic) = open_media(&live, media).await;
         // A camera that cannot start or publish leaves the join without video (the logs say why).
@@ -674,6 +711,8 @@ pub(crate) async fn start(
             generation,
             room_id.clone(),
             ctx.clone(),
+            keys.clone(),
+            manager,
         );
         Ok(ActiveCall {
             generation,
@@ -690,17 +729,25 @@ pub(crate) async fn start(
             watch: Some(watch),
             #[cfg(feature = "calls")]
             camera,
+            #[cfg(feature = "calls")]
+            keys,
+            #[cfg(feature = "calls")]
+            key_handler,
         })
     }
 }
 
 /// Connects to the LiveKit room at `url` with `jwt`, without tracks, within [`CONNECT_TIMEOUT`].
+/// `encryption` is the frame encryption of an encrypted room, `None` otherwise.
 #[cfg(feature = "calls")]
 async fn connect_live(
     url: &str,
     jwt: &str,
+    encryption: Option<E2eeOptions>,
 ) -> Result<(livekit::Room, UnboundedReceiver<livekit::RoomEvent>), CallsError> {
-    let connect = livekit::Room::connect(url, jwt, livekit::RoomOptions::default());
+    let mut options = livekit::RoomOptions::default();
+    options.encryption = encryption;
+    let connect = livekit::Room::connect(url, jwt, options);
     match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
         Ok(result) => result.map_err(|err| CallsError::Live(err.to_string())),
         Err(_) => Err(CallsError::Live(format!(
@@ -807,6 +854,8 @@ fn spawn_disconnect_watch(
     generation: u64,
     room_id: RoomId,
     ctx: CoreCtx,
+    keys: Option<Arc<CallKeys>>,
+    manager: Option<E2eeManager>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut seen = SeenParticipants::default();
@@ -815,15 +864,24 @@ fn spawn_disconnect_watch(
         let mut videos = RemoteVideos::new(room_id.clone(), ctx.video_channel());
         for participant in &initial {
             seen.refresh(&ctx, &room_id, participant);
+            if let Some(keys) = &keys {
+                e2ee::member_joined(keys, &participant.identity().to_string());
+            }
         }
         while let Some(event) = events.recv().await {
             match event {
                 livekit::RoomEvent::ParticipantConnected(participant) => {
+                    if let Some(keys) = &keys {
+                        e2ee::member_joined(keys, &participant.identity().to_string());
+                    }
                     seen.refresh(&ctx, &room_id, &participant);
                 }
                 livekit::RoomEvent::ParticipantDisconnected(participant) => {
                     let identity = participant.identity().to_string();
                     seen.forget(&identity);
+                    if let (Some(keys), Some(manager)) = (&keys, &manager) {
+                        e2ee::member_left(keys, manager, &identity);
+                    }
                     #[cfg(feature = "calls")]
                     videos.remove_participant(&identity);
                     ctx.emit(Event::Calls(CallsEvt::ParticipantLeft {

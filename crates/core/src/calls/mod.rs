@@ -8,6 +8,7 @@ pub mod membership;
 
 mod call;
 mod delayed;
+mod e2ee;
 mod incoming;
 mod media;
 pub(crate) mod video;
