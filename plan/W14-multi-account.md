@@ -97,7 +97,7 @@ App
 - [ ] 4 App wiring: SharedStores, one core per saved account, CoreRegistry, AccountsPort, drain all, notification
   account. Files: `app/src/{main,glue}.rs`. Tests: registry_drains_all_cores, stop_drains_one_and_forgets_it.
   Measure RSS/idle CPU with 1/3/5 accounts → `plan/sdk-notes/session.md`.
-- [ ] 5 Platform: `Notification` (`platform/src/notifications/mod.rs:206`) gains `account_label` (Linux summary
+- [x] 5 Platform (`0dae797`; phase 4 must decode clicks with `parse_click_payload` in glue.rs): `Notification` (`platform/src/notifications/mod.rs:206`) gains `account_label` (Linux summary
   suffix, macOS subtitle, Windows attribution); click returns `(account, room)`. Can run alongside 1a-2b.
 - [ ] 6 Gallery: shell `user_menu_accounts` (3 accounts, unread, highlight), auth `add_account` fixtures.
 Order: 1a → 1b → 2a → 2b → {3, 4} → 6; 5 in parallel.
