@@ -101,7 +101,7 @@ fn sign_out_sends_logout_and_ends_on_the_answer() {
     };
     assert!(app.dialogs.sign_out.busy());
 
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+    let _ = app.update(core_event(Event::Session(SessionEvt::LoggedOut {
         request: Some(*request),
     })));
 
@@ -131,7 +131,7 @@ fn sign_out_core_stopped_gives_the_buttons_back() {
         screens::dialogs::sign_out::Message::SignOut,
     )));
 
-    let _ = app.update(Message::CoreStopped);
+    let _ = app.update(Message::CoreStopped(AccountKey::FIRST));
 
     assert_eq!(app.overlay, Some(Overlay::SignOut));
     assert!(!app.dialogs.sign_out.busy(), "the buttons are back");
@@ -166,36 +166,36 @@ fn home_greeting_follows_profile_and_logout() {
         enabled: Vec::new(),
     }));
 
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
         request: RequestId::next(),
         account: account(),
     })));
     assert_eq!(app.room.greeting(), "Welcome alice");
 
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::OwnProfile {
+    let _ = app.update(core_event(Event::Session(SessionEvt::OwnProfile {
         request: RequestId::next(),
         display_name: Some("Alice Martin".to_owned()),
         avatar: None,
     })));
     assert_eq!(app.room.greeting(), "Welcome Alice Martin");
 
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::OwnProfile {
+    let _ = app.update(core_event(Event::Session(SessionEvt::OwnProfile {
         request: RequestId::next(),
         display_name: Some("Alicia".to_owned()),
         avatar: None,
     })));
     assert_eq!(app.room.greeting(), "Welcome Alicia");
 
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+    let _ = app.update(core_event(Event::Session(SessionEvt::LoggedOut {
         request: None,
     })));
     assert_eq!(app.room.greeting(), "Welcome to Lattice");
 
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedIn {
+    let _ = app.update(core_event(Event::Session(SessionEvt::LoggedIn {
         request: RequestId::next(),
         account: account(),
     })));
-    let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+    let _ = app.update(core_event(Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: Vec::new(),
     })));
@@ -238,9 +238,12 @@ fn rageshake_send_uploads_with_ids() {
         }),
         ..Host::default()
     };
-    let mut app = App::with_host(None, host);
-    app.own_user = Some(UserId::from("@alice:lattice.test"));
-    app.own_device = Some(DeviceId::from("ALICEDEVICE"));
+    let (handle, _endpoint) = CoreHandle::channel();
+    let mut app = App::with_host(Some(handle), host);
+    if let Some(slot) = app.accounts.active_slot_mut() {
+        slot.user = Some(UserId::from("@alice:lattice.test"));
+        slot.device = Some(DeviceId::from("ALICEDEVICE"));
+    }
     let _ = app.open_dialog(Overlay::Rageshake, |dialogs| {
         dialogs.rageshake.open();
         Task::none()
@@ -331,7 +334,7 @@ fn invite_with_the_prompt_looks_the_profile_up_then_invites_a_found_user() {
     );
     let request = profile_request(&commands);
 
-    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::UserProfile {
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::UserProfile {
         request,
         user: UserId::from("@ann:lattice.test"),
     })));
@@ -349,7 +352,7 @@ fn invite_with_the_prompt_opens_the_warning_for_a_not_found_user_and_invite_anyw
     app.invite(invite_for_test());
     let request = profile_request(&sent(&mut endpoint));
 
-    let _ = app.update(Message::Core(Event::Error {
+    let _ = app.update(core_event(Event::Error {
         area: lattice_core::api::Area::Rooms,
         request: Some(request),
         kind: lattice_core::api::ErrorKind::NotFound,
@@ -374,7 +377,7 @@ fn invite_warning_cancelled_sends_nothing() {
     app.display_prefs.prompt_before_invite_unknown = true;
     app.invite(invite_for_test());
     let request = profile_request(&sent(&mut endpoint));
-    let _ = app.update(Message::Core(Event::Error {
+    let _ = app.update(core_event(Event::Error {
         area: lattice_core::api::Area::Rooms,
         request: Some(request),
         kind: lattice_core::api::ErrorKind::NotFound,
@@ -396,7 +399,7 @@ fn invite_lookup_failing_for_another_reason_toasts_and_invites_nobody() {
     let request = profile_request(&sent(&mut endpoint));
     let toasts = app.next_toast_id;
 
-    let _ = app.update(Message::Core(Event::Error {
+    let _ = app.update(core_event(Event::Error {
         area: lattice_core::api::Area::Rooms,
         request: Some(request),
         kind: lattice_core::api::ErrorKind::Network,
@@ -419,7 +422,7 @@ fn room_list_copy_link_asks_the_alias_then_copies_with_a_toast() {
     assert!(app.pending_link.is_some(), "the copy waits for the answer");
     assert_eq!(app.next_toast_id, toasts, "nothing is copied yet");
 
-    let _ = app.update(Message::Core(aliases_answer(
+    let _ = app.update(core_event(aliases_answer(
         request,
         Some("#design:lattice.test"),
     )));
@@ -437,7 +440,7 @@ fn room_list_copy_link_without_alias_copies_the_id_link() {
     )));
     let _ = app.flush();
     let request = alias_lookup_request(&sent(&mut endpoint));
-    let _ = app.update(Message::Core(aliases_answer(request, None)));
+    let _ = app.update(core_event(aliases_answer(request, None)));
     assert_eq!(app.pending_link, None);
     assert_eq!(app.next_toast_id, toasts + 1);
 }
@@ -451,7 +454,7 @@ fn room_list_copy_link_failed_lookup_still_copies_the_id_link() {
     )));
     let _ = app.flush();
     let request = alias_lookup_request(&sent(&mut endpoint));
-    let _ = app.update(Message::Core(Event::Error {
+    let _ = app.update(core_event(Event::Error {
         area: lattice_core::api::Area::Rooms,
         request: Some(request),
         kind: lattice_core::api::ErrorKind::Network,

@@ -72,7 +72,7 @@ fn opening_a_picture_fetches_the_full_file_and_shows_a_placeholder_until_decoded
     assert_eq!(lightbox.status(), lightbox::Status::Loading);
 
     // The bytes arrive: the decode runs in a task, so the picture waits for its answer.
-    let _ = app.update(Message::Core(Event::Media(MediaEvt::FetchedBytes {
+    let _ = app.update(core_event(Event::Media(MediaEvt::FetchedBytes {
         request,
         bytes: vec![1, 2, 3],
     })));
@@ -98,7 +98,7 @@ fn a_failed_fetch_of_the_lightbox_shows_the_failure() {
     let _ = sent(&mut endpoint);
     let _ = app.room_intent(screens::room::Intent::OpenImage(picture("photo.png")));
     let request = app.lightbox.as_ref().expect("open").request();
-    let _ = app.update(Message::Core(Event::Error {
+    let _ = app.update(core_event(Event::Error {
         area: lattice_core::api::Area::Media,
         request: Some(RequestId::next()),
         kind: lattice_core::api::ErrorKind::NotFound,
@@ -108,7 +108,7 @@ fn a_failed_fetch_of_the_lightbox_shows_the_failure() {
         Some(lightbox::Status::Loading),
         "another request's error is not this picture's"
     );
-    let _ = app.update(Message::Core(Event::Error {
+    let _ = app.update(core_event(Event::Error {
         area: lattice_core::api::Area::Media,
         request: Some(request),
         kind: lattice_core::api::ErrorKind::NotFound,
@@ -217,11 +217,11 @@ fn a_fetch_answer_for_another_request_is_ignored() {
     let mut app = App::new(Some(handle));
     let _ = sent(&mut endpoint);
     let _ = app.room_intent(screens::room::Intent::OpenVideo(clip("clip.webm")));
-    let _ = app.update(Message::Core(Event::Media(MediaEvt::Fetched {
+    let _ = app.update(core_event(Event::Media(MediaEvt::Fetched {
         request: RequestId::next(),
         path: PathBuf::from("/clip.webm"),
     })));
-    let _ = app.update(Message::Core(Event::Error {
+    let _ = app.update(core_event(Event::Error {
         area: lattice_core::api::Area::Media,
         request: Some(RequestId::next()),
         kind: lattice_core::api::ErrorKind::NotFound,
@@ -238,7 +238,7 @@ fn fetch_error_shows_failed() {
     let _ = sent(&mut endpoint);
     let _ = app.room_intent(screens::room::Intent::OpenVideo(clip("clip.webm")));
     let request = app.video.as_ref().expect("open").request();
-    let _ = app.update(Message::Core(Event::Error {
+    let _ = app.update(core_event(Event::Error {
         area: lattice_core::api::Area::Media,
         request: Some(request),
         kind: lattice_core::api::ErrorKind::NotFound,
@@ -270,7 +270,7 @@ fn an_opened_player_error_shows_the_failure() {
     let _ = sent(&mut endpoint);
     let _ = app.room_intent(screens::room::Intent::OpenVideo(clip("clip.webm")));
     let request = app.video.as_ref().expect("open").request();
-    let _ = app.update(Message::Core(Event::Media(MediaEvt::Fetched {
+    let _ = app.update(core_event(Event::Media(MediaEvt::Fetched {
         request,
         path: PathBuf::from("/clip.webm"),
     })));
@@ -322,7 +322,7 @@ fn chosen_destination_is_saved_and_confirmed_with_a_toast() {
     assert_eq!(asked, destination);
 
     let toasts = app.next_toast_id;
-    let _ = app.update(Message::Core(Event::Media(MediaEvt::Saved {
+    let _ = app.update(core_event(Event::Media(MediaEvt::Saved {
         request,
         path: destination,
     })));
@@ -341,7 +341,7 @@ fn failed_save_is_reported_only_for_its_own_request() {
     let (request, _) = save_requests(&sent(&mut endpoint))[0].clone();
 
     let toasts = app.next_toast_id;
-    let _ = app.update(Message::Core(Event::Error {
+    let _ = app.update(core_event(Event::Error {
         area: lattice_core::api::Area::Media,
         request: Some(RequestId::next()),
         kind: lattice_core::api::ErrorKind::NotFound,
@@ -351,7 +351,7 @@ fn failed_save_is_reported_only_for_its_own_request() {
         "another request's error is not shown here"
     );
 
-    let _ = app.update(Message::Core(Event::Error {
+    let _ = app.update(core_event(Event::Error {
         area: lattice_core::api::Area::Media,
         request: Some(request),
         kind: lattice_core::api::ErrorKind::NotFound,
@@ -611,7 +611,7 @@ async fn voice_toggle_fetches_then_plays() {
     assert!(app.voice_fetch.is_some());
 
     // The audio answers the download; the playback starts once the player is open.
-    let _ = app.update(Message::Core(Event::Media(MediaEvt::FetchedBytes {
+    let _ = app.update(core_event(Event::Media(MediaEvt::FetchedBytes {
         request,
         bytes: vec![1, 2, 3],
     })));
@@ -724,7 +724,7 @@ async fn fetch_error_clears_voice_fetch() {
     };
     assert!(app.voice_fetch.is_some());
 
-    let _ = app.update(Message::Core(Event::Error {
+    let _ = app.update(core_event(Event::Error {
         area: Area::Media,
         request: Some(request),
         kind: ErrorKind::NotFound,
@@ -752,7 +752,7 @@ async fn logout_stops_voice() {
     let _ = app.update(Message::VoicePlaying(key, generation, Ok(playing)));
     assert!(app.recording.is_some() && app.playback.is_some());
 
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+    let _ = app.update(core_event(Event::Session(SessionEvt::LoggedOut {
         request: None,
     })));
     assert!(app.recording.is_none());

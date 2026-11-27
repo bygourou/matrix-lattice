@@ -18,6 +18,7 @@ use lattice_core::api::{
     Command, CoreEndpoint, CoreHandle, DeviceId, Event, EventId, ListDiff, RequestId, RoomId,
     SessionCmd, SessionEvt, UserId,
 };
+use ui::app::accounts::AccountKey;
 use ui::app::{App, Message, Screen};
 use ui::widgets::composer::editor_id;
 
@@ -51,7 +52,7 @@ fn must<T, E: std::fmt::Debug>(result: Result<T, E>, step: &str) -> T {
 
 /// Feeds one core event to the app, as the core subscription would.
 fn feed(app: &mut App, event: Event) {
-    let _ = app.update(Message::Core(event));
+    let _ = app.update(Message::Core(AccountKey::FIRST, event));
 }
 
 /// Builds a simulator on the app's view, lets `interact` drive it, then feeds the messages it
@@ -239,10 +240,13 @@ mod smoke {
                 enabled: Vec::new(),
             }),
         );
-        let _ = app.update(Message::RoomListDiff(ListDiff::Reset(vec![
-            room_summary(GENERAL, "General"),
-            room_summary(RANDOM, "Random"),
-        ])));
+        let _ = app.update(Message::RoomListDiff(
+            AccountKey::FIRST,
+            ListDiff::Reset(vec![
+                room_summary(GENERAL, "General"),
+                room_summary(RANDOM, "Random"),
+            ]),
+        ));
         {
             let mut sim = iced_test::simulator(app.view());
             must(sim.find("General"), "the General room in the room list");

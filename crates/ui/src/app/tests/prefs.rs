@@ -55,7 +55,7 @@ fn saved_indexing_setting_is_sent_after_login() {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     let request = restore_request(&mut endpoint);
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
         request,
         account: account(),
     })));
@@ -71,7 +71,7 @@ fn saved_indexing_setting_is_sent_after_login() {
         panic!("the message search setting was not read after login");
     };
 
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Value {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Value {
         request: read,
         key: EVENT_INDEXING.to_owned(),
         level: SettingLevel::Device,
@@ -90,7 +90,7 @@ fn indexing_change_is_sent_to_the_core() {
     let mut app = App::new(Some(handle));
     let _ = sent(&mut endpoint);
 
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
         key: EVENT_INDEXING.to_owned(),
         level: SettingLevel::Device,
         value: Some(serde_json::json!(false)),
@@ -107,7 +107,7 @@ fn absent_indexing_setting_is_sent_as_on() {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     let _ = sent(&mut endpoint);
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
         key: EVENT_INDEXING.to_owned(),
         level: SettingLevel::Device,
         value: None,
@@ -124,7 +124,7 @@ fn failed_indexing_read_is_sent_as_on() {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     let request = restore_request(&mut endpoint);
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
         request,
         account: account(),
     })));
@@ -138,7 +138,7 @@ fn failed_indexing_read_is_sent_as_on() {
         panic!("the message search setting was not read after login");
     };
 
-    let _ = app.update(Message::Core(Event::Error {
+    let _ = app.update(core_event(Event::Error {
         area: lattice_core::api::Area::Settings,
         request: Some(read),
         kind: lattice_core::api::ErrorKind::Network,
@@ -157,7 +157,7 @@ fn identical_indexing_value_is_not_sent_twice() {
     let mut app = App::new(Some(handle));
     let _ = sent(&mut endpoint);
     let change = |value: bool| {
-        Message::Core(Event::Settings(SettingsEvt::Changed {
+        core_event(Event::Settings(SettingsEvt::Changed {
             key: EVENT_INDEXING.to_owned(),
             level: SettingLevel::Device,
             value: Some(serde_json::json!(value)),
@@ -183,7 +183,7 @@ fn indexing_is_sent_again_after_logout() {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     let _ = sent(&mut endpoint);
-    let change = Message::Core(Event::Settings(SettingsEvt::Changed {
+    let change = core_event(Event::Settings(SettingsEvt::Changed {
         key: EVENT_INDEXING.to_owned(),
         level: SettingLevel::Device,
         value: Some(serde_json::json!(true)),
@@ -191,7 +191,7 @@ fn indexing_is_sent_again_after_logout() {
     let _ = app.update(change.clone());
     let _ = sent(&mut endpoint);
 
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+    let _ = app.update(core_event(Event::Session(SessionEvt::LoggedOut {
         request: None,
     })));
     let _ = app.update(change);
@@ -208,7 +208,7 @@ fn indexing_change_at_other_levels_is_ignored() {
     let mut app = App::new(Some(handle));
     let _ = sent(&mut endpoint);
 
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
         key: EVENT_INDEXING.to_owned(),
         level: SettingLevel::Account,
         value: Some(serde_json::json!(false)),
@@ -225,7 +225,7 @@ fn indexing_change_at_other_levels_is_ignored() {
 fn appearance_change_updates_prefs() {
     let mut app = App::new(None);
 
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
         key: HIGH_CONTRAST_KEY.to_owned(),
         level: SettingLevel::Device,
         value: Some(serde_json::json!(true)),
@@ -239,7 +239,7 @@ fn account_settings_reach_room_prefs() {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     let request = restore_request(&mut endpoint);
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
         request,
         account: account(),
     })));
@@ -257,7 +257,7 @@ fn account_settings_reach_room_prefs() {
     let values = [("showJoinLeaves".to_owned(), serde_json::json!(false))]
         .into_iter()
         .collect();
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::All {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::All {
         request: read,
         level: SettingLevel::Account,
         values,
@@ -265,20 +265,20 @@ fn account_settings_reach_room_prefs() {
     assert!(!app.display_prefs.show_join_leaves);
     // Until the features are read, receipts stay private and typing off (ghost assumed).
     assert_eq!(app.room.prefs(), ghost_adjusted(app.display_prefs, true));
-    let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+    let _ = app.update(core_event(Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: Vec::new(),
     })));
     assert_eq!(app.room.prefs(), app.display_prefs);
 
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
         key: "sendReadReceipts".to_owned(),
         level: SettingLevel::Account,
         value: Some(serde_json::json!(false)),
     })));
     assert!(!app.room.prefs().send_read_receipts);
 
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+    let _ = app.update(core_event(Event::Session(SessionEvt::LoggedOut {
         request: None,
     })));
     assert_eq!(
@@ -291,7 +291,7 @@ fn account_settings_reach_room_prefs() {
 fn ghost_makes_receipts_private_and_stops_typing() {
     let (handle, _endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
-    let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+    let _ = app.update(core_event(Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: vec![FeatureId::GhostMode],
     })));
@@ -301,7 +301,7 @@ fn ghost_makes_receipts_private_and_stops_typing() {
     assert!(app.display_prefs.send_read_receipts);
     assert!(app.display_prefs.send_typing_notifications);
 
-    let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+    let _ = app.update(core_event(Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: Vec::new(),
     })));
@@ -342,7 +342,7 @@ fn ghost_off_keeps_prefs() {
 #[test]
 fn ghost_prefs_reach_every_view() {
     let mut app = App::new(None);
-    let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+    let _ = app.update(core_event(Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: vec![FeatureId::GhostMode],
     })));
@@ -361,7 +361,7 @@ fn ghost_prefs_reach_every_view() {
     assert!(app.room_list.private_receipts());
     assert!(app.spaces.private_receipts());
     app.display_prefs.send_read_receipts = true;
-    let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+    let _ = app.update(core_event(Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: Vec::new(),
     })));
@@ -386,7 +386,7 @@ fn ghost_is_assumed_until_the_features_are_read() {
     // The account prefs are kept.
     assert!(app.display_prefs.send_read_receipts);
 
-    let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
+    let _ = app.update(core_event(Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: Vec::new(),
     })));
@@ -401,7 +401,7 @@ fn device_link_previews_reach_room_prefs() {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     let request = restore_request(&mut endpoint);
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
         request,
         account: account(),
     })));
@@ -428,7 +428,7 @@ fn device_link_previews_reach_room_prefs() {
     let values = [("showJoinLeaves".to_owned(), serde_json::json!(false))]
         .into_iter()
         .collect();
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::All {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::All {
         request: account_read,
         level: SettingLevel::Account,
         values,
@@ -437,7 +437,7 @@ fn device_link_previews_reach_room_prefs() {
         [("urlPreviewsEnabled".to_owned(), serde_json::json!(false))]
             .into_iter()
             .collect();
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::All {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::All {
         request: device_read,
         level: SettingLevel::Device,
         values: device_values,
@@ -448,7 +448,7 @@ fn device_link_previews_reach_room_prefs() {
     assert!(!app.room.prefs().show_join_leaves, "the account value");
 
     // An account change keeps the device fields.
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
         key: "showJoinLeaves".to_owned(),
         level: SettingLevel::Account,
         value: Some(serde_json::json!(true)),
@@ -457,7 +457,7 @@ fn device_link_previews_reach_room_prefs() {
     assert!(app.room.prefs().show_join_leaves);
 
     // A device change reaches the room.
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
         key: "urlPreviewsEnabled".to_owned(),
         level: SettingLevel::Device,
         value: Some(serde_json::json!(true)),
@@ -472,7 +472,7 @@ pub(super) fn app_reading_prefs() -> (App, lattice_core::api::CoreEndpoint, Requ
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     let request = restore_request(&mut endpoint);
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
         request,
         account: account(),
     })));
@@ -495,7 +495,7 @@ fn stale_get_all_answer_is_ignored() {
     let values = [("showJoinLeaves".to_owned(), serde_json::json!(false))]
         .into_iter()
         .collect();
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::All {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::All {
         request: RequestId::next(),
         level: SettingLevel::Account,
         values,
@@ -512,7 +512,7 @@ fn stale_get_all_answer_is_ignored() {
 #[test]
 fn failed_get_all_keeps_defaults() {
     let (mut app, _endpoint, read) = app_reading_prefs();
-    let _ = app.update(Message::Core(Event::Error {
+    let _ = app.update(core_event(Event::Error {
         area: lattice_core::api::Area::Settings,
         request: Some(read),
         kind: lattice_core::api::ErrorKind::Forbidden,
@@ -532,7 +532,7 @@ fn unknown_changed_key_changes_nothing() {
     let values = [("showJoinLeaves".to_owned(), serde_json::json!(false))]
         .into_iter()
         .collect();
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::All {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::All {
         request: read,
         level: SettingLevel::Account,
         values,
@@ -540,7 +540,7 @@ fn unknown_changed_key_changes_nothing() {
     let before = app.display_prefs;
     assert!(!before.show_join_leaves);
 
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
         key: "notAPreference".to_owned(),
         level: SettingLevel::Account,
         value: Some(serde_json::json!(true)),
@@ -559,7 +559,7 @@ fn refused_set_keeps_app_prefs() {
         font_scale: 1.25,
     };
 
-    let _ = app.update(Message::Core(Event::Error {
+    let _ = app.update(core_event(Event::Error {
         area: lattice_core::api::Area::Settings,
         request: Some(RequestId::next()),
         kind: lattice_core::api::ErrorKind::Forbidden,

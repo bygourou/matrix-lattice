@@ -41,6 +41,7 @@ use lattice_core::api::{
     Command, CoreEndpoint, CoreHandle, DeviceId, Event, EventId, ListDiff, RequestId, RoomId,
     SessionCmd, SessionEvt, UserId,
 };
+use ui::app::accounts::AccountKey;
 use ui::app::{App, Message, Screen};
 
 const HOMESERVER: &str = "https://matrix.example.org";
@@ -137,7 +138,7 @@ fn must<T, E: std::fmt::Debug>(result: Result<T, E>, step: &str) -> T {
 
 /// Feeds one core event to the app, as the core subscription would.
 fn feed(app: &mut App, event: Event) {
-    let _ = app.update(Message::Core(event));
+    let _ = app.update(Message::Core(AccountKey::FIRST, event));
 }
 
 /// Builds a simulator on the app's view, lets `interact` drive it, then feeds the messages it
@@ -336,7 +337,10 @@ fn logged_in() -> (App, CoreEndpoint) {
     let rooms: Vec<RoomSummary> = (0..ROOMS)
         .map(|index| Room::new(index, 0).summary())
         .collect();
-    let _ = app.update(Message::RoomListDiff(ListDiff::Reset(rooms)));
+    let _ = app.update(Message::RoomListDiff(
+        AccountKey::FIRST,
+        ListDiff::Reset(rooms),
+    ));
     drain(&mut endpoint);
     (app, endpoint)
 }

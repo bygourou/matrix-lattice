@@ -9,6 +9,7 @@ use iced::Element;
 use lattice_core::api::rooms::Membership;
 use lattice_core::api::{CoreEndpoint, CoreHandle, CryptoEvt, Event, ListDiff, RequestId, RoomId};
 use lattice_core::api::{ExtrasEvt, RoomsEvt, SessionEvt};
+use ui::app::accounts::AccountKey;
 use ui::app::{App, Message, Screen};
 use ui::screens::room_list::Message as RoomListMessage;
 use ui::screens::shell::Message as ShellMessage;
@@ -63,21 +64,29 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     // dialog) is drawn as in a real window of that size.
     let _ = app.update(Message::WindowResized(crate::harness::viewport(), false));
     // The session: the account, its display name, the sync and the crypto state.
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
-        request: RequestId::next(),
-        account: auth::account(),
-    })));
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::OwnProfile {
-        request: RequestId::next(),
-        display_name: Some(OWN_NAME.to_owned()),
-        avatar: None,
-    })));
-    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::SyncState(
-        shell_fixtures::sync(fixture),
-    ))));
-    let _ = app.update(Message::Core(Event::Crypto(CryptoEvt::Status(
-        shell_fixtures::crypto(fixture),
-    ))));
+    let _ = app.update(Message::Core(
+        AccountKey::FIRST,
+        Event::Session(SessionEvt::Restored {
+            request: RequestId::next(),
+            account: auth::account(),
+        }),
+    ));
+    let _ = app.update(Message::Core(
+        AccountKey::FIRST,
+        Event::Session(SessionEvt::OwnProfile {
+            request: RequestId::next(),
+            display_name: Some(OWN_NAME.to_owned()),
+            avatar: None,
+        }),
+    ));
+    let _ = app.update(Message::Core(
+        AccountKey::FIRST,
+        Event::Rooms(RoomsEvt::SyncState(shell_fixtures::sync(fixture))),
+    ));
+    let _ = app.update(Message::Core(
+        AccountKey::FIRST,
+        Event::Crypto(CryptoEvt::Status(shell_fixtures::crypto(fixture))),
+    ));
     // The features, as the core answers them: until this answer the app hides the names (the
     // streamer mode is assumed on), so it is always delivered. The Themes feature is on when the
     // fixture applies a bundled theme.
@@ -86,17 +95,23 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     } else {
         Vec::new()
     };
-    let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Features {
-        request: None,
-        enabled,
-    })));
+    let _ = app.update(Message::Core(
+        AccountKey::FIRST,
+        Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled,
+        }),
+    ));
     // The Themes mod, when the fixture applies a bundled theme: the list with the theme enabled.
     // The app then stacks it over its tokens and draws its backdrop.
     if let Some(theme) = applied_theme(fixture) {
-        let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::Themes {
-            request: None,
-            themes: extras_fixtures::bundled_theme_on(theme),
-        })));
+        let _ = app.update(Message::Core(
+            AccountKey::FIRST,
+            Event::Extras(ExtrasEvt::Themes {
+                request: None,
+                themes: extras_fixtures::bundled_theme_on(theme),
+            }),
+        ));
     }
     // The lists: the space bar, then the room list, which also lists the room that is open.
     app.spaces.on_spaces(ListDiff::Reset(spaces::spaces(false)));

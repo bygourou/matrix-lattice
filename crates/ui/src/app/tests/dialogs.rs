@@ -121,7 +121,7 @@ fn space_explorer_open_forgets_the_waiting_room() {
     let _ = app.spaces_intent(screens::spaces::Intent::OpenRoom(RoomId::from(
         "!design:lattice.test",
     )));
-    let _ = app.update(Message::RoomListDiff(ListDiff::PushBack(room_summary(
+    let _ = app.update(room_list_diff(ListDiff::PushBack(room_summary(
         "!upgraded:lattice.test",
         Membership::Joined,
     ))));
@@ -144,7 +144,7 @@ fn quick_switcher_open_forgets_the_waiting_room() {
     let _ = app.quick_switcher_outcome(SwitcherOutcome::OpenRoom(RoomId::from(
         "!design:lattice.test",
     )));
-    let _ = app.update(Message::RoomListDiff(ListDiff::PushBack(room_summary(
+    let _ = app.update(room_list_diff(ListDiff::PushBack(room_summary(
         "!upgraded:lattice.test",
         Membership::Joined,
     ))));
@@ -162,16 +162,14 @@ fn quick_switcher_open_forgets_the_waiting_room() {
 fn failed_upgrade_invites_show_a_toast() {
     let mut app = shell_with_room(Host::default(), "!design:lattice.test");
     let toasts = app.next_toast_id;
-    let _ = app.update(Message::Core(Event::Rooms(
-        RoomsEvt::UpgradeInvitesFailed {
-            old: RoomId::from("!design:lattice.test"),
-            new: RoomId::from("!upgraded:lattice.test"),
-            users: vec![
-                UserId::from("@alice:lattice.test"),
-                UserId::from("@bob:lattice.test"),
-            ],
-        },
-    )));
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::UpgradeInvitesFailed {
+        old: RoomId::from("!design:lattice.test"),
+        new: RoomId::from("!upgraded:lattice.test"),
+        users: vec![
+            UserId::from("@alice:lattice.test"),
+            UserId::from("@bob:lattice.test"),
+        ],
+    })));
     assert_eq!(
         app.next_toast_id,
         toasts + 1,
@@ -186,7 +184,7 @@ fn open_of_an_unlisted_room_waits_for_the_room_list_diff() {
     let _ = app.open_room(&upgraded);
     assert_eq!(app.pending_open, Some(upgraded));
 
-    let _ = app.update(Message::RoomListDiff(ListDiff::PushBack(room_summary(
+    let _ = app.update(room_list_diff(ListDiff::PushBack(room_summary(
         "!upgraded:lattice.test",
         Membership::Joined,
     ))));
@@ -205,7 +203,7 @@ fn explicit_open_of_another_room_forgets_the_waiting_room() {
     let _ = app.open_room(&RoomId::from("!upgraded:lattice.test"));
 
     let _ = app.open_room(&RoomId::from("!design:lattice.test"));
-    let _ = app.update(Message::RoomListDiff(ListDiff::PushBack(room_summary(
+    let _ = app.update(room_list_diff(ListDiff::PushBack(room_summary(
         "!upgraded:lattice.test",
         Membership::Joined,
     ))));
@@ -310,7 +308,7 @@ fn core_event_logged_in_enters_shell() {
     let mut app = App::new(Some(handle));
     let request = restore_request(&mut endpoint);
 
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
         request,
         account: account(),
     })));
@@ -322,13 +320,13 @@ fn soft_logout_event_shows_auth() {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     let request = restore_request(&mut endpoint);
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
         request,
         account: account(),
     })));
     assert_eq!(app.screen, Screen::Shell);
 
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::SoftLogout {
+    let _ = app.update(core_event(Event::Session(SessionEvt::SoftLogout {
         request: None,
         account: account(),
     })));

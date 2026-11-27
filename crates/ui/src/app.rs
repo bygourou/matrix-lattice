@@ -25,9 +25,8 @@ use lattice_core::api::settings::{
 };
 use lattice_core::api::timeline::{EventKey, TimelineCmd, TimelineContent, TimelineItem};
 use lattice_core::api::{
-    Command, CoreHandle, CryptoEvt, DeviceId, Event, EventId, ListDiff, ListKey, MxcUri, RequestId,
-    RoomId, RoomsCmd, RoomsEvt, SessionCmd, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt,
-    UserId,
+    Command, CoreHandle, CryptoEvt, Event, EventId, ListDiff, ListKey, MxcUri, RequestId, RoomId,
+    RoomsCmd, RoomsEvt, SessionCmd, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt, UserId,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -83,6 +82,7 @@ use crate::widgets::modal::{self, Dialog};
 use crate::widgets::time::{local_zone, now_ms};
 use crate::widgets::toast::{Kind, Toast};
 
+pub mod accounts;
 mod calls;
 mod deep_link;
 mod dialogs;
@@ -95,6 +95,7 @@ mod session;
 mod subscriptions;
 mod view;
 
+use accounts::{AccountKey, Accounts, Slot};
 pub use calls::IncomingAction;
 use calls::*;
 use deep_link::*;
@@ -256,14 +257,16 @@ pub enum Overlay {
 /// A message for the app: a core event, the core stopping, or a message for one screen.
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// An event from the core.
-    Core(Event),
-    /// The core has stopped; nothing sent to it is handled any more.
-    CoreStopped,
+    /// An event from the core of an account. Events of an account the app does not show are
+    /// dropped.
+    Core(AccountKey, Event),
+    /// The core of an account has stopped; nothing sent to it is handled any more.
+    CoreStopped(AccountKey),
     /// A message of the avatar fetcher (a picture read or decoded).
     Avatar(AvatarMsg),
-    /// A diff of the room list stream.
-    RoomListDiff(ListDiff<RoomSummary>),
+    /// A diff of the room list stream of an account. A diff of an account the app does not show is
+    /// dropped.
+    RoomListDiff(AccountKey, ListDiff<RoomSummary>),
     /// An event from the OS layer (tray, second launch).
     Host(HostEvent),
     /// An event of the window, with its id: moved, resized, close requested.
@@ -428,9 +431,8 @@ pub enum Message {
 
 /// The whole application state.
 pub struct App {
-    core: Option<CoreHandle>,
-    early_events: EarlyEvents,
-    core_stopped: bool,
+    /// The accounts the app runs, one slot each; the active one is shown.
+    accounts: Accounts,
     /// The OS services. Its event receiver moved to `host_events` at start-up.
     host: Host,
     /// The host event receiver, taken once by the host subscription.
@@ -507,15 +509,6 @@ pub struct App {
     recording_pending: bool,
     /// The room the voice state belongs to, as the last flush saw it.
     voice_room: Option<RoomId>,
-    /// The signed-in user, once the session is known (room settings need its server).
-    own_user: Option<UserId>,
-    /// The device of the signed-in session, once known (sent with a bug report).
-    own_device: Option<DeviceId>,
-    /// Our display name, read after login and kept up to date by the profile events. Shown in
-    /// the user menu.
-    own_name: Option<String>,
-    /// Our avatar, from the same profile reads as the display name. Used by the home page.
-    own_avatar: Option<MxcUri>,
     /// The avatars the screens show, asked of the core once each. Their pictures are read from
     /// the store of `avatar_cache` when a screen is drawn.
     avatars: Avatars,
@@ -602,7 +595,7 @@ impl std::fmt::Debug for App {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("App")
             .field("screen", &self.screen)
-            .field("core_stopped", &self.core_stopped)
+            .field("accounts", &self.accounts.slots.len())
             .finish_non_exhaustive()
     }
 }
@@ -647,8 +640,24 @@ impl App {
 
     /// A new app on the auth screen, connected to `core` when there is one, with the OS services
     /// of `host`. Takes the host event receiver out of `host`.
-    pub fn with_host(core: Option<CoreHandle>, mut host: Host) -> Self {
-        let early_events = Arc::new(Mutex::new(core.as_ref().map(CoreHandle::subscribe)));
+    pub fn with_host(core: Option<CoreHandle>, host: Host) -> Self {
+        Self::with_cores(core.into_iter().collect(), host)
+    }
+
+    /// A new app on the auth screen, with one slot per core: the first core is the account shown.
+    /// Takes the host event receiver out of `host`.
+    pub fn with_cores(cores: Vec<CoreHandle>, mut host: Host) -> Self {
+        let mut accounts = Accounts::default();
+        if cores.is_empty() {
+            // Headless (tests, gallery): one slot with no core, which keeps the session state.
+            accounts.add(Slot::new(None));
+        }
+        for core in cores {
+            accounts.add(Slot::new(Some(core)));
+        }
+        let connected = accounts
+            .active_slot()
+            .is_some_and(|slot| slot.core.is_some());
         let host_events = Arc::new(Mutex::new(
             host.events
                 .get_mut()
@@ -666,16 +675,14 @@ impl App {
         let window_size = Size::new(init.width, init.height);
         let window_visible = !init.start_hidden;
         // The OS is asked only when there is a core (the real run): tests stay off the OS.
-        let system_variant = if core.is_some() {
+        let system_variant = if connected {
             theme::detect_system()
         } else {
             Variant::Light
         };
         let (spell_check_enabled, spell_check_languages) = host.spell_check_init.clone();
         let mut app = Self {
-            core,
-            early_events,
-            core_stopped: false,
+            accounts,
             host,
             host_events,
             window_visible,
@@ -710,10 +717,6 @@ impl App {
             recording_generation: 0,
             recording_pending: false,
             voice_room: None,
-            own_user: None,
-            own_device: None,
-            own_name: None,
-            own_avatar: None,
             avatars: Avatars::default(),
             indexing_read: None,
             indexing_sent: None,
@@ -764,7 +767,7 @@ impl App {
             .set_spell_suggester(Some(app.host.spell_suggest.clone()));
         app.thread_composer
             .set_spell_suggester(Some(app.host.spell_suggest.clone()));
-        if app.core.is_some() {
+        if connected {
             // The appearance settings are read before the first view, the auth screen included.
             for key in [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY] {
                 app.send(Command::Settings(SettingsCmd::Get {
@@ -783,7 +786,28 @@ impl App {
     /// Sends a command to the core. Returns `false` (with a warning) when there is no core or
     /// the core has stopped: the command is dropped.
     pub fn send(&self, cmd: Command) -> bool {
-        match &self.core {
+        Self::send_on(
+            self.accounts
+                .active_slot()
+                .and_then(|slot| slot.core.as_ref()),
+            cmd,
+        )
+    }
+
+    /// Sends a command to the core of account `key`. As [`App::send`], a missing core drops it.
+    pub fn send_to(&self, key: AccountKey, cmd: Command) -> bool {
+        Self::send_on(
+            self.accounts
+                .slots
+                .get(&key)
+                .and_then(|slot| slot.core.as_ref()),
+            cmd,
+        )
+    }
+
+    /// Sends a command to `core`, or drops it with a warning when there is none.
+    fn send_on(core: Option<&CoreHandle>, cmd: Command) -> bool {
+        match core {
             Some(core) => match core.send(cmd) {
                 Ok(()) => true,
                 Err(err) => {
@@ -877,7 +901,7 @@ impl App {
     /// Passes a message to the screen it is for.
     fn route(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Core(event) => {
+            Message::Core(key, event) if self.accounts.routes(key) => {
                 // The debug form of a decrypted voice message would print its audio bytes.
                 if !matches!(event, Event::Media(MediaEvt::FetchedBytes { .. })) {
                     tracing::trace!(?event, "core event");
@@ -902,11 +926,13 @@ impl App {
                 self.want_avatars(event_avatars(&event));
                 if matches!(event, Event::Session(SessionEvt::LoggedOut { .. })) {
                     self.indexing_sent = None;
-                    self.own_name = None;
-                    self.own_avatar = None;
-                    self.avatars.clear();
                     // A bug report sent after the logout must not name the last account.
-                    self.own_device = None;
+                    if let Some(slot) = self.accounts.active_slot_mut() {
+                        slot.name = None;
+                        slot.avatar = None;
+                        slot.device = None;
+                    }
+                    self.avatars.clear();
                     self.display_prefs = DisplayPrefs::default();
                     self.display_read = None;
                     self.display_device_read = None;
@@ -934,11 +960,13 @@ impl App {
                     self.right_panel.set_own_user(Some(account.user_id.clone()));
                     self.spaces.set_own_user(Some(&account.user_id));
                     // The live shares of a previous user are not the new user's: they are dropped.
-                    if self.own_user.as_ref() != Some(&account.user_id) {
+                    if self.own_user() != Some(&account.user_id) {
                         self.live_shares.clear();
                     }
-                    self.own_user = Some(account.user_id.clone());
-                    self.own_device = Some(account.device_id.clone());
+                    if let Some(slot) = self.accounts.active_slot_mut() {
+                        slot.user = Some(account.user_id.clone());
+                        slot.device = Some(account.device_id.clone());
+                    }
                     self.read_indexing();
                     self.read_display_prefs();
                     self.read_own_profile();
@@ -948,9 +976,10 @@ impl App {
                     avatar,
                     ..
                 }) = &event
+                    && let Some(slot) = self.accounts.active_slot_mut()
                 {
-                    self.own_name = display_name.clone();
-                    self.own_avatar = avatar.clone();
+                    slot.name = display_name.clone();
+                    slot.avatar = avatar.clone();
                 }
                 // The home page greets the session: its user and display name, none after the logout.
                 if matches!(
@@ -1008,6 +1037,7 @@ impl App {
                     avatar,
                 ])
             }
+            Message::Core(..) => Task::none(),
             Message::ToastAction(id, message) => {
                 let dismissed = self
                     .shell
@@ -1015,11 +1045,15 @@ impl App {
                     .map(Message::Shell);
                 Task::batch([dismissed, self.route(*message)])
             }
-            Message::CoreStopped => {
-                self.core_stopped = true;
+            Message::CoreStopped(key) => {
+                if let Some(slot) = self.accounts.slots.get_mut(&key) {
+                    slot.core_stopped = true;
+                }
+                tracing::error!(?key, "the core has stopped");
                 // A logout in flight will not be answered: the sign-out dialog stops waiting.
-                self.dialogs.sign_out.core_stopped();
-                tracing::error!("the core has stopped");
+                if self.accounts.routes(key) {
+                    self.dialogs.sign_out.core_stopped();
+                }
                 Task::none()
             }
             Message::SystemTheme(variant) => {
@@ -1031,7 +1065,7 @@ impl App {
                 Task::none()
             }
             Message::Avatar(msg) => self.avatars.update(msg).map(Message::Avatar),
-            Message::RoomListDiff(diff) => {
+            Message::RoomListDiff(key, diff) if self.accounts.routes(key) => {
                 self.want_avatars(list_avatars(&diff));
                 let task = self.room_list.on_diff(diff).map(Message::RoomList);
                 self.end_shares_of_unjoined_rooms();
@@ -1043,6 +1077,7 @@ impl App {
                 self.notify_unread();
                 Task::batch([task, opening])
             }
+            Message::RoomListDiff(..) => Task::none(),
             Message::Host(event) => self.host_event(event),
             Message::WindowEvent(id, event) => self.window_event(id, event),
             Message::WindowResized(size, maximised) => {
@@ -1462,14 +1497,15 @@ impl App {
     }
 }
 
-/// Runs the app on `core`, with the OS services of `host`, until the window closes. The window
-/// does not close by itself on a close request: the app hides it (tray) or quits.
-pub fn run(core: CoreHandle, host: Host) -> iced::Result {
+/// Runs the app on `cores`, one account each (the first one shown), with the OS services of `host`,
+/// until the window closes. The window does not close by itself on a close request: the app hides
+/// it (tray) or quits.
+pub fn run(cores: Vec<CoreHandle>, host: Host) -> iced::Result {
     let settings = window_settings(&host.window);
     let host = Mutex::new(Some(host));
     iced::application(
         move || {
-            let mut app = App::with_host(Some(core.clone()), take_host(&host));
+            let mut app = App::with_cores(cores.clone(), take_host(&host));
             // The defaults are applied before the first frame: a dark system starts dark.
             app.apply_theme();
             app

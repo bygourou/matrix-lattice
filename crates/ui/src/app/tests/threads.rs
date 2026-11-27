@@ -294,7 +294,7 @@ fn signing_out_closes_the_open_thread() {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     let request = restore_request(&mut endpoint);
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
         request,
         account: account(),
     })));
@@ -303,7 +303,7 @@ fn signing_out_closes_the_open_thread() {
     let _ = app.room_intent(screens::room::Intent::OpenThread(EventId::from("$root")));
     assert!(app.thread.key().is_some());
 
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::SoftLogout {
+    let _ = app.update(core_event(Event::Session(SessionEvt::SoftLogout {
         request: None,
         account: account(),
     })));
@@ -379,7 +379,7 @@ pub(super) fn answer_thread_reply_draft(
             _ => None,
         })
         .expect("the thread's draft load");
-    let _ = app.update(Message::Core(Event::Timeline(TimelineEvt::Draft {
+    let _ = app.update(core_event(Event::Timeline(TimelineEvt::Draft {
         request,
         room: RoomId::from("!design:lattice.test"),
         thread: Some(EventId::from("$root")),

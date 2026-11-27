@@ -81,9 +81,14 @@ App
   or opening. Done: the account-files lock is keyed by data dir (`shared.rs`), so `erase_pending(data_dir)` keeps its signature. Files: `shared.rs` (new), `ports.rs`, `ctx.rs`, `session/{login,restore,store,error}.rs`, `lib.rs`,
   `test_util.rs`. Tests: login_of_open_account_is_refused_and_store_untouched, two_cores_saving_concurrently_keep_
   both_index_entries, settings_written_by_one_core_read_by_another, claim_released_on_logout (two Cores, mock server).
-- [ ] 2a UI plumbing, no behaviour change with N=1: `Accounts`/`Slot`/`AccountKey`, tagged messages, keyed
-  subscriptions, `AccountsPort`, host shapes, `run(Vec<CoreHandle>)`. Files: `app.rs`, `app/accounts.rs`,
-  `app/{subscriptions,view,navigation,session}.rs`, `host.rs`, `app/tests/*` (via a `core_event(e)` helper).
+- [x] 2a UI plumbing, no behaviour change with N=1: `Accounts`/`Slot`/`AccountKey`, tagged messages, keyed
+  subscriptions, `AccountsPort`, host shapes, `run(Vec<CoreHandle>)`. Done: a headless app keeps one slot with
+  `core: None` (session state kept, as before); `App::with_host` wraps `App::with_cores`; `Host.accounts` is
+  `Option<AccountsPort>` (`None` until phase 4); `HostNotification.account` = `account_id` = user id until 2b
+  labels it; `by_user` deferred to 2b (no reader yet). Files: `app.rs`, `app/accounts.rs` (new), `app/{subscriptions,
+  view,navigation,calls,dialogs,intents}.rs`, `host.rs`, `app/tests/*` (via `core_event`/`room_list_diff`),
+  `tests/smoke.rs`, `benches/perf.rs`, `app/src/{main,glue}.rs`, `gallery/src/pages/screens/app.rs`. Tests: none
+  added; ui 3576 (`--ship` 3579), app 13, gallery 864 green.
 - [ ] 2b UI behaviour: clear_account_view, switch, background filter, summed badge, labelled notifications, add
   (Fresh slot; active on LoggedIn; Cancel stops it), sign out one, staggered restore, call/live-share guard. Files:
   `app.rs`, `app/{accounts,navigation,calls}.rs`, `app/tests/{accounts,mod}.rs`. Tests: switch_clears_view_and_

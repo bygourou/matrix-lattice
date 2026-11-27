@@ -18,17 +18,17 @@ fn an_own_avatar_is_asked_once_and_again_when_it_changes() {
             .count()
     };
 
-    let _ = app.update(Message::Core(profile("me-1")));
+    let _ = app.update(core_event(profile("me-1")));
     assert_eq!(fetches(&mut endpoint), 1);
     assert_eq!(
-        app.own_avatar.as_ref().map(MxcUri::as_str),
+        app.own_avatar().map(MxcUri::as_str),
         Some("mxc://lattice.test/me-1")
     );
 
-    let _ = app.update(Message::Core(profile("me-1")));
+    let _ = app.update(core_event(profile("me-1")));
     assert_eq!(fetches(&mut endpoint), 0);
 
-    let _ = app.update(Message::Core(profile("me-2")));
+    let _ = app.update(core_event(profile("me-2")));
     assert_eq!(fetches(&mut endpoint), 1);
 }
 
@@ -59,7 +59,7 @@ pub(super) fn app_with_gif_picker(
     let mut app = App::new(Some(handle));
     app.screen = Screen::Shell;
     app.room.open(room_summary(room, Membership::Joined));
-    let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::GifSettings {
+    let _ = app.update(core_event(Event::Extras(ExtrasEvt::GifSettings {
         request: None,
         provider: GifProvider::Giphy,
         has_key: vec![GifProvider::Giphy],
@@ -90,7 +90,7 @@ pub(super) fn pick_first_gif(
 
 /// The core's answer to a download: the bytes of the GIF.
 pub(super) fn gif_file(request: RequestId) -> Message {
-    Message::Core(Event::Extras(ExtrasEvt::GifFile {
+    core_event(Event::Extras(ExtrasEvt::GifFile {
         request,
         name: "a.gif".to_owned(),
         mime: "image/gif".to_owned(),

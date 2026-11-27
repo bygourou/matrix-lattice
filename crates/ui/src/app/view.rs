@@ -24,13 +24,13 @@ impl App {
         };
         // The user menu: our name and avatar, then the extension items after the built-in ones
         // and the extension badges over the avatar.
-        let (user_id, name, avatar, extra_items, badges) = match &self.own_user {
+        let (user_id, name, avatar, extra_items, badges) = match self.own_user() {
             Some(user) => {
                 let target = UserMenuTarget { user: user.clone() };
                 (
                     user.as_str(),
-                    self.own_name.as_deref(),
-                    self.own_avatar.as_ref(),
+                    self.own_name(),
+                    self.own_avatar(),
                     self.extensions.user_menu.menu_items(&ctx, &target),
                     self.extensions.user_avatar.views(&ctx, &target),
                 )
@@ -328,16 +328,32 @@ impl App {
         ];
         subs.push(theme::system_theme_changes().map(Message::SystemTheme));
         subs.push(iced::event::listen_with(quit_shortcut));
-        let Some(core) = &self.core else {
+        // Each account's core events, its stop and its room list: one set per slot.
+        for (&key, slot) in &self.accounts.slots {
+            let Some(core) = &slot.core else {
+                continue;
+            };
+            let source = CoreSource {
+                key,
+                core: core.clone(),
+                early: slot.early_events.clone(),
+            };
+            subs.push(Subscription::run_with(source.clone(), core_events_sub));
+            subs.push(Subscription::run_with(source, core_stopped_sub));
+            let rooms = RoomListSource {
+                key,
+                core: core.clone(),
+            };
+            subs.push(Subscription::run_with(rooms, room_list_sub));
+        }
+        // The screens below follow the active account only.
+        let Some((key, core)) = self.accounts.active.zip(
+            self.accounts
+                .active_slot()
+                .and_then(|slot| slot.core.clone()),
+        ) else {
             return Subscription::batch(subs);
         };
-        let source = CoreSource(core.clone(), self.early_events.clone());
-        subs.push(Subscription::run_with(source.clone(), core_events_sub));
-        subs.push(Subscription::run_with(source, core_stopped_sub));
-        subs.push(Subscription::run_with(
-            RoomListSource(core.clone()),
-            room_list_sub,
-        ));
         if self.screen == Screen::Shell {
             subs.push(self.shell.subscription().map(Message::Shell));
             subs.push(self.room_list.subscription().map(Message::RoomList));
@@ -428,6 +444,7 @@ impl App {
             );
             if let Some(room) = self.room.timeline_room() {
                 let source = TimelineSource {
+                    key,
                     core: core.clone(),
                     room: room.clone(),
                 };
@@ -436,16 +453,23 @@ impl App {
             }
             if self.call_screens.values().any(CallScreen::in_call) {
                 subs.push(Subscription::run_with(
-                    FramesSource(core.clone()),
+                    FramesSource {
+                        key,
+                        core: core.clone(),
+                    },
                     frames_sub,
                 ));
             }
             subs.push(Subscription::run_with(
-                SpacesSource(core.clone()),
+                SpacesSource {
+                    key,
+                    core: core.clone(),
+                },
                 spaces_sub,
             ));
             if let Some((space, generation)) = self.spaces.explored_key() {
                 let source = SpaceChildrenSource {
+                    key,
                     core: core.clone(),
                     space: space.clone(),
                     generation,
@@ -454,6 +478,7 @@ impl App {
             }
             if let Some((room, root)) = self.thread.key() {
                 let source = ThreadSource {
+                    key,
                     core: core.clone(),
                     room: room.clone(),
                     root: root.clone(),

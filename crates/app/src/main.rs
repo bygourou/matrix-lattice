@@ -190,6 +190,9 @@ fn main() -> anyhow::Result<()> {
         glue::autostart(cli.profile.as_deref(), cli.profile_dir.is_some());
 
     let host = Host {
+        // W14 phase 4 starts one core per saved account and sets the port here; until then the app
+        // runs the one account it was given.
+        accounts: None,
         window: glue::window_init(&initial, start_hidden),
         events: Mutex::new(Some(host_rx)),
         on_geometry: Arc::new(move |geometry| {
@@ -223,7 +226,7 @@ fn main() -> anyhow::Result<()> {
         current_position: glue::current_position(),
         map_tiles,
     };
-    let result = ui::run(core, host);
+    let result = ui::run(vec![core], host);
 
     let started = Instant::now();
     runtime.block_on(shutdown.drain(Duration::from_secs(3)));

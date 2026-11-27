@@ -35,18 +35,22 @@ pub enum IncomingAction {
 
 /// The core handle as the input of the video frames subscription. Its identity is a constant.
 #[derive(Clone)]
-pub(super) struct FramesSource(pub(super) CoreHandle);
+pub(super) struct FramesSource {
+    pub(super) key: AccountKey,
+    pub(super) core: CoreHandle,
+}
 
 impl Hash for FramesSource {
     fn hash<H: Hasher>(&self, state: &mut H) {
         "lattice-call-frames".hash(state);
+        self.key.hash(state);
     }
 }
 
 /// Builder for the video frames subscription (`run_with` needs a fn taking the data). Yields the
 /// newest frames each time the core publishes some, and ends when the core is gone.
 pub(super) fn frames_sub(source: &FramesSource) -> impl Stream<Item = Message> + use<> {
-    let frames = source.0.video_frames();
+    let frames = source.core.video_frames();
     stream::unfold(frames, |mut frames| async move {
         frames.changed().await.ok()?;
         let newest = frames.borrow().clone();
@@ -185,7 +189,11 @@ impl App {
         );
         self.call_room = next;
         // Every screen, the new ones included, knows this device once the session is known.
-        if let (Some(user), Some(device)) = (self.own_user.as_ref(), self.own_device.as_ref()) {
+        let own = self.accounts.active_slot();
+        if let (Some(user), Some(device)) = (
+            own.and_then(|slot| slot.user.as_ref()),
+            own.and_then(|slot| slot.device.as_ref()),
+        ) {
             for screen in self.call_screens.values_mut() {
                 screen.set_own(user.clone(), device.clone());
             }

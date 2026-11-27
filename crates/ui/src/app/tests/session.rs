@@ -16,15 +16,25 @@ fn send_without_core_does_not_panic() {
 
 #[test]
 fn core_stopped_sets_flag() {
-    let mut app = App::new(None);
-    let _ = app.update(Message::CoreStopped);
-    assert!(app.core_stopped);
+    let (handle, _endpoint) = CoreHandle::channel();
+    let mut app = App::new(Some(handle));
+    let _ = app.update(Message::CoreStopped(AccountKey::FIRST));
+    assert!(
+        app.accounts
+            .slots
+            .get(&AccountKey::FIRST)
+            .is_some_and(|slot| slot.core_stopped)
+    );
 }
 
 #[tokio::test]
 async fn lagged_events_do_not_end_the_stream() {
     let (handle, endpoint) = CoreHandle::channel();
-    let mut stream = Box::pin(core_events(handle, EarlyEvents::default()));
+    let mut stream = Box::pin(core_events(
+        AccountKey::FIRST,
+        handle,
+        EarlyEvents::default(),
+    ));
     // Overflow the broadcast before the stream is polled: its first recv lags.
     let request = RequestId::next();
     for _ in 0..EVENT_CAPACITY + 10 {
@@ -34,17 +44,20 @@ async fn lagged_events_do_not_end_the_stream() {
     }
 
     let next = tokio::time::timeout(WAIT, stream.next()).await.unwrap();
-    assert!(matches!(next, Some(Message::Core(_))), "got {next:?}");
+    assert!(matches!(next, Some(Message::Core(..))), "got {next:?}");
 }
 
 #[tokio::test]
 async fn core_stopped_fires_once_when_endpoint_dropped() {
     let (handle, endpoint) = CoreHandle::channel();
-    let mut stream = Box::pin(core_stopped(handle));
+    let mut stream = Box::pin(core_stopped(AccountKey::FIRST, handle));
     drop(endpoint);
 
     let first = tokio::time::timeout(WAIT, stream.next()).await.unwrap();
-    assert!(matches!(first, Some(Message::CoreStopped)), "got {first:?}");
+    assert!(
+        matches!(first, Some(Message::CoreStopped(_))),
+        "got {first:?}"
+    );
     let second = tokio::time::timeout(WAIT, stream.next()).await.unwrap();
     assert!(second.is_none(), "stream must end after one message");
 }
@@ -149,10 +162,10 @@ fn logout_clears_the_forced_presence_and_sends_nothing() {
         [(PresenceState::Unavailable, Some("Busy".to_owned()))]
     );
 
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+    let _ = app.update(core_event(Event::Session(SessionEvt::LoggedOut {
         request: None,
     })));
-    let _ = app.update(Message::Core(Event::Extras(ExtrasEvt::StatusMode {
+    let _ = app.update(core_event(Event::Extras(ExtrasEvt::StatusMode {
         request: None,
         mode: StatusMode::Automatic,
     })));
@@ -181,7 +194,7 @@ fn logout_clears_live_shares() {
     app.live_shares.start(live_start("!a:x"), Instant::now());
     assert!(app.live_shares.is_active());
 
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+    let _ = app.update(core_event(Event::Session(SessionEvt::LoggedOut {
         request: None,
     })));
     assert!(!app.live_shares.is_active());
@@ -271,7 +284,7 @@ fn live_start_sends_the_first_beacon() {
             _ => None,
         })
         .expect("a StartLiveLocation");
-    let _ = app.update(Message::Core(Event::Timeline(
+    let _ = app.update(core_event(Event::Timeline(
         TimelineEvt::LiveLocationAnswer {
             request,
             result: Ok(()),
@@ -294,7 +307,7 @@ fn position_after_logout_sends_nothing() {
     let _ = app.flush();
     sent(&mut endpoint);
     let _ = app.update(Message::BeaconTick);
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+    let _ = app.update(core_event(Event::Session(SessionEvt::LoggedOut {
         request: None,
     })));
     let _ = app.update(Message::BeaconPosition(0, Ok(host_position())));
@@ -332,7 +345,7 @@ fn not_live_answer_ends_the_share_in_the_app() {
     let _ = app.update(Message::BeaconTick);
     let _ = app.update(Message::BeaconPosition(0, Ok(host_position())));
     let request = beacon_request(&sent(&mut endpoint)).expect("a SendBeacon");
-    let _ = app.update(Message::Core(Event::Timeline(
+    let _ = app.update(core_event(Event::Timeline(
         TimelineEvt::LiveLocationAnswer {
             request,
             result: Err(LiveLocationError::NotLive),
@@ -346,14 +359,14 @@ fn leaving_a_room_elsewhere_drops_its_share_without_a_stop() {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     app.screen = Screen::Shell;
-    let _ = app.update(Message::RoomListDiff(ListDiff::Reset(vec![room_summary(
+    let _ = app.update(room_list_diff(ListDiff::Reset(vec![room_summary(
         "!a:x",
         Membership::Joined,
     )])));
     app.live_shares.start(live_start("!a:x"), Instant::now());
     let _ = app.flush();
     sent(&mut endpoint);
-    let _ = app.update(Message::RoomListDiff(ListDiff::Reset(vec![room_summary(
+    let _ = app.update(room_list_diff(ListDiff::Reset(vec![room_summary(
         "!a:x",
         Membership::Left,
     )])));

@@ -5,7 +5,7 @@ fn alias_preview_joined_opens_room() {
     let mut app = shell_with_room(Host::default(), "!design:lattice.test");
     let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test");
     let request = pending_alias_request(&app);
-    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomPreview {
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::RoomPreview {
         request,
         preview: room_preview("!design:lattice.test", Some(Membership::Joined)),
     })));
@@ -22,7 +22,7 @@ fn alias_link_to_unjoined_room_opens_preview() {
     let mut app = shell_with_room(Host::default(), "!other:lattice.test");
     let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test?via=lattice.test");
     let request = pending_alias_request(&app);
-    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomPreview {
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::RoomPreview {
         request,
         preview: room_preview("!design:lattice.test", None),
     })));
@@ -41,7 +41,7 @@ fn preview_joined_opens_the_room() {
     let _ = sent(&mut endpoint);
     let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test?via=lattice.test");
     let request = pending_alias_request(&app);
-    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomPreview {
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::RoomPreview {
         request,
         preview: room_preview("!design:lattice.test", None),
     })));
@@ -58,7 +58,7 @@ fn preview_joined_opens_the_room() {
     };
     assert_eq!(via, &vec!["lattice.test".to_owned()]);
 
-    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::Joined {
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::Joined {
         request: *request,
         room: RoomId::from("!design:lattice.test"),
     })));
@@ -74,7 +74,7 @@ fn preview_joined_opens_the_room() {
         "the room is waiting for the room list"
     );
 
-    let _ = app.update(Message::RoomListDiff(ListDiff::PushBack(room_summary(
+    let _ = app.update(room_list_diff(ListDiff::PushBack(room_summary(
         "!design:lattice.test",
         Membership::Joined,
     ))));
@@ -92,7 +92,7 @@ fn logout_while_joining_ignores_the_late_join() {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     let restore = restore_request(&mut endpoint);
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
         request: restore,
         account: account(),
     })));
@@ -100,7 +100,7 @@ fn logout_while_joining_ignores_the_late_join() {
     let _ = sent(&mut endpoint);
     let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test?via=lattice.test");
     let request = pending_alias_request(&app);
-    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomPreview {
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::RoomPreview {
         request,
         preview: room_preview("!design:lattice.test", None),
     })));
@@ -120,7 +120,7 @@ fn logout_while_joining_ignores_the_late_join() {
         panic!("one join is asked, got {asked:?}");
     };
 
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::SoftLogout {
+    let _ = app.update(core_event(Event::Session(SessionEvt::SoftLogout {
         request: None,
         account: account(),
     })));
@@ -128,7 +128,7 @@ fn logout_while_joining_ignores_the_late_join() {
     assert_eq!(app.overlay, None);
     assert!(!app.dialogs.room_preview.is_open());
 
-    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::Joined {
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::Joined {
         request: *join,
         room: RoomId::from("!design:lattice.test"),
     })));
@@ -145,7 +145,7 @@ fn alias_answer_with_another_overlay_open_shows_a_toast() {
     let request = pending_alias_request(&app);
     app.overlay = Some(Overlay::UserSettings);
     let toasts = app.next_toast_id;
-    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomPreview {
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::RoomPreview {
         request,
         preview: room_preview("!design:lattice.test", None),
     })));
@@ -170,7 +170,7 @@ fn alias_preview_error_shows_toast() {
     let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test");
     let request = pending_alias_request(&app);
     let toasts = app.next_toast_id;
-    let _ = app.update(Message::Core(Event::Error {
+    let _ = app.update(core_event(Event::Error {
         area: lattice_core::api::Area::Rooms,
         request: Some(request),
         kind: lattice_core::api::ErrorKind::NotFound,
@@ -189,7 +189,7 @@ fn alias_preview_for_other_request_is_ignored() {
     let _ = app.open_permalink("https://matrix.to/#/#design:lattice.test");
     let waiting = pending_alias_request(&app);
     let toasts = app.next_toast_id;
-    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomPreview {
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::RoomPreview {
         request: RequestId::next(),
         preview: room_preview("!design:lattice.test", Some(Membership::Joined)),
     })));
@@ -211,9 +211,10 @@ fn open_room_event_shows_a_hidden_window() {
     host.window.start_hidden = true;
     let mut app = shell_with_room(host, "!design:lattice.test");
     assert!(!app.window_visible);
-    let _ = app.update(Message::Host(HostEvent::OpenRoom(
-        "!design:lattice.test".to_owned(),
-    )));
+    let _ = app.update(Message::Host(HostEvent::OpenRoom {
+        account: None,
+        room: "!design:lattice.test".to_owned(),
+    }));
     assert!(app.window_visible);
 }
 
@@ -247,9 +248,10 @@ fn search_hit_in_an_unlisted_room_leaves_no_jump_for_a_later_open() {
 #[test]
 fn open_room_event_for_a_room_not_in_the_list_opens_nothing() {
     let mut app = shell_with_room(Host::default(), "!design:lattice.test");
-    let _ = app.update(Message::Host(HostEvent::OpenRoom(
-        "!unknown:lattice.test".to_owned(),
-    )));
+    let _ = app.update(Message::Host(HostEvent::OpenRoom {
+        account: None,
+        room: "!unknown:lattice.test".to_owned(),
+    }));
     assert!(app.room.current().is_none());
 }
 
@@ -377,9 +379,10 @@ fn other_links_are_refused() {
 #[test]
 fn open_room_event_opens_the_room() {
     let mut app = shell_with_room(Host::default(), "!design:lattice.test");
-    let _ = app.update(Message::Host(HostEvent::OpenRoom(
-        "!design:lattice.test".to_owned(),
-    )));
+    let _ = app.update(Message::Host(HostEvent::OpenRoom {
+        account: None,
+        room: "!design:lattice.test".to_owned(),
+    }));
     assert_eq!(
         app.room.current().map(RoomId::as_str),
         Some("!design:lattice.test")
@@ -531,7 +534,7 @@ fn share_room_copy_writes_the_alias_link_and_says_copied() {
     )));
     let _ = app.flush();
     let request = alias_lookup_request(&sent(&mut endpoint));
-    let _ = app.update(Message::Core(aliases_answer(
+    let _ = app.update(core_event(aliases_answer(
         request,
         Some("#design:lattice.test"),
     )));

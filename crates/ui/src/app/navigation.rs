@@ -137,7 +137,9 @@ impl App {
             }
             // The window is not shown here: a second launch shows it itself, unless it was --hidden.
             HostEvent::DeepLinks(links) => self.deep_links(&links),
-            HostEvent::OpenRoom(room) => {
+            // One account until phase 2b: the account of the notification is the shown one, so it
+            // is not used yet (2b switches to it first).
+            HostEvent::OpenRoom { room, .. } => {
                 Task::batch([self.show_window(), self.open_room(&RoomId::from(room))])
             }
             // The dictionaries are loaded: the composers mark their misspelled words again.
@@ -283,7 +285,11 @@ impl App {
             &item.body,
             self.extras.streamer_hides(),
         );
+        // Until phase 2b every notification is for the one account shown: its user id names it.
+        let account_id = self.own_user().map(ToString::to_string).unwrap_or_default();
         (self.host.on_notification)(HostNotification {
+            account: account_id.clone(),
+            account_id,
             room_id: item.room.as_str().to_owned(),
             room_name,
             sender_name,
@@ -391,7 +397,7 @@ impl App {
             // Another dialog stays: opening would reset the settings behind it.
             Intent::OpenUserSettings if self.overlay.is_some() => {}
             Intent::OpenUserSettings => {
-                self.user_settings.open(self.own_user.clone());
+                self.user_settings.open(self.own_user().cloned());
                 self.user_settings.set_crypto_status(self.shell.crypto());
                 self.user_settings.set_invites(self.invites());
                 self.overlay = Some(Overlay::UserSettings);
@@ -399,7 +405,7 @@ impl App {
             // The section is picked after the open, which resets the settings to the account tab.
             Intent::OpenUserSettingsAt(_) if self.overlay.is_some() => {}
             Intent::OpenUserSettingsAt(section) => {
-                self.user_settings.open(self.own_user.clone());
+                self.user_settings.open(self.own_user().cloned());
                 self.user_settings.set_crypto_status(self.shell.crypto());
                 self.user_settings.set_invites(self.invites());
                 // The loads it queues go out with the other settings commands.

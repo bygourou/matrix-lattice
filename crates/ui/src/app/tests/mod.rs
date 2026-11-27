@@ -51,9 +51,19 @@ fn crypto(device: DeviceVerification, recovery: RecoveryStatus) -> CryptoStatus 
     }
 }
 
+/// A core event of the account the app shows: the first, and the only one until phase 4.
+fn core_event(event: Event) -> Message {
+    Message::Core(AccountKey::FIRST, event)
+}
+
+/// A room list diff of the account the app shows.
+fn room_list_diff(diff: ListDiff<RoomSummary>) -> Message {
+    Message::RoomListDiff(AccountKey::FIRST, diff)
+}
+
 /// Feeds a crypto status to the app as the core would.
 fn feed_crypto(app: &mut App, status: CryptoStatus) {
-    let _ = app.update(Message::Core(Event::Crypto(CryptoEvt::Status(status))));
+    let _ = app.update(core_event(Event::Crypto(CryptoEvt::Status(status))));
 }
 
 /// The commands the app sent to the core so far.

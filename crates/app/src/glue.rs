@@ -163,7 +163,11 @@ pub fn notification_reporter(
     // The worker ends when the sender is dropped, when the app closes.
     let _worker = runtime.spawn_blocking(move || {
         let notifier = DesktopNotifier::new(move |room_id| {
-            let _ = events.send(HostEvent::OpenRoom(room_id));
+            // The platform notifier does not carry the account yet (W14 phase 5): none is named.
+            let _ = events.send(HostEvent::OpenRoom {
+                account: None,
+                room: room_id,
+            });
         });
         for host in rx {
             let note = Notification {

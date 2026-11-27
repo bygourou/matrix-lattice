@@ -110,11 +110,11 @@ impl App {
     /// The session the home page greets: the own user and display name, while a session runs.
     /// `own_user` outlives a logout and `own_device` does not, so the device says whether one runs.
     pub(super) fn session_me(&self) -> Option<screens::room::home::Me> {
-        let user_id = self.own_device.as_ref().and(self.own_user.as_ref())?;
+        let user_id = self.own_device().and(self.own_user())?;
         Some(screens::room::home::Me {
             user_id: user_id.clone(),
-            name: self.own_name.clone(),
-            avatar: self.own_avatar.clone(),
+            name: self.own_name().map(str::to_owned),
+            avatar: self.own_avatar().cloned(),
         })
     }
 
@@ -152,11 +152,10 @@ impl App {
         let report = RageshakeReport {
             text: request.text(),
             user_id: self
-                .own_device
-                .as_ref()
-                .and(self.own_user.as_ref())
+                .own_device()
+                .and(self.own_user())
                 .map(ToString::to_string),
-            device_id: self.own_device.as_ref().map(ToString::to_string),
+            device_id: self.own_device().map(ToString::to_string),
         };
         let ticket = request.ticket;
         let upload = (self.host.submit_rageshake)(report);

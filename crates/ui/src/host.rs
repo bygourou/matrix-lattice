@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
+use lattice_core::api::CoreHandle;
 use tokio::sync::mpsc;
 
 /// Whether the app starts at system login (the OS autostart entry).
@@ -148,8 +149,12 @@ pub enum HostEvent {
     Quit,
     /// Deep links received from the command line or from a second launch.
     DeepLinks(Vec<String>),
-    /// Show the window and open this room: the user clicked its desktop notification.
-    OpenRoom(String),
+    /// Show the window and open this room: the user clicked its desktop notification. `account` is
+    /// the account the notification was for (its [`HostNotification::account_id`]), when known.
+    OpenRoom {
+        account: Option<String>,
+        room: String,
+    },
     /// The spell check dictionaries changed: the composers check their text again.
     SpellCheckReady,
 }
@@ -157,6 +162,12 @@ pub enum HostEvent {
 /// A desktop notification the UI asks the OS to show. Plain text only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostNotification {
+    /// The account the notification is for, as a label to name it by (phase 2b: user id hidden in
+    /// streamer mode). Empty when no account is signed in.
+    pub account: String,
+    /// The account's user id: a click sends it back in [`HostEvent::OpenRoom`]. Empty when no
+    /// account is signed in.
+    pub account_id: String,
     /// The room the message is in, so a click can open it.
     pub room_id: String,
     /// The room's display name, shown as the title.
@@ -267,9 +278,30 @@ pub trait HostPlayback: Send {
 /// The message of the voice calls of a build without audio support.
 const UNSUPPORTED_AUDIO: &str = "voice messages are not supported in this build";
 
+/// What the app asks the host to start and stop the cores of the accounts it runs (W14).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountSlotReq {
+    /// The saved account with this id (its index entry in the data directory).
+    Saved(String),
+    /// A new account: a core with no session, for the sign-in of the auth screen.
+    Fresh,
+}
+
+/// Starts and stops the cores of the accounts the app runs. Used when the app adds or signs out
+/// an account (phase 2b); the host builds the cores, since it owns the data directory.
+pub struct AccountsPort {
+    /// Starts the core of an account slot and returns its handle.
+    pub start: Arc<dyn Fn(AccountSlotReq) -> CoreHandle + Send + Sync>,
+    /// Stops a core: it is drained in the background, and nothing is sent to it afterwards.
+    pub stop: Arc<dyn Fn(CoreHandle) + Send + Sync>,
+}
+
 /// The OS services the UI uses, given to [`crate::run`]. Headless when built with
 /// [`Default`]: no events, no-op callbacks, no clipboard image.
 pub struct Host {
+    /// Starts and stops accounts. `None` when the host runs one account only (headless, tests,
+    /// gallery): adding and signing out accounts is then not offered.
+    pub accounts: Option<AccountsPort>,
     /// Window settings read at start-up.
     pub window: WindowInit,
     /// Host events (tray, second instance). Taken once by the subscription.
@@ -404,6 +436,7 @@ pub type SpellSuggester = dyn Fn(&str, usize) -> Vec<String> + Send + Sync;
 impl Default for Host {
     fn default() -> Self {
         Self {
+            accounts: None,
             window: WindowInit {
                 width: 1280.0,
                 height: 800.0,

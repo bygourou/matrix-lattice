@@ -709,7 +709,7 @@ impl App {
         } else {
             &[]
         };
-        permalink::via_servers(room, members, self.own_user.as_ref())
+        permalink::via_servers(room, members, self.own_user())
     }
 
     /// Opens the invite dialog (the start-chat dialog in invite mode) for `room`, with the
@@ -746,7 +746,7 @@ impl App {
             return;
         }
         self.room_settings
-            .open(room, self.own_user.clone(), is_space);
+            .open(room, self.own_user().cloned(), is_space);
         self.overlay = Some(Overlay::RoomSettings);
     }
 

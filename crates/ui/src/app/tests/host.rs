@@ -45,12 +45,12 @@ fn unread_is_reported_only_when_it_changes() {
     let (host, seen) = host_with_unread();
     let mut app = App::with_host(None, host);
     let joined = vec![room_with_unread("!a:x", Membership::Joined, 1, 0)];
-    let _ = app.update(Message::RoomListDiff(ListDiff::Reset(joined.clone())));
-    let _ = app.update(Message::RoomListDiff(ListDiff::Reset(joined)));
+    let _ = app.update(room_list_diff(ListDiff::Reset(joined.clone())));
+    let _ = app.update(room_list_diff(ListDiff::Reset(joined)));
     assert_eq!(*seen.lock().unwrap(), vec![(1, false)]);
 
     let highlighted = vec![room_with_unread("!a:x", Membership::Joined, 1, 2)];
-    let _ = app.update(Message::RoomListDiff(ListDiff::Reset(highlighted)));
+    let _ = app.update(room_list_diff(ListDiff::Reset(highlighted)));
     assert_eq!(*seen.lock().unwrap(), vec![(1, false), (1, true)]);
 }
 
@@ -98,7 +98,7 @@ fn tray_setting_change_updates_close_to_tray() {
     let mut app = App::with_host(None, host);
     assert!(!app.host.close_to_tray);
 
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
         key: MINIMISE_TO_TRAY.key.to_owned(),
         level: SettingLevel::Device,
         value: Some(serde_json::json!(true)),
@@ -110,7 +110,7 @@ fn tray_setting_change_updates_close_to_tray() {
         [true]
     );
 
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
         key: MINIMISE_TO_TRAY.key.to_owned(),
         level: SettingLevel::Device,
         value: Some(serde_json::json!(false)),
@@ -132,12 +132,12 @@ fn spell_setting_change_configures_the_host() {
     };
     let mut app = App::with_host(None, host);
 
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
         key: SPELL_CHECK.key.to_owned(),
         level: SettingLevel::Device,
         value: Some(serde_json::json!(false)),
     })));
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
         key: SPELL_CHECK_LANGUAGES.to_owned(),
         level: SettingLevel::Device,
         value: Some(serde_json::json!(["fr_FR", "en_US"])),
@@ -167,7 +167,7 @@ fn languages_change_keeps_the_stored_switch() {
     };
     let mut app = App::with_host(None, host);
 
-    let _ = app.update(Message::Core(Event::Settings(SettingsEvt::Changed {
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
         key: SPELL_CHECK_LANGUAGES.to_owned(),
         level: SettingLevel::Device,
         value: Some(serde_json::json!(["fr_FR"])),
@@ -348,10 +348,7 @@ fn notification_is_skipped_while_the_window_is_focused_on_its_room() {
         .open(room_summary("!design:lattice.test", Membership::Joined));
     let id = window::Id::unique();
     let _ = app.update(Message::WindowEvent(id, window::Event::Focused));
-    let _ = app.update(Message::Core(notification_event(
-        "!design:lattice.test",
-        true,
-    )));
+    let _ = app.update(core_event(notification_event("!design:lattice.test", true)));
     assert!(reports.lock().unwrap().is_empty());
 }
 
@@ -368,22 +365,13 @@ fn notification_is_shown_when_unfocused_or_in_another_room() {
         .open(room_summary("!design:lattice.test", Membership::Joined));
     let id = window::Id::unique();
     // Not focused yet: the open room's message is shown.
-    let _ = app.update(Message::Core(notification_event(
-        "!design:lattice.test",
-        true,
-    )));
+    let _ = app.update(core_event(notification_event("!design:lattice.test", true)));
     let _ = app.update(Message::WindowEvent(id, window::Event::Focused));
     // Focused, but the message is in another room.
-    let _ = app.update(Message::Core(notification_event(
-        "!other:lattice.test",
-        false,
-    )));
+    let _ = app.update(core_event(notification_event("!other:lattice.test", false)));
     let _ = app.update(Message::WindowEvent(id, window::Event::Unfocused));
     // Unfocused again, back in the open room.
-    let _ = app.update(Message::Core(notification_event(
-        "!design:lattice.test",
-        true,
-    )));
+    let _ = app.update(core_event(notification_event("!design:lattice.test", true)));
 
     let reports = reports.lock().unwrap();
     assert_eq!(reports.len(), 3);
@@ -418,7 +406,7 @@ fn streamer_flag_follows_the_features_through_flush() {
         .on_event(&features(vec![FeatureId::StreamerMode]));
     let _ = app.flush();
     assert!(avatar::streamer_mode(), "on with the feature");
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::LoggedOut {
+    let _ = app.update(core_event(Event::Session(SessionEvt::LoggedOut {
         request: None,
     })));
     assert!(avatar::streamer_mode(), "unknown again after logout");
@@ -435,18 +423,12 @@ fn streamer_mode_masks_the_desktop_notification_only_while_on() {
         request: None,
         enabled: vec![FeatureId::StreamerMode],
     }));
-    let _ = app.update(Message::Core(notification_event(
-        "!design:lattice.test",
-        true,
-    )));
+    let _ = app.update(core_event(notification_event("!design:lattice.test", true)));
     app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: Vec::new(),
     }));
-    let _ = app.update(Message::Core(notification_event(
-        "!design:lattice.test",
-        true,
-    )));
+    let _ = app.update(core_event(notification_event("!design:lattice.test", true)));
 
     let reports = reports.lock().unwrap();
     assert_eq!(reports.len(), 2);

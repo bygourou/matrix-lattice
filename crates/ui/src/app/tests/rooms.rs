@@ -112,14 +112,14 @@ fn logout_closes_the_open_room() {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     let request = restore_request(&mut endpoint);
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::Restored {
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
         request,
         account: account(),
     })));
     app.room
         .open(room_summary("!design:lattice.test", Membership::Joined));
     app.user_settings.open(None);
-    let _ = app.update(Message::Core(Event::Session(SessionEvt::SoftLogout {
+    let _ = app.update(core_event(Event::Session(SessionEvt::SoftLogout {
         request: None,
         account: account(),
     })));
@@ -218,7 +218,7 @@ fn created_room_closes_the_create_dialog_and_opens_the_room() {
             _ => None,
         })
         .expect("the dialog asked the room");
-    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::RoomCreated {
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::RoomCreated {
         request,
         room: RoomId::from("!new:lattice.test"),
     })));
@@ -275,7 +275,7 @@ fn direct_message_ready_closes_the_start_chat_dialog_and_opens_the_room() {
             _ => None,
         })
         .expect("the dialog asked the direct message");
-    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::DmReady {
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::DmReady {
         request,
         room: RoomId::from("!dm:lattice.test"),
         existed: false,
@@ -328,7 +328,7 @@ fn invites_sent_close_the_invite_dialog_with_a_toast() {
             _ => None,
         })
         .expect("the dialog searched the people");
-    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::UserSearchResults {
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::UserSearchResults {
         request: search,
         users: vec![UserHit {
             id: UserId::from("@ann:lattice.test"),
@@ -375,7 +375,7 @@ fn invites_sent_close_the_invite_dialog_with_a_toast() {
             _ => None,
         })
         .expect("the dialog invited the person");
-    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::ActionDone {
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::ActionDone {
         request: invite,
     })));
     assert_eq!(app.overlay, None);
@@ -441,7 +441,7 @@ fn joined_room_closes_the_explore_dialog_and_opens_the_room() {
         "!new:lattice.test",
         Membership::Joined,
     )]));
-    let _ = app.update(Message::Core(Event::Rooms(RoomsEvt::Joined {
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::Joined {
         request,
         room: RoomId::from("!new:lattice.test"),
     })));

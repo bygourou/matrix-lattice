@@ -1,57 +1,73 @@
 use super::*;
 
-/// The core handle, and the receiver subscribed at startup, as subscription inputs. Their
-/// identity is a constant: one core per app.
+/// The core of an account and the receiver subscribed at startup, as subscription inputs. Their
+/// identity is the account: each account has its own pair.
 #[derive(Clone)]
-pub(super) struct CoreSource(pub(super) CoreHandle, pub(super) EarlyEvents);
+pub(super) struct CoreSource {
+    pub(super) key: AccountKey,
+    pub(super) core: CoreHandle,
+    pub(super) early: EarlyEvents,
+}
 
 impl Hash for CoreSource {
     fn hash<H: Hasher>(&self, state: &mut H) {
         "lattice-core".hash(state);
+        self.key.hash(state);
     }
 }
 
-/// The core handle as the input of the room list subscription. Its identity is a constant.
+/// The core of an account as the input of its room list subscription. Its identity is the account.
 #[derive(Clone)]
-pub(super) struct RoomListSource(pub(super) CoreHandle);
+pub(super) struct RoomListSource {
+    pub(super) key: AccountKey,
+    pub(super) core: CoreHandle,
+}
 
 impl Hash for RoomListSource {
     fn hash<H: Hasher>(&self, state: &mut H) {
         "lattice-room-list".hash(state);
+        self.key.hash(state);
     }
 }
 
 /// Builder for the room list subscription (`run_with` needs a fn taking the data).
 pub(super) fn room_list_sub(source: &RoomListSource) -> impl Stream<Item = Message> + use<> {
+    let key = source.key;
     source
-        .0
+        .core
         .subscribe_list::<RoomSummary>(ListKey::RoomList)
-        .map(Message::RoomListDiff)
+        .map(move |diff| Message::RoomListDiff(key, diff))
 }
 
-/// The core handle as the input of the space list subscription. Its identity is a constant.
+/// The active account's core as the input of the space list subscription. Its identity is the
+/// account: a switch restarts it.
 #[derive(Clone)]
-pub(super) struct SpacesSource(pub(super) CoreHandle);
+pub(super) struct SpacesSource {
+    pub(super) key: AccountKey,
+    pub(super) core: CoreHandle,
+}
 
 impl Hash for SpacesSource {
     fn hash<H: Hasher>(&self, state: &mut H) {
         "lattice-spaces".hash(state);
+        self.key.hash(state);
     }
 }
 
 /// Builder for the space list subscription (`run_with` needs a fn taking the data).
 pub(super) fn spaces_sub(source: &SpacesSource) -> impl Stream<Item = Message> + use<> {
     source
-        .0
+        .core
         .subscribe_list::<SpaceSummary>(ListKey::Spaces)
         .map(Message::SpacesDiff)
 }
 
-/// The core handle and the explored space as the input of the hierarchy subscription. Its
-/// identity is the space and the generation of its hierarchy: exploring another space switches
-/// the stream, and a refresh of the hierarchy restarts it.
+/// The active account's core and the explored space as the input of the hierarchy subscription.
+/// Its identity is the account, the space and the generation of its hierarchy: exploring another
+/// space switches the stream, and a refresh of the hierarchy restarts it.
 #[derive(Clone)]
 pub(super) struct SpaceChildrenSource {
+    pub(super) key: AccountKey,
     pub(super) core: CoreHandle,
     pub(super) space: RoomId,
     pub(super) generation: u64,
@@ -60,6 +76,7 @@ pub(super) struct SpaceChildrenSource {
 impl Hash for SpaceChildrenSource {
     fn hash<H: Hasher>(&self, state: &mut H) {
         "lattice-space-children".hash(state);
+        self.key.hash(state);
         self.space.hash(state);
         self.generation.hash(state);
     }
@@ -80,6 +97,7 @@ pub(super) fn space_children_sub(
 /// is the room: switching rooms switches the stream.
 #[derive(Clone)]
 pub(super) struct TimelineSource {
+    pub(super) key: AccountKey,
     pub(super) core: CoreHandle,
     pub(super) room: RoomId,
 }
@@ -87,6 +105,7 @@ pub(super) struct TimelineSource {
 impl Hash for TimelineSource {
     fn hash<H: Hasher>(&self, state: &mut H) {
         "lattice-timeline".hash(state);
+        self.key.hash(state);
         self.room.hash(state);
     }
 }
@@ -126,6 +145,7 @@ pub(super) fn members_sub(source: &MembersSource) -> impl Stream<Item = Message>
 /// the room and the root: opening another thread switches the stream.
 #[derive(Clone)]
 pub(super) struct ThreadSource {
+    pub(super) key: AccountKey,
     pub(super) core: CoreHandle,
     pub(super) room: RoomId,
     pub(super) root: EventId,
@@ -134,6 +154,7 @@ pub(super) struct ThreadSource {
 impl Hash for ThreadSource {
     fn hash<H: Hasher>(&self, state: &mut H) {
         "lattice-thread".hash(state);
+        self.key.hash(state);
         self.room.hash(state);
         self.root.hash(state);
     }
@@ -299,27 +320,31 @@ pub(super) fn help_shortcut(
 
 /// Builder for the event subscription (`run_with` needs a fn taking the data).
 pub(super) fn core_events_sub(source: &CoreSource) -> impl Stream<Item = Message> + use<> {
-    core_events(source.0.clone(), source.1.clone())
+    core_events(source.key, source.core.clone(), source.early.clone())
 }
 
 /// Builder for the stop subscription (`run_with` needs a fn taking the data).
 pub(super) fn core_stopped_sub(source: &CoreSource) -> impl Stream<Item = Message> + use<> {
-    core_stopped(source.0.clone())
+    core_stopped(source.key, source.core.clone())
 }
 
 /// Core events as messages. Starts from the receiver subscribed at startup (see `EarlyEvents`),
 /// or subscribes now if it was already taken or its lock is poisoned. Skips lagged events
 /// with a warning.
-pub(super) fn core_events(core: CoreHandle, early: EarlyEvents) -> impl Stream<Item = Message> {
+pub(super) fn core_events(
+    key: AccountKey,
+    core: CoreHandle,
+    early: EarlyEvents,
+) -> impl Stream<Item = Message> {
     let taken = match early.lock() {
         Ok(mut slot) => slot.take(),
         Err(_) => None,
     };
     let events = taken.unwrap_or_else(|| core.subscribe());
-    stream::unfold(events, |mut events| async move {
+    stream::unfold(events, move |mut events| async move {
         loop {
             match events.recv().await {
-                Ok(event) => return Some((Message::Core(event), events)),
+                Ok(event) => return Some((Message::Core(key, event), events)),
                 Err(RecvError::Lagged(skipped)) => {
                     tracing::warn!(skipped, "core events lagged, some were dropped");
                 }
@@ -332,10 +357,10 @@ pub(super) fn core_events(core: CoreHandle, early: EarlyEvents) -> impl Stream<I
 }
 
 /// Yields one `CoreStopped` once the core has stopped, then ends.
-pub(super) fn core_stopped(core: CoreHandle) -> impl Stream<Item = Message> {
+pub(super) fn core_stopped(key: AccountKey, core: CoreHandle) -> impl Stream<Item = Message> {
     stream::once(async move {
         core.closed().await;
-        Message::CoreStopped
+        Message::CoreStopped(key)
     })
 }
 

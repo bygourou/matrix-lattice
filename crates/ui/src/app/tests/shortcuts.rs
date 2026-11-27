@@ -66,9 +66,10 @@ fn close_overlay_closes_quick_switcher() {
 #[test]
 fn header_search_opens_search() {
     let mut app = shell_with_room(Host::default(), "!design:lattice.test");
-    let _ = app.update(Message::Host(HostEvent::OpenRoom(
-        "!design:lattice.test".to_owned(),
-    )));
+    let _ = app.update(Message::Host(HostEvent::OpenRoom {
+        account: None,
+        room: "!design:lattice.test".to_owned(),
+    }));
     let _ = app.update(Message::Room(screens::room::Message::OpenSearch));
     assert!(app.search.is_open());
     assert_eq!(
@@ -101,15 +102,17 @@ fn room_switch_closes_search() {
         room_summary("!first:lattice.test", Membership::Joined),
         room_summary("!second:lattice.test", Membership::Joined),
     ]));
-    let _ = app.update(Message::Host(HostEvent::OpenRoom(
-        "!first:lattice.test".to_owned(),
-    )));
+    let _ = app.update(Message::Host(HostEvent::OpenRoom {
+        account: None,
+        room: "!first:lattice.test".to_owned(),
+    }));
     let _ = app.update(Message::Room(screens::room::Message::OpenSearch));
     assert!(app.search.is_open());
 
-    let _ = app.update(Message::Host(HostEvent::OpenRoom(
-        "!second:lattice.test".to_owned(),
-    )));
+    let _ = app.update(Message::Host(HostEvent::OpenRoom {
+        account: None,
+        room: "!second:lattice.test".to_owned(),
+    }));
     assert_eq!(
         app.room.current().map(RoomId::as_str),
         Some("!second:lattice.test")
@@ -685,7 +688,7 @@ pub(super) fn incoming_flow() -> lattice_core::api::crypto::VerificationFlow {
 #[test]
 fn accepting_an_incoming_request_opens_its_flow() {
     let mut app = App::new(None);
-    let _ = app.update(Message::Core(Event::Crypto(
+    let _ = app.update(core_event(Event::Crypto(
         CryptoEvt::VerificationRequested {
             flow: incoming_flow(),
             we_started: false,
@@ -726,7 +729,12 @@ async fn early_events_are_not_lost() {
         .events
         .send(Event::Session(SessionEvt::Pong { request }));
 
-    let mut stream = Box::pin(core_events(handle, app.early_events.clone()));
+    let early = app
+        .accounts
+        .active_slot()
+        .map(|slot| slot.early_events.clone())
+        .unwrap_or_default();
+    let mut stream = Box::pin(core_events(AccountKey::FIRST, handle, early));
     let next = tokio::time::timeout(WAIT, stream.next()).await.unwrap();
-    assert!(matches!(next, Some(Message::Core(_))), "got {next:?}");
+    assert!(matches!(next, Some(Message::Core(..))), "got {next:?}");
 }
