@@ -202,7 +202,7 @@ pub struct SendAttachment<'a> { /* private */ }               // matrix-sdk-ui-0
 pub fn use_send_queue(self) -> Self                           // same file — EXPERIMENTAL
 pub fn subscribe_to_send_progress(&self) -> eyeball::Subscriber<TransmissionProgress>   // same file
 ```
-3.7 — the progress hook on the timeline path (no observable to pass in). Do not enable `use_send_queue` without a decision recorded in `plan/`. `.await` = `Result<(), Error>`.
+3.7 — the progress hook on the timeline path (no observable to pass in). `use_send_queue` is enabled per D30 (docs/decisions.md). `.await` = `Result<(), Error>`.
 
 ## Cancel (3.7)
 

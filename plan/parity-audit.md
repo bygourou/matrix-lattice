@@ -202,8 +202,8 @@ Ranked by user impact. One line each.
 2. Multi-account (N sessions side by side): missing, cross-layer (open-points, Carried over).
 3. Export chat: missing, scope undecided (open-points, Decisions needed).
 4. Encrypted local search is off by default (`search-index` feature): decide whether it ships.
-5. Sessions "Verify" on another device opens the account-wide flow: wrong device targeted (open-points, Small follow-ups).
-6. Upload confirm dialog with progress: missing (open-points, 6.5b).
+5. (fixed `6c453f8`) Sessions "Verify" targets the chosen device.
+6. (done by design, D31) Upload confirm: composer chips + progress row.
 7. Invite rules (who may invite me): not found; check the SDK support first (`?`).
 8. Room settings People tab (knock approve and deny): partial, no room-settings tab (`?`).
 9. Rich text composer: lists, code blocks and pills in the toolbar not confirmed (open-points, 5.7).

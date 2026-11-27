@@ -51,7 +51,6 @@ Audited against the code; everything else in those files was done.
 - **Accessibility** (5.13, M3): no accesskit yet, only labels (`widgets/accessible.rs`). See D24/D27.
 - **Themes extra** (5.14): still open: compact layout mode and a font family override (high contrast, IRC/bubble layouts, font scale, custom theme JSON are done).
 - **Rich text composer** (5.7): toolbar has bold, italics, strikethrough, code, quote, link; lists, code blocks and pills in the toolbar not confirmed.
-- **Upload confirm dialog with progress** (6.5b): missing.
 - **"What's new" dialog** (6.15): missing.
 - **Live location** (3.11): core sends beacons (`timeline/location.rs` `send_beacon`, `14d28f7`), UI in `room/live_share.rs`; not tested against a real server.
 - **Release** (9.8): no tag yet; `.github/workflows/release.yml` is installed. Needs changelog, version bump, signing secrets, a dry run on a branch.

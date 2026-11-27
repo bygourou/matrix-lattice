@@ -82,3 +82,9 @@ decision to W9 (or ask Em).
   packages). Release builds of the AppImage/Windows/macOS bundles enable `--features updater`
   (M7). Before the first public channel: signed manifest + proxy-aware download need
   `minisign-verify` as a direct dependency (W9, 2026-11-20).
+- **D30** Attachments go through the SDK send queue (`SendAttachment::use_send_queue`, experimental in
+  matrix-sdk-ui 0.19.1), since `4ce8043` (W3): it is the only timeline path with upload progress and a
+  `SendHandle::abort` cancel, and it gives the local echo. Recheck on each SDK bump (W9, 2026-11-27).
+- **D31** No Element-style upload confirm modal (6.5b): picked, dropped and pasted files become composer
+  chips (thumbnail, remove, caption) sent with Send, and the sending tile shows progress with Cancel.
+  That covers the dialog's purpose with one click less (W9, 2026-11-27).
