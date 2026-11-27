@@ -7,3 +7,5 @@ w8-call-lobby-camera = מצלמה
 w8-call-default-device = ברירת מחדל
 w8-call-lobby-join = הצטרפות
 w8-call-lobby-cancel = ביטול
+w8-call-join = הצטרפות
+w8-call-decline = סרב

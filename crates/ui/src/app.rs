@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use futures_util::stream::{self, Stream, StreamExt};
 use iced::keyboard::{self, Key};
 use iced::{Element, Point, Rectangle, Size, Subscription, Task, window};
-use lattice_core::api::calls::VideoFrames;
+use lattice_core::api::calls::{CallIntent, VideoFrames};
 use lattice_core::api::crypto::BackupStatus;
 use lattice_core::api::extras::{THEME_MAX_BYTES, ThemeText};
 use lattice_core::api::media::{MediaCmd, MediaEvt, MediaRef};
@@ -94,6 +94,7 @@ mod session;
 mod subscriptions;
 mod view;
 
+pub use calls::IncomingAction;
 use calls::*;
 use deep_link::*;
 use files::*;
@@ -415,6 +416,8 @@ pub enum Message {
     CallView(RoomId, CallMessage),
     /// The newest video frames of the calls, while a call runs in the app.
     CallFrames(VideoFrames),
+    /// An answer of an incoming call toast or of its ringtone.
+    IncomingCall(IncomingAction),
     /// A message for the extras screen.
     Extras(screens::extras::Message),
     /// The OS light/dark setting changed (followed while the theme is `system`).
@@ -564,6 +567,13 @@ pub struct App {
     call_screens: BTreeMap<RoomId, CallScreen>,
     /// The joined room the call screens follow, as the last flush set it.
     call_room: Option<RoomId>,
+    /// The incoming calls shown as toasts, by the notification that started each.
+    incoming: BTreeMap<EventId, IncomingRing>,
+    /// The declines sent and not answered yet: an error of one of them is shown.
+    pending_declines: HashSet<RequestId>,
+    /// The lobby a join of an incoming call opens once its room has a call screen: the room and
+    /// the intent of the call. A room left for another open room drops it.
+    pending_lobby: Option<(RoomId, CallIntent)>,
     /// State of the extras screen.
     pub extras: screens::extras::State,
     /// The appearance settings (theme, high contrast, text size), as applied to the views.
@@ -728,6 +738,9 @@ impl App {
             call: Default::default(),
             call_screens: BTreeMap::new(),
             call_room: None,
+            incoming: BTreeMap::new(),
+            pending_declines: HashSet::new(),
+            pending_lobby: None,
             extras: Default::default(),
             appearance: Prefs::default(),
             system_variant,
@@ -857,7 +870,9 @@ impl App {
         let task = self.route(message);
         let outcome = self.auth_outcome();
         let flushed = self.flush();
-        Task::batch([task, outcome, flushed])
+        // The screens follow the open room only after the flush: a waiting lobby opens here.
+        let lobby = self.open_pending_lobby();
+        Task::batch([task, outcome, flushed, lobby])
     }
 
     /// Passes a message to the screen it is for.
@@ -900,6 +915,7 @@ impl App {
                     self.live_shares.clear();
                     self.call_screens.clear();
                     self.call_room = None;
+                    self.clear_incoming();
                     self.push_display_prefs();
                     // The results of the last account are not kept.
                     self.search = screens::search::State::default();
@@ -977,8 +993,9 @@ impl App {
                 self.user_settings.on_event(&event);
                 self.spaces.on_event(&event);
                 let search = self.search.on_event(&event).map(Message::Search);
-                self.calls_event(&event);
+                let calls = self.calls_event(&event);
                 Task::batch([
+                    calls,
                     room,
                     thread,
                     composer,
@@ -1358,7 +1375,13 @@ impl App {
             }
             Message::ServerInfo(m) => self.server_info.update(m).map(Message::ServerInfo),
             Message::Auth(m) => self.auth.update(m).map(Message::Auth),
-            Message::Shell(m) => self.shell.update(m).map(Message::Shell),
+            Message::Shell(m) => {
+                // Closing the toast of an incoming call silences its ringtone.
+                if let screens::shell::Message::DismissToast(id) = &m {
+                    self.silence_toast(*id);
+                }
+                self.shell.update(m).map(Message::Shell)
+            }
             Message::RoomList(m) => {
                 // Opening a room from the list leaves the space home shown in the room pane.
                 if matches!(m, screens::room_list::Message::Open(_)) {
@@ -1420,6 +1443,7 @@ impl App {
                 self.call_frames(frames);
                 Task::none()
             }
+            Message::IncomingCall(action) => self.incoming_action(action),
             Message::Extras(m) => self.extras.update(m).map(Message::Extras),
         }
     }

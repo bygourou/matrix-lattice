@@ -7,3 +7,5 @@ w8-call-lobby-camera = Máy ảnh
 w8-call-default-device = Mặc định
 w8-call-lobby-join = Tham gia
 w8-call-lobby-cancel = Huỷ bỏ
+w8-call-join = Tham gia
+w8-call-decline = Từ chối

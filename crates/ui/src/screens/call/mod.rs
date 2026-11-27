@@ -8,9 +8,12 @@
 //! [`Command`]s, the app sends what [`CallScreen::take_outbox`] returns, and the core's events come
 //! back to [`CallScreen::on_event`].
 
+pub mod incoming;
 mod lobby;
 mod tiles;
 mod view;
+
+pub use incoming::IncomingCall;
 
 #[cfg(test)]
 mod tests;

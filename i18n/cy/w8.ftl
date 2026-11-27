@@ -8,3 +8,5 @@ w8-call-lobby-camera = Camera
 w8-call-default-device = Rhagosodedig
 w8-call-lobby-join = Ymuno
 w8-call-lobby-cancel = Canslo
+w8-call-join = Ymuno
+w8-call-decline = Gwrthod

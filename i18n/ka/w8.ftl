@@ -7,3 +7,5 @@ w8-call-lobby-camera = კამერა
 w8-call-default-device = ნაგულისხმევი
 w8-call-lobby-join = შეუერთდი
 w8-call-lobby-cancel = გაუქმება
+w8-call-join = შეუერთდი
+w8-call-decline = უარყოფა

@@ -7,3 +7,5 @@ w8-call-lobby-camera = カメラ
 w8-call-default-device = 既定値
 w8-call-lobby-join = 参加
 w8-call-lobby-cancel = キャンセル
+w8-call-join = 参加
+w8-call-decline = 拒否

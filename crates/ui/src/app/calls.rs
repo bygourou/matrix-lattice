@@ -8,6 +8,31 @@ use iced::Length;
 use iced::widget::{column, container};
 use lattice_core::api::calls::{CallIntent, CallsCmd, CallsEvt};
 
+use crate::screens::call::{IncomingCall, incoming};
+
+/// An incoming call the app shows: its toast, and the ringtone while it plays.
+pub(super) struct IncomingRing {
+    /// The toast of the call.
+    toast: u64,
+    /// The ringtone, once it plays (a direct message ring, not in a call).
+    ringtone: Option<Shared<dyn HostPlayback>>,
+    /// The ringtone is being started: its playback job is out, its answer not in yet.
+    starting: bool,
+    /// The toast was closed: no ringtone plays for this ring any more.
+    silenced: bool,
+}
+
+/// An answer of the incoming call toast or of its ringtone, routed back to the app.
+#[derive(Debug, Clone)]
+pub enum IncomingAction {
+    /// Joins the call: the lobby of its room opens with the media of the call.
+    Join(IncomingCall),
+    /// Declines the call: the decline goes to the room.
+    Decline(IncomingCall),
+    /// The ringtone of the ring of a notification started, or could not.
+    RingtoneStarted(EventId, Result<Shared<dyn HostPlayback>, String>),
+}
+
 /// The core handle as the input of the video frames subscription. Its identity is a constant.
 #[derive(Clone)]
 pub(super) struct FramesSource(pub(super) CoreHandle);
@@ -188,8 +213,31 @@ impl App {
     /// Applies a core event to the call screens: a calls event goes to the screen of its room, an
     /// error to every screen (each one matches its own request). Their commands are sent. A call
     /// that ended outside the open room drops that room's screen. A stray camera preview is turned
-    /// off again.
-    pub(super) fn calls_event(&mut self, event: &Event) {
+    /// off again. A ring shows its incoming call; a decline answer is matched to its request.
+    pub(super) fn calls_event(&mut self, event: &Event) -> Task<Message> {
+        let mut tasks = Vec::new();
+        match event {
+            Event::Calls(CallsEvt::Ringing {
+                room,
+                notification,
+                intent,
+                ring,
+                ..
+            }) => tasks.push(self.ringing(room, notification, intent.clone(), *ring)),
+            Event::Calls(CallsEvt::RingingEnded { notification, .. }) => {
+                tasks.push(self.ring_ended(notification));
+            }
+            Event::Calls(CallsEvt::Declined { request, .. }) => {
+                self.pending_declines.remove(request);
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if self.pending_declines.remove(request) => {
+                self.error_toast(t!("w8-call-decline-failed"));
+            }
+            _ => {}
+        }
         let mut cmds = Vec::new();
         if let Some(room) = stray_preview(&self.call_screens, event) {
             cmds.push(Command::Calls(CallsCmd::SetCameraOn {
@@ -209,6 +257,218 @@ impl App {
         for cmd in cmds {
             self.send(cmd);
         }
+        Task::batch(tasks)
+    }
+
+    /// Shows the incoming call of a ring or a notification: its sticky toast, and the ringtone for a
+    /// direct message ring this device is not in a call for. A call already shown is not shown again.
+    fn ringing(
+        &mut self,
+        room: &RoomId,
+        notification: &EventId,
+        intent: CallIntent,
+        ring: bool,
+    ) -> Task<Message> {
+        if self.incoming.contains_key(notification) {
+            return Task::none();
+        }
+        let call = IncomingCall {
+            room: room.clone(),
+            room_name: self.room_name(room),
+            notification: notification.clone(),
+            intent,
+            ring,
+        };
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        let answer = |action: IncomingAction| {
+            Message::ToastAction(id, Box::new(Message::IncomingCall(action)))
+        };
+        let join = answer(IncomingAction::Join(call.clone()));
+        let decline = answer(IncomingAction::Decline(call.clone()));
+        self.shell
+            .push_toast(incoming::toast(id, &call, join, decline));
+        let in_call = self.call_screens.values().any(CallScreen::holds_call);
+        // One ringtone at a time: a ring while another one plays or starts stays silent.
+        let other_ringing = self
+            .incoming
+            .values()
+            .any(|other| other.starting || other.ringtone.is_some());
+        self.incoming.insert(
+            notification.clone(),
+            IncomingRing {
+                toast: id,
+                ringtone: None,
+                starting: false,
+                silenced: false,
+            },
+        );
+        if !ring || in_call || other_ringing {
+            return Task::none();
+        }
+        if let Some(ring) = self.incoming.get_mut(notification) {
+            ring.starting = true;
+        }
+        let play = self.host.play_audio.clone();
+        let job =
+            tokio::task::spawn_blocking(move || play(incoming::ringtone_wav()).map(Shared::new));
+        let notification = notification.clone();
+        Task::perform(
+            async move { job.await.unwrap_or_else(|err| Err(err.to_string())) },
+            move |result| {
+                Message::IncomingCall(IncomingAction::RingtoneStarted(notification, result))
+            },
+        )
+    }
+
+    /// Forgets the incoming call of `notification` and stops its ringtone. Returns its toast.
+    fn end_ring(&mut self, notification: &EventId) -> Option<u64> {
+        let ring = self.incoming.remove(notification)?;
+        if let Some(player) = ring.ringtone {
+            stop_host_player(&player);
+        }
+        Some(ring.toast)
+    }
+
+    /// Dismisses the toast `id`.
+    fn dismiss_toast(&mut self, id: u64) -> Task<Message> {
+        self.shell
+            .update(screens::shell::Message::DismissToast(id))
+            .map(Message::Shell)
+    }
+
+    /// The ring of `notification` is over: its toast goes and its ringtone stops.
+    fn ring_ended(&mut self, notification: &EventId) -> Task<Message> {
+        match self.end_ring(notification) {
+            Some(id) => self.dismiss_toast(id),
+            None => Task::none(),
+        }
+    }
+
+    /// Answers the incoming call toast or its ringtone.
+    pub(super) fn incoming_action(&mut self, action: IncomingAction) -> Task<Message> {
+        match action {
+            IncomingAction::Join(call) => self.join_incoming(call),
+            IncomingAction::Decline(call) => self.decline_incoming(call),
+            IncomingAction::RingtoneStarted(notification, result) => {
+                self.ringtone_started(&notification, result);
+                Task::none()
+            }
+        }
+    }
+
+    /// Joins the incoming call: the ring is over, the room opens and its lobby opens for the media of
+    /// the call. A room whose screen is in a call gets no lobby.
+    fn join_incoming(&mut self, call: IncomingCall) -> Task<Message> {
+        let _ = self.end_ring(&call.notification);
+        let room = call.room.clone();
+        let open = if self.room.current() == Some(&room) {
+            Task::none()
+        } else {
+            self.open_room(&room)
+        };
+        let lobby = match self.call_screens.get(&room).map(CallScreen::holds_call) {
+            Some(true) => Task::none(),
+            Some(false) => {
+                self.call_view_message(room.clone(), CallMessage::OpenLobby(call.intent))
+            }
+            None => {
+                // The screen comes with the open room, at the end of the update: the lobby waits.
+                self.pending_lobby = Some((room, call.intent));
+                Task::none()
+            }
+        };
+        Task::batch([open, lobby])
+    }
+
+    /// Opens the lobby that a join waited for, once the screen of its room exists and the room is
+    /// the open one. A lobby whose room was left for another open room is dropped. Called after each
+    /// update, the screens being in place then.
+    pub(super) fn open_pending_lobby(&mut self) -> Task<Message> {
+        let Some((room, intent)) = self.pending_lobby.clone() else {
+            return Task::none();
+        };
+        match self.call_room.as_ref() {
+            // The room is not open yet: the lobby keeps waiting.
+            None => Task::none(),
+            Some(open) if *open != room => {
+                self.pending_lobby = None;
+                Task::none()
+            }
+            Some(_) => {
+                if !self.call_screens.contains_key(&room) {
+                    return Task::none();
+                }
+                self.pending_lobby = None;
+                if self.call_screens[&room].holds_call() {
+                    return Task::none();
+                }
+                self.call_view_message(room, CallMessage::OpenLobby(intent))
+            }
+        }
+    }
+
+    /// Declines the incoming call: the ring is over, its toast goes, and the decline is sent to the
+    /// room. An error of that decline is shown.
+    fn decline_incoming(&mut self, call: IncomingCall) -> Task<Message> {
+        let toast = self.end_ring(&call.notification);
+        let request = RequestId::next();
+        self.pending_declines.insert(request);
+        self.send(Command::Calls(CallsCmd::Decline {
+            request,
+            room: call.room,
+            notification: call.notification,
+        }));
+        match toast {
+            Some(id) => self.dismiss_toast(id),
+            None => Task::none(),
+        }
+    }
+
+    /// Keeps the ringtone that started for the ring of `notification`. It stops at once when the
+    /// ring is over or its toast was closed since.
+    fn ringtone_started(
+        &mut self,
+        notification: &EventId,
+        result: Result<Shared<dyn HostPlayback>, String>,
+    ) {
+        let player = match result {
+            Ok(player) => player,
+            Err(err) => {
+                tracing::warn!(error = %err, "the ringtone of an incoming call could not play");
+                return;
+            }
+        };
+        match self.incoming.get_mut(notification) {
+            Some(ring) if !ring.silenced && ring.ringtone.is_none() => {
+                ring.starting = false;
+                ring.ringtone = Some(player);
+            }
+            _ => stop_host_player(&player),
+        }
+    }
+
+    /// The toast `id` was closed: the ring it shows stays known (it does not ring again), but its
+    /// ringtone stops and does not start.
+    pub(super) fn silence_toast(&mut self, id: u64) {
+        for ring in self.incoming.values_mut().filter(|ring| ring.toast == id) {
+            ring.silenced = true;
+            if let Some(player) = ring.ringtone.take() {
+                stop_host_player(&player);
+            }
+        }
+    }
+
+    /// The account is gone: the incoming calls and the declines of it are forgotten, their ringtones
+    /// stop.
+    pub(super) fn clear_incoming(&mut self) {
+        for ring in std::mem::take(&mut self.incoming).into_values() {
+            if let Some(player) = ring.ringtone {
+                stop_host_player(&player);
+            }
+        }
+        self.pending_declines.clear();
+        self.pending_lobby = None;
     }
 
     /// Handles a message of the call screen of `room`: the screen updates, and its commands are
@@ -272,7 +532,10 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::{HostPlayback, PlaybackProgress};
     use lattice_core::api::{Area, ErrorKind};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
 
     /// A screen of `room` with its join asked, and the request of that join.
     fn pending_join(room: &RoomId) -> (CallScreen, RequestId) {
@@ -537,7 +800,7 @@ mod tests {
             .expect("the lobby starts its preview");
 
         // The preview answer of the lobby's current request is not stray.
-        app.calls_event(&Event::Calls(CallsEvt::CameraPreview {
+        let _ = app.calls_event(&Event::Calls(CallsEvt::CameraPreview {
             request: preview,
             room: design.clone(),
             on: true,
@@ -548,7 +811,7 @@ mod tests {
         // off again.
         let _ = app.call_view_message(design.clone(), CallMessage::CancelLobby);
         let _ = drain(&mut endpoint);
-        app.calls_event(&Event::Calls(CallsEvt::CameraPreview {
+        let _ = app.calls_event(&Event::Calls(CallsEvt::CameraPreview {
             request: preview,
             room: design.clone(),
             on: true,
@@ -558,5 +821,286 @@ mod tests {
             commands.as_slice(),
             [Command::Calls(CallsCmd::SetCameraOn { room, on: false, .. })] if *room == design
         ));
+    }
+
+    /// A runtime for the tests of the ringtone, whose playback runs on a blocking job.
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+    }
+
+    fn ring_event(room: &RoomId, notification: &EventId, ring: bool) -> Event {
+        Event::Calls(CallsEvt::Ringing {
+            room: room.clone(),
+            notification: notification.clone(),
+            sender: UserId::from("@alice:example.org"),
+            intent: CallIntent::Video,
+            ring,
+            expires_at_ms: u64::MAX,
+        })
+    }
+
+    fn incoming_call(room: &RoomId, notification: &EventId) -> IncomingCall {
+        IncomingCall {
+            room: room.clone(),
+            room_name: "Alice".to_owned(),
+            notification: notification.clone(),
+            intent: CallIntent::Video,
+            ring: true,
+        }
+    }
+
+    #[test]
+    fn ringing_shows_sticky_toast_with_join_and_decline() {
+        let _rt = runtime();
+        let _guard = _rt.enter();
+        let dm = room("!dm:example.org");
+        let notification = EventId::from("$ring:example.org");
+        let (mut app, _endpoint) = app_in_room("!design:lattice.test");
+        let next = app.next_toast_id;
+
+        let _ = app.calls_event(&ring_event(&dm, &notification, true));
+        // One toast is pushed, and the ring it shows is remembered with it.
+        assert_eq!(app.next_toast_id, next.wrapping_add(1));
+        assert_eq!(app.incoming[&notification].toast, next);
+    }
+
+    #[test]
+    fn ringing_twice_shows_one_toast() {
+        let _rt = runtime();
+        let _guard = _rt.enter();
+        let dm = room("!dm:example.org");
+        let notification = EventId::from("$ring:example.org");
+        let (mut app, _endpoint) = app_in_room("!design:lattice.test");
+        let next = app.next_toast_id;
+
+        let _ = app.calls_event(&ring_event(&dm, &notification, true));
+        let _ = app.calls_event(&ring_event(&dm, &notification, true));
+        assert_eq!(app.next_toast_id, next.wrapping_add(1));
+        assert_eq!(app.incoming.len(), 1);
+    }
+
+    #[test]
+    fn ringing_ended_dismisses_toast() {
+        let _rt = runtime();
+        let _guard = _rt.enter();
+        let dm = room("!dm:example.org");
+        let notification = EventId::from("$ring:example.org");
+        let (mut app, _endpoint) = app_in_room("!design:lattice.test");
+
+        let _ = app.calls_event(&ring_event(&dm, &notification, true));
+        let _ = app.calls_event(&Event::Calls(CallsEvt::RingingEnded {
+            room: dm.clone(),
+            notification: notification.clone(),
+        }));
+        assert!(app.incoming.is_empty());
+    }
+
+    #[test]
+    fn decline_sends_decline_command_and_dismisses_toast() {
+        let _rt = runtime();
+        let _guard = _rt.enter();
+        let dm = room("!dm:example.org");
+        let notification = EventId::from("$ring:example.org");
+        let (mut app, mut endpoint) = app_in_room("!design:lattice.test");
+        let _ = drain(&mut endpoint);
+
+        let _ = app.calls_event(&ring_event(&dm, &notification, true));
+        let _ = app.incoming_action(IncomingAction::Decline(incoming_call(&dm, &notification)));
+        let commands = drain(&mut endpoint);
+        let declined = commands.iter().any(|command| {
+            matches!(
+                command,
+                Command::Calls(CallsCmd::Decline { room, notification: n, .. })
+                    if *room == dm && *n == notification
+            )
+        });
+        assert!(declined);
+        assert!(app.incoming.is_empty());
+        assert_eq!(app.pending_declines.len(), 1);
+    }
+
+    /// A ringtone that records its stop in `stopped`.
+    struct FakePlayer(Arc<AtomicBool>);
+
+    impl HostPlayback for FakePlayer {
+        fn progress(&self) -> PlaybackProgress {
+            PlaybackProgress {
+                position_ms: 0,
+                duration_ms: 0,
+                playing: false,
+                finished: false,
+            }
+        }
+
+        fn pause(&self) {}
+
+        fn resume(&self) {}
+
+        fn seek(&self, _position_ms: u64) {}
+
+        fn stop(self: Box<Self>) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn fake_player(stopped: &Arc<AtomicBool>) -> Shared<dyn HostPlayback> {
+        Shared::new(Box::new(FakePlayer(stopped.clone())) as Box<dyn HostPlayback>)
+    }
+
+    /// Waits until `flag` is set: the stop of a player runs on a blocking job.
+    fn wait_for(flag: &AtomicBool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !flag.load(Ordering::SeqCst) {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }
+
+    #[test]
+    fn second_ring_does_not_start_second_ringtone() {
+        let _rt = runtime();
+        let _guard = _rt.enter();
+        let dm = room("!dm:example.org");
+        let (first, second) = (
+            EventId::from("$ring-1:example.org"),
+            EventId::from("$ring-2:example.org"),
+        );
+        let (mut app, _endpoint) = app_in_room("!design:lattice.test");
+
+        let _ = app.calls_event(&ring_event(&dm, &first, true));
+        let _ = app.calls_event(&ring_event(&dm, &second, true));
+        // The first ring starts its ringtone; the second one shows its toast only.
+        assert!(app.incoming[&first].starting);
+        assert!(!app.incoming[&second].starting);
+        assert!(app.incoming[&second].ringtone.is_none());
+    }
+
+    #[test]
+    fn late_ringtone_after_ring_ended_is_stopped() {
+        let _rt = runtime();
+        let _guard = _rt.enter();
+        let dm = room("!dm:example.org");
+        let notification = EventId::from("$ring:example.org");
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (mut app, _endpoint) = app_in_room("!design:lattice.test");
+
+        let _ = app.calls_event(&ring_event(&dm, &notification, true));
+        let _ = app.calls_event(&Event::Calls(CallsEvt::RingingEnded {
+            room: dm.clone(),
+            notification: notification.clone(),
+        }));
+        assert!(app.incoming.is_empty());
+
+        // The ringtone answers after the ring is over: it is stopped at once.
+        let _ = app.incoming_action(IncomingAction::RingtoneStarted(
+            notification,
+            Ok(fake_player(&stopped)),
+        ));
+        assert!(wait_for(&stopped));
+    }
+
+    #[test]
+    fn clear_incoming_on_logout_stops_ringtones() {
+        let _rt = runtime();
+        let _guard = _rt.enter();
+        let design = room("!design:lattice.test");
+        let notification = EventId::from("$ring:example.org");
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (mut app, _endpoint) = app_in_room("!design:lattice.test");
+
+        app.incoming.insert(
+            notification,
+            IncomingRing {
+                toast: 0,
+                ringtone: Some(fake_player(&stopped)),
+                starting: false,
+                silenced: false,
+            },
+        );
+        app.pending_declines.insert(RequestId::next());
+        app.pending_lobby = Some((design, CallIntent::Audio));
+
+        app.clear_incoming();
+        assert!(wait_for(&stopped));
+        assert!(app.incoming.is_empty());
+        assert!(app.pending_declines.is_empty());
+        assert!(app.pending_lobby.is_none());
+    }
+
+    #[test]
+    fn join_opens_lobby_once_room_screen_appears() {
+        let _rt = runtime();
+        let _guard = _rt.enter();
+        let design = room("!design:lattice.test");
+        let notification = EventId::from("$ring:example.org");
+        let (handle, _endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        let _ = app
+            .room_list
+            .on_diff(ListDiff::Reset(vec![joined("!design:lattice.test")]));
+
+        // The join comes from a toast of a room that is not open: no screen yet, the lobby waits.
+        let _ = app.incoming_action(IncomingAction::Join(incoming_call(&design, &notification)));
+        assert!(!app.call_screens.contains_key(&design));
+        assert!(app.pending_lobby.is_some());
+        // Nothing opens while the room is not the open one.
+        let _ = app.open_pending_lobby();
+        assert!(app.pending_lobby.is_some());
+
+        // The room opens: its screen comes, and the lobby opens once, then the wait is over.
+        app.room.open(joined("!design:lattice.test"));
+        app.sync_call_screens();
+        let _ = app.open_pending_lobby();
+        assert!(app.call_screens[&design].in_lobby());
+        assert!(app.pending_lobby.is_none());
+    }
+
+    #[test]
+    fn decline_error_shows_error_toast() {
+        let _rt = runtime();
+        let _guard = _rt.enter();
+        let dm = room("!dm:example.org");
+        let notification = EventId::from("$ring:example.org");
+        let (mut app, mut endpoint) = app_in_room("!design:lattice.test");
+        let _ = drain(&mut endpoint);
+
+        let _ = app.incoming_action(IncomingAction::Decline(incoming_call(&dm, &notification)));
+        let request = match drain(&mut endpoint).as_slice() {
+            [Command::Calls(CallsCmd::Decline { request, .. })] => *request,
+            other => panic!("expected one decline, got {other:?}"),
+        };
+        let toasts = app.next_toast_id;
+        let _ = app.calls_event(&network_error(request));
+        // The decline failed: its request is no longer pending, and the error is shown once.
+        assert!(app.pending_declines.is_empty());
+        assert_eq!(app.next_toast_id, toasts.wrapping_add(1));
+    }
+
+    #[test]
+    fn join_opens_room_and_lobby_with_intent() {
+        let _rt = runtime();
+        let _guard = _rt.enter();
+        let design = room("!design:lattice.test");
+        let notification = EventId::from("$ring:example.org");
+        let (mut app, mut endpoint) = app_in_room("!design:lattice.test");
+        let _ = drain(&mut endpoint);
+
+        let _ = app.calls_event(&ring_event(&design, &notification, false));
+        let mut call = incoming_call(&design, &notification);
+        call.intent = CallIntent::Video;
+        let _ = app.incoming_action(IncomingAction::Join(call));
+
+        // The lobby opens with the intent of the call; no join goes out before its Join.
+        assert!(app.incoming.is_empty());
+        assert!(app.call_screens[&design].in_lobby());
+        let commands = drain(&mut endpoint);
+        assert!(join_intents(&commands).is_empty());
     }
 }

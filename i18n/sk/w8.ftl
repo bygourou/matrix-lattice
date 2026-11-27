@@ -8,3 +8,5 @@ w8-call-lobby-camera = Kamera
 w8-call-default-device = Predvolené
 w8-call-lobby-join = Vstúpiť
 w8-call-lobby-cancel = Zrušiť
+w8-call-join = Vstúpiť
+w8-call-decline = Odmietnuť

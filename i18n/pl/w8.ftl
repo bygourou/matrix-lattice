@@ -8,3 +8,5 @@ w8-call-lobby-camera = Kamera
 w8-call-default-device = Domyślne
 w8-call-lobby-join = Dołącz
 w8-call-lobby-cancel = Anuluj
+w8-call-join = Dołącz
+w8-call-decline = Odrzuć

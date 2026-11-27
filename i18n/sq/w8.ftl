@@ -7,3 +7,5 @@ w8-call-lobby-camera = Kamerë
 w8-call-default-device = Parazgjedhje
 w8-call-lobby-join = Hyni
 w8-call-lobby-cancel = Anuloje
+w8-call-join = Hyni
+w8-call-decline = Hidhe poshtë

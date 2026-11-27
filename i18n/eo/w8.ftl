@@ -7,3 +7,5 @@ w8-call-lobby-camera = Kamerao
 w8-call-default-device = Ordinara
 w8-call-lobby-join = Aliĝi
 w8-call-lobby-cancel = Nuligi
+w8-call-join = Aliĝi
+w8-call-decline = Rifuzi

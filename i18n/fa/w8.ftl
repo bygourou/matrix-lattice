@@ -5,3 +5,5 @@ w8-call-lobby-camera = دوربین
 w8-call-default-device = پیشفرض
 w8-call-lobby-join = پیوستن
 w8-call-lobby-cancel = لغو
+w8-call-join = پیوستن
+w8-call-decline = رد کردن

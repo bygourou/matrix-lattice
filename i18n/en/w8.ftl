@@ -32,3 +32,12 @@ w8-call-default-device = Default
 w8-call-lobby-join = Join
 w8-call-lobby-cancel = Cancel
 w8-call-camera-unavailable = Camera unavailable
+
+# Incoming call toast (8.4c). Element: "Join", "Decline".
+w8-call-incoming-video = Incoming video call from { $room }
+w8-call-incoming-voice = Incoming voice call from { $room }
+w8-call-started-video = Video call started in { $room }
+w8-call-started-voice = Voice call started in { $room }
+w8-call-join = Join
+w8-call-decline = Decline
+w8-call-decline-failed = Couldn't decline the call.

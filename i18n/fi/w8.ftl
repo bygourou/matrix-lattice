@@ -7,3 +7,5 @@ w8-call-lobby-camera = Kamera
 w8-call-default-device = Oletus
 w8-call-lobby-join = Liity
 w8-call-lobby-cancel = Peruuta
+w8-call-join = Liity
+w8-call-decline = Hylkää

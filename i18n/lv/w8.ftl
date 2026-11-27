@@ -8,3 +8,5 @@ w8-call-lobby-camera = Kamera
 w8-call-default-device = Noklusējuma
 w8-call-lobby-join = Pievienoties
 w8-call-lobby-cancel = Atcelt
+w8-call-join = Pievienoties
+w8-call-decline = Noraidīt

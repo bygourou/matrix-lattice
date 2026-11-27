@@ -8,3 +8,5 @@ w8-call-lobby-camera = Kamera
 w8-call-default-device = Alapértelmezett
 w8-call-lobby-join = Csatlakozás
 w8-call-lobby-cancel = Mégse
+w8-call-join = Csatlakozás
+w8-call-decline = Elutasítás

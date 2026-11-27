@@ -8,3 +8,5 @@ w8-call-lobby-camera = Kaamera
 w8-call-default-device = Tavaline
 w8-call-lobby-join = Liitu
 w8-call-lobby-cancel = Loobu
+w8-call-join = Liitu
+w8-call-decline = Keeldu

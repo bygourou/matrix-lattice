@@ -71,11 +71,18 @@ Start with a 1-day spike (8.0) before committing to the rest.
   on a room not joined; mic/speaker/camera dropdowns (`AudioDevices.cameras`, `CameraSource::devices()`); toggles,
   Join/Cancel; a failed join restores the lobby; a stray "on" preview is turned off. Gallery page `call-lobby`.
   Gaps: dropdowns show "Default" even after an earlier choice (core doesn't report it); no mic-off/video-off/hang-up
-  icons (W5); logout clears screens without UnwatchRoom. Next: 8.4c.
+  icons (W5); logout clears screens without UnwatchRoom.
+  8.4c DONE (2026-11-27): `screens/call/incoming.rs` (toast builder, synthesized 90 s WAV ringtone), wiring in
+  `app/calls.rs`: sticky toast per `Ringing` (Join → room + lobby, Decline → `CallsCmd::Decline`), DM ring plays the
+  ringtone via `host.play_audio` (not while in a call, one at a time), × silences it, `RingingEnded`/logout clear it.
+  Gallery page `call-incoming`. Gaps: no OS notification for a ring while the window is hidden; no ringtone setting/volume.
+  Next: 8.4d.
   Blocked / needs W9: plan/features.md not w8-owned; add under "Calls (W8)": "8.4a header call buttons: voice/video in a
-  room header open the call lobby." and "8.4b call lobby: camera preview, mic/speaker/camera choice, toggles, Join or Cancel."
+  room header open the call lobby.", "8.4b call lobby: camera preview, mic/speaker/camera choice, toggles, Join or
+  Cancel." and "8.4c incoming call: toast with Join/Decline, ringtone for a DM ring."
   Also add `i18n/*/w8.ftl` to w8 in ownership.txt: `tools/import_element_i18n.py` rewrites them, and check-ownership flags them.
   Manual (Em): header Video → lobby shows your camera; switch camera/mic, toggle camera off/on, Cancel (camera light off); Video → Join → in call with the chosen media.
+  Manual 8.4c (Em): from Element, call a DM with Lattice → toast + ringtone; Decline stops it (Element sees decline); call again → Join opens the lobby; × silences; caller hangs up → toast goes.
 - [ ] **8.5 Screen share** (M4) — capture per OS (`xcap`, platform feature `screen-capture`; `scap` was dropped in
   W0.1, `links = "alsa"` clash; PipeWire portal on
   Wayland), publish as screenshare track.

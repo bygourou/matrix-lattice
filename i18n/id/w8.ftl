@@ -8,3 +8,5 @@ w8-call-lobby-camera = Kamera
 w8-call-default-device = Bawaan
 w8-call-lobby-join = Bergabung
 w8-call-lobby-cancel = Batalkan
+w8-call-join = Bergabung
+w8-call-decline = Tolak

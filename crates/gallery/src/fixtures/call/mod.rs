@@ -8,7 +8,8 @@ use lattice_core::api::calls::{
     AudioDeviceVm, CallIntent, CallMemberVm, CallParticipantVm, RoomCallVm, VideoFrameVm,
     VideoFrames, VideoKey, VideoSource,
 };
-use lattice_core::api::{DeviceId, RoomId, UserId};
+use lattice_core::api::{DeviceId, EventId, RoomId, UserId};
+use ui::screens::call::IncomingCall;
 
 /// Width of the synthetic camera frames, in pixels.
 const WIDTH: u32 = 64;
@@ -138,5 +139,27 @@ fn device(id: &str, name: &str) -> AudioDeviceVm {
     AudioDeviceVm {
         id: id.to_owned(),
         name: name.to_owned(),
+    }
+}
+
+/// A video ring of a direct message: the call of `alice` rings this device.
+pub fn dm_video_ring() -> IncomingCall {
+    IncomingCall {
+        room: RoomId("!dm-alice:example.org".to_owned()),
+        room_name: "alice".to_owned(),
+        notification: EventId("$ring-alice:example.org".to_owned()),
+        intent: CallIntent::Video,
+        ring: true,
+    }
+}
+
+/// A notification of a call in the group room "Design review": it rings nobody.
+pub fn group_voice_notice() -> IncomingCall {
+    IncomingCall {
+        room: room(),
+        room_name: "Design review".to_owned(),
+        notification: EventId("$notice-design:example.org".to_owned()),
+        intent: CallIntent::Audio,
+        ring: false,
     }
 }

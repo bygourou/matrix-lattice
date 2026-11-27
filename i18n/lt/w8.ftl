@@ -7,3 +7,5 @@ w8-call-lobby-camera = Kamera
 w8-call-default-device = Numatytas
 w8-call-lobby-join = Prisijungti
 w8-call-lobby-cancel = Atšaukti
+w8-call-join = Prisijungti
+w8-call-decline = Atmesti

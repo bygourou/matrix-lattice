@@ -8,3 +8,5 @@ w8-call-lobby-camera = Kamera
 w8-call-default-device = Standard
 w8-call-lobby-join = Gå med
 w8-call-lobby-cancel = Avbryt
+w8-call-join = Gå med
+w8-call-decline = Avvisa
