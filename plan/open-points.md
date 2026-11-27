@@ -6,7 +6,7 @@ streamer masking, narrow room header), W8 up to 8.2a + 8.3-A, W12 splits (app.rs
 ## Next dispatch candidates
 1. W8 8.2b camera/video: WIP committed unreviewed on `ws/w8-calls` (`7a2690e`, worktree `~/Desktop/lattice-w8`);
    review, finish, merge. Then 8.3-B E2EE, 8.4 call UI, 8.5/8.6.
-2. W11: Notifications panel (decided: build it; `screens/notifications` is an empty stub). Batch 2 leftovers:
+2. W11: batch 2 leftovers:
    header "D…" at 1024x700 with the right panel open (recheck at runtime; narrow-width call buttons now hide
    below 440 px), room row pin/move-to-space (`room_list/context_menu.rs`), chat export (scope undecided).
 3. W12 next splits (largest ui files): `right_panel/mod.rs`, `room/tiles/mod.rs`, `room/actions.rs`,

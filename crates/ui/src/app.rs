@@ -191,8 +191,6 @@ pub enum Screen {
     RoomSettings,
     /// User settings (`screens::user_settings`).
     UserSettings,
-    /// Notifications (`screens::notifications`).
-    Notifications,
     /// Message search (`screens::search`).
     Search,
     /// Miscellaneous screens (`screens::misc`).
@@ -381,8 +379,6 @@ pub enum Message {
     RoomSettings(screens::room_settings::Message),
     /// A message for the user settings screen.
     UserSettings(screens::user_settings::Message),
-    /// A message for the notifications screen.
-    Notifications(screens::notifications::Message),
     /// A message for the search screen.
     Search(screens::search::Message),
     /// Ctrl+F (Cmd+F on macOS): opens the message search when the setting allows it.
@@ -554,8 +550,6 @@ pub struct App {
     pub room_settings: screens::room_settings::State,
     /// State of the user settings screen.
     pub user_settings: screens::user_settings::State,
-    /// State of the notifications screen.
-    pub notifications: screens::notifications::State,
     /// State of the search screen.
     pub search: screens::search::State,
     /// State of the misc screen.
@@ -732,7 +726,6 @@ impl App {
             invite_checks: Vec::new(),
             room_settings: Default::default(),
             user_settings: Default::default(),
-            notifications: Default::default(),
             search: Default::default(),
             misc: Default::default(),
             call: Default::default(),
@@ -1434,7 +1427,6 @@ impl App {
             }
             Message::RoomSettings(m) => self.room_settings.update(m).map(Message::RoomSettings),
             Message::UserSettings(m) => self.user_settings.update(m).map(Message::UserSettings),
-            Message::Notifications(m) => self.notifications.update(m).map(Message::Notifications),
             Message::Search(m) => self.search.update(m).map(Message::Search),
             Message::Misc(m) => self.misc.update(m).map(Message::Misc),
             Message::Call(m) => self.call.update(m).map(Message::Call),

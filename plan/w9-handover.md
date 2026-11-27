@@ -23,17 +23,22 @@ Use this file to resume the lead (W9) role after a context reset. Backlog: `plan
 - Fixed `crates/platform/tests/packaging.rs`, which looked for `release.yml` in the wrong place. It now reads `.github/workflows/release.yml`.
 
 ## Next
-1. W8: 8.4d spotlight and PiP, then tick 8.2 and 8.4 in the plan. Then 8.5 screen share, and 8.6 legacy VoIP (optional).
+1. W8: 8.4 done (8.4d spotlight + PiP merged). Tick 8.2 if nothing is left in it, then 8.5 screen share, and 8.6 legacy VoIP (optional).
    Read the gaps and Em's manual tests in `plan/W8-calls.md`.
 2. W11: the Notifications panel. It touches shell and app, so don't run it at the same time as W8 UI work.
-3. Flaky gallery test `room_tiles::state_shows_the_room_events`: it now fails about once per full run.
-   Suspect animation timing; try reduced motion during gallery renders.
+3. (done) Flaky gallery test fixed in `9ba6a5c`: the streamer flag was read during sync outside `harness::serial()`.
 4. W12: next splits are `theme/tokens/mod.rs` (check whether it is generated first) and the core files over 2.5k lines
    (`timeline/registry.rs`, `timeline/poll.rs`, `extras/store.rs`). Core is not in the w12 globs, so grant them first.
 5. Release prep: parity audit (9.7), then changelog, version bump, signing and a dry run (9.8).
 6. Low value: a lot of text is duplicated across docs; decision IDs are out of order; `settings.json` allows `git commit`.
 
 ## How lanes are run (what worked)
+- PREFERRED now (pi harness): the lead uses the pi `Agent` tool directly. haiku-explorer for an outline (<=60 lines),
+  the lead writes one precise brief to haiku-implementer (foreground, wait_timeout 5400), then haiku-reviewer on the
+  diff, small fixes by the lead, then the lead commits/merges. Independent lanes run as background Agent calls in
+  other worktrees. 8.4d and the flaky-test fix were done this way at low cost. pi subagents cannot spawn subagents,
+  so there is no Opus orchestrator layer: the lead is the orchestrator.
+- Older way (Claude CLI):
 - Agents run as background `claude -p` processes from a lane's worktree, with the brief on stdin.
   - Orchestrator: `--model claude-opus-5-5`, using the Haiku subagents in `~/.claude/agents`
     (haiku-explorer, haiku-implementer, haiku-reviewer).
