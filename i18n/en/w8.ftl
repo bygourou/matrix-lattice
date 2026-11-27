@@ -41,3 +41,8 @@ w8-call-started-voice = Voice call started in { $room }
 w8-call-join = Join
 w8-call-decline = Decline
 w8-call-decline-failed = Couldn't decline the call.
+
+# Call layout (8.4d): the button names the layout it switches to.
+w8-call-layout-grid = Grid
+w8-call-layout-spotlight = Spotlight
+w8-call-pin-tile = Pin { $name }

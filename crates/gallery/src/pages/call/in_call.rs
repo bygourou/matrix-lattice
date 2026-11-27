@@ -6,18 +6,31 @@
 use iced::Element;
 use lattice_core::api::calls::{CallIntent, CallsCmd, CallsEvt, LocalMediaVm};
 use lattice_core::api::{Area, Command, ErrorKind, Event, RequestId};
-use ui::screens::call::{CallMessage, CallScreen};
+use ui::screens::call::pip;
+use ui::screens::call::{CallLayout, CallMessage, CallScreen};
 
 use crate::fixtures::call as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
-/// The page, with fixtures `none` (default), `ongoing`, `joining`, `audio`, `video`, `many` and
-/// `error`.
+/// The name of the room of the call, as the picture-in-picture card shows it.
+const ROOM_NAME: &str = "Design review";
+
+/// The page, with fixtures `none` (default), `ongoing`, `joining`, `audio`, `video`, `many`,
+/// `error`, `spotlight` (the video call in the spotlight layout) and `pip` (the card of the video
+/// call, alone).
 pub fn page() -> Page {
     Page {
         name: "call",
         fixtures: &[
-            "none", "ongoing", "joining", "audio", "video", "many", "error",
+            "none",
+            "ongoing",
+            "joining",
+            "audio",
+            "video",
+            "many",
+            "error",
+            "spotlight",
+            "pip",
         ],
         build,
     }
@@ -31,14 +44,16 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "video" => video(),
         "many" => joined(CallIntent::Audio, fixtures::NAMES.len()),
         "error" => failed_join(),
+        "spotlight" => spotlight(),
+        "pip" => video(),
         _ => CallScreen::new(fixtures::room()),
     };
     let media = LocalMediaVm {
         audio_available: true,
         mic_muted: false,
-        camera_on: fixture == "video",
+        camera_on: matches!(fixture, "video" | "spotlight" | "pip"),
     };
-    page_with(state, media, Hardware::default())
+    page_of(state, media, Hardware::default(), fixture == "pip")
 }
 
 /// What the fake core knows of the device beyond the call: the audio devices and cameras it lists,
@@ -66,11 +81,22 @@ pub(super) fn page_with(
     media: LocalMediaVm,
     hardware: Hardware,
 ) -> Box<dyn PageView> {
+    page_of(state, media, hardware, false)
+}
+
+/// [`page_with`], or the picture-in-picture card of the call alone when `card` is set.
+fn page_of(
+    state: CallScreen,
+    media: LocalMediaVm,
+    hardware: Hardware,
+    card: bool,
+) -> Box<dyn PageView> {
     let mut page = CallPage {
         state,
         media,
         log: Vec::new(),
         hardware,
+        card,
     };
     for command in page.state.take_outbox() {
         for event in page.answers(&command) {
@@ -133,6 +159,13 @@ fn joined(intent: CallIntent, remotes: usize) -> CallScreen {
     state
 }
 
+/// The video call in the spotlight layout: the first remote participant speaks, so it is the focus.
+fn spotlight() -> CallScreen {
+    let mut state = video();
+    let _ = state.update(CallMessage::SetLayout(CallLayout::Spotlight));
+    state
+}
+
 /// A video call: the camera of this device and of two remote participants is on.
 fn video() -> CallScreen {
     let mut state = joined(CallIntent::Video, 2);
@@ -188,10 +221,15 @@ struct CallPage {
     log: Vec<String>,
     /// The devices and the camera the fake core has.
     hardware: Hardware,
+    /// Whether the page shows the picture-in-picture card alone, not the screen.
+    card: bool,
 }
 
 impl PageView for CallPage {
     fn view(&self) -> Element<'_, PageMsg> {
+        if self.card {
+            return pip::pip(&self.state, ROOM_NAME).map(PageMsg::new);
+        }
         self.state.view().map(PageMsg::new)
     }
 
@@ -339,5 +377,38 @@ mod tests {
         // The banner opens the lobby; the lobby's Join is the one that joins.
         let out = scripted("ongoing", "click \"Join voice\"\nclick \"Join\"\n");
         assert!(out.contains("cmd: Calls(Join"), "{out}");
+    }
+
+    #[test]
+    fn grid_offers_the_spotlight_layout() {
+        let out = dump("audio");
+        assert!(out.contains("Spotlight"), "{out}");
+        assert!(!out.contains("Grid"), "{out}");
+    }
+
+    #[test]
+    fn spotlight_shows_the_focus_and_offers_the_grid() {
+        let out = dump("spotlight");
+        assert!(out.contains("Grid"), "{out}");
+        // The first remote participant speaks: it is the focus, and the strip keeps the others.
+        for wanted in ["alice", "bob", "You"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+    }
+
+    #[test]
+    fn clicking_the_layout_toggle_switches_to_the_spotlight() {
+        let out = scripted("audio", "click \"Spotlight\"\n");
+        assert!(out.contains("Grid"), "{out}");
+    }
+
+    #[test]
+    fn pip_shows_the_card_of_the_call() {
+        let out = dump("pip");
+        for wanted in ["Design review", "Mute microphone", "Leave call"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+        // Alone: the screen (its banner and tiles) is not in the card.
+        assert!(!out.contains("Spotlight"), "{out}");
     }
 }

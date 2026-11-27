@@ -11,7 +11,7 @@ use lattice_core::api::calls::CallIntent;
 
 use super::lobby;
 use super::tiles;
-use super::{CallMessage, CallScreen};
+use super::{CallLayout, CallMessage, CallScreen};
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button::{self, Kind, Size};
@@ -89,7 +89,7 @@ fn banner<'a>(state: &CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
 fn in_call<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
     let canvas = tokens.colors.bg_canvas_default;
     container(
-        column![tiles::grid(state, tokens), controls(state, tokens),]
+        column![stage(state, tokens), controls(state, tokens),]
             .spacing(tokens.space.x3)
             .width(Length::Fill)
             .height(Length::Fill),
@@ -104,39 +104,55 @@ fn in_call<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, CallMessag
     .into()
 }
 
-/// The control bar, centred: microphone, camera and leave. The buttons are disabled while a join
-/// or a leave waits for its answer.
+/// The stage of the in-call view: the grid of the tiles, or the spotlight, by the layout.
+fn stage<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
+    match state.layout {
+        CallLayout::Grid => tiles::grid(state, tokens),
+        CallLayout::Spotlight => tiles::spotlight(state, tokens),
+    }
+}
+
+/// The control bar, centred: microphone, camera, the layout toggle and leave. The buttons are
+/// disabled while a join or a leave waits for its answer.
 fn controls<'a>(state: &CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
-    let colors = &tokens.colors;
     let busy = state.joining.is_some() || state.leaving.is_some();
     let act = |message: CallMessage| (!busy).then_some(message);
 
     let [mic, camera] = media_buttons(tokens, state.local.mic_muted, state.local.camera_on, !busy);
 
-    let leave_label = t!("w8-call-leave");
-    let glyph = icon::icon(Icon::Close, 20.0, colors.icon_on_solid_primary);
-    let leave = tooltip(
-        button::labelled(
-            button::sized_content(
-                Kind::DestructivePrimary,
-                glyph,
-                act(CallMessage::Leave),
-                Size::Medium,
-            ),
-            &leave_label,
-        ),
-        &leave_label,
-        Position::Top,
-    );
+    // The button names the layout it switches to, as the microphone button names its action.
+    let (layout_label, layout) = match state.layout {
+        CallLayout::Grid => (t!("w8-call-layout-spotlight"), CallLayout::Spotlight),
+        CallLayout::Spotlight => (t!("w8-call-layout-grid"), CallLayout::Grid),
+    };
+    let layout_button = button::secondary(&layout_label, act(CallMessage::SetLayout(layout)));
+
+    let leave = leave_button(tokens, !busy);
 
     container(
-        row![mic, camera, leave]
+        row![mic, camera, layout_button, leave]
             .spacing(tokens.space.x3)
             .align_y(Vertical::Center),
     )
     .width(Length::Fill)
     .center_x(Length::Fill)
     .into()
+}
+
+/// The leave button: a red round button that names the leave, with a tooltip. `enabled` is false
+/// while it must not act. The in-call bar and the picture-in-picture card both use it.
+pub(super) fn leave_button<'a>(tokens: &Tokens, enabled: bool) -> Element<'a, CallMessage> {
+    let leave_label = t!("w8-call-leave");
+    let glyph = icon::icon(Icon::Close, 20.0, tokens.colors.icon_on_solid_primary);
+    let message = enabled.then_some(CallMessage::Leave);
+    tooltip(
+        button::labelled(
+            button::sized_content(Kind::DestructivePrimary, glyph, message, Size::Medium),
+            &leave_label,
+        ),
+        &leave_label,
+        Position::Top,
+    )
 }
 
 /// The microphone and camera buttons, in that order: each names the action it does, and is marked

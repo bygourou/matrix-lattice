@@ -55,6 +55,23 @@ impl App {
             Some(background) => iced::widget::stack(vec![background, base]).into(),
             None => base,
         };
+        // The picture-in-picture card of a joined call whose room is not open: over the shell, in its
+        // bottom-right corner. The full-window overlays below still cover it.
+        let base = match self.pip_screen() {
+            Some((room, screen)) => {
+                let name = self.room_name(room);
+                let card = screens::call::pip::pip(screen, &name)
+                    .map(|m| Message::CallView(room.clone(), m));
+                let corner = iced::widget::container(card)
+                    .width(iced::Length::Fill)
+                    .height(iced::Length::Fill)
+                    .align_x(iced::alignment::Horizontal::Right)
+                    .align_y(iced::alignment::Vertical::Bottom)
+                    .padding(theme::active().space.x4);
+                iced::widget::stack(vec![base, corner.into()]).into()
+            }
+            None => base,
+        };
         match self.overlay {
             None => base,
             // Full-window: the lightbox covers the shell (it draws its own background).

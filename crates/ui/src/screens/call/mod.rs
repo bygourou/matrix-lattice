@@ -10,6 +10,7 @@
 
 pub mod incoming;
 mod lobby;
+pub mod pip;
 mod tiles;
 mod view;
 
@@ -53,6 +54,16 @@ impl State {
     }
 }
 
+/// How the in-call view lays out its tiles.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CallLayout {
+    /// Every tile in a grid of the same size.
+    #[default]
+    Grid,
+    /// The focused tile large, the others in a strip below it.
+    Spotlight,
+}
+
 /// The call of one room, as this device sees it.
 #[derive(Debug)]
 pub struct CallScreen {
@@ -79,6 +90,10 @@ pub struct CallScreen {
     participants: BTreeMap<String, CallParticipantVm>,
     /// The LiveKit identities of the active speakers.
     speakers: BTreeSet<String>,
+    /// The layout of the in-call view.
+    layout: CallLayout,
+    /// The participant pinned in the spotlight (its LiveKit identity, this device's own included).
+    pinned: Option<String>,
     /// The image of the newest frame of each camera track of the room.
     video: BTreeMap<VideoKey, Handle>,
     /// The pixels each image was built from, to keep an image while its frame is unchanged.
@@ -113,6 +128,13 @@ pub enum CallMessage {
     ToggleCamera,
     /// The user pressed the leave button.
     Leave,
+    /// The user chose a layout.
+    SetLayout(CallLayout),
+    /// The user clicked a tile (its identity) or the pinned one again (`None` unpins). Pinning
+    /// switches to the spotlight.
+    Pin(Option<String>),
+    /// The user clicked the picture-in-picture card: the app opens the room of the call.
+    ReturnToCall,
     /// The newest frames of every video track of the app.
     Frames(VideoFrames),
     /// The user dismissed the error.
@@ -138,6 +160,8 @@ impl CallScreen {
             },
             participants: BTreeMap::new(),
             speakers: BTreeSet::new(),
+            layout: CallLayout::Grid,
+            pinned: None,
             video: BTreeMap::new(),
             frames: BTreeMap::new(),
             error: None,
@@ -189,6 +213,10 @@ impl CallScreen {
             CallMessage::ToggleMic => self.toggle_mic(),
             CallMessage::ToggleCamera => self.toggle_camera(),
             CallMessage::Leave => self.leave(),
+            CallMessage::SetLayout(layout) => self.layout = layout,
+            CallMessage::Pin(identity) => self.pin(identity),
+            // The app opens the room of the call (see `App::call_view_message`).
+            CallMessage::ReturnToCall => {}
             CallMessage::Frames(frames) => self.set_frames(&frames),
             CallMessage::DismissError => self.error = None,
         }
@@ -272,6 +300,18 @@ impl CallScreen {
             room: self.room.clone(),
         }));
         self.leaving = Some(request);
+    }
+
+    /// Pins `identity`, or unpins: a tile pinned again is unpinned, another one is pinned and the
+    /// view switches to the spotlight.
+    fn pin(&mut self, identity: Option<String>) {
+        match identity {
+            Some(identity) if self.pinned.as_deref() != Some(identity.as_str()) => {
+                self.pinned = Some(identity);
+                self.layout = CallLayout::Spotlight;
+            }
+            _ => self.pinned = None,
+        }
     }
 
     /// Whether the in-call controls may send a command now.
@@ -375,6 +415,7 @@ impl CallScreen {
     fn left(&mut self) {
         self.joined = false;
         self.leaving = None;
+        self.pinned = None;
         self.participants.clear();
         self.speakers.clear();
         self.video.clear();
@@ -385,6 +426,9 @@ impl CallScreen {
     fn remove_participant(&mut self, identity: &str) {
         self.participants.remove(identity);
         self.speakers.remove(identity);
+        if self.pinned.as_deref() == Some(identity) {
+            self.pinned = None;
+        }
         self.video
             .retain(|key, _| key.participant.as_str() != identity);
         self.frames

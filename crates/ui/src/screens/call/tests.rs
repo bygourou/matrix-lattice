@@ -7,8 +7,8 @@ use lattice_core::api::calls::{
 };
 use lattice_core::api::{Area, Command, DeviceId, ErrorKind, Event, RequestId, RoomId, UserId};
 
-use super::tiles::local_frame;
-use super::{CallMessage, CallScreen};
+use super::tiles::{frame_for, local_frame, spotlight_focus};
+use super::{CallLayout, CallMessage, CallScreen};
 use crate::t;
 
 fn room() -> RoomId {
@@ -327,7 +327,7 @@ fn local_tile_uses_own_identity_frame() {
         key(&room(), alice),
         frame(1),
     )])));
-    assert!(local_frame(&state).is_none());
+    assert!(frame_for(&state, Some(own), false).is_none());
 
     // With the frame of its own identity, the local tile takes that one.
     let _ = state.update(CallMessage::Frames(frames(vec![
@@ -335,7 +335,7 @@ fn local_tile_uses_own_identity_frame() {
         (key(&room(), own), frame(2)),
     ])));
     assert_eq!(
-        local_frame(&state).map(|handle| handle.id()),
+        frame_for(&state, Some(own), false).map(|handle| handle.id()),
         state
             .video
             .get(&key(&room(), own))
@@ -792,4 +792,220 @@ fn joined_drops_the_lobby_of_the_join() {
     assert!(!state.in_lobby());
     assert!(state.joining_lobby.is_none());
     assert!(state.take_outbox().is_empty());
+}
+
+const ALICE: &str = "@alice:example.org:ALICE";
+const BOB: &str = "@bob:example.org:BOB";
+const OWN: &str = "@me:example.org:LATTICE";
+
+/// A state joined to the call, this device named `OWN`, with the remote participants `identities`
+/// in the call.
+fn with_remotes(identities: &[&str]) -> CallScreen {
+    let mut state = joined(local(false));
+    state.set_own(
+        UserId("@me:example.org".to_owned()),
+        DeviceId("LATTICE".to_owned()),
+    );
+    for identity in identities {
+        state.on_event(&Event::Calls(CallsEvt::ParticipantChanged {
+            room: room(),
+            participant: participant(identity),
+        }));
+    }
+    state
+}
+
+fn speak(state: &mut CallScreen, identities: &[&str]) {
+    state.on_event(&Event::Calls(CallsEvt::Speakers {
+        room: room(),
+        identities: identities.iter().map(|id| (*id).to_owned()).collect(),
+    }));
+}
+
+fn screen_share_key(room: &RoomId, identity: &str) -> VideoKey {
+    VideoKey {
+        room: room.clone(),
+        participant: identity.to_owned(),
+        source: VideoSource::Screenshare,
+    }
+}
+
+#[test]
+fn spotlight_focus_pinned_wins_over_speaker() {
+    let mut state = with_remotes(&[ALICE, BOB]);
+    speak(&mut state, &[BOB]);
+    let _ = state.update(CallMessage::Pin(Some(ALICE.to_owned())));
+    assert_eq!(spotlight_focus(&state).as_deref(), Some(ALICE));
+}
+
+#[test]
+fn spotlight_focus_pinned_own_identity_is_kept() {
+    let mut state = with_remotes(&[ALICE]);
+    let _ = state.update(CallMessage::Pin(Some(OWN.to_owned())));
+    assert_eq!(spotlight_focus(&state).as_deref(), Some(OWN));
+}
+
+#[test]
+fn spotlight_focus_pin_of_a_departed_participant_falls_back() {
+    let mut state = with_remotes(&[ALICE, BOB]);
+    speak(&mut state, &[BOB]);
+    let _ = state.update(CallMessage::Pin(Some(
+        "@carol:example.org:CAROL".to_owned(),
+    )));
+    assert_eq!(spotlight_focus(&state).as_deref(), Some(BOB));
+
+    // A pinned participant that leaves the call is no longer focused: the focus falls back.
+    let _ = state.update(CallMessage::Pin(Some(ALICE.to_owned())));
+    state.on_event(&Event::Calls(CallsEvt::ParticipantLeft {
+        room: room(),
+        identity: ALICE.to_owned(),
+    }));
+    assert_eq!(spotlight_focus(&state).as_deref(), Some(BOB));
+}
+
+#[test]
+fn spotlight_focus_first_remote_speaker() {
+    let mut state = with_remotes(&[ALICE, BOB]);
+    speak(&mut state, &[BOB, ALICE]);
+    // The speakers are in identity order: alice first.
+    assert_eq!(spotlight_focus(&state).as_deref(), Some(ALICE));
+}
+
+#[test]
+fn spotlight_focus_own_speaking_is_not_a_remote_speaker() {
+    let mut state = with_remotes(&[ALICE, BOB]);
+    speak(&mut state, &[OWN, BOB]);
+    assert_eq!(spotlight_focus(&state).as_deref(), Some(BOB));
+}
+
+#[test]
+fn spotlight_focus_sharer_before_first_remote() {
+    let mut state = with_remotes(&[ALICE, BOB]);
+    let _ = state.update(CallMessage::Frames(frames(vec![(
+        screen_share_key(&room(), BOB),
+        frame(3),
+    )])));
+    assert_eq!(spotlight_focus(&state).as_deref(), Some(BOB));
+
+    // A speaker still wins over a sharer.
+    speak(&mut state, &[ALICE]);
+    assert_eq!(spotlight_focus(&state).as_deref(), Some(ALICE));
+}
+
+#[test]
+fn spotlight_focus_first_remote_then_self() {
+    let state = with_remotes(&[BOB, ALICE]);
+    assert_eq!(spotlight_focus(&state).as_deref(), Some(ALICE));
+
+    let alone = with_remotes(&[]);
+    assert_eq!(spotlight_focus(&alone).as_deref(), Some(OWN));
+
+    let mut unnamed = joined(local(false));
+    assert_eq!(spotlight_focus(&unnamed), None);
+    unnamed.set_own(
+        UserId("@me:example.org".to_owned()),
+        DeviceId("LATTICE".to_owned()),
+    );
+    assert_eq!(spotlight_focus(&unnamed).as_deref(), Some(OWN));
+}
+
+#[test]
+fn pin_toggles_and_switches_to_spotlight() {
+    let mut state = with_remotes(&[ALICE, BOB]);
+    assert_eq!(state.layout, CallLayout::Grid);
+
+    let _ = state.update(CallMessage::Pin(Some(ALICE.to_owned())));
+    assert_eq!(state.pinned.as_deref(), Some(ALICE));
+    assert_eq!(state.layout, CallLayout::Spotlight);
+
+    // Another tile takes the pin.
+    let _ = state.update(CallMessage::Pin(Some(BOB.to_owned())));
+    assert_eq!(state.pinned.as_deref(), Some(BOB));
+
+    // The pinned tile again unpins; the layout stays the spotlight.
+    let _ = state.update(CallMessage::Pin(Some(BOB.to_owned())));
+    assert_eq!(state.pinned, None);
+    assert_eq!(state.layout, CallLayout::Spotlight);
+
+    let _ = state.update(CallMessage::Pin(Some(ALICE.to_owned())));
+    let _ = state.update(CallMessage::Pin(None));
+    assert_eq!(state.pinned, None);
+}
+
+#[test]
+fn leaving_the_call_drops_the_pin() {
+    let mut state = with_remotes(&[ALICE]);
+    let _ = state.update(CallMessage::Pin(Some(ALICE.to_owned())));
+    let _ = state.update(CallMessage::Leave);
+    state.on_event(&Event::Calls(CallsEvt::Left {
+        request: None,
+        room: room(),
+    }));
+    assert_eq!(state.pinned, None);
+}
+
+#[test]
+fn set_layout_switches_between_grid_and_spotlight() {
+    let mut state = with_remotes(&[ALICE]);
+    let _ = state.update(CallMessage::SetLayout(CallLayout::Spotlight));
+    assert_eq!(state.layout, CallLayout::Spotlight);
+    let _ = state.update(CallMessage::SetLayout(CallLayout::Grid));
+    assert_eq!(state.layout, CallLayout::Grid);
+    // Choosing a layout pins nothing.
+    assert_eq!(state.pinned, None);
+}
+
+#[test]
+fn return_to_call_sends_nothing_from_the_screen() {
+    let mut state = with_remotes(&[ALICE]);
+    let _ = state.update(CallMessage::ReturnToCall);
+    assert!(state.take_outbox().is_empty());
+    assert!(state.in_call());
+}
+
+#[test]
+fn spotlight_shows_the_screen_share_of_the_focus() {
+    let mut state = with_remotes(&[ALICE, BOB]);
+    speak(&mut state, &[ALICE]);
+    let _ = state.update(CallMessage::Frames(frames(vec![
+        (key(&room(), ALICE), frame(1)),
+        (screen_share_key(&room(), ALICE), frame(2)),
+    ])));
+    let share = state
+        .video
+        .get(&screen_share_key(&room(), ALICE))
+        .map(|handle| handle.id());
+    let camera = state
+        .video
+        .get(&key(&room(), ALICE))
+        .map(|handle| handle.id());
+    // The focus shows its share; the grid keeps the camera.
+    assert_eq!(
+        frame_for(&state, Some(ALICE), true).map(|handle| handle.id()),
+        share
+    );
+    assert_eq!(
+        frame_for(&state, Some(ALICE), false).map(|handle| handle.id()),
+        camera
+    );
+    // Without a share, the focus shows its camera.
+    assert_eq!(
+        frame_for(&state, Some(BOB), true).map(|handle| handle.id()),
+        None
+    );
+}
+
+#[test]
+fn view_builds_in_both_layouts() {
+    let mut state = with_remotes(&[ALICE, BOB]);
+    speak(&mut state, &[BOB]);
+    let _ = state.update(CallMessage::Frames(frames(vec![(
+        key(&room(), ALICE),
+        frame(1),
+    )])));
+    let _ = state.view();
+    let _ = state.update(CallMessage::SetLayout(CallLayout::Spotlight));
+    let _ = state.view();
+    let _ = state.update(CallMessage::Pin(Some(ALICE.to_owned())));
+    let _ = state.view();
 }

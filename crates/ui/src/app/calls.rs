@@ -478,6 +478,10 @@ impl App {
         room: RoomId,
         message: CallMessage,
     ) -> Task<Message> {
+        // The picture-in-picture card of the call opens its room, as a room-list row does.
+        if matches!(message, CallMessage::ReturnToCall) {
+            return self.open_room(&room);
+        }
         let Some(screen) = self.call_screens.get_mut(&room) else {
             return Task::none();
         };
@@ -489,6 +493,18 @@ impl App {
             self.send(cmd);
         }
         task
+    }
+
+    /// The call the picture-in-picture card shows: the first joined call (in room order) whose room
+    /// is not the open one, while the shell shows. At most one card; `None` otherwise.
+    pub(super) fn pip_screen(&self) -> Option<(&RoomId, &CallScreen)> {
+        if self.screen != Screen::Shell {
+            return None;
+        }
+        let open = self.room.current();
+        self.call_screens
+            .iter()
+            .find(|(room, screen)| screen.in_call() && Some(*room) != open)
     }
 
     /// The newest video frames: every screen that wants frames (in a call, or with its lobby's camera
@@ -1102,5 +1118,102 @@ mod tests {
         assert!(app.call_screens[&design].in_lobby());
         let commands = drain(&mut endpoint);
         assert!(join_intents(&commands).is_empty());
+    }
+
+    /// An app on the shell with the joined rooms `ids` listed and `open` open, and its call screens
+    /// made.
+    fn app_with_rooms(open: &str, ids: &[&str]) -> (App, lattice_core::api::CoreEndpoint) {
+        let (handle, endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        let _ = app
+            .room_list
+            .on_diff(ListDiff::Reset(ids.iter().map(|id| joined(id)).collect()));
+        app.room.open(joined(open));
+        app.sync_call_screens();
+        (app, endpoint)
+    }
+
+    #[test]
+    fn pip_shows_a_joined_call_while_another_room_is_open() {
+        let a = room("!a:example.org");
+        let (mut app, _endpoint) =
+            app_with_rooms("!b:example.org", &["!a:example.org", "!b:example.org"]);
+        assert!(app.pip_screen().is_none());
+
+        app.call_screens.insert(a.clone(), in_call(&a));
+        assert_eq!(
+            app.pip_screen().map(|(room, _)| room.clone()),
+            Some(a.clone())
+        );
+
+        // At most one card: the first joined call in room order.
+        let c = room("!c:example.org");
+        app.call_screens.insert(c.clone(), in_call(&c));
+        assert_eq!(app.pip_screen().map(|(room, _)| room.clone()), Some(a));
+    }
+
+    #[test]
+    fn pip_hidden_when_the_call_room_is_open() {
+        let (a, b) = (room("!a:example.org"), room("!b:example.org"));
+        let (mut app, _endpoint) =
+            app_with_rooms("!b:example.org", &["!a:example.org", "!b:example.org"]);
+        app.call_screens.insert(a.clone(), in_call(&a));
+        assert!(app.pip_screen().is_some());
+
+        app.room.open(joined("!a:example.org"));
+        app.sync_call_screens();
+        assert!(app.pip_screen().is_none());
+        assert!(app.call_screens.contains_key(&a));
+        assert!(!app.call_screens.contains_key(&b));
+    }
+
+    #[test]
+    fn pip_hidden_when_not_joined() {
+        let a = room("!a:example.org");
+        let (mut app, _endpoint) =
+            app_with_rooms("!b:example.org", &["!a:example.org", "!b:example.org"]);
+        app.call_screens
+            .insert(a.clone(), CallScreen::new(a.clone()));
+        assert!(app.pip_screen().is_none());
+
+        // A join still pending is not a joined call.
+        app.call_screens.insert(a.clone(), pending_join(&a).0);
+        assert!(app.pip_screen().is_none());
+    }
+
+    #[test]
+    fn pip_hidden_outside_the_shell() {
+        let a = room("!a:example.org");
+        let (mut app, _endpoint) =
+            app_with_rooms("!b:example.org", &["!a:example.org", "!b:example.org"]);
+        app.call_screens.insert(a.clone(), in_call(&a));
+        app.screen = Screen::RoomList;
+        assert!(app.pip_screen().is_none());
+    }
+
+    #[test]
+    fn return_to_call_opens_the_room_of_the_call() {
+        let (a, b) = (room("!a:example.org"), room("!b:example.org"));
+        let (mut app, _endpoint) =
+            app_with_rooms("!b:example.org", &["!a:example.org", "!b:example.org"]);
+        app.call_screens.insert(a.clone(), in_call(&a));
+        assert!(app.pip_screen().is_some());
+
+        let _ = app.update(Message::CallView(a.clone(), CallMessage::ReturnToCall));
+        assert_eq!(app.room.current(), Some(&a));
+        assert!(app.pip_screen().is_none());
+        assert_ne!(app.room.current(), Some(&b));
+    }
+
+    #[test]
+    fn shell_view_builds_with_the_pip_over_it() {
+        let a = room("!a:example.org");
+        let (mut app, _endpoint) =
+            app_with_rooms("!b:example.org", &["!a:example.org", "!b:example.org"]);
+        app.call_screens.insert(a.clone(), in_call(&a));
+        assert!(app.pip_screen().is_some());
+        // The card sits over the shell: the view builds with it.
+        let _view = app.view();
     }
 }

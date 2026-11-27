@@ -45,6 +45,7 @@ text replace, message link previews.
 - 8.4a header call buttons: voice/video in a room header open the call lobby.
 - 8.4b call lobby: camera preview, mic/speaker/camera choice, toggles, Join or Cancel.
 - 8.4c incoming call: toast with Join/Decline, ringtone for a DM ring.
+- 8.4d call layouts: spotlight with pinning, picture-in-picture card when browsing other rooms during a call.
 
 ## Still open
 - 10.7 User status (MSC4426): blocked on the SDK feature, see open-points.

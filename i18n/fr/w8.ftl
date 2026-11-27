@@ -35,3 +35,6 @@ w8-call-started-voice = Appel audio démarré dans { $room }
 w8-call-join = Rejoindre
 w8-call-decline = Refuser
 w8-call-decline-failed = Impossible de refuser l’appel.
+w8-call-layout-grid = Grille
+w8-call-layout-spotlight = Projecteur
+w8-call-pin-tile = Épingler { $name }

@@ -65,7 +65,7 @@ Start with a 1-day spike (8.0) before committing to the rest.
   sender user and `member.id == member_id`. Keys go out as unpadded base64 (like matrix-js-sdk).
   Gaps: no "key recent enough" reuse on join; C++ sender key index after `set_key` unconfirmed; no live test yet.
   Manual (Em): encrypted DM call Lattice ↔ Element Call, both hear/see each other; a third member leaves, media keeps flowing.
-- [ ] **8.4 Call UI** (M4) — split: 8.4a in-call view, 8.4b lobby, 8.4c incoming toast + ringtone, 8.4d spotlight + PiP.
+- [x] **8.4 Call UI** (M4) — split: 8.4a in-call view, 8.4b lobby, 8.4c incoming toast + ringtone, 8.4d spotlight + PiP.
   8.4a DONE (`7eab451`, header buttons `02d9f3a`): `screens/call` `CallScreen`, wiring `app/calls.rs`, gallery page `call`.
   8.4b DONE (2026-11-27): `screens/call/lobby.rs`, opened by header voice/video and banner Join; preview via `SetCameraOn`
   on a room not joined; mic/speaker/camera dropdowns (`AudioDevices.cameras`, `CameraSource::devices()`); toggles,
@@ -76,8 +76,14 @@ Start with a 1-day spike (8.0) before committing to the rest.
   `app/calls.rs`: sticky toast per `Ringing` (Join → room + lobby, Decline → `CallsCmd::Decline`), DM ring plays the
   ringtone via `host.play_audio` (not while in a call, one at a time), × silences it, `RingingEnded`/logout clear it.
   Gallery page `call-incoming`. Gaps: no OS notification for a ring while the window is hidden; no ringtone setting/volume.
-  Next: 8.4d.
+  8.4d DONE (2026-11-27): spotlight layout (`CallLayout`, `Pin`, focus = pinned > remote speaker > remote screenshare >
+  first remote > self, `tiles::spotlight_focus`), layout toggle in the controls; PiP card (`screens/call/pip.rs`) stacked
+  over the shell in `app/view.rs` when a joined call's room is not open (body → `ReturnToCall`, mic, leave).
+  Gaps: no visual check of PiP placement; PiP is the first joined call only; grid tiles show camera only (screenshare
+  shown only for the spotlight focus/PiP).
+  Next: 8.5 screen share.
   Manual (Em): header Video → lobby shows your camera; switch camera/mic, toggle camera off/on, Cancel (camera light off); Video → Join → in call with the chosen media.
+  Manual 8.4d (Em): in a 3+ person call, toggle Spotlight, click a tile to pin/unpin; open another room → PiP bottom-right, mic/leave work, click → back to the call.
   Manual 8.4c (Em): from Element, call a DM with Lattice → toast + ringtone; Decline stops it (Element sees decline); call again → Join opens the lobby; × silences; caller hangs up → toast goes.
 - [ ] **8.5 Screen share** (M4) — capture per OS (`xcap`, platform feature `screen-capture`; `scap` was dropped in
   W0.1, `links = "alsa"` clash; PipeWire portal on

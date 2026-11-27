@@ -1,29 +1,32 @@
-//! The tiles of the in-call view: one per device in the call, this device first, in a grid of
-//! `ceil(sqrt(n))` columns. A tile shows the camera image when there is one, else the avatar.
+//! The tiles of the in-call view: one per device in the call, this device first. The grid shows
+//! them all in `ceil(sqrt(n))` columns; the spotlight shows the focused one large, the others in a
+//! strip below it. A tile shows the video when there is one (the screen share of the focused device
+//! in the spotlight, else its camera), else the avatar.
 
 use iced::widget::image::Handle;
+use iced::widget::scrollable::{self, Scrollable};
 use iced::widget::{Space, column, container, image, row, text};
 use iced::{Border, ContentFit, Element, Length};
-use lattice_core::api::calls::{CallParticipantVm, VideoSource};
+use lattice_core::api::calls::VideoSource;
 
 use super::{CallMessage, CallScreen};
 use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::avatar::{self, Avatar};
+use crate::widgets::button;
+use crate::widgets::scroll;
 
-/// The grid of the tiles: this device, then the remote participants by identity (this device is
-/// never listed twice).
+/// Height of the strip of the spotlight, in px.
+const STRIP_HEIGHT: f32 = 120.0;
+/// Width of a tile of the strip, in px.
+const STRIP_TILE_WIDTH: f32 = 160.0;
+
+/// The grid of the tiles: every device of [`order`], in `ceil(sqrt(n))` columns.
 pub fn grid<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
-    let mut tiles: Vec<Element<'a, CallMessage>> = vec![local_tile(state, tokens)];
-    tiles.extend(
-        state
-            .participants
-            .values()
-            .filter(|participant| {
-                state.own_identity.as_deref() != Some(participant.identity.as_str())
-            })
-            .map(|participant| participant_tile(state, participant, tokens)),
-    );
+    let tiles: Vec<Element<'a, CallMessage>> = order(state)
+        .into_iter()
+        .map(|identity| tile_for(state, identity, tokens, false))
+        .collect();
     let columns = columns_for(tiles.len());
     let gap = tokens.space.x2;
     let mut rows: Vec<Element<'a, CallMessage>> = Vec::new();
@@ -46,64 +49,245 @@ pub fn grid<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, CallMessa
         .into()
 }
 
+/// The spotlight: the focused device ([`spotlight_focus`]) large, the others in a strip below it,
+/// scrolled sideways when they do not fit.
+pub fn spotlight<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
+    let focus = spotlight_focus(state);
+    let gap = tokens.space.x2;
+    let stage = tile_for(state, focus.as_deref(), tokens, true);
+    let mut children: Vec<Element<'a, CallMessage>> = vec![
+        container(stage)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
+    ];
+    let cells: Vec<Element<'a, CallMessage>> = order(state)
+        .into_iter()
+        .filter(|identity| *identity != focus.as_deref())
+        .map(|identity| {
+            container(tile_for(state, identity, tokens, false))
+                .width(Length::Fixed(STRIP_TILE_WIDTH))
+                .height(Length::Fixed(STRIP_HEIGHT))
+                .into()
+        })
+        .collect();
+    if !cells.is_empty() {
+        children.push(
+            Scrollable::new(row(cells).spacing(gap))
+                .direction(scrollable::Direction::Horizontal(scroll::bar()))
+                .width(Length::Fill)
+                .height(Length::Fixed(STRIP_HEIGHT))
+                .into(),
+        );
+    }
+    column(children)
+        .spacing(gap)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+/// The device the spotlight shows, by LiveKit identity: the pinned one while it is in the call;
+/// else the first remote participant that speaks; else the first remote participant that shares its
+/// screen; else the first remote participant; else this device. `None` only when this device has no
+/// identity yet and is alone.
+pub fn spotlight_focus(state: &CallScreen) -> Option<String> {
+    let own = state.own_identity.as_deref();
+    let remote =
+        |identity: &str| own != Some(identity) && state.participants.contains_key(identity);
+    if let Some(pinned) = state.pinned.as_deref()
+        && (own == Some(pinned) || state.participants.contains_key(pinned))
+    {
+        return Some(pinned.to_owned());
+    }
+    let sharing = |identity: &str| {
+        state.video.keys().any(|key| {
+            key.source == VideoSource::Screenshare && key.participant.as_str() == identity
+        })
+    };
+    let speaker = state.speakers.iter().find(|id| remote(id.as_str()));
+    let sharer = state
+        .participants
+        .keys()
+        .find(|id| remote(id.as_str()) && sharing(id.as_str()));
+    let first = state.participants.keys().find(|id| remote(id.as_str()));
+    speaker
+        .or(sharer)
+        .or(first)
+        .cloned()
+        .or_else(|| own.map(str::to_owned))
+}
+
+/// The devices of the grid and of the strip: this device first (`None` while its identity is not
+/// set), then the remote participants by identity. This device is never listed twice.
+fn order(state: &CallScreen) -> Vec<Option<&str>> {
+    let own = state.own_identity.as_deref();
+    std::iter::once(own)
+        .chain(
+            state
+                .participants
+                .values()
+                .map(|participant| participant.identity.as_str())
+                .filter(|identity| Some(*identity) != own)
+                .map(Some),
+        )
+        .collect()
+}
+
 /// The number of columns of a grid of `count` tiles: the square root, rounded up.
 fn columns_for(count: usize) -> usize {
     ((count as f32).sqrt().ceil() as usize).max(1)
 }
 
-/// This device's tile: its own camera frame (the frame keyed by its identity), else the avatar of
-/// its user, named "You". The device speaks when the speakers name its identity. Without the
-/// identity (the app did not set it yet), the tile is the avatar.
-fn local_tile<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
-    let frame = local_frame(state);
-    let speaking = state
-        .own_identity
-        .as_deref()
-        .is_some_and(|identity| state.speakers.contains(identity));
+/// The tile of the device `identity` (`None`: this device, while its identity is not set). A tile
+/// of a device with an identity is a button that pins it. `share` takes the screen share of the
+/// device as its picture when it has one (the spotlight's focus).
+pub(super) fn tile_for<'a>(
+    state: &'a CallScreen,
+    identity: Option<&str>,
+    tokens: &Tokens,
+    share: bool,
+) -> Element<'a, CallMessage> {
+    let who = person(state, identity);
+    let body = tile_of(state, &who, tokens, share);
+    match who.key {
+        Some(key) => button::labelled(
+            button::content(body, Some(CallMessage::Pin(Some(key))))
+                .width(Length::Fill)
+                .height(Length::Fill),
+            &t!("w8-call-pin-tile", name = who.name.as_str()),
+        ),
+        None => body,
+    }
+}
+
+/// The tile of `identity` without the pin press: the picture and the name. The card of the
+/// picture-in-picture uses it, its own press returns to the call.
+pub(super) fn plain_tile<'a>(
+    state: &'a CallScreen,
+    identity: Option<&str>,
+    tokens: &Tokens,
+    share: bool,
+) -> Element<'a, CallMessage> {
+    tile_of(state, &person(state, identity), tokens, share)
+}
+
+/// What a tile shows of a device.
+struct Person {
+    /// The LiveKit identity of the device, when it has one: the key of its frames and its pin.
+    key: Option<String>,
+    /// The ID its avatar is drawn from.
+    id: String,
+    /// The name on the tile.
+    name: String,
+    /// Whether its microphone is muted.
+    muted: bool,
+    /// Whether it speaks.
+    speaking: bool,
+}
+
+/// What a tile of `identity` shows (`None` or this device's own identity: this device).
+fn person(state: &CallScreen, identity: Option<&str>) -> Person {
+    let own = state.own_identity.as_deref();
+    match identity {
+        Some(identity) if Some(identity) != own => remote_person(state, identity),
+        _ => self_person(state),
+    }
+}
+
+/// This device: its avatar of its user, named "You". It speaks when the speakers name its identity.
+fn self_person(state: &CallScreen) -> Person {
+    let own = state.own_identity.as_deref();
     let name = t!("w8-call-you");
     let id = state
         .own_user
         .as_ref()
-        .map_or(name.as_str(), |user| user.as_str());
-    tile(tokens, frame, id, &name, state.local.mic_muted, speaking)
+        .map_or_else(|| name.clone(), |user| user.as_str().to_owned());
+    Person {
+        key: own.map(str::to_owned),
+        id,
+        name,
+        muted: state.local.mic_muted,
+        speaking: own.is_some_and(|own| state.speakers.contains(own)),
+    }
 }
 
-/// The camera frame of this device: the one keyed by its own identity. A frame of any other
-/// identity is not this device's, and is drawn only on the tile of its participant.
-pub(super) fn local_frame(state: &CallScreen) -> Option<&Handle> {
-    let own = state.own_identity.as_deref()?;
-    state
-        .video
-        .iter()
-        .find(|(key, _)| key.source == VideoSource::Camera && key.participant.as_str() == own)
-        .map(|(_, handle)| handle)
+/// A remote participant: its avatar of its user, named by the localpart of its user (or by its
+/// identity when the user is unknown).
+fn remote_person(state: &CallScreen, identity: &str) -> Person {
+    let speaking = state.speakers.contains(identity);
+    match state.participants.get(identity) {
+        Some(participant) => {
+            let id = participant
+                .user
+                .as_ref()
+                .map_or(identity, |user| user.as_str());
+            let name = participant
+                .user
+                .as_ref()
+                .and_then(|user| localpart(user.as_str()))
+                .unwrap_or(identity);
+            Person {
+                key: Some(identity.to_owned()),
+                id: id.to_owned(),
+                name: name.to_owned(),
+                muted: participant.mic_muted,
+                speaking,
+            }
+        }
+        // The device left while the view was built: its tile keeps its identity as name.
+        None => Person {
+            key: Some(identity.to_owned()),
+            id: identity.to_owned(),
+            name: identity.to_owned(),
+            muted: false,
+            speaking,
+        },
+    }
 }
 
-/// The tile of a remote participant: its camera frame, else its avatar, named by the localpart of
-/// its user (or by its identity when the user is unknown).
-fn participant_tile<'a>(
+/// The picture of a device, as [`tile`] draws it.
+fn tile_of<'a>(
     state: &'a CallScreen,
-    participant: &CallParticipantVm,
+    who: &Person,
     tokens: &Tokens,
+    share: bool,
 ) -> Element<'a, CallMessage> {
-    let frame = state
-        .video
-        .iter()
-        .find(|(key, _)| {
-            key.source == VideoSource::Camera && key.participant == participant.identity
-        })
-        .map(|(_, handle)| handle);
-    let id = participant
-        .user
-        .as_ref()
-        .map_or(participant.identity.as_str(), |user| user.as_str());
-    let name = participant
-        .user
-        .as_ref()
-        .and_then(|user| localpart(user.as_str()))
-        .unwrap_or(participant.identity.as_str());
-    let speaking = state.speakers.contains(&participant.identity);
-    tile(tokens, frame, id, name, participant.mic_muted, speaking)
+    tile(
+        tokens,
+        frame_for(state, who.key.as_deref(), share),
+        &who.id,
+        &who.name,
+        who.muted,
+        who.speaking,
+    )
+}
+
+/// The camera frame of this device, by its own identity (the lobby's preview, the tests).
+pub(super) fn local_frame(state: &CallScreen) -> Option<&Handle> {
+    frame_for(state, state.own_identity.as_deref(), false)
+}
+
+/// The newest frame of the device `key` (a LiveKit identity): its screen share when `share` is set
+/// and it shares one, else its camera.
+pub(super) fn frame_for<'a>(
+    state: &'a CallScreen,
+    key: Option<&str>,
+    share: bool,
+) -> Option<&'a Handle> {
+    let key = key?;
+    let video = &state.video;
+    let find = |source: VideoSource| {
+        video
+            .iter()
+            .find(|(frame, _)| frame.source == source && frame.participant.as_str() == key)
+            .map(|(_, handle)| handle)
+    };
+    if share {
+        find(VideoSource::Screenshare).or_else(|| find(VideoSource::Camera))
+    } else {
+        find(VideoSource::Camera)
+    }
 }
 
 /// One tile: the picture (camera frame, or the avatar of `id` named `name`), the name, a muted
