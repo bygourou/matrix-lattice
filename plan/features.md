@@ -41,6 +41,10 @@ text replace, message link previews.
 - 8.2b camera: local preview, camera publish, remote video frames.
 - 8.4a in-call UI: call-in-progress banner with Join, participant grid with video, speaking and mute,
   mic/camera/leave controls.
+- 8.3 call E2EE: per-member keys over to-device, LiveKit frame encryption, rotation on leave.
+- 8.4a header call buttons: voice/video in a room header open the call lobby.
+- 8.4b call lobby: camera preview, mic/speaker/camera choice, toggles, Join or Cancel.
+- 8.4c incoming call: toast with Join/Decline, ringtone for a DM ring.
 
 ## Still open
 - 10.7 User status (MSC4426): blocked on the SDK feature, see open-points.

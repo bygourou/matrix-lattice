@@ -77,10 +77,6 @@ Start with a 1-day spike (8.0) before committing to the rest.
   ringtone via `host.play_audio` (not while in a call, one at a time), × silences it, `RingingEnded`/logout clear it.
   Gallery page `call-incoming`. Gaps: no OS notification for a ring while the window is hidden; no ringtone setting/volume.
   Next: 8.4d.
-  Blocked / needs W9: plan/features.md not w8-owned; add under "Calls (W8)": "8.4a header call buttons: voice/video in a
-  room header open the call lobby.", "8.4b call lobby: camera preview, mic/speaker/camera choice, toggles, Join or
-  Cancel." and "8.4c incoming call: toast with Join/Decline, ringtone for a DM ring."
-  Also add `i18n/*/w8.ftl` to w8 in ownership.txt: `tools/import_element_i18n.py` rewrites them, and check-ownership flags them.
   Manual (Em): header Video → lobby shows your camera; switch camera/mic, toggle camera off/on, Cancel (camera light off); Video → Join → in call with the chosen media.
   Manual 8.4c (Em): from Element, call a DM with Lattice → toast + ringtone; Decline stops it (Element sees decline); call again → Join opens the lobby; × silences; caller hangs up → toast goes.
 - [ ] **8.5 Screen share** (M4) — capture per OS (`xcap`, platform feature `screen-capture`; `scap` was dropped in
