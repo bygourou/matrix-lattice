@@ -1,0 +1,577 @@
+//! Call end-to-end encryption (8.3b), as Element Call does it. In an encrypted room each member of a
+//! call makes its own 16-byte key, sends it to every other member's device as an Olm-encrypted
+//! to-device message, installs the keys the others send, and rotates its key when a member leaves.
+//! Unencrypted rooms use none of this.
+//!
+//! The payload is the JSON Element Call reads and writes ([`KeyPayload`]). [`accept`] and
+//! [`identity_parts`] are pure. The key ring, the sends and the rotation need the `calls` feature
+//! (LiveKit and getrandom).
+
+#![cfg_attr(not(feature = "calls"), allow(dead_code))]
+
+#[cfg(feature = "calls")]
+use std::collections::{BTreeMap, BTreeSet};
+#[cfg(feature = "calls")]
+use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError, Weak};
+#[cfg(feature = "calls")]
+use std::time::Duration;
+
+#[cfg(feature = "calls")]
+use livekit::e2ee::E2eeOptions;
+#[cfg(feature = "calls")]
+use livekit::e2ee::EncryptionType;
+#[cfg(feature = "calls")]
+use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
+#[cfg(feature = "calls")]
+use livekit::e2ee::manager::E2eeManager;
+#[cfg(feature = "calls")]
+use livekit::id::ParticipantIdentity;
+#[cfg(feature = "calls")]
+use matrix_sdk::Client;
+#[cfg(feature = "calls")]
+use matrix_sdk::event_handler::EventHandlerDropGuard;
+#[cfg(feature = "calls")]
+use matrix_sdk::ruma::events::{AnyToDeviceEvent, AnyToDeviceEventContent, ToDeviceEventType};
+#[cfg(feature = "calls")]
+use matrix_sdk::ruma::serde::Raw;
+use matrix_sdk::ruma::serde::base64::{Base64, Standard};
+#[cfg(feature = "calls")]
+use matrix_sdk::ruma::to_device::DeviceIdOrAllDevices;
+#[cfg(feature = "calls")]
+use matrix_sdk::ruma::{DeviceId, OwnedRoomId};
+use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId, RoomId, UserId};
+use serde::{Deserialize, Serialize};
+#[cfg(feature = "calls")]
+use tokio::task::JoinHandle;
+#[cfg(feature = "calls")]
+use tracing::{debug, warn};
+
+#[cfg(feature = "calls")]
+use super::CallsError;
+
+/// The to-device event type of the call keys, as Element Call names it.
+pub(crate) const KEY_EVENT_TYPE: &str = "io.element.call.encryption_keys";
+/// The size of a call key, in bytes.
+const KEY_LENGTH: usize = 16;
+/// The number of key indexes: an index runs from 0 to this size minus one.
+const KEY_RING_SIZE: i32 = 16;
+/// After a rotation, the own frames switch to the new key this long after it is sent, so the others
+/// have it first.
+#[cfg(feature = "calls")]
+const SWITCH_DELAY: Duration = Duration::from_secs(5);
+
+/// One key of a call: its index in the key ring, and the key in base64.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct KeyEntry {
+    /// The index of the key in the key ring.
+    pub(crate) index: i32,
+    /// The key, base64 (16 bytes).
+    pub(crate) key: String,
+}
+
+/// The device a key belongs to, as Element Call writes it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct MemberRef {
+    /// The device ID the member claims.
+    pub(crate) claimed_device_id: String,
+    /// The LiveKit identity of the device (`@user:server:DEVICE`).
+    pub(crate) id: String,
+}
+
+/// The content of an `io.element.call.encryption_keys` to-device event. `keys` is the key, and
+/// `media_key` the same key under the name newer readers use. A payload may carry only one of them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct KeyPayload {
+    /// The key, under the name Element Call reads first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) keys: Option<KeyEntry>,
+    /// The key, under the name newer readers use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) media_key: Option<KeyEntry>,
+    /// The device the key belongs to.
+    pub(crate) member: MemberRef,
+    /// The LiveKit identity of the device, the same as `member.id`.
+    pub(crate) member_id: String,
+    /// The room of the call.
+    pub(crate) room_id: String,
+}
+
+/// The payload that carries `key` at `index` for the device `identity` (`device` is its device ID)
+/// of the call in `room_id`. Both key names carry the key, as Element Call sends them.
+pub(crate) fn payload(
+    identity: &str,
+    device: &str,
+    room_id: &str,
+    index: i32,
+    key: &[u8],
+) -> KeyPayload {
+    let entry = KeyEntry {
+        index,
+        key: Base64::<Standard>::new(key.to_vec()).encode(),
+    };
+    KeyPayload {
+        keys: Some(entry.clone()),
+        media_key: Some(entry),
+        member: MemberRef {
+            claimed_device_id: device.to_owned(),
+            id: identity.to_owned(),
+        },
+        member_id: identity.to_owned(),
+        room_id: room_id.to_owned(),
+    }
+}
+
+/// Splits a LiveKit identity (`@user:server:DEVICE`) at its last colon, into the user and the device.
+/// `None` when the user is not a valid user ID or the device is empty.
+pub(crate) fn identity_parts(identity: &str) -> Option<(OwnedUserId, OwnedDeviceId)> {
+    let (user, device) = identity.rsplit_once(':')?;
+    if device.is_empty() {
+        return None;
+    }
+    let user = OwnedUserId::try_from(user).ok()?;
+    Some((user, OwnedDeviceId::from(device)))
+}
+
+/// Reads a received key payload from `sender` for the call in `room`. It is accepted only when it
+/// names `room`, when the device it names belongs to `sender`, when its key is 16 bytes, and when its
+/// index is in the key ring. Returns the identity the key is for, its index, and the key.
+pub(crate) fn accept(
+    payload: &KeyPayload,
+    sender: &UserId,
+    room: &RoomId,
+) -> Option<(String, i32, Vec<u8>)> {
+    if payload.room_id != room.as_str() {
+        return None;
+    }
+    let (member_user, _) = identity_parts(&payload.member_id)?;
+    if member_user.as_str() != sender.as_str() {
+        return None;
+    }
+    let entry = payload.keys.as_ref().or(payload.media_key.as_ref())?;
+    if !(0..KEY_RING_SIZE).contains(&entry.index) {
+        return None;
+    }
+    let key = Base64::<Standard>::parse(&entry.key).ok()?.into_inner();
+    if key.len() != KEY_LENGTH {
+        return None;
+    }
+    Some((payload.member_id.clone(), entry.index, key))
+}
+
+/// The key index after `index`, wrapping at the size of the key ring.
+pub(crate) fn next_index(index: i32) -> i32 {
+    (index + 1) % KEY_RING_SIZE
+}
+
+/// A new random call key.
+#[cfg(feature = "calls")]
+pub(crate) fn new_key() -> Result<[u8; KEY_LENGTH], CallsError> {
+    let mut key = [0u8; KEY_LENGTH];
+    getrandom::fill(&mut key).map_err(|err| CallsError::Encryption(err.to_string()))?;
+    Ok(key)
+}
+
+/// The keys of one call that is encrypted: the own key, the devices it is sent to, and the key
+/// provider the LiveKit room encrypts with. Shared by the join, the to-device handler and the
+/// disconnect watch. Dropping it, or [`CallKeys::stop`], ends the delayed key switch.
+#[cfg(feature = "calls")]
+pub(crate) struct CallKeys {
+    client: Client,
+    room_id: OwnedRoomId,
+    /// The LiveKit identity of this device (`@user:server:DEVICE`).
+    identity: String,
+    /// The device ID of this device, as the payload names it.
+    device: OwnedDeviceId,
+    provider: KeyProvider,
+    /// The index and the key this device sends and encrypts with.
+    own: StdMutex<(i32, [u8; KEY_LENGTH])>,
+    /// The devices the own key is sent to.
+    recipients: StdMutex<BTreeSet<(OwnedUserId, OwnedDeviceId)>>,
+    /// The delayed key switch of the last rotation.
+    switch: StdMutex<Option<JoinHandle<()>>>,
+}
+
+#[cfg(feature = "calls")]
+impl CallKeys {
+    /// The keys of a call in `room_id`, joined as `identity`. The own key is made and installed at
+    /// index 0. Fails when `identity` has no device or the key cannot be made or installed.
+    pub(crate) fn new(
+        client: Client,
+        room_id: OwnedRoomId,
+        identity: String,
+    ) -> Result<Self, CallsError> {
+        let (_, device) =
+            identity_parts(&identity).ok_or_else(|| CallsError::InvalidId(identity.clone()))?;
+        let key = new_key()?;
+        let provider = KeyProvider::new(KeyProviderOptions::default());
+        if !provider.set_key(
+            &ParticipantIdentity::from(identity.as_str()),
+            0,
+            key.to_vec(),
+        ) {
+            return Err(CallsError::Encryption(
+                "the key provider refused the own key".to_owned(),
+            ));
+        }
+        Ok(Self {
+            client,
+            room_id,
+            identity,
+            device,
+            provider,
+            own: StdMutex::new((0, key)),
+            recipients: StdMutex::new(BTreeSet::new()),
+            switch: StdMutex::new(None),
+        })
+    }
+
+    /// The encryption options of the LiveKit room of the call.
+    pub(crate) fn options(&self) -> E2eeOptions {
+        E2eeOptions {
+            encryption_type: EncryptionType::Gcm,
+            key_provider: self.provider.clone(),
+        }
+    }
+
+    /// The index of the own key.
+    pub(crate) fn own_index(&self) -> i32 {
+        lock(&self.own).0
+    }
+
+    /// Installs `key` at `index` for the LiveKit identity `identity` (a member's device).
+    pub(crate) fn install(&self, identity: &str, index: i32, key: &[u8]) -> bool {
+        self.provider
+            .set_key(&ParticipantIdentity::from(identity), index, key.to_vec())
+    }
+
+    /// Adds the device (`user`, `device`) to the devices the own key is sent to.
+    pub(crate) fn add_recipient(&self, user: OwnedUserId, device: OwnedDeviceId) {
+        lock(&self.recipients).insert((user, device));
+    }
+
+    /// Removes the device (`user`, `device`) from the devices the own key is sent to.
+    pub(crate) fn remove_recipient(&self, user: &UserId, device: &DeviceId) {
+        lock(&self.recipients).remove(&(user.to_owned(), device.to_owned()));
+    }
+
+    /// The devices the own key is sent to.
+    pub(crate) fn recipients(&self) -> Vec<(OwnedUserId, OwnedDeviceId)> {
+        lock(&self.recipients).iter().cloned().collect()
+    }
+
+    /// Makes a new own key at the next index, installs it, and returns the index. The old key stays
+    /// installed for the frames still in flight until the frame cryptors switch.
+    pub(crate) fn rotate(&self) -> Result<i32, CallsError> {
+        let key = new_key()?;
+        let mut own = lock(&self.own);
+        let index = next_index(own.0);
+        if !self.provider.set_key(
+            &ParticipantIdentity::from(self.identity.as_str()),
+            index,
+            key.to_vec(),
+        ) {
+            return Err(CallsError::Encryption(
+                "the key provider refused the new own key".to_owned(),
+            ));
+        }
+        *own = (index, key);
+        Ok(index)
+    }
+
+    /// Sends the own key, at its current index, to `recipients` as an Olm-encrypted to-device
+    /// message. A failure is logged: the call goes on without it.
+    pub(crate) async fn send_own_to(&self, recipients: &[(OwnedUserId, OwnedDeviceId)]) {
+        if recipients.is_empty() {
+            return;
+        }
+        let content = match self.payload_content() {
+            Ok(content) => content,
+            Err(err) => {
+                warn!("cannot build the call key: {err}");
+                return;
+            }
+        };
+        let mut devices: BTreeMap<OwnedUserId, Vec<DeviceIdOrAllDevices>> = BTreeMap::new();
+        for (user, device) in recipients {
+            devices
+                .entry(user.clone())
+                .or_default()
+                .push(DeviceIdOrAllDevices::DeviceId(device.clone()));
+        }
+        let event_type = ToDeviceEventType::from(KEY_EVENT_TYPE);
+        match self
+            .client
+            .send_encrypted_to_device(&event_type, devices, content)
+            .await
+        {
+            Ok(failed) => {
+                let count: usize = failed.values().map(Vec::len).sum();
+                if count > 0 {
+                    warn!("{count} device(s) did not get the call key");
+                }
+            }
+            Err(err) => warn!("cannot send the call key: {err}"),
+        }
+    }
+
+    /// Sends the own key to `recipients` in a task of its own, so the caller does not wait for the
+    /// network.
+    pub(crate) fn send_in_background(
+        self: &Arc<Self>,
+        recipients: Vec<(OwnedUserId, OwnedDeviceId)>,
+    ) {
+        let keys = Arc::clone(self);
+        tokio::spawn(async move {
+            keys.send_own_to(&recipients).await;
+        });
+    }
+
+    /// The content of the own key: the payload at the current own index.
+    fn payload_content(&self) -> Result<Raw<AnyToDeviceEventContent>, CallsError> {
+        let (index, key) = *lock(&self.own);
+        let payload = payload(
+            &self.identity,
+            self.device.as_str(),
+            self.room_id.as_str(),
+            index,
+            &key,
+        );
+        Ok(Raw::from_json(serde_json::value::to_raw_value(&payload)?))
+    }
+
+    /// Handles a decrypted to-device event: a call key of this call is installed for its device.
+    /// Other events, and keys that [`accept`] rejects, are ignored.
+    pub(crate) fn on_to_device(&self, raw: &Raw<AnyToDeviceEvent>) {
+        if !matches!(raw.get_field::<String>("type"), Ok(Some(kind)) if kind == KEY_EVENT_TYPE) {
+            return;
+        }
+        let Ok(event) = raw.deserialize_as_unchecked::<KeyEvent>() else {
+            debug!("cannot read a call key event");
+            return;
+        };
+        let Some((identity, index, key)) = accept(&event.content, &event.sender, &self.room_id)
+        else {
+            debug!("ignored a call key event");
+            return;
+        };
+        if !self.install(&identity, index, &key) {
+            debug!("the key provider refused a call key");
+        }
+    }
+
+    /// Switches the own frames to the own key at `index` after [`SWITCH_DELAY`], unless the key has
+    /// rotated again by then. The task holds the keys weakly, and a newer switch replaces it.
+    pub(crate) fn schedule_switch(self: &Arc<Self>, index: i32, manager: E2eeManager) {
+        let keys = Arc::downgrade(self);
+        let task = tokio::spawn(async move {
+            tokio::time::sleep(SWITCH_DELAY).await;
+            let Some(keys) = Weak::upgrade(&keys) else {
+                return;
+            };
+            if keys.own_index() != index {
+                return;
+            }
+            for ((participant, _track), cryptor) in manager.frame_cryptors() {
+                if participant.to_string() == keys.identity {
+                    cryptor.set_key_index(index);
+                }
+            }
+        });
+        let previous = lock(&self.switch).replace(task);
+        if let Some(previous) = previous {
+            previous.abort();
+        }
+    }
+
+    /// Ends the delayed key switch, if one is pending.
+    pub(crate) fn stop(&self) {
+        let task = lock(&self.switch).take();
+        if let Some(task) = task {
+            task.abort();
+        }
+    }
+}
+
+#[cfg(feature = "calls")]
+impl Drop for CallKeys {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// The parts of a to-device event the key handler reads.
+#[cfg(feature = "calls")]
+#[derive(Deserialize)]
+struct KeyEvent {
+    sender: OwnedUserId,
+    content: KeyPayload,
+}
+
+/// Registers the client's to-device handler that installs the call keys of `keys`. The handler lives
+/// as long as the returned guard.
+#[cfg(feature = "calls")]
+pub(crate) fn install_key_handler(client: &Client, keys: &Arc<CallKeys>) -> EventHandlerDropGuard {
+    let keys = Arc::clone(keys);
+    let handle = client.add_event_handler(move |raw: Raw<AnyToDeviceEvent>| {
+        let keys = Arc::clone(&keys);
+        async move { keys.on_to_device(&raw) }
+    });
+    client.event_handler_drop_guard(handle)
+}
+
+/// A device joined the LiveKit room: it becomes a recipient, and it gets the own key.
+#[cfg(feature = "calls")]
+pub(crate) fn member_joined(keys: &Arc<CallKeys>, identity: &str) {
+    let Some((user, device)) = identity_parts(identity) else {
+        return;
+    };
+    keys.add_recipient(user.clone(), device.clone());
+    keys.send_in_background(vec![(user, device)]);
+}
+
+/// A device left the LiveKit room: it stops being a recipient, the own key rotates, the new key goes
+/// to the others, and the own frames switch to it after [`SWITCH_DELAY`].
+#[cfg(feature = "calls")]
+pub(crate) fn member_left(keys: &Arc<CallKeys>, manager: &E2eeManager, identity: &str) {
+    let Some((user, device)) = identity_parts(identity) else {
+        return;
+    };
+    keys.remove_recipient(&user, &device);
+    match keys.rotate() {
+        Ok(index) => {
+            keys.send_in_background(keys.recipients());
+            keys.schedule_switch(index, manager.clone());
+        }
+        Err(err) => warn!("cannot rotate the call key: {err}"),
+    }
+}
+
+/// Locks `mutex`, reading through a poisoned lock: the keys stay usable after a panic elsewhere.
+#[cfg(feature = "calls")]
+fn lock<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use matrix_sdk::ruma::OwnedRoomId;
+    use serde_json::json;
+
+    use super::*;
+
+    const ROOM: &str = "!room:localhost";
+    const BOB: &str = "@bob:localhost:DEV";
+    /// Sixteen zero bytes, base64 as Element Call sends them.
+    const SAMPLE_KEY: &str = "AAAAAAAAAAAAAAAAAAAAAA==";
+
+    fn sender() -> OwnedUserId {
+        UserId::parse("@bob:localhost").unwrap()
+    }
+
+    fn room() -> OwnedRoomId {
+        RoomId::parse(ROOM).unwrap()
+    }
+
+    /// A valid payload of Bob's device at index 0.
+    fn valid() -> KeyPayload {
+        payload(BOB, "DEV", ROOM, 0, &[1u8; KEY_LENGTH])
+    }
+
+    #[test]
+    fn payload_serializes_like_element_call() {
+        let key = [7u8; KEY_LENGTH];
+        let value = serde_json::to_value(payload(BOB, "DEV", ROOM, 3, &key)).unwrap();
+        let b64 = Base64::<Standard>::new(key.to_vec()).encode();
+        assert_eq!(
+            value,
+            json!({
+                "keys": {"index": 3, "key": b64},
+                "media_key": {"index": 3, "key": b64},
+                "member": {"claimed_device_id": "DEV", "id": "@bob:localhost:DEV"},
+                "member_id": "@bob:localhost:DEV",
+                "room_id": "!room:localhost",
+            })
+        );
+    }
+
+    #[test]
+    fn payload_parses_element_call_sample() {
+        let sample = format!(
+            r#"{{"keys":{{"index":0,"key":"{SAMPLE_KEY}"}},"media_key":{{"index":0,"key":"{SAMPLE_KEY}"}},"member":{{"claimed_device_id":"DEV","id":"{BOB}"}},"member_id":"{BOB}","room_id":"{ROOM}","unknown_field":true}}"#
+        );
+        let parsed: KeyPayload = serde_json::from_str(&sample).unwrap();
+        let (identity, index, key) = accept(&parsed, &sender(), &room()).unwrap();
+        assert_eq!((identity.as_str(), index, key.len()), (BOB, 0, KEY_LENGTH));
+    }
+
+    #[test]
+    fn payload_parses_media_key_only() {
+        let sample = format!(
+            r#"{{"media_key":{{"index":5,"key":"{SAMPLE_KEY}"}},"member":{{"claimed_device_id":"DEV","id":"{BOB}"}},"member_id":"{BOB}","room_id":"{ROOM}"}}"#
+        );
+        let parsed: KeyPayload = serde_json::from_str(&sample).unwrap();
+        let (_, index, key) = accept(&parsed, &sender(), &room()).unwrap();
+        assert_eq!((index, key.len()), (5, KEY_LENGTH));
+    }
+
+    #[test]
+    fn accept_rejects_other_room() {
+        let other = RoomId::parse("!other:localhost").unwrap();
+        assert!(accept(&valid(), &sender(), &other).is_none());
+    }
+
+    #[test]
+    fn accept_rejects_sender_mismatch() {
+        let eve = UserId::parse("@eve:localhost").unwrap();
+        assert!(accept(&valid(), &eve, &room()).is_none());
+    }
+
+    #[test]
+    fn accept_rejects_bad_key_length() {
+        let short = payload(BOB, "DEV", ROOM, 0, &[1u8; KEY_LENGTH - 1]);
+        assert!(accept(&short, &sender(), &room()).is_none());
+        let long = payload(BOB, "DEV", ROOM, 0, &[1u8; KEY_LENGTH + 1]);
+        assert!(accept(&long, &sender(), &room()).is_none());
+    }
+
+    #[test]
+    fn accept_rejects_index_out_of_ring() {
+        let high = payload(BOB, "DEV", ROOM, KEY_RING_SIZE, &[1u8; KEY_LENGTH]);
+        assert!(accept(&high, &sender(), &room()).is_none());
+        let low = payload(BOB, "DEV", ROOM, -1, &[1u8; KEY_LENGTH]);
+        assert!(accept(&low, &sender(), &room()).is_none());
+    }
+
+    #[test]
+    fn identity_parts_splits_at_last_colon() {
+        let (user, device) = identity_parts("@bob:localhost:DEV").unwrap();
+        assert_eq!((user.as_str(), device.as_str()), ("@bob:localhost", "DEV"));
+        let (user, device) = identity_parts("@bob:matrix.example:8448:DEV").unwrap();
+        assert_eq!(
+            (user.as_str(), device.as_str()),
+            ("@bob:matrix.example:8448", "DEV")
+        );
+    }
+
+    #[test]
+    fn identity_parts_rejects_garbage() {
+        for identity in ["", "garbage", "@bob:localhost:", "bob:localhost:DEV"] {
+            assert!(identity_parts(identity).is_none(), "{identity:?}");
+        }
+    }
+
+    #[test]
+    fn next_index_wraps_at_ring_size() {
+        assert_eq!(next_index(0), 1);
+        assert_eq!(next_index(KEY_RING_SIZE - 1), 0);
+    }
+
+    #[cfg(feature = "calls")]
+    #[test]
+    fn new_key_is_16_random_bytes() {
+        let first = new_key().unwrap();
+        let second = new_key().unwrap();
+        assert_eq!(first.len(), KEY_LENGTH);
+        assert_ne!(first, second);
+    }
+}

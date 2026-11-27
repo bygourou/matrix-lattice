@@ -52,6 +52,9 @@ pub enum CallsError {
     /// No camera can be used: none is configured, or it cannot start.
     #[error("no camera is available")]
     CameraUnavailable,
+    /// The call keys cannot be made, installed or sent.
+    #[error("call encryption failed: {0}")]
+    Encryption(String),
 }
 
 impl CallsError {
@@ -71,7 +74,8 @@ impl CallsError {
             | Self::Json(_)
             | Self::Live(_)
             | Self::NotJoined
-            | Self::CameraUnavailable => ErrorKind::Other(self.to_string()),
+            | Self::CameraUnavailable
+            | Self::Encryption(_) => ErrorKind::Other(self.to_string()),
         }
     }
 }
