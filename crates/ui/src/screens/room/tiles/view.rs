@@ -1,0 +1,277 @@
+use iced::widget::column;
+
+use super::*;
+
+impl State {
+    /// Renders the tile of `item` in `room`, with the W0.7 tile overlays. Returns an empty
+    /// element for a row hidden in a collapsed group.
+    pub fn view<'a>(
+        &'a self,
+        item: &'a TimelineItem,
+        room: &'a RoomId,
+        ext: &'a Extensions,
+        ctx: &ExtCtx<'a>,
+    ) -> Element<'a, app::Message> {
+        if self.is_hidden(item) {
+            return Column::new().into();
+        }
+        let tokens = theme::active();
+        match &item.kind {
+            TimelineItemKind::Virtual(separator) => {
+                // The thread view offers the jumps too: a choice moves the room's timeline.
+                virtual_row(separator, self.day_menu, true, &tokens)
+            }
+            TimelineItemKind::Event(event) => match self.groups.group_of(&item.id) {
+                None => self.own_row(item, event, room, ext, ctx, &tokens),
+                Some(run) if run.first == item.id => {
+                    let open = self.expanded.contains(&item.id);
+                    let header = summary::header(run, open, &tokens);
+                    if open {
+                        column![header, self.own_row(item, event, room, ext, ctx, &tokens)].into()
+                    } else {
+                        // Only the overlays of the first row are drawn under the header. The
+                        // rows hidden by the collapsed group get no tile, so their overlays
+                        // are not drawn either.
+                        column![header, overlays_only(event, room, ext, ctx)].into()
+                    }
+                }
+                Some(_) => self.own_row(item, event, room, ext, ctx, &tokens),
+            },
+        }
+    }
+
+    /// One event drawn on its own, followed by the tile overlays of its target.
+    pub(super) fn own_row<'a>(
+        &'a self,
+        item: &'a TimelineItem,
+        event: &'a EventItem,
+        room: &'a RoomId,
+        ext: &'a Extensions,
+        ctx: &ExtCtx<'a>,
+        tokens: &Tokens,
+    ) -> Element<'a, app::Message> {
+        let main = match notice_text(event) {
+            Some((line, detail)) if is_state(event) => state::view(line, detail, tokens),
+            Some((line, detail)) => notice::view(line, detail, tokens),
+            None => {
+                let place = message::Place {
+                    continuation: self.continuations.contains(&item.id),
+                    hovered: self.hovered.as_ref() == Some(&item.id),
+                    thread_link: !self.thread_view,
+                };
+                let mut body = self.body(item, event, tokens);
+                // The link previews go inside the body: message::view keeps its arguments. Their
+                // pictures are not drawn while the media are blurred.
+                if let Some(cards) = self.previews.view(&item.id, tokens, self.blur) {
+                    body = column![body, cards].into();
+                }
+                // The quoted messages go after the link cards: the text of a quote is not blurred.
+                if let Some(quotes) = self.quotes.view(&item.id, self.room.as_ref(), tokens) {
+                    body = column![body, quotes].into();
+                }
+                let body = body.map(wrap);
+                let upload = self.upload(&event.key);
+                let main = message::view(
+                    event,
+                    place,
+                    body,
+                    upload,
+                    &self.prefs,
+                    &|mxc| self.emoji.image(mxc),
+                    tokens,
+                );
+                // The whole row, its top padding included, reports the pointer.
+                mouse_area(main)
+                    .on_enter(wrap(Message::Hover(item.id.clone())))
+                    .on_exit(wrap(Message::Unhover(item.id.clone())))
+                    .into()
+            }
+        };
+        let main = if event.redaction_pending {
+            dimmed(main, tokens)
+        } else {
+            main
+        };
+        with_overlays(main, event, room, ext, ctx, is_redacted(event))
+    }
+
+    /// The body of a message tile: its rich text, its picture or its file. Without a picture
+    /// yet, the label of the media.
+    pub(super) fn body<'a>(
+        &'a self,
+        item: &'a TimelineItem,
+        event: &'a EventItem,
+        tokens: &Tokens,
+    ) -> Element<'a, Message> {
+        if let TimelineContent::Poll(poll) = &event.content {
+            let pending = self.votes.get(&event.key);
+            return poll::view(poll, &event.key, pending, tokens).map(Message::Poll);
+        }
+        let TimelineContent::Message(message) = &event.content else {
+            return self.picture_or_label(item, event, tokens);
+        };
+        // A local echo has no file on the server yet: nothing to download.
+        let downloadable = matches!(event.key, EventKey::Remote(_));
+        match &message.kind {
+            MessageKind::Text | MessageKind::Notice | MessageKind::Emote => rich::body(
+                &self.rich,
+                item,
+                event,
+                &|mxc| self.emoji.image(mxc),
+                Look {
+                    big_emoji: self.prefs.big_emoji,
+                    line_numbers: self.prefs.show_code_line_numbers,
+                    syntax_detection: self.prefs.syntax_highlight_detection,
+                    collapse_code: true,
+                    expand_code: self.prefs.expand_code_by_default,
+                    pill_avatar: self.prefs.show_pill_avatar,
+                },
+                tokens,
+            ),
+            MessageKind::Image(_) => self.picture_or_label(item, event, tokens),
+            MessageKind::LiveLocation(info) => {
+                let status = live_status(info, self.prefs.twelve_hour_timestamps);
+                let name = event
+                    .sender_name
+                    .clone()
+                    .unwrap_or_else(|| event.sender.as_str().to_owned());
+                let name = streamer::name(&name);
+                let header = t!("w10-live-header", name = name.as_ref());
+                let latest = info.latest_geo_uri.as_deref();
+                location::live_view(
+                    header,
+                    status,
+                    info.live,
+                    latest,
+                    latest.and_then(|geo_uri| self.maps.picture(geo_uri)),
+                    tokens,
+                )
+            }
+            // A video without a poster is drawn as a placeholder frame, and a click plays it.
+            MessageKind::Video(info) => match self.media.view(&item.id) {
+                Some(poster) if self.is_blurred(item, event) => blurred_frame(
+                    poster.frame_size(),
+                    &item.id,
+                    tokens,
+                    info.blurhash.as_deref(),
+                ),
+                Some(poster) => {
+                    let on_play = downloadable.then(|| Message::OpenVideo(event.key.clone()));
+                    video_tile_with_frame(
+                        poster,
+                        self.media.frame(&item.id),
+                        info.duration_ms.map(Duration::from_millis),
+                        on_play,
+                    )
+                }
+                None => {
+                    let on_play = downloadable.then(|| Message::OpenVideo(event.key.clone()));
+                    video_placeholder(
+                        info.width.zip(info.height),
+                        info.duration_ms.map(Duration::from_millis),
+                        on_play,
+                        tokens,
+                    )
+                }
+            },
+            MessageKind::File(info) => {
+                file_row(info, &message.body, downloadable.then_some(&event.key))
+            }
+            MessageKind::Audio(info) => {
+                let key = event.key.clone();
+                let on_toggle =
+                    downloadable.then(|| Message::Voice(event.key.clone(), VoiceAction::Toggle));
+                let download = downloadable.then(|| Message::Download(event.key.clone()));
+                let name = info
+                    .filename
+                    .clone()
+                    .unwrap_or_else(|| message.body.clone());
+                audio_tile(
+                    &name,
+                    info.size,
+                    self.voice_progress(&event.key),
+                    on_toggle,
+                    move |fraction| Message::Voice(key.clone(), VoiceAction::Seek(fraction)),
+                    download,
+                )
+            }
+            MessageKind::Voice(info) => {
+                let key = event.key.clone();
+                let on_toggle =
+                    downloadable.then(|| Message::Voice(event.key.clone(), VoiceAction::Toggle));
+                let download = downloadable.then(|| Message::Download(event.key.clone()));
+                voice_tile(
+                    &info.waveform,
+                    info.duration_ms,
+                    self.voice_progress(&event.key),
+                    on_toggle,
+                    move |fraction| Message::Voice(key.clone(), VoiceAction::Seek(fraction)),
+                    download,
+                )
+            }
+            MessageKind::Location {
+                geo_uri,
+                description,
+            } => location::view(
+                message::body(event),
+                geo_uri,
+                description.as_deref(),
+                self.maps.picture(geo_uri),
+                tokens,
+            ),
+            MessageKind::Other { .. } => plain_body(event, tokens),
+        }
+    }
+
+    /// The picture of a row, or its text when it has none (yet).
+    /// The picture of the image event `key` among `items`, as the lightbox opens it: the full
+    /// file, and the frame the timeline shows as its preview.
+    pub fn picture_of(&self, items: &[TimelineItem], key: &EventKey) -> Option<Picture> {
+        items.iter().find_map(|item| match &item.kind {
+            TimelineItemKind::Event(event) if &event.key == key => {
+                let mut picture = lightbox_of(event)?;
+                picture.preview = self
+                    .media
+                    .view(&item.id)
+                    .and_then(image::ImageView::preview);
+                picture.forward = self.forward_of(event);
+                Some(picture)
+            }
+            _ => None,
+        })
+    }
+
+    /// The message a forward of `event` sends: its room, its event and, in a thread, the thread
+    /// root. `None` for a local echo, which the server does not know yet, and before the room of
+    /// the timeline is known.
+    pub(super) fn forward_of(&self, event: &EventItem) -> Option<MessageRef> {
+        let EventKey::Remote(id) = &event.key else {
+            return None;
+        };
+        Some(MessageRef {
+            room: self.room.clone()?,
+            event: id.clone(),
+            thread: self.thread.clone(),
+        })
+    }
+
+    pub(super) fn picture_or_label<'a>(
+        &'a self,
+        item: &'a TimelineItem,
+        event: &'a EventItem,
+        tokens: &Tokens,
+    ) -> Element<'a, Message> {
+        match self.media.view(&item.id) {
+            Some(view) if self.is_blurred(item, event) => {
+                blurred_frame(view.frame_size(), &item.id, tokens, blurhash_of(event))
+            }
+            // A local echo has no full file on the server yet: nothing to open.
+            Some(view) => {
+                let on_press = matches!(event.key, EventKey::Remote(_))
+                    .then(|| Message::OpenImage(event.key.clone()));
+                view.view(on_press)
+            }
+            None => plain_body(event, tokens),
+        }
+    }
+}
