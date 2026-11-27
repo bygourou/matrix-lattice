@@ -22,10 +22,13 @@ use crate::ports::{
 
 /// A camera for the tests: every start sends 2x2 frames every 10 ms until its capture is dropped,
 /// and records the device it was started with. [`FakeCamera::failing`] refuses every start.
+/// [`FakeCamera::end_captures`] ends the running captures on their own (their frames channel closes).
 #[derive(Default)]
 pub(crate) struct FakeCamera {
     /// The index of the first start that fails (starts count from 0), and every later one.
     fail_from: Option<usize>,
+    /// Set to end every running capture: its task stops and its frames channel closes.
+    ends: Arc<AtomicBool>,
     devices: StdMutex<Vec<Option<String>>>,
     /// The captures running now: a capture leaves the count when it is dropped.
     live: Arc<AtomicUsize>,
@@ -73,6 +76,11 @@ impl FakeCamera {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+
+    /// Ends the running captures on their own, as a port does when its camera is unplugged.
+    pub(crate) fn end_captures(&self) {
+        self.ends.store(true, Ordering::SeqCst);
+    }
 }
 
 impl CameraSource for FakeCamera {
@@ -97,8 +105,12 @@ impl CameraSource for FakeCamera {
             .unwrap_or_else(PoisonError::into_inner)
             .push(self.live.load(Ordering::SeqCst));
         self.live.fetch_add(1, Ordering::SeqCst);
+        let ends = Arc::clone(&self.ends);
         let task = tokio::spawn(async move {
             loop {
+                if ends.load(Ordering::SeqCst) {
+                    break;
+                }
                 let frame = RgbaFrame {
                     width: 2,
                     height: 2,

@@ -361,7 +361,17 @@ impl CallsHandler {
         // runs.
         drop(preview.take());
         let device = self.camera_device();
-        match LocalCamera::start(&port, device.as_deref(), key, ctx.video_channel()).await {
+        // No watch runs for a preview: when its capture ends on its own, its frame goes but the
+        // preview stays listed.
+        match LocalCamera::start(
+            &port,
+            device.as_deref(),
+            key,
+            ctx.video_channel(),
+            Arc::default(),
+        )
+        .await
+        {
             Ok(camera) => *preview = Some((room_id.clone(), camera)),
             Err(err) => return ctx.error(Area::Calls, Some(request), err.kind()),
         }
@@ -627,8 +637,9 @@ async fn restart_preview(
 ) -> Option<(RoomId, CallsError)> {
     let (room, camera) = preview.take()?;
     let key = camera.key().clone();
+    let ended = camera.ended();
     drop(camera);
-    match LocalCamera::start(port, device, key, ctx.video_channel()).await {
+    match LocalCamera::start(port, device, key, ctx.video_channel(), ended).await {
         Ok(next) => {
             *preview = Some((room, next));
             None

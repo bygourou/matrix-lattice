@@ -227,20 +227,24 @@ pub(crate) struct LocalCamera {
     key: VideoKey,
     channel: VideoChannel,
     shared: Arc<Shared>,
+    /// Notified when this capture ends on its own; the call then stops the camera.
+    ended: Arc<Notify>,
     /// Keeps the capture running: dropped (so stopped) with the camera.
     _capture: CameraCapture,
     pump: JoinHandle<()>,
 }
 
 impl LocalCamera {
-    /// Starts capturing `device` (`None` is the default camera) and writes its frames as `key`.
-    /// The port's start may block (the camera opens on its own thread), so it runs on the blocking
-    /// pool. Fails with `CameraUnavailable` when the camera cannot start.
+    /// Starts capturing `device` (`None` is the default camera) and writes its frames as `key`. When
+    /// the capture ends on its own, `ended` is notified (see [`LocalCamera::has_ended`]). The port's
+    /// start may block (the camera opens on its own thread), so it runs on the blocking pool. Fails
+    /// with `CameraUnavailable` when the camera cannot start.
     pub(crate) async fn start(
         source: &Arc<dyn CameraSource>,
         device: Option<&str>,
         key: VideoKey,
         channel: VideoChannel,
+        ended: Arc<Notify>,
     ) -> Result<LocalCamera, CallsError> {
         let (tx, rx) = mpsc::channel(FRAME_QUEUE);
         let port = Arc::clone(source);
@@ -264,12 +268,13 @@ impl LocalCamera {
             key.clone(),
             channel.clone(),
             Arc::clone(&shared),
-            None,
+            Some(Arc::clone(&ended)),
         ));
         Ok(LocalCamera {
             key,
             channel,
             shared,
+            ended,
             _capture: capture,
             pump,
         })
@@ -278,6 +283,17 @@ impl LocalCamera {
     /// The key the frames of this camera are written under.
     pub(crate) fn key(&self) -> &VideoKey {
         &self.key
+    }
+
+    /// The signal notified when this capture ends on its own. A restart passes it on.
+    pub(crate) fn ended(&self) -> Arc<Notify> {
+        Arc::clone(&self.ended)
+    }
+
+    /// Whether the capture ended on its own (the port closed its frames). Its entry is gone then;
+    /// the camera must be stopped.
+    pub(crate) fn has_ended(&self) -> bool {
+        self.shared.ended.load(Ordering::SeqCst)
     }
 
     /// Feeds the frames of this camera to `source`, the LiveKit source of the published track.
@@ -502,8 +518,9 @@ pub(crate) async fn publish_camera(
     key: VideoKey,
     device: Option<&str>,
     channel: VideoChannel,
+    ended: Arc<Notify>,
 ) -> Result<(LocalCamera, LocalTrackPublication), CallsError> {
-    let camera = LocalCamera::start(port, device, key, channel).await?;
+    let camera = LocalCamera::start(port, device, key, channel, ended).await?;
     let source = NativeVideoSource::new(CAMERA_RESOLUTION, false);
     let track =
         LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
@@ -1106,6 +1123,39 @@ mod tests {
             .await
             .expect("the end is signalled");
         assert!(screen.has_ended());
+        assert!(!channel.frames().borrow().contains_key(&key));
+    }
+
+    #[tokio::test]
+    async fn camera_that_ends_on_its_own_is_signalled() {
+        let fake = Arc::new(crate::calls::test_support::FakeCamera::default());
+        let port: Arc<dyn CameraSource> = fake.clone();
+        let channel = channel();
+        let mut frames = channel.frames().subscribe();
+        let key = VideoKey {
+            room: RoomId::from("!a:localhost"),
+            participant: "@alice:localhost:PHONE".to_owned(),
+            source: VideoSource::Camera,
+        };
+        let ended = Arc::new(Notify::new());
+        let camera = LocalCamera::start(&port, None, key.clone(), channel.clone(), ended.clone())
+            .await
+            .expect("the camera starts");
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            frames.wait_for(|map| map.contains_key(&key)),
+        )
+        .await
+        .expect("a frame arrives")
+        .expect("the channel is open");
+        assert!(!camera.has_ended());
+
+        fake.end_captures();
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), ended.notified())
+            .await
+            .expect("the end is signalled");
+        assert!(camera.has_ended());
         assert!(!channel.frames().borrow().contains_key(&key));
     }
 }

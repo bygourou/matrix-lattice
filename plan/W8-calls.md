@@ -91,7 +91,7 @@ Start with a 1-day spike (8.0) before committing to the rest.
   in the self tile. Platform `XcapScreen` (`platform/src/devices/screen.rs`, monitors via xcap video recorder, windows
   polled at 10 fps) + app wiring behind feature `screen-capture`.
   Built 2026-11-27 (`libpipewire-0.3-dev` in `tools/install-deps --calls`; app `calls` now enables `screen-capture`).
-  Gaps: camera has the same self-ending capture gap; no share control in the PiP; Wayland window list is empty-ish
+  Gaps: no share control in the PiP; Wayland window list is empty-ish
   (xcap: not fully supported).
   Manual 8.5 (Em): in a call, Share screen → pick a monitor → Element sees it; Stop sharing; pick a window.
 - [ ] **8.6 Legacy 1:1 VoIP** (optional) — `m.call.*` events with `webrtc` crate, only
