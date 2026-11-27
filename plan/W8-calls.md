@@ -74,6 +74,7 @@ Start with a 1-day spike (8.0) before committing to the rest.
   icons (W5); logout clears screens without UnwatchRoom. Next: 8.4c.
   Blocked / needs W9: plan/features.md not w8-owned; add under "Calls (W8)": "8.4a header call buttons: voice/video in a
   room header open the call lobby." and "8.4b call lobby: camera preview, mic/speaker/camera choice, toggles, Join or Cancel."
+  Also add `i18n/*/w8.ftl` to w8 in ownership.txt: `tools/import_element_i18n.py` rewrites them, and check-ownership flags them.
   Manual (Em): header Video → lobby shows your camera; switch camera/mic, toggle camera off/on, Cancel (camera light off); Video → Join → in call with the chosen media.
 - [ ] **8.5 Screen share** (M4) — capture per OS (`xcap`, platform feature `screen-capture`; `scap` was dropped in
   W0.1, `links = "alsa"` clash; PipeWire portal on
