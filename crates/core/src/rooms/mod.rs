@@ -8,6 +8,7 @@ mod create;
 mod devtools;
 mod directory;
 mod error;
+mod export;
 mod filters;
 mod general;
 mod ignore;
@@ -57,6 +58,8 @@ pub struct RoomsHandler {
     /// Held across a space move (read of the orders, then the writes), so that two moves
     /// running at once do not both plan from the same orders.
     order_writes: tokio::sync::Mutex<()>,
+    /// The chat exports running, so `CancelExport` can stop them.
+    exports: export::Exports,
 }
 
 impl RoomsHandler {
@@ -486,6 +489,13 @@ impl AreaHandler for RoomsHandler {
                 space_manage::move_space(request, space, to, &self.order, &self.order_writes, ctx)
                     .await;
             }
+            RoomsCmd::ExportChat {
+                request,
+                room,
+                options,
+                destination,
+            } => self.exports.start(request, room, options, destination, ctx),
+            RoomsCmd::CancelExport { request } => self.exports.cancel(request, ctx),
         }
     }
 

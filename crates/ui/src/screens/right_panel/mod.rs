@@ -209,6 +209,8 @@ pub enum Message {
     Invite,
     /// Opens the share-room dialog of the open room (F54).
     ShareRoom,
+    /// Opens the export chat dialog of the open room (W11).
+    ExportChat,
     /// Copies the link of the open room to the clipboard (F54).
     CopyLink,
     /// Opens the report dialog of the open room (F59b).
@@ -282,6 +284,8 @@ pub enum Intent {
     Invite(RoomId),
     /// Open the share-room dialog of the room (F54).
     ShareRoom(RoomId),
+    /// Open the export chat dialog of the room (W11).
+    ExportChat(RoomId),
     /// Copy the link of the room to the clipboard (F54).
     CopyRoomLink(RoomId),
     /// Open the report dialog of the room; the dialog can also leave the room (F59b).

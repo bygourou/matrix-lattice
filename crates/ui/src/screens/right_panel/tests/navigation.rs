@@ -64,6 +64,18 @@ fn share_room_row_emits_share_room() {
 }
 
 #[test]
+fn export_chat_row_emits_export_chat() {
+    let mut state = panel(sample());
+
+    let _ = state.update(Message::ExportChat);
+
+    match state.take_intents().as_slice() {
+        [Intent::ExportChat(room)] => assert_eq!(room, &RoomId::from("!a:lattice.test")),
+        other => panic!("expected one ExportChat, got {other:?}"),
+    }
+}
+
+#[test]
 fn report_room_row_emits_report_room() {
     let mut state = panel(sample());
 

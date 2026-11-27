@@ -6,6 +6,7 @@ pub mod create_room;
 pub mod devtools;
 mod devtools_views;
 pub mod explore_rooms;
+pub mod export_chat;
 pub mod feedback;
 pub mod invite_unknown;
 pub mod quick_switcher;
@@ -37,6 +38,8 @@ pub enum Kind {
     Feedback,
     /// The sign-out dialog (F64b).
     SignOut,
+    /// The export chat dialog (W11).
+    ExportChat,
 }
 
 /// How a dialog ended, for the app to act on.
@@ -62,6 +65,8 @@ pub enum Finished {
     SignOut(sign_out::Outcome),
     /// The invite-anyway warning ended (W11).
     InviteUnknown(invite_unknown::Outcome),
+    /// The export chat dialog ended (W11).
+    ExportChat(export_chat::Outcome),
 }
 
 /// Screen state: one field per dialog.
@@ -89,6 +94,8 @@ pub struct State {
     pub sign_out: sign_out::State,
     /// The invite-anyway warning of `/invite` (W11).
     pub invite_unknown: invite_unknown::State,
+    /// The export chat dialog (W11).
+    pub export_chat: export_chat::State,
 }
 
 /// Screen messages: one variant per dialog.
@@ -116,6 +123,8 @@ pub enum Message {
     SignOut(sign_out::Message),
     /// A message of the invite-anyway warning.
     InviteUnknown(invite_unknown::Message),
+    /// A message of the export chat dialog.
+    ExportChat(export_chat::Message),
 }
 
 impl State {
@@ -157,7 +166,16 @@ impl State {
                 self.invite_unknown.update(m);
                 Task::none()
             }
+            Message::ExportChat(m) => {
+                self.export_chat.update(m);
+                Task::none()
+            }
         }
+    }
+
+    /// Takes the file name of the save dialog an export asked for, if one did.
+    pub fn take_export_save(&mut self) -> Option<String> {
+        self.export_chat.take_save_request()
     }
 
     /// Takes the text a dialog asked to copy to the clipboard, if one did.
@@ -218,6 +236,12 @@ impl State {
                 .into_iter()
                 .map(|command| (Kind::SignOut, command)),
         );
+        outbox.extend(
+            self.export_chat
+                .take_outbox()
+                .into_iter()
+                .map(|command| (Kind::ExportChat, command)),
+        );
         outbox
     }
 
@@ -230,6 +254,7 @@ impl State {
         self.share_room.on_event(event);
         self.devtools.on_event(event);
         self.sign_out.on_event(event);
+        self.export_chat.on_event(event);
     }
 
     /// Tells the dialog that queued a command of `kind` that the command was not sent (no core
@@ -243,6 +268,7 @@ impl State {
             Kind::ShareRoom => self.share_room.send_failed(),
             Kind::Devtools => self.devtools.send_failed(),
             Kind::SignOut => self.sign_out.send_failed(),
+            Kind::ExportChat => self.export_chat.send_failed(),
             // The feedback link is only a browser open: nothing waits for it.
             Kind::Feedback => {}
         }
@@ -276,6 +302,9 @@ impl State {
         }
         if let Some(outcome) = self.invite_unknown.take_outcome() {
             return Some(Finished::InviteUnknown(outcome));
+        }
+        if let Some(outcome) = self.export_chat.take_outcome() {
+            return Some(Finished::ExportChat(outcome));
         }
         self.share_room.take_outcome().map(Finished::ShareRoom)
     }

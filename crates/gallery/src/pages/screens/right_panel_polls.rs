@@ -122,6 +122,9 @@ impl PanelPage {
                 PanelIntent::ShareRoom(room) => {
                     format!("intent: share room {}", room.as_str())
                 }
+                PanelIntent::ExportChat(room) => {
+                    format!("intent: export chat {}", room.as_str())
+                }
                 PanelIntent::CopyRoomLink(room) => {
                     format!("intent: copy room link {}", room.as_str())
                 }

@@ -11,6 +11,7 @@ pub mod create_room;
 pub mod devtools_dialog;
 pub mod edit_history_dialog;
 pub mod explore_rooms;
+pub mod export_chat_dialog;
 pub mod feedback_dialog;
 pub mod invite_dialog;
 pub mod message_dialogs;
@@ -58,6 +59,7 @@ pub fn all() -> Vec<Page> {
         message_dialogs::page(),
         share_location_dialog::page(),
         share_room_dialog::page(),
+        export_chat_dialog::page(),
         rageshake_dialog::page(),
         feedback_dialog::page(),
         sign_out_dialog::page(),

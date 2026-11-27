@@ -11,7 +11,7 @@ pub(super) fn builder() -> ammonia::Builder<'static> {
     builder
 }
 
-/// `html` sanitised with the shared policy.
-pub(super) fn sanitize(html: &str) -> String {
+/// `html` sanitised with the shared policy. Also used by the chat export.
+pub(crate) fn sanitize(html: &str) -> String {
     builder().clean(html).to_string()
 }

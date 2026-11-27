@@ -60,6 +60,23 @@ pub(super) async fn handle(
     }
 }
 
+/// The full file of `source` in memory, decrypted when needed: the same lookup and cache as
+/// `Fetch`, for in-process users such as the chat export. The bytes are never written to disk
+/// here.
+pub(crate) async fn fetch_bytes(source: &MediaRef, ctx: &CoreCtx) -> Result<Vec<u8>, MediaError> {
+    match ensure_cached(source, None, ctx, MAX_CACHE_BYTES).await? {
+        Cached::Plain(path) => blocking(move || std::fs::read(&path)).await,
+        Cached::Encrypted { cipher, info } => {
+            decrypted(cipher, info, |path, info| {
+                let mut bytes = Vec::new();
+                cache::decrypt_into(path, info, &mut bytes)?;
+                Ok(bytes)
+            })
+            .await
+        }
+    }
+}
+
 /// Returns the cached copy of `source`, downloading it first on a miss. `thumbnail` is `None`
 /// for the full file; `max_bytes` is the cache bound that eviction enforces after a store.
 pub(super) async fn ensure_cached(

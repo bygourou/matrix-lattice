@@ -232,3 +232,15 @@ pub fn mock_room_summary(&self) -> MockEndpoint<'_, RoomSummaryEndpoint>        
 ```
 
 Other `mock_room_*` helpers: grep `fn mock_room_` in `matrix-sdk-0.19.1/src/test_utils/mocks/mod.rs`. Check `MockEndpoint` methods in the same file before use (check source).
+
+## Chat export (W11, `rooms/export/`)
+
+pub async fn messages(&self, options: MessagesOptions) -> Result<Messages>  // matrix-sdk-0.19.1/src/room/mod.rs:612 - decrypts (room/messages.rs:339); `end` None = room start
+pub fn backward() -> Self; pub fn from<'a>(self, from: impl Into<Option<&'a str>>) -> Self; pub limit: UInt  // room/messages.rs:88,106,70 - `uint!(100)`
+pub struct Messages { pub start: String, pub end: Option<String>, pub chunk: Vec<TimelineEvent>, pub state: Vec<Raw<AnyStateEvent>> }  // messages.rs:139 - chunk newest first
+pub fn raw(&self) -> &Raw<AnySyncTimelineEvent>  // matrix-sdk-common-0.19.1/src/deserialized_responses.rs:810 - decrypted form when decrypted; `.json().get()` (ruma-common-0.20.2/src/serde/raw.rs:77) then serde_json
+pub async fn get_member_no_sync(&self, user_id: &UserId) -> Result<Option<RoomMember>>  // room/mod.rs:1217 - local cache only
+pub fn display_name(&self) -> Option<&str>  // matrix-sdk-base-0.19.1/src/room/members.rs:333
+pub fn name(&self) -> Option<String>  // matrix-sdk-base-0.19.1/src/room/mod.rs:425 - reached through Deref<Target = BaseRoom>
+Poll start content: "m.poll" { question: {"m.text"}, answers: [{"m.id", "m.text"}] }  // ruma-events-0.35.2/src/poll/start.rs:37,176,268 - read as JSON, text blocks may be strings or arrays
+zip 9.3.0 (default-features = false): ZipWriter::new(W: Write + Seek) (zip-9.3.0/src/write.rs:606); start_file(name, SimpleFileOptions) (write.rs:1119); finish(self) -> ZipResult<W> (write.rs:1470); SimpleFileOptions::default().compression_method(CompressionMethod::Stored) (write.rs:231); ZipError (result.rs:15)

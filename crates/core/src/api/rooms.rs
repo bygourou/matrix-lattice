@@ -1,5 +1,7 @@
 //! Rooms contract: room list, room state, membership, spaces (W2). Owned by one workstream; append-only.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use super::{ErrorKind, EventId, MxcUri, RequestId, RoomId, UserId};
@@ -716,6 +718,25 @@ pub enum RoomsCmd {
         /// The content, as JSON text. It must be a JSON object.
         content: String,
     },
+    /// Exports a room's chat to `destination`, answered by [`RoomsEvt::ExportFinished`], with
+    /// [`RoomsEvt::ExportProgress`] while it reads. A failure answers `Event::Error`.
+    ExportChat {
+        /// Request answered by the export events.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+        /// What to export and how.
+        options: ExportOptions,
+        /// The file to write: the export itself, or a zip of it and `attachments/` when
+        /// attachments are included.
+        destination: PathBuf,
+    },
+    /// Cancels the export started by `request`. That export answers `Event::Error` (cancelled);
+    /// cancelling an export that is not running does nothing. No answer of its own.
+    CancelExport {
+        /// The request of the export to cancel.
+        request: RequestId,
+    },
 }
 
 /// Events from the rooms area.
@@ -982,6 +1003,57 @@ pub enum RoomsEvt {
         /// The request being answered.
         request: RequestId,
     },
+    /// Progress of the export started by `request`: the events read so far. Throttled.
+    ExportProgress {
+        /// The export request.
+        request: RequestId,
+        /// Events read so far.
+        events: u32,
+    },
+    /// Answer to [`RoomsCmd::ExportChat`]: the file written.
+    ExportFinished {
+        /// The request being answered.
+        request: RequestId,
+        /// The file written: the export itself, or the zip with its attachments.
+        path: PathBuf,
+        /// Events in the exported range (messages, state changes and reactions).
+        events: u32,
+        /// Attachments left out: over the size limit, or not downloadable.
+        skipped_attachments: u32,
+    },
+}
+
+/// What a chat export contains and how it is written.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExportOptions {
+    /// The output format.
+    pub format: ExportFormat,
+    /// The part of the room to export.
+    pub range: ExportRange,
+    /// Whether to include the attachments. The output is then a zip file.
+    pub attachments: bool,
+    /// Attachments larger than this many bytes are skipped.
+    pub max_attachment_bytes: u64,
+}
+
+/// The output formats of a chat export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExportFormat {
+    /// One self-contained HTML page.
+    Html,
+    /// One line per event.
+    PlainText,
+    /// The raw events, as received (decrypted when the keys are known).
+    Json,
+}
+
+/// The part of a room a chat export covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExportRange {
+    /// Every event of the room, from its first one.
+    Beginning,
+    /// The last `n` messages and the events between them. Counts messages, not state events.
+    LastMessages(u32),
 }
 
 /// Where the pagination of a space hierarchy stands.

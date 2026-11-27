@@ -581,6 +581,7 @@ impl App {
         match intent {
             screens::right_panel::Intent::Invite(room) => self.open_invite(room),
             screens::right_panel::Intent::ShareRoom(room) => self.open_share_room(room),
+            screens::right_panel::Intent::ExportChat(room) => self.open_export_chat(room),
             screens::right_panel::Intent::CopyRoomLink(room) => self.copy_room_link(room),
             screens::right_panel::Intent::ReportRoom(room) => {
                 self.report_room(room);
@@ -627,6 +628,23 @@ impl App {
             dialogs.share_room.open(room, via);
             Task::none()
         })
+    }
+
+    /// Opens the export chat dialog of `room`, dated today. Ignored while another dialog is open.
+    pub(super) fn open_export_chat(&mut self, room: RoomId) -> Task<Message> {
+        let name = self.room_name(&room);
+        let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+        self.open_dialog(Overlay::ExportChat, |dialogs| {
+            dialogs.export_chat.open(room, name, date);
+            Task::none()
+        })
+    }
+
+    /// Asks where to save a chat export, under the suggested `name`. The choice comes back as
+    /// [`Message::ExportChatPath`].
+    pub(super) fn export_chat_save(&self, name: String) -> Task<Message> {
+        let save = (self.host.save_file)(t!("w11-export-title"), name);
+        Task::perform(save, Message::ExportChatPath)
     }
 
     /// Copies the link of `room` to the clipboard (the room list's "Copy room link" and the right

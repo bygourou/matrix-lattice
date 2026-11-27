@@ -867,6 +867,33 @@ w11-share-room-copied = Copied
 w11-copied = Copied
 w11-share-room-creating = Creating link…
 w11-panel-share-room = Share room
+w11-panel-export-chat = Export chat
+w11-export-title = Export Chat
+w11-export-format-label = Format
+w11-export-format-html = HTML
+w11-export-format-text = Plain Text
+w11-export-format-json = JSON
+w11-export-range-label = Messages
+w11-export-range-all = From the beginning
+w11-export-range-last = Last messages
+w11-export-num-messages = Number of messages
+w11-export-num-messages-placeholder = Specify a number of messages
+w11-export-num-messages-invalid = Number of messages can only be a number between { $min } and { $max }
+w11-export-attachments = Include Attachments
+w11-export-size-limit = Size limit (MB)
+w11-export-size-invalid = Size can only be a number between { $min } MB and { $max } MB
+w11-export-action = Export
+w11-export-progress = Exporting… { $count ->
+    [one] 1 event
+   *[other] { $count } events
+}
+w11-export-done = Chat exported
+w11-export-done-skipped = Chat exported ({ $count ->
+    [one] 1 attachment skipped
+   *[other] { $count } attachments skipped
+})
+w11-export-failed = The chat could not be exported. Try again.
+w11-export-error-network = The chat could not be exported: the server could not be reached.
 w11-room-list-menu-copy-link = Copy room link
 w11-link-copied = Link copied
 

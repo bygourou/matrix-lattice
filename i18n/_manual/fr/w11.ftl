@@ -456,6 +456,20 @@ w11-share-room-copied = Copié
 w11-copied = Copié
 w11-share-room-creating = Création du lien…
 w11-panel-share-room = Partager le salon
+w11-panel-export-chat = Exporter la conversation
+w11-export-range-last = Derniers messages
+w11-export-size-limit = Taille maximale (Mo)
+w11-export-progress = Export en cours… { $count ->
+    [one] 1 événement
+   *[other] { $count } événements
+}
+w11-export-done = Conversation exportée
+w11-export-done-skipped = Conversation exportée ({ $count ->
+    [one] 1 pièce jointe ignorée
+   *[other] { $count } pièces jointes ignorées
+})
+w11-export-failed = La conversation n’a pas pu être exportée. Réessayez.
+w11-export-error-network = La conversation n’a pas pu être exportée : le serveur est injoignable.
 w11-room-list-menu-copy-link = Copier le lien du salon
 w11-keyboard-key-digits = 0-9
 w11-keyboard-action-toggle-user-menu = Menu du compte

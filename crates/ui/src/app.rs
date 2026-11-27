@@ -50,6 +50,7 @@ use crate::screens::dialogs::Finished;
 use crate::screens::dialogs::create_room::Outcome as CreateRoomOutcome;
 use crate::screens::dialogs::devtools::Outcome as DevtoolsOutcome;
 use crate::screens::dialogs::explore_rooms::Outcome as ExploreRoomsOutcome;
+use crate::screens::dialogs::export_chat::Outcome as ExportChatOutcome;
 use crate::screens::dialogs::feedback::Outcome as FeedbackOutcome;
 use crate::screens::dialogs::invite_unknown::{Invite, Outcome as InviteUnknownOutcome};
 use crate::screens::dialogs::quick_switcher::Outcome as SwitcherOutcome;
@@ -221,6 +222,9 @@ pub enum Overlay {
     RoomPreview,
     /// The share-room dialog: the link of a room, to copy (`screens::dialogs::share_room`).
     ShareRoom,
+    /// The export chat dialog: the format, the range and the attachments of a room's export
+    /// (`screens::dialogs::export_chat`).
+    ExportChat,
     /// The debug logs dialog: notes and the recent logs sent to the bug report server
     /// (`screens::dialogs::rageshake`).
     Rageshake,
@@ -276,6 +280,8 @@ pub enum Message {
     FilesPicked(Vec<PathBuf>),
     /// The destination chosen for a media file to save, `None` when the dialog was cancelled.
     SaveMediaTo(MediaRef, Option<PathBuf>),
+    /// The destination chosen for a chat export, `None` when the save dialog was cancelled.
+    ExportChatPath(Option<PathBuf>),
     /// The destination chosen for the room keys export, `None` when the dialog was cancelled.
     KeysExportPath(Option<PathBuf>),
     /// The file chosen to import room keys from; empty when the dialog was cancelled.
@@ -1105,6 +1111,10 @@ impl App {
                 Task::none()
             }
             Message::SaveMediaTo(_, None) => Task::none(),
+            Message::ExportChatPath(destination) => {
+                self.dialogs.export_chat.path_chosen(destination);
+                Task::none()
+            }
             Message::RecoveryKeyPath(Some(path)) => self.write_recovery_key(path),
             Message::RecoveryKeyPath(None) => Task::none(),
             Message::RecoveryKeySaved(true) => {
@@ -1309,6 +1319,13 @@ impl App {
                             self.overlay = None;
                         }
                     }
+                    // Refused while the export runs or its save dialog is open: the dialog stays.
+                    Some(Overlay::ExportChat) => {
+                        self.dialogs.export_chat.cancel();
+                        if !self.dialogs.export_chat.is_open() {
+                            self.overlay = None;
+                        }
+                    }
                     Some(Overlay::Rageshake) => {
                         self.dialogs.rageshake.cancel();
                         if !self.dialogs.rageshake.is_open() {
@@ -1396,6 +1413,10 @@ impl App {
                 let task = self.dialogs.update(m).map(Message::Dialogs);
                 let task = match self.dialogs.take_clipboard() {
                     Some(text) => Task::batch([task, iced::clipboard::write(text)]),
+                    None => task,
+                };
+                let task = match self.dialogs.take_export_save() {
+                    Some(name) => Task::batch([task, self.export_chat_save(name)]),
                     None => task,
                 };
                 match self.dialogs.rageshake.take_request() {

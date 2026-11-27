@@ -31,6 +31,12 @@ pub enum RoomsError {
     /// A room has unread messages but no known latest event, so no receipt can be sent.
     #[error("no event to mark read")]
     NoReceiptTarget,
+    /// The chat export failed: reading the room, writing the file, or the output format.
+    #[error("{0}")]
+    Export(String),
+    /// The chat export was cancelled before it finished.
+    #[error("export cancelled")]
+    ExportCancelled,
 }
 
 impl RoomsError {
@@ -48,8 +54,10 @@ impl RoomsError {
             Self::RoomNotFound | Self::SpaceUnreadable => ErrorKind::NotFound,
             Self::NotLoggedIn => ErrorKind::Auth,
             Self::Timeout => ErrorKind::Network,
-            Self::NoReceiptTarget => ErrorKind::Other(self.to_string()),
-            Self::Sdk(message) | Self::InvalidContent(message) => ErrorKind::Other(message.clone()),
+            Self::NoReceiptTarget | Self::ExportCancelled => ErrorKind::Other(self.to_string()),
+            Self::Sdk(message) | Self::InvalidContent(message) | Self::Export(message) => {
+                ErrorKind::Other(message.clone())
+            }
             Self::Http(err) => http_kind(err),
         }
     }

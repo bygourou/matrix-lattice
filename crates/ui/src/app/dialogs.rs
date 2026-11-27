@@ -344,6 +344,18 @@ impl App {
             }
             Finished::RoomPreview(RoomPreviewOutcome::Closed) => (Overlay::RoomPreview, None),
             Finished::ShareRoom(ShareRoomOutcome::Closed) => (Overlay::ShareRoom, None),
+            Finished::ExportChat(ExportChatOutcome::Closed) => (Overlay::ExportChat, None),
+            Finished::ExportChat(ExportChatOutcome::Exported {
+                skipped_attachments,
+            }) => {
+                let text = if skipped_attachments == 0 {
+                    t!("w11-export-done")
+                } else {
+                    t!("w11-export-done-skipped", count = skipped_attachments)
+                };
+                self.success_toast(text);
+                (Overlay::ExportChat, None)
+            }
             Finished::Rageshake(RageshakeOutcome::Closed) => (Overlay::Rageshake, None),
             Finished::Devtools(DevtoolsOutcome::Closed) => (Overlay::Devtools, None),
             // The debug logs are asked for from the feedback dialog: its place is taken by them.

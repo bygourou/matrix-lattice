@@ -19,7 +19,7 @@ mod reactions;
 mod receipts;
 mod registry;
 mod room_lists;
-mod sanitize;
+pub(crate) mod sanitize;
 mod send;
 mod state;
 pub(crate) mod taps;

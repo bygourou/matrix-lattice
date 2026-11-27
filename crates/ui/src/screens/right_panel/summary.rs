@@ -133,6 +133,11 @@ pub fn view<'a>(
                 Message::Invite,
             ))
             .push(row_button(
+                Icon::Download,
+                t!("w11-panel-export-chat"),
+                Message::ExportChat,
+            ))
+            .push(row_button(
                 Icon::Settings,
                 t!("w6-panel-settings"),
                 Message::OpenSettings,

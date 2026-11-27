@@ -124,6 +124,15 @@ impl App {
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::ShareRoom(m)));
                 modal::modal(base, dialog, Some(Message::CloseOverlay))
             }
+            Some(Overlay::ExportChat) => {
+                // Refused while the export runs: the scrim and the close button do nothing then.
+                let busy = self.dialogs.export_chat.busy();
+                let dialog = self
+                    .dialogs
+                    .export_chat
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::ExportChat(m)));
+                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+            }
             Some(Overlay::Rageshake) => {
                 let dialog = self
                     .dialogs
@@ -186,6 +195,7 @@ impl App {
                     | Overlay::ExploreRooms
                     | Overlay::RoomPreview
                     | Overlay::ShareRoom
+                    | Overlay::ExportChat
                     | Overlay::Rageshake
                     | Overlay::Devtools
                     | Overlay::Feedback

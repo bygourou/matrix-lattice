@@ -86,6 +86,11 @@ impl State {
                     self.intents.push(Intent::ShareRoom(room));
                 }
             }
+            Message::ExportChat => {
+                if let Some(room) = self.room_id.clone() {
+                    self.intents.push(Intent::ExportChat(room));
+                }
+            }
             Message::CopyLink => {
                 if let Some(room) = self.room_id.clone() {
                     self.intents.push(Intent::CopyRoomLink(room));
