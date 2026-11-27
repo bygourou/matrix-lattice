@@ -91,12 +91,15 @@ impl PageView for OverlaysPage {
         );
         let sidebar = container(vertical(&items, &self.selected, Msg::Tab)).width(SIDEBAR_WIDTH);
         let body = text(format!("Selected tab: {selected_label}"));
-        let mut content: Element<'_, Msg> = column![bar, row![sidebar, body].spacing(spacing)]
+        let content: Element<'_, Msg> = column![bar, row![sidebar, body].spacing(spacing)]
             .spacing(spacing)
             .padding(spacing)
             .width(Length::Fill)
             .height(Length::Fixed(STAGE_HEIGHT))
             .into();
+
+        // The toasts sit under the dialog, as in the app (the shell draws them before the modal).
+        let mut content: Element<'_, Msg> = overlay(content, &self.toasts);
 
         if self.dialog_open
             && let Some(spec) = &self.spec.dialog
@@ -110,7 +113,7 @@ impl PageView for OverlaysPage {
             content = modal(content, dialog, on_dismiss);
         }
 
-        overlay(content, &self.toasts).map(PageMsg::new)
+        content.map(PageMsg::new)
     }
 
     /// Applies a message to the page's state, and logs what the user decided.

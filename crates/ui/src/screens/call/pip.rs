@@ -1,7 +1,8 @@
 //! The picture-in-picture card of a call the shell shows while another room is open (W8): the
-//! picture of the focus of the call (see [`super::tiles::spotlight_focus`]), the room name, the
-//! microphone and the leave. A click on the picture returns to the room of the call; the controls
-//! do not.
+//! picture of the focus of the call (see [`super::tiles::spotlight_focus`]), the room name, and the
+//! microphone, camera, share and leave buttons. A click on the picture returns to the room of the
+//! call; the controls do not. The share button starts the picker in the call view, so the card
+//! opens the room for it (see `App::call_view_message`).
 
 use iced::alignment::Vertical;
 use iced::widget::{column, container, row, text};
@@ -12,6 +13,8 @@ use super::view;
 use super::{CallMessage, CallScreen};
 use crate::theme;
 use crate::widgets::button;
+use crate::widgets::icon::{Icon, IconButtonSize, round_icon_button_labelled};
+use crate::widgets::tooltip::Position;
 
 /// Width of the picture of the card, in px.
 const WIDTH: f32 = 240.0;
@@ -32,7 +35,7 @@ pub fn pip<'a>(state: &'a CallScreen, room_name: &str) -> Element<'a, CallMessag
     );
 
     let enabled = state.leaving.is_none();
-    let [mic, _camera] = view::media_buttons(
+    let [mic, camera] = view::media_buttons(
         &tokens,
         state.local.mic_muted,
         state.local.camera_on,
@@ -42,15 +45,28 @@ pub fn pip<'a>(state: &'a CallScreen, room_name: &str) -> Element<'a, CallMessag
         .size(tokens.font.size_body_sm)
         .color(colors.text_primary)
         .width(Length::Fill);
-    let controls = row![name, mic, view::leave_button(&tokens, enabled)]
+
+    let mut buttons: Vec<Element<'a, CallMessage>> = vec![mic, camera];
+    if state.local.screen_share_available || state.local.screen_sharing {
+        let (label, message) = view::share_action(state.local.screen_sharing);
+        buttons.push(round_icon_button_labelled(
+            Icon::Share,
+            IconButtonSize::Medium,
+            enabled.then_some(message),
+            &label,
+            Position::Top,
+        ));
+    }
+    buttons.push(view::leave_button(&tokens, enabled));
+    let controls = row(buttons)
         .spacing(tokens.space.x2)
         .align_y(Vertical::Center);
 
     let fill = colors.bg_subtle_primary;
     let outline = colors.border_interactive_secondary;
     let radius = tokens.radius.md;
-    // The card is as wide as its picture: the name row would otherwise take the whole corner.
-    container(column![card, controls].spacing(tokens.space.x1))
+    // The card is as wide as its picture: the name and the buttons stack under it.
+    container(column![card, name, controls].spacing(tokens.space.x1))
         .padding(tokens.space.x1)
         .width(Length::Fixed(WIDTH + 2.0 * tokens.space.x1))
         .style(move |_| container::Style {

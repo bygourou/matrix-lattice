@@ -3,7 +3,7 @@
 //! `scroll` step moves the rows. Timeline fixtures log the load-more requests they raise.
 
 use iced::Element;
-use iced::widget::{column, text};
+use iced::widget::{column, container, text};
 use ui::widgets::virtual_list::{self, Edge, State};
 
 use crate::fixtures::widgets::virtual_list::{Row, rows};
@@ -46,6 +46,12 @@ struct VirtualListPage {
 
 impl PageView for VirtualListPage {
     fn view(&self) -> Element<'_, PageMsg> {
+        // The list draws nothing without rows: the gallery says so (the widget has no empty state).
+        if self.state.items().is_empty() {
+            return container(text("No rows: the list is empty."))
+                .padding(16.0)
+                .into();
+        }
         virtual_list::virtual_list(&self.state, row_view, PageMsg::new)
     }
 

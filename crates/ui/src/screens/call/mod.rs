@@ -49,6 +49,7 @@ fn no_media() -> LocalMediaVm {
         mic_muted: false,
         camera_on: false,
         screen_sharing: false,
+        screen_share_available: false,
     }
 }
 
@@ -230,6 +231,12 @@ impl CallScreen {
                 .call
                 .as_ref()
                 .is_some_and(|call| !call.members.is_empty())
+    }
+
+    /// Whether the screen has nothing to draw: no call, no lobby, no join and no error. Its view is
+    /// then empty, and the room shows no call banner.
+    pub fn is_idle(&self) -> bool {
+        self.lobby.is_none() && self.joining.is_none() && self.error.is_none() && !self.has_call()
     }
 
     /// Handles a message.
@@ -485,6 +492,9 @@ impl CallScreen {
         } else if matches!(self.sharing, Some((pending, _)) if pending == request) {
             self.sharing = None;
             self.error = Some(t!("w8-call-share-failed"));
+        } else if self.listing == Some(request) {
+            self.listing = None;
+            self.error = Some(t!("w8-call-share-list-failed"));
         } else {
             self.lobby_error(request);
         }

@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use iced::widget::{column, container, text};
+use iced::widget::{column, container, row, text};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{Member, MemberState};
 
@@ -107,6 +107,13 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
     let mut content = column![avatar, id]
         .spacing(tokens.space.x2)
         .width(Length::Fill);
+    if member.state == MemberState::Invited {
+        content = content.push(
+            text(t!("w6-panel-section-invited"))
+                .size(tokens.font.size_body_sm)
+                .color(colors.text_secondary),
+        );
+    }
     match actions.own_power {
         Some(own) => content = content.push(power_section(member, own)),
         None => {
@@ -240,8 +247,21 @@ fn confirm_section<'a>(
             .size(tokens.font.size_body_md)
             .color(colors.text_primary),
         text_field(None, reason, &t!("w6-panel-reason"), Message::Reason),
-        button::destructive_primary(&t!("w6-panel-confirm"), Some(Message::ConfirmAction)),
-        button::secondary(&t!("w6-panel-cancel"), Some(Message::CancelAction)),
+        row![
+            button::wide(
+                Kind::DestructivePrimary,
+                &t!("w6-panel-confirm"),
+                Some(Message::ConfirmAction),
+                Size::Medium,
+            ),
+            button::wide(
+                Kind::Secondary,
+                &t!("w6-panel-cancel"),
+                Some(Message::CancelAction),
+                Size::Medium,
+            ),
+        ]
+        .spacing(tokens.space.x2),
     ]
     .spacing(tokens.space.x2)
     .into()
