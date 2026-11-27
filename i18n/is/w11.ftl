@@ -312,6 +312,7 @@ w11-invite-title = Bjóða í { $room }
 w11-invite-go = Bjóða
 w11-invite-anyway = Bjóða samt
 w11-verify-user-waiting = Bíð eftir að { $user } samþykki…
+w11-verify-waiting-device = Bíð eftir að { $device } samþykki…
 w11-explore-rooms-title = Kanna spjallrásir
 w11-explore-rooms-search-label = Leita að spjallrásum
 w11-explore-rooms-join = Taka þátt

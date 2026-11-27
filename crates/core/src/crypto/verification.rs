@@ -115,17 +115,63 @@ pub(super) async fn watch(flows: &Flows, ctx: &CoreCtx) {
 }
 
 /// Handles `CryptoCmd::RequestVerification`: asks `user` (or our own other devices when `None`)
-/// to verify. Answers `VerificationStarted`.
+/// to verify, or only `device` of our own user when it is `Some`. Answers `VerificationStarted`.
 pub(super) async fn request(
     request: RequestId,
     user: Option<UserId>,
+    device: Option<DeviceId>,
     flows: &Flows,
     ctx: &CoreCtx,
 ) {
     let Some(client) = client_or_report(Some(request), ctx) else {
         return;
     };
-    let Some(target) = target_user(&client, user) else {
+    match device {
+        Some(device) => request_device(request, user, device, &client, flows, ctx).await,
+        None => request_user(request, user, &client, flows, ctx).await,
+    }
+}
+
+/// Asks one of our own devices to verify. `user` must be `None` or our own id.
+async fn request_device(
+    request: RequestId,
+    user: Option<UserId>,
+    device: DeviceId,
+    client: &Client,
+    flows: &Flows,
+    ctx: &CoreCtx,
+) {
+    let Some(own) = client.user_id().map(ToOwned::to_owned) else {
+        return ctx.error(Area::Crypto, Some(request), CryptoError::NoClient.kind());
+    };
+    if user.is_some_and(|user| user.0.as_str() != own.as_str()) {
+        let why = "device verification is only for our own user".to_owned();
+        return ctx.error(Area::Crypto, Some(request), ErrorKind::Other(why));
+    }
+    let device_id = matrix_sdk::ruma::OwnedDeviceId::from(device.0.as_str());
+    let device = match client.encryption().get_device(&own, &device_id).await {
+        Ok(Some(device)) => device,
+        Ok(None) => return ctx.error(Area::Crypto, Some(request), ErrorKind::NotFound),
+        Err(err) => {
+            tracing::warn!(error = %err, "verification: device store failed");
+            return ctx.error(Area::Crypto, Some(request), ErrorKind::Crypto);
+        }
+    };
+    match device.request_verification().await {
+        Ok(sent) => started(request, sent, flows, ctx),
+        Err(err) => report(Some(request), ctx, CryptoError::from(err)),
+    }
+}
+
+/// Asks `user` (or our own other devices when `None`) to verify.
+async fn request_user(
+    request: RequestId,
+    user: Option<UserId>,
+    client: &Client,
+    flows: &Flows,
+    ctx: &CoreCtx,
+) {
+    let Some(target) = target_user(client, user) else {
         ctx.error(Area::Crypto, Some(request), CryptoError::NoClient.kind());
         return;
     };
@@ -144,13 +190,7 @@ pub(super) async fn request(
         return ctx.error(Area::Crypto, Some(request), ErrorKind::NotFound);
     };
     match identity.request_verification().await {
-        Ok(sent) => {
-            ctx.emit(Event::Crypto(CryptoEvt::VerificationStarted {
-                request,
-                flow: flow_of(&sent),
-            }));
-            track(ctx, &flows.trackers, sent);
-        }
+        Ok(sent) => started(request, sent, flows, ctx),
         Err(RequestVerificationError::Sdk(err)) => {
             report(Some(request), ctx, CryptoError::from(err));
         }
@@ -159,6 +199,15 @@ pub(super) async fn request(
             ctx.error(Area::Crypto, Some(request), ErrorKind::Crypto);
         }
     }
+}
+
+/// Tells the UI that `sent` is on its way, and follows it.
+fn started(request: RequestId, sent: VerificationRequest, flows: &Flows, ctx: &CoreCtx) {
+    ctx.emit(Event::Crypto(CryptoEvt::VerificationStarted {
+        request,
+        flow: flow_of(&sent),
+    }));
+    track(ctx, &flows.trackers, sent);
 }
 
 /// Handles `CryptoCmd::AcceptVerification`: accepts the request.
@@ -574,7 +623,7 @@ mod tests {
         let flows = Flows::default();
         let id = RequestId::next();
 
-        request(id, None, &flows, &ctx).await;
+        request(id, None, None, &flows, &ctx).await;
 
         assert_eq!(drain(&mut rx), vec![auth_error(Some(id))]);
     }
@@ -641,7 +690,14 @@ mod tests {
         let flows = Flows::default();
         let id = RequestId::next();
 
-        request(id, Some(UserId::from("@nobody:localhost")), &flows, &ctx).await;
+        request(
+            id,
+            Some(UserId::from("@nobody:localhost")),
+            None,
+            &flows,
+            &ctx,
+        )
+        .await;
 
         assert_eq!(
             drain(&mut rx),
@@ -649,6 +705,53 @@ mod tests {
                 area: Area::Crypto,
                 request: Some(id),
                 kind: ErrorKind::NotFound,
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn request_for_an_unknown_device_reports_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, client, _data) = logged_in(AccountData::default()).await;
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client));
+        let flows = Flows::default();
+        let id = RequestId::next();
+
+        request(id, None, Some(DeviceId::from("NOSUCHDEVICE")), &flows, &ctx).await;
+
+        assert_eq!(
+            drain(&mut rx),
+            vec![Event::Error {
+                area: Area::Crypto,
+                request: Some(id),
+                kind: ErrorKind::NotFound,
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn device_request_for_another_user_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, client, _data) = logged_in(AccountData::default()).await;
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client));
+        let flows = Flows::default();
+        let id = RequestId::next();
+
+        request(
+            id,
+            Some(UserId::from("@other:localhost")),
+            Some(DeviceId::from("ANYDEVICE")),
+            &flows,
+            &ctx,
+        )
+        .await;
+
+        assert_eq!(
+            drain(&mut rx),
+            vec![Event::Error {
+                area: Area::Crypto,
+                request: Some(id),
+                kind: ErrorKind::Other("device verification is only for our own user".to_owned()),
             }]
         );
     }

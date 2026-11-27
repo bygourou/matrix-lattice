@@ -754,6 +754,7 @@ w11-invite-done = { $count ->
 }
 w11-verify-user-title = Vérifier { $user }
 w11-verify-user-waiting = En attente d’acceptation par { $user }…
+w11-verify-waiting-device = En attente de l’acceptation sur { $device }…
 w11-verify-user-done = Vous avez vérifié { $user }.
 w11-explore-rooms-title = Parcourir les salons
 w11-explore-rooms-search-label = Rechercher des salons

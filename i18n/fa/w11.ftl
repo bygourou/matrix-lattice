@@ -241,6 +241,7 @@ w11-invite-title = دعوت به { $room }
 w11-invite-go = دعوت
 w11-invite-anyway = به هر حال دعوت کن
 w11-verify-user-waiting = منتظر قبول کردن توسط { $user }…
+w11-verify-waiting-device = منتظر قبول کردن توسط { $device }…
 w11-explore-rooms-title = جستجو در اتاق ها
 w11-explore-rooms-join = پیوستن
 w11-explore-rooms-view = مشاهده

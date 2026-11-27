@@ -40,6 +40,14 @@ pub enum Entry {
     ResetIdentity,
     /// Verify another user (right panel, F50): a request to the user, then the SAS.
     VerifyUser(UserId),
+    /// Verify another of our devices (Sessions tab "Verify" button): a request to that device
+    /// only, then the SAS. `name` is the device as the row shows it.
+    VerifyOtherDevice {
+        /// The device to verify.
+        device: DeviceId,
+        /// The device name shown in the waiting step.
+        name: String,
+    },
 }
 
 /// What the screen asks the app to do.
@@ -222,7 +230,10 @@ impl State {
         self.entry = Some(entry.clone());
         match entry {
             Entry::VerifyDevice => self.step = Step::Choose,
-            Entry::VerifyUser(user) => self.request_verification(Some(user)),
+            Entry::VerifyUser(user) => self.request_verification(Some(user), None),
+            Entry::VerifyOtherDevice { device, .. } => {
+                self.request_verification(None, Some(device));
+            }
             Entry::SetUpRecovery => self.request(
                 |request| CryptoCmd::EnableRecovery {
                     request,
@@ -293,7 +304,7 @@ impl State {
             Message::DeclineIncoming(flow) => self.decline_incoming(&flow),
             Message::VerifyWithDevice => {
                 self.abandon();
-                self.request_verification(None);
+                self.request_verification(None, None);
             }
             Message::UseRecoveryKey => self.step = Step::EnterKey { problem: None },
             Message::CantConfirm | Message::ForgotRecoveryKey => {
@@ -552,12 +563,17 @@ impl State {
         }
     }
 
-    /// Asks to verify with `user`, or with our other devices when `user` is `None`. The caller
-    /// ends what was running first: the entry it sets must survive this request.
-    fn request_verification(&mut self, user: Option<UserId>) {
+    /// Asks to verify with `user`, or with our other devices when `user` is `None`; with only
+    /// `device` (our own) when it is `Some`. The caller ends what was running first: the entry it
+    /// sets must survive this request.
+    fn request_verification(&mut self, user: Option<UserId>, device: Option<DeviceId>) {
         self.we_started = true;
         self.request(
-            |request| CryptoCmd::RequestVerification { request, user },
+            |request| CryptoCmd::RequestVerification {
+                request,
+                user,
+                device,
+            },
             Step::Waiting,
         );
     }
@@ -629,7 +645,9 @@ impl State {
     fn recovery_entry(&self) -> bool {
         !matches!(
             self.entry,
-            None | Some(Entry::VerifyDevice | Entry::VerifyUser(_))
+            None | Some(
+                Entry::VerifyDevice | Entry::VerifyUser(_) | Entry::VerifyOtherDevice { .. }
+            )
         )
     }
 
@@ -689,7 +707,7 @@ fn entry_title(entry: Option<&Entry>) -> String {
         Some(Entry::EnterRecoveryKey) => t!("w6-recovery-enter-title"),
         Some(Entry::ResetIdentity) => t!("w6-recovery-reset-title"),
         Some(Entry::VerifyUser(user)) => t!("w11-verify-user-title", user = user.as_str()),
-        Some(Entry::VerifyDevice) | None => t!("w6-verify-title"),
+        Some(Entry::VerifyDevice | Entry::VerifyOtherDevice { .. }) | None => t!("w6-verify-title"),
     }
 }
 
@@ -903,6 +921,33 @@ mod tests {
             t!("w11-verify-user-title", user = "@bob:example.org")
         );
         assert!(!state.recovery_entry(), "a user check is not a recovery");
+    }
+
+    #[test]
+    fn verify_other_device_requests_only_that_device() {
+        let mut state = State::default();
+        state.start(Entry::VerifyOtherDevice {
+            device: DeviceId::from("BOB1"),
+            name: "Bob's laptop".to_owned(),
+        });
+        let outbox = state.take_outbox();
+        assert!(
+            matches!(
+                outbox.as_slice(),
+                [Command::Crypto(CryptoCmd::RequestVerification {
+                    user: None,
+                    device: Some(device),
+                    ..
+                })] if *device == DeviceId::from("BOB1")
+            ),
+            "{outbox:?}"
+        );
+        assert!(matches!(state.step, Step::Waiting), "skips the choice");
+        assert_eq!(
+            device::waiting_text(&state),
+            t!("w11-verify-waiting-device", device = "Bob's laptop")
+        );
+        assert!(!state.recovery_entry(), "a device check is not a recovery");
     }
 
     #[test]

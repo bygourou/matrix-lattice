@@ -816,6 +816,8 @@ w11-invite-done = { $count ->
 # user verification). The waiting and done lines name the user.
 w11-verify-user-title = Verify { $user }
 w11-verify-user-waiting = Waiting for { $user } to accept…
+# Verify another device from the Sessions tab: the waiting line names the device.
+w11-verify-waiting-device = Waiting for { $device } to accept…
 w11-verify-user-done = You have verified { $user }.
 
 # Explore rooms dialog (F44c), from element-web's public room directory (SpotlightDialog). Element

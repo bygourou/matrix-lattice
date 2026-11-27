@@ -337,6 +337,7 @@ w11-invite-title = Mời tham gia { $room }
 w11-invite-go = Mời
 w11-invite-anyway = Vẫn mời
 w11-verify-user-waiting = Đang chờ { $user } chấp nhận…
+w11-verify-waiting-device = Đang chờ { $device } chấp nhận…
 w11-explore-rooms-title = Khám phá các phòng
 w11-explore-rooms-search-label = Tìm kiếm phòng
 w11-explore-rooms-join = Tham gia

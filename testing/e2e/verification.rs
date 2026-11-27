@@ -29,6 +29,7 @@ async fn two_devices_verify_with_emoji() {
     device_a.send(Command::Crypto(CryptoCmd::RequestVerification {
         request,
         user: None,
+        device: None,
     }));
     let Event::Crypto(CryptoEvt::VerificationStarted { flow: flow_a, .. }) = device_a
         .wait("the verification started on device A", |event| {

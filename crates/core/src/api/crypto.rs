@@ -325,6 +325,9 @@ pub enum CryptoCmd {
         request: RequestId,
         /// The user to verify, or `None` for our own other devices.
         user: Option<UserId>,
+        /// Only for our own user: request verification with this device alone (`user` must be
+        /// `None` or our own id). `None` asks all the devices of `user`.
+        device: Option<DeviceId>,
     },
     /// 4.4: accept an incoming request.
     AcceptVerification {

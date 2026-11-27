@@ -71,8 +71,12 @@ impl AreaHandler for CryptoHandler {
                 identity_reset::cancel(request, &self.resets, ctx).await;
             }
             CryptoCmd::WatchVerification => verification::watch(&self.flows, ctx).await,
-            CryptoCmd::RequestVerification { request, user } => {
-                verification::request(request, user, &self.flows, ctx).await;
+            CryptoCmd::RequestVerification {
+                request,
+                user,
+                device,
+            } => {
+                verification::request(request, user, device, &self.flows, ctx).await;
             }
             CryptoCmd::AcceptVerification { flow } => verification::accept(flow, ctx).await,
             CryptoCmd::CancelVerification { flow } => verification::cancel(flow, ctx).await,

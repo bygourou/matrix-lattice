@@ -107,6 +107,9 @@ pub fn view(state: &State) -> Element<'_, Message> {
 pub(super) fn waiting_text(state: &State) -> String {
     match &state.entry {
         Some(Entry::VerifyUser(user)) => t!("w11-verify-user-waiting", user = user.as_str()),
+        Some(Entry::VerifyOtherDevice { name, .. }) => {
+            t!("w11-verify-waiting-device", device = name.as_str())
+        }
         _ => t!("w6-verify-waiting"),
     }
 }

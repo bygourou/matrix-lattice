@@ -337,6 +337,7 @@ w11-invite-title = Πρόσκληση στο { $room }
 w11-invite-go = Πρόσκληση
 w11-invite-anyway = Πρόσκληση ούτως ή άλλως
 w11-verify-user-waiting = Αναμονή αποδοχής από { $user }…
+w11-verify-waiting-device = Αναμονή αποδοχής από { $device }…
 w11-explore-rooms-title = Εξερευνήστε αίθουσες
 w11-explore-rooms-search-label = Αναζητήστε δωμάτια
 w11-explore-rooms-join = Συμμετοχή

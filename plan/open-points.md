@@ -58,6 +58,3 @@ Audited against the code; everything else in those files was done.
 - **Parity audit** (9.7): go through the element-web settings tabs and features once M3 items land.
 - **Encrypted-file secret store** uses PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305, not argon2 (deliberate deviation).
 - **Process:** merge train, contract arbitration (`plan/contract-requests/README.md`; open: `w8-1` camera port) and harness upkeep are continuous W9 duties.
-
-## Small follow-ups from the harness switch
-- Sessions tab Verify opens the account-wide flow (`Entry::VerifyDevice`), so on another device's row the button does not target that device. Either show it only where it makes sense or add a device-targeted entry (core has no per-device request).

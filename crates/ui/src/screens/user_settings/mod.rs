@@ -974,16 +974,21 @@ mod tests {
     }
 
     #[test]
-    fn sessions_verify_asks_the_dialog_for_the_device_verification() {
+    fn sessions_verify_asks_the_dialog_for_that_device() {
         let mut state = State::default();
         state.open(Some(alice()));
         let _ = state.update(Message::Select(Section::Sessions));
 
-        let _ = state.update(Message::Sessions(sessions::Message::Verify));
+        let _ = state.update(Message::Sessions(sessions::Message::Verify(
+            DeviceId::from("BOB1"),
+        )));
 
         assert_eq!(
             state.take_intents(),
-            [Intent::OpenVerification(Entry::VerifyDevice)]
+            [Intent::OpenVerification(Entry::VerifyOtherDevice {
+                device: DeviceId::from("BOB1"),
+                name: "BOB1".to_owned(),
+            })]
         );
     }
 

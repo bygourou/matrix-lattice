@@ -429,6 +429,7 @@ w11-invite-done = { $count ->
 # d’utilisateur d’element-web). Les lignes d’attente et de fin nomment l’utilisateur.
 w11-verify-user-title = Vérifier { $user }
 w11-verify-user-done = Vous avez vérifié { $user }.
+w11-verify-waiting-device = En attente de l’acceptation sur { $device }…
 
 # Boîte de dialogue Explorer les salons (F44c), d’après l’annuaire public de salons d’element-web (SpotlightDialog).
 # Element fournit le titre (« Explorer les salons »), « Rejoindre », « Voir », « Adhésion… », « Aucun résultat » et

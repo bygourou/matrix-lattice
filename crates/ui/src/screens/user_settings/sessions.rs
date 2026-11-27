@@ -129,9 +129,9 @@ pub enum Message {
     CancelLink,
     /// Closes the link once it is done or has failed.
     CloseLink,
-    /// Starts verifying this device: the flow opens over the dialog (the Verify button of an
-    /// unverified device).
-    Verify,
+    /// Starts verifying the device of the row: the flow opens over the dialog (the Verify button
+    /// of an unverified device). On the current device it verifies this session instead.
+    Verify(DeviceId),
 }
 
 impl State {
@@ -196,7 +196,9 @@ impl State {
     /// do: the verification flow opens over it.
     pub fn update(&mut self, message: Message, outbox: &mut Vec<Command>) -> Option<Intent> {
         match message {
-            Message::Verify => return Some(Intent::OpenVerification(Entry::VerifyDevice)),
+            Message::Verify(device) => {
+                return Some(Intent::OpenVerification(self.verify_entry(device)));
+            }
             Message::Retry => self.load(outbox),
             Message::Toggle(device, on) => self.toggle(device, on),
             Message::RemoveOne(device) => self.remove_one(device),
@@ -456,7 +458,8 @@ impl State {
             head.push(button::secondary(&t!("w11-sessions-rename"), rename).into());
         }
         if offers_verify(device.verification) {
-            head.push(button::secondary(&t!("w11-sessions-verify"), Some(Message::Verify)).into());
+            let verify = Message::Verify(device.id.clone());
+            head.push(button::secondary(&t!("w11-sessions-verify"), Some(verify)).into());
         }
         if editable && !current {
             let busy = self.sign_out_request.is_some();
@@ -687,6 +690,20 @@ impl State {
 
     /// Opens the rename form of a device, unless a rename is in flight or the list is the
     /// provider's.
+    /// The verification entry for the device of a row: this session for the current device, the
+    /// device itself for the others (named as the row shows it).
+    fn verify_entry(&self, device: DeviceId) -> Entry {
+        let known = match &self.status {
+            Status::Loaded(devices) if device == devices.current => return Entry::VerifyDevice,
+            Status::Loaded(devices) => devices.devices.iter().find(|own| own.id == device),
+            _ => None,
+        };
+        let name = known
+            .and_then(|own| own.name.clone())
+            .unwrap_or_else(|| device.as_str().to_owned());
+        Entry::VerifyOtherDevice { device, name }
+    }
+
     fn start_rename(&mut self, device: DeviceId) {
         if self.rename_request.is_some() {
             return;
@@ -1502,11 +1519,44 @@ mod tests {
     }
 
     #[test]
-    fn verify_opens_the_device_verification() {
+    fn verify_on_another_device_targets_that_device() {
         let mut state = listed_state();
         let mut out = Vec::new();
 
-        let intent = state.update(Message::Verify, &mut out);
+        let intent = state.update(Message::Verify(DeviceId::from(BOB)), &mut out);
+
+        assert_eq!(
+            intent,
+            Some(Intent::OpenVerification(Entry::VerifyOtherDevice {
+                device: DeviceId::from(BOB),
+                name: "Bob's laptop".to_owned(),
+            }))
+        );
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn verify_on_a_device_without_name_uses_its_id() {
+        let mut state = listed_state();
+        let mut out = Vec::new();
+
+        let intent = state.update(Message::Verify(DeviceId::from(CAROL)), &mut out);
+
+        assert_eq!(
+            intent,
+            Some(Intent::OpenVerification(Entry::VerifyOtherDevice {
+                device: DeviceId::from(CAROL),
+                name: CAROL.to_owned(),
+            }))
+        );
+    }
+
+    #[test]
+    fn verify_on_the_current_device_verifies_this_session() {
+        let mut state = listed_state();
+        let mut out = Vec::new();
+
+        let intent = state.update(Message::Verify(DeviceId::from(CURRENT)), &mut out);
 
         assert_eq!(intent, Some(Intent::OpenVerification(Entry::VerifyDevice)));
         assert!(out.is_empty());

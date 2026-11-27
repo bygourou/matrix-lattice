@@ -289,6 +289,7 @@ w11-invite-title = მოიწვიე{ $room }
 w11-invite-go = მოწვევა
 w11-invite-anyway = მოიწვიე მაინც
 w11-verify-user-waiting = ელოდება{ $user } მიღება…
+w11-verify-waiting-device = ელოდება{ $device } მიღება…
 w11-explore-rooms-title = ოთახების დათავლიერება
 w11-explore-rooms-search-label = ოთახების ძებნა
 w11-explore-rooms-join = შეუერთდი
