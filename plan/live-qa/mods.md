@@ -1,11 +1,18 @@
 # Live QA: mods (extras: the elements-modding features shipped natively)
-Date: -   Commit: -   Tester: -
-Sessions: mods-alice (--user alice), mods-bob (--user bob). Read docs/reference-map.md for the features in scope first
-C1 | TODO | steps: alice: open the settings; tree 25 | expected: the extras (mods) settings tab or section is listed; if none exists, SKIP with "no mods tab" | got: - | shot: -
-C2 | TODO | steps: alice: in General, type "teh quick brown fox" (autocorrect candidate); key enter | expected: if the autocorrect mod is on, the typo is fixed in the sent text; off = sent as-is | got: - | shot: -
-C3 | TODO | steps: alice: toggle each extra in its settings; click it back | expected: the toggle reflects each click; no crash | got: - | shot: -
-C4 | TODO | steps: alice: type a 2000-character message with a mod on (if any); key enter | expected: no crash; the text is sent or refused clearly | got: - | shot: -
-C5 | TODO | steps: alice: type "🙂 שלום" with the mods on | expected: the text is not garbled by a mod | got: - | shot: -
-C6 | TODO | steps: bob: wait the mod's effect on alice's message (if any, else SKIP) | expected: the mod's output appears on bob's side only where the mod runs; no crash | got: - | shot: -
-C7 | TODO | steps: alice: resize 700 800; open the mods settings; tree 15; resize 1280 800 | expected: the mods page is readable at both sizes | got: - | shot: -
-C8 | TODO | steps: alice: sign out and in again (login alice) | expected: the extras keep their settings after sign-in | got: - | shot: -
+Date: 2026-11-29   Commit: ccdfe18   Tester: haiku-mods
+Sessions: mods-a, mods-b (users modsa, modsb; alice/bob not used). Read docs/reference-map.md for the features in scope first
+C1 | ok | steps: alice: open the settings; tree 25 | expected: the extras (mods) settings tab or section is listed; if none exists, SKIP with "no mods tab" | got: Settings has a "Features" page listing the extras (Hide rooms, Pinned rooms, ..., Autocorrect) | shot: target/drive/mods-a/shots/003-features-tab.png
+C2 | SKIP | steps: alice: in General, type "teh quick brown fox" (autocorrect candidate); key enter | expected: if the autocorrect mod is on, the typo is fixed in the sent text; off = sent as-is | got: why skipped: Autocorrect is on but only underlines and offers suggestions on click (never auto-fixes on send), and its LanguageTool server rejects requests without an API key (none set); observed: sent as typed "mods-2 teh quick brown fox" | shot: target/drive/mods-a/shots/009-autocorrect-send.png
+C3 | ok | steps: alice: toggle each extra in its settings; click it back | expected: the toggle reflects each click; no crash | got: 7 extras toggled on and back (Hide rooms, Pinned rooms, Room list sections, Status control, User status, Deleted message logger, Autocorrect; Autocorrect left ON); each switch and its tab updated, no crash; not tried: Saved messages, Message subscriptions, GIF picker, Custom themes, rest below the fold | shot: target/drive/mods-a/shots/023-toggles-off.png
+C4 | ok | steps: alice: type a 2000-character message with a mod on (if any); key enter | expected: no crash; the text is sent or refused clearly | got: 2019-char message sent with Autocorrect on (1987 typed plus a leftover draft from C2); delivered to bob, no crash | shot: target/drive/mods-a/shots/017-long-message.png
+C5 | ok | steps: alice: type "🙂 שלום" with the mods on | expected: the text is not garbled by a mod | got: "mods-5 🙂 שלום" sent and matches exactly on alice's and bob's side | shot: target/drive/mods-a/shots/018-emoji-hebrew.png
+C6 | SKIP | steps: bob: wait the mod's effect on alice's message (if any, else SKIP) | expected: the mod's output appears on bob's side only where the mod runs; no crash | got: why skipped: Autocorrect runs only in the sender's composer, so there is no receiver-side effect; observed: bob received the 2019-char message and "mods-5 🙂 שלום" intact, no crash | shot: target/drive/mods-b/shots/001-bob-received.png
+C7 | ok | steps: alice: resize 700 800; open the mods settings; tree 15; resize 1280 800 | expected: the mods page is readable at both sizes | got: at 700x800 the Features page, its tabs and toggles are readable; "Blur media" wraps to two lines, nothing clipped; back at 1280x800 | shot: target/drive/mods-a/shots/028-resize-700.png
+C8 | SKIP | steps: alice: sign out and in again (login alice) | expected: the extras keep their settings after sign-in | got: why skipped: sign-out worked (Account menu > Sign out), but `tools/drive mods-a login modsa modsa-password` was refused 3 times ("the server refused the sign-in of modsa") although password login to the homeserver works with the same password, so the sign-in-again step was never reached | shot: target/drive/mods-a/shots/031-signed-out.png
+
+Notes:
+- Commit: header uses ccdfe18 as instructed; the element-rust HEAD at test time was 393e51a.
+- Counts: ok 5, BUG 0, SKIP 3 (C2, C6, C8).
+- C2: autocorrect is suggest-only by design ("Click an underlined word to see its suggestions"). Its local LanguageTool at 127.0.0.1:8091 answers "invalid or missing token", so an API key is needed. None was set. Re-run C2 with a key to check suggestions.
+- C8: during sign-out the app log has WARN "server logout failed: Scheme for revocation endpoint URL must be HTTPS" (the local homeserver is http). Sign-out itself completed locally.
+- Isolation: the session names and users are mods-a/mods-b with modsa/modsb. The room is mods-qa (private, invite-only, encrypted), not General. Bob accepted the invite.

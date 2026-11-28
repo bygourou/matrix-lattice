@@ -28,6 +28,14 @@ C24 | ok | steps: alice: send "notifications-15 receipt check" in nt-qa; bob: in
 C25 | BUG(med) | steps: alice: start and answer calls in the DM and calls-qa; bob: notifications | expected: a useful notification for the call/membership event, or none | got: "alice / alice: Sent an event" and "calls-qa / alice: Sent an event" recorded: generic body, no text about a call; also "Incoming video call" toasts | shot: target/drive/notifications-bob/shots/013-bob-allset.png
 C26 | SKIP | steps: nt-qa level "Match default setting" | expected: falls back to the default | got: not tested (time) | shot: -
 
+Re-check Commit ccdfe18
+R1 | ok | steps: notif-r-a (nra): Voice call in DM with nrb; notif-r-b (nrb): in another room (notif-r-other), notifications | expected: notification "Incoming call" | got: "nra / nra: Incoming call" (toast "Incoming voice call from nra"); first try with nrb inside the DM gave no notification (see bug note) | shot: -
+R2 | ok | steps: nra: created notif-r-shared, invited nrb; nrb: accepted (join), then left (leave); nra in DM (room not open), notifications after each | expected: no notification for join/leave/invite of others | got: "OK no notifications" after the join and after the leave | shot: -
+R3 | ok | steps: nra: sent "notif-r-3 react target" in DM, nra in notif-r-shared; nrb: React thumbs up on it; nra: notifications | expected: no notification for the reaction | got: "OK no notifications"; 👍 1 shown on the message | shot: -
+R4 | ok | steps: nrb: DM with nra open; nra: sent "notif-r-4b open room dm" in DM; nrb: wait for it, notifications | expected: message shows; no notification for the open room | got: message on screen; "OK no notifications" | shot: -
+
+Bug note (R1, not filed): a call ringing while nrb has the DM open shows the toast but no desktop notification. Spec for R1 needs the call notification with nrb away from the room; the open-room case is unclear, so not filed as a bug.
+
 ## Bug notes
 - C4 (med, intermittent): bob was viewing nt-qa and got desktop notifications for alice's messages twice in a row (C4, then "4b"). Four later attempts (16, 16c, 17 and a 16b that was not recorded) were suppressed correctly. I did not find the trigger. Possible cause: the viewed-room check races with the room switch, or depends on window focus (not controllable here). Needs a repeat with a focus check.
 - C23 (med): alice never saw a typing notice from bob in nt-qa (two windows, 15 s and 10 s). Same as timeline C12; not a notifications bug, but the typing check here is the same.

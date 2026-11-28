@@ -41,3 +41,15 @@ E4 | SKIP | steps: mismatch emoji → cancel | expected: "They don't match" canc
 - Positions shift with window width: at 700 px the composer is at x≈400-690 and the room list overlaps the timeline, so my early clicks at x=200-300 hit the room list.
 - Named buttons are not always what the spec says: the room-info dismiss is "Close", not "Cancel".
 - All sessions are stopped at the end: `tools/drive ls` shows none of mine.
+
+Re-check Commit ccdfe18   Date: 2026-11-29   Tester: e2ee-r-qa (Claude, haiku-5-5)
+Sessions: e2ee-r-a, e2ee-r-b (R1-R4), e2ee-r-c (R5 only); fresh users e2ra, e2rb, e2rc
+R1 | ok | steps: e2ra: Send a Direct Message to @e2rb:localhost, e2rb Accept; room info > 2 members > @e2rb:localhost > Verify; e2rb Accept | expected: dialog title "Verify @<user>" (user, not a device title) | got: e2ra title "Verify @e2rb:localhost"; e2rb title "Verify @e2ra:localhost" | shot: target/drive/e2ee-r-a/shots/001-r1-verify-user-title.png
+R2 | ok | steps: try 1 (same pair): e2ra Verify; e2rb Accept; "Compare emoji" on both; both "They match" | expected: SAS completes; both show verified | got: same emoji on both (Umbrella, Globe, Elephant, Trumpet, Trumpet, Tree); both "You have verified @…" | shot: target/drive/e2ee-r-b/shots/001-r2a-b-after-accept.png
+R3 | ok | steps: try 2 (same pair): e2ra Verify; e2rb Accept on the newest card; emoji after ~20 s "Working…"; both "They match" | expected: SAS completes; both show verified | got: e2rb "You have verified @e2ra:localhost."; e2ra "You have verified @e2rb:localhost." (e2ra ~15 s later) | shot: target/drive/e2ee-r-a/shots/008-r2-try2-a-final.png
+R4 | BUG(med) | steps: try 3 (same pair): e2ra Verify; e2rb Accept on the newest card (clicked twice); waited ~40 s | expected: emoji step, then both verified | got: no emoji on either side; e2ra dialog "You cancelled the verification."; e2rb dialog closed | shot: target/drive/e2ee-r-a/shots/009-r3-a-state.png
+R5 | ok | steps: e2ra creates encrypted group "e2ee-r5 group", invites e2rb and e2rc, both accept (3 members); e2ra types without sending; then e2rb and e2rc type at once; then e2ra clears its composer | expected: b and c show "e2ra is typing…"; two typers show both names | got: e2rb and e2rc "e2ra is typing…"; e2ra sees "e2rb and e2rc are typing…"; with two typers e2rb sees "e2ra and e2rc are typing…" (self excluded); after clearing, typing gone on b and c within ~1 s | shot: target/drive/e2ee-r-a/shots/017-r5-a-two-typers.png
+
+Bug notes (re-check):
+- R4 (med): SAS on the third try cancelled instead of reaching the emoji step. Caveat: I clicked e2rb's Accept on the newest card twice, and that card list still had two older "Accept" cards from tries 1-2 that were never cleared after completion. It is unclear whether the double accept or the stale cards caused the cancel; a clean retry on a fresh pair is needed to settle it.
+- R5 (note): once, e2rb saw "e2ra and e2rc are typing…" a few seconds after e2ra had cleared its composer. Not reproduced: a second clear cleared the indicator on b and c within ~1 s. Not counted.
