@@ -60,8 +60,9 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
 - Running (Haiku, background; each commits on its branch; merge with `tools/merge-lane <branch>...`):
   - `lattice-w8` `ws/w16-qa-calls`: HIGH call crash (`calls/video.rs:606`, tokio spawn from a libwebrtc
     thread) + 7 call items + drive log rotation.
-  - `lattice-w11` `ws/w16-qa-fixes4`: read receipts, typing in group rooms, redaction scroll, "removed by"
-    view, `member_count` + DM call fallback, spell check per edit, notification text, viewed-room race.
+  - `lattice-w11` `ws/w16-qa-fixes4`: DONE, ready to merge (core 1812, --ship 1957, ui 3740, gallery 883).
+    Items 1,3-8 fixed but none verified live; item 2 (typing in group rooms) has no change, possibly
+    covered by the receipts subscription fix - verify live in wave 5.
   - `lattice-w15` `ws/w16-qa-e2ee2`: DONE, ready to merge (`997fea1` user-verification titles, `3f980ed`
     WatchBackupProgress sent; no UI consumes BackupProgress yet). Open: SAS sticks at "Working…" 2/3 tries;
     pre-device UTD indistinguishable from the generic "verify for history" line; space hierarchy is a
