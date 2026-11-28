@@ -172,7 +172,7 @@ pub fn icon_button_labelled_at<'a, M: Clone + 'a>(
     position: Position,
 ) -> Element<'a, M> {
     tooltip(
-        accessible::labelled(icon_trigger(icon, size, on_press), label),
+        accessible::labelled(icon_trigger_of(icon, size, on_press, false), label),
         label,
         position,
     )
@@ -190,6 +190,17 @@ pub fn icon_trigger<'a, M: Clone + 'a>(
     size: f32,
     on_press: Option<M>,
 ) -> Button<'a, M> {
+    icon_trigger_of(icon, size, on_press, true)
+}
+
+/// [`icon_trigger`], with the [`accessible::IconOnly`] mark when `marked`. A labelled button is
+/// not marked: its label is its name in the drive tree.
+fn icon_trigger_of<'a, M: Clone + 'a>(
+    icon: Icon,
+    size: f32,
+    on_press: Option<M>,
+    marked: bool,
+) -> Button<'a, M> {
     let tokens = theme::active();
     let colors = &tokens.colors;
     let glyph = if on_press.is_some() {
@@ -197,7 +208,13 @@ pub fn icon_trigger<'a, M: Clone + 'a>(
     } else {
         colors.icon_disabled
     };
-    trigger_around(self::icon(icon, size, glyph), glyph, on_press)
+    let glyph_icon = self::icon(icon, size, glyph);
+    let content = if marked {
+        accessible::tagged(glyph_icon, accessible::IconOnly)
+    } else {
+        glyph_icon
+    };
+    trigger_around(content, glyph, on_press)
 }
 
 /// A button with the look of [`icon_trigger`] around any `content` (an emoji glyph in the
@@ -269,6 +286,17 @@ pub fn round_icon_button<'a, M: Clone + 'a>(
     size: IconButtonSize,
     on_press: Option<M>,
 ) -> Button<'a, M> {
+    round_icon_button_of(icon, size, on_press, true)
+}
+
+/// [`round_icon_button`], with the [`accessible::IconOnly`] mark when `marked` (see
+/// [`icon_trigger_of`]).
+fn round_icon_button_of<'a, M: Clone + 'a>(
+    icon: Icon,
+    size: IconButtonSize,
+    on_press: Option<M>,
+    marked: bool,
+) -> Button<'a, M> {
     let tokens = theme::active();
     let colors = &tokens.colors;
     let glyph = if on_press.is_some() {
@@ -280,7 +308,13 @@ pub fn round_icon_button<'a, M: Clone + 'a>(
     let pressed = colors.bg_action_tertiary_selected;
     let radius = tokens.radius.full;
     let side = size.side();
-    button(container(self::icon(icon, ROUND_GLYPH_SIZE, glyph)).center(Length::Fill))
+    let glyph_box = container(self::icon(icon, ROUND_GLYPH_SIZE, glyph)).center(Length::Fill);
+    let content: Element<'a, M> = if marked {
+        accessible::tagged(glyph_box, accessible::IconOnly)
+    } else {
+        glyph_box.into()
+    };
+    button(content)
         .width(side)
         .height(side)
         .padding(0)
@@ -313,7 +347,7 @@ pub fn round_icon_button_labelled<'a, M: Clone + 'a>(
     position: Position,
 ) -> Element<'a, M> {
     tooltip(
-        accessible::labelled(round_icon_button(icon, size, on_press), label),
+        accessible::labelled(round_icon_button_of(icon, size, on_press, false), label),
         label,
         position,
     )

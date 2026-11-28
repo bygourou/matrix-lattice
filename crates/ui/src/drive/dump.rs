@@ -4,8 +4,9 @@
 //! Widgets come from iced's `Operation` visitor. It reports containers, texts, text inputs
 //! (value and focus), scrollables (offset) and the accessible labels of labelled widgets
 //! (D27: a `label "…"` line, printed just before the widget it names). A button is a
-//! `container` holding its label as a `text`: iced does not report buttons, so `button` and
-//! `[disabled]` never appear. Its bounds do, so an agent can `click X Y` a button without text.
+//! `container` holding its label as a `text`. An icon-only button carries the `IconOnly` mark (a
+//! `button` line with its glyph's bounds): iced reports neither buttons nor svgs. Bounds are
+//! there, so an agent can `click X Y` a button without text.
 
 use std::any::Any;
 use std::fmt::Write as _;
@@ -15,7 +16,7 @@ use iced::advanced::widget::{Id, Operation};
 use iced::{Rectangle, Theme, Vector};
 use iced_test::runtime::user_interface::UserInterface;
 
-use crate::widgets::accessible::AccessibleLabel;
+use crate::widgets::accessible::{AccessibleLabel, IconOnly};
 
 /// Node lines printed before the `… N more` line, unless the caller asks for another cap.
 pub const DEFAULT_MAX_LINES: usize = 400;
@@ -28,6 +29,7 @@ pub enum Kind {
     TextInput,
     Scrollable,
     Label,
+    Button,
     Other,
 }
 
@@ -39,6 +41,7 @@ impl Kind {
             Kind::TextInput => "text_input",
             Kind::Scrollable => "scrollable",
             Kind::Label => "label",
+            Kind::Button => "button",
             Kind::Other => "other",
         }
     }
@@ -63,6 +66,9 @@ pub struct Node {
 struct Collect {
     depth: usize,
     nodes: Vec<Node>,
+    /// The bounds of the last accessible label, until a text: an icon button inside them is
+    /// named by that `label` line, so it gets no line of its own.
+    label_box: Option<Rectangle>,
 }
 
 impl Collect {
@@ -124,19 +130,25 @@ impl Operation for Collect {
     }
 
     fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, text: &str) {
+        self.label_box = None;
         self.push(Kind::Text, Some(text.to_owned()), bounds);
     }
 
     /// The accessible label of a labelled widget (D27) is a `label` line; any other custom
     /// state is an `other` line.
     fn custom(&mut self, _id: Option<&Id>, bounds: Rectangle, state: &mut dyn Any) {
-        match state.downcast_ref::<AccessibleLabel>() {
-            Some(label) => {
-                self.push(Kind::Label, Some(label.0.clone()), bounds);
+        if let Some(label) = state.downcast_ref::<AccessibleLabel>() {
+            self.label_box = Some(bounds);
+            self.push(Kind::Label, Some(label.0.clone()), bounds);
+        } else if state.is::<IconOnly>() {
+            let named = self
+                .label_box
+                .is_some_and(|label| label.contains(bounds.center()));
+            if !named {
+                self.push(Kind::Button, None, bounds);
             }
-            None => {
-                self.push(Kind::Other, None, bounds);
-            }
+        } else {
+            self.push(Kind::Other, None, bounds);
         }
     }
 }
@@ -254,5 +266,38 @@ mod tests {
         let nodes = line_nodes(2);
         assert_eq!(text(&nodes, nodes.len()).lines().count(), nodes.len());
         assert!(!text(&nodes, nodes.len() + 3).contains("more ("));
+    }
+
+    #[test]
+    fn an_icon_only_button_is_a_button_line_with_its_bounds() {
+        use iced::advanced::widget::Operation as _;
+
+        use crate::widgets::accessible::IconOnly;
+
+        let bounds = Rectangle::new(iced::Point::new(4.0, 6.0), Size::new(16.0, 16.0));
+        let mut collect = super::Collect::default();
+        collect.custom(None, bounds, &mut IconOnly);
+        let out = text(&collect.nodes, 0);
+        assert_eq!(out, "button [4,6 16x16]\n", "{out}");
+        assert_eq!(collect.nodes[0].kind, Kind::Button);
+        assert_eq!(collect.nodes[0].label, None);
+    }
+
+    #[test]
+    fn a_labelled_icon_button_is_only_its_label_line() {
+        use iced::advanced::widget::Operation as _;
+
+        use crate::widgets::accessible::{AccessibleLabel, IconOnly};
+
+        let bounds = Rectangle::new(iced::Point::new(4.0, 6.0), Size::new(32.0, 32.0));
+        let mut collect = super::Collect::default();
+        collect.custom(None, bounds, &mut AccessibleLabel("Add".to_owned()));
+        collect.container(None, bounds);
+        collect.custom(None, bounds, &mut IconOnly);
+        let out = text(&collect.nodes, 0);
+        assert_eq!(
+            out, "label \"Add\" [4,6 32x32]\ncontainer [4,6 32x32]\n",
+            "{out}"
+        );
     }
 }

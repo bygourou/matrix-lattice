@@ -12,10 +12,13 @@
 #   tools/drive <name> <cmd> [args]            one command, below; the reply is at most 20 lines
 #
 # Commands (quote text with spaces; X Y are window pixels, as in `tree` bounds):
-#   tree [N]                    the on-screen texts, inputs, scrollables (first N)
+#   tree [N]                    the on-screen texts, inputs, scrollables, icon buttons (first N)
 #   find "text"                 how many on-screen matches, with bounds
 #   click "text" [nth]          click a text (exact, else containing); nth picks one
 #   click X Y                   click a point (icon buttons: take X Y from the tree)
+#   rclick "text" [nth]          right-click a text (or rclick X Y), e.g. a room row
+#   hover "text" [nth]          rest the pointer on a text (or hover X Y), list what appeared
+#   drag X1 Y1 X2 Y2           press, move in 5 steps, release
 #   click "#input" [nth]        focus a text input
 #   type "text"                 type into the focused input
 #   key <name> [ctrl|shift|alt|cmd]...   enter escape tab backspace delete up down left right

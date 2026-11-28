@@ -8,6 +8,8 @@
 //! [`labelled`] is a transparent wrapper: it lays out, draws and routes events exactly like
 //! its content.
 
+use std::any::Any;
+
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector};
@@ -17,22 +19,32 @@ use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessibleLabel(pub String);
 
+/// Marks an icon-only button (its glyph has no text): the drive tree prints it as `button (icon)`.
+/// It is not an accessible name: a labelled icon button is named by [`labelled`] instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IconOnly;
+
 /// `content` with the accessible name `label`. The label is not drawn.
 pub fn labelled<'a, M: 'a>(content: impl Into<Element<'a, M>>, label: &str) -> Element<'a, M> {
-    Element::new(Labelled {
+    tagged(content, AccessibleLabel(label.to_owned()))
+}
+
+/// `content` reporting `tag` to `Operation::custom` before it operates (not drawn).
+pub fn tagged<'a, M: 'a, T: Any>(content: impl Into<Element<'a, M>>, tag: T) -> Element<'a, M> {
+    Element::new(Tagged {
         content: content.into(),
-        label: AccessibleLabel(label.to_owned()),
+        tag: Box::new(tag),
     })
 }
 
 /// Transparent wrapper: it lays out, draws and routes events exactly like `content`, and
-/// reports its label before the content operates.
-struct Labelled<'a, M> {
+/// reports its tag before the content operates.
+struct Tagged<'a, M> {
     content: Element<'a, M>,
-    label: AccessibleLabel,
+    tag: Box<dyn Any>,
 }
 
-impl<'a, M: 'a> Widget<M, Theme, Renderer> for Labelled<'a, M> {
+impl<'a, M: 'a> Widget<M, Theme, Renderer> for Tagged<'a, M> {
     fn size(&self) -> Size<Length> {
         self.content.as_widget().size()
     }
@@ -88,7 +100,7 @@ impl<'a, M: 'a> Widget<M, Theme, Renderer> for Labelled<'a, M> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        operation.custom(None, layout.bounds(), &mut self.label);
+        operation.custom(None, layout.bounds(), &mut *self.tag);
         self.content
             .as_widget_mut()
             .operate(tree, layout, renderer, operation);
