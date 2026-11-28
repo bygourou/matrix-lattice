@@ -56,5 +56,8 @@ dm=$(api POST "$alice" /createRoom \
     "initial_state":[{"type":"m.room.encryption","state_key":"",
       "content":{"algorithm":"m.megolm.v1.aes-sha2"}}]}' | jq -er .room_id)
 api POST "$bob" "/join/$dm" >/dev/null
+# `is_direct` only marks the invite: clients (Element, Lattice) read DMs from `m.direct`.
+api PUT "$alice" "/user/@alice:localhost/account_data/m.direct" "{\"@bob:localhost\":[\"$dm\"]}" >/dev/null
+api PUT "$bob" "/user/@bob:localhost/account_data/m.direct" "{\"@alice:localhost\":[\"$dm\"]}" >/dev/null
 
 echo "rooms: General $general (#general:localhost, joined by both), Random $random (bob invited), encrypted DM $dm"
