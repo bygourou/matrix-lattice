@@ -11,4 +11,10 @@ Format: `plan/FORMAT.md`. One brief per item (explorer outline → haiku impleme
 - [x] 16.6 Compact layout (Appearance › layout; timeline density). Done: device toggle `useCompactLayout` (Modern only), Modern tiles honour it; font family override still missing.
 - [x] 16.7 Custom emoji in chat effects. Done: an effect keeps its plain trigger emoji (other clients start the effect from it) and sends the custom emoji of its text as images; a reaction whose custom emoji is not loaded shows the pack's `:shortcode:` (the room's packs are asked on open).
 - [ ] 16.8 Live location against the local Synapse (fix what breaks)
-- [ ] 16.9 Legacy 1:1 VoIP (8.6)
+- [ ] 16.9 Legacy 1:1 VoIP (8.6): use LiveKit's `libwebrtc` (already in the `calls` tree via `livekit::webrtc`),
+  drop `dep:webrtc` from `voip-legacy` (W9 Cargo change). Steps, one brief each: a) `calls/legacy/` event model
+  (ruma `call::*`, replace the unsupported arm `timeline/item.rs:255`); b) signalling state machine (call_id,
+  party_id, version, glare, lifetime, hangup reasons), pure + tests; c) media: PeerConnectionFactory, offer/answer,
+  batched candidates, tracks from `publish_camera`/`publish_mic`; d) TURN `/voip/turnServer`; e) api + UI reusing
+  `incoming.rs` and the call screen; f) live check with Element Web (`testing/`) via tools/drive.
+- Follow-ups: threads centre ignores muted rooms (Element filters them) and seeds with one `list_threads` per room.
