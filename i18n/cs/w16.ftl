@@ -18,3 +18,4 @@ w16-call-started = { $name } začal(a) hovor
 w16-call-missed = Zmeškaný hovor
 w16-call-ended = Hovor skončil
 w16-spaces-invite = Pozvat
+w16-spaces-create-room = Vytvořit novou místnost

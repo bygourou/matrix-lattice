@@ -16,3 +16,4 @@ w16-call-started = { $name } đã bắt đầu một cuộc gọi
 w16-call-missed = Cuộc gọi nhỡ
 w16-call-ended = Cuộc gọi đã kết thúc
 w16-spaces-invite = Mời
+w16-spaces-create-room = Tạo phòng mới

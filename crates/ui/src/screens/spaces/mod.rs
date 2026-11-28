@@ -400,6 +400,8 @@ pub enum Message {
     RemoveChild(RoomId),
     /// Opens the picker of the rooms to add to the explored space.
     AddExisting,
+    /// Opens the create-room dialog, with the explored space as the room's space.
+    NewRoom(RoomId),
     /// Filters the picker by name.
     AddFilter(String),
     /// Ticks or unticks a room of the picker.
@@ -450,6 +452,8 @@ pub enum Intent {
     OpenSettings(RoomId),
     /// Opens the invite dialog of a space.
     Invite(RoomId),
+    /// Opens the create-room dialog for a room that joins the space.
+    NewRoom(RoomId),
     /// Opens a room with unread threads, with its threads panel shown once the room is open.
     OpenThread(RoomId),
     /// An action failed and the user should know: the app shows this text as an error toast.
@@ -542,10 +546,37 @@ impl State {
         }
     }
 
+    /// Reads our power levels again when the last read failed. The read fails while the space's
+    /// state is not synced yet, and an empty hierarchy sends no diff to retry on, so the retry runs
+    /// on the next core event instead. The answers to the read itself are left alone: a failed read
+    /// would otherwise retry forever.
+    fn retry_permissions(&mut self, event: &Event) {
+        if matches!(
+            event,
+            Event::Error { .. } | Event::Rooms(RoomsEvt::Permissions { .. })
+        ) {
+            return;
+        }
+        let Some(explored) = self.explored.as_mut() else {
+            return;
+        };
+        if !explored.permissions_failed {
+            return;
+        }
+        let request = RequestId::next();
+        explored.permissions_failed = false;
+        explored.permissions = Some(request);
+        self.outbox.push(Command::Rooms(RoomsCmd::GetPermissions {
+            request,
+            room: explored.space.clone(),
+        }));
+    }
+
     /// Applies a core event: the pagination of the explored hierarchy, and the answers of the
     /// join, leave, remove and add requests. A failed join is shown on its row, a failed leave
     /// under the bar, a failed remove on its row, a failed add in the picker.
     pub fn on_event(&mut self, event: &Event) {
+        self.retry_permissions(event);
         match event {
             // Page events carry no generation, so one sent by the subscription of an older
             // generation can land here after a refresh. The next page event of the new
@@ -781,6 +812,7 @@ impl State {
             Message::Invite(space) => self.intents.push(Intent::Invite(space)),
             Message::LoadMore => self.load_more(),
             Message::RemoveChild(room) => self.remove_child(room),
+            Message::NewRoom(space) => self.intents.push(Intent::NewRoom(space)),
             Message::AddExisting => {
                 if let Some(space) = self.explored().cloned().filter(|_| self.can_manage()) {
                     self.ask_candidates(space);

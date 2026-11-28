@@ -62,3 +62,4 @@ w16-call-missed = Appel manqué
 w16-call-ended = Appel terminé
 w16-spaces-invite = Inviter
 w16-spaces-candidates-failed = Impossible de charger les salons à ajouter. Réessayez.
+w16-spaces-create-room = Créer un nouveau salon

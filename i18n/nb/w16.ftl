@@ -18,3 +18,4 @@ w16-call-started = { $name } startet en samtale
 w16-call-missed = Ubesvarte anrop
 w16-call-ended = Samtalen ble avsluttet
 w16-spaces-invite = Inviter
+w16-spaces-create-room = Opprett et nytt rom

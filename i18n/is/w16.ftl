@@ -16,3 +16,4 @@ w16-call-started = { $name } hóf símtal
 w16-call-missed = Ósvarað símtal
 w16-call-ended = Símtali lokið
 w16-spaces-invite = Bjóða
+w16-spaces-create-room = Búa til nýja spjallrás

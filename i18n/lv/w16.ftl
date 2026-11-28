@@ -16,3 +16,4 @@ w16-call-started = { $name } uzsāka zvanu
 w16-call-missed = Neatbildēts zvans
 w16-call-ended = Zvans beidzās
 w16-spaces-invite = Uzaicināt
+w16-spaces-create-room = Izveidot jaunu istabu

@@ -16,3 +16,4 @@ w16-call-started = { $name } 開始了通話
 w16-call-missed = 未接來電
 w16-call-ended = 通話結束
 w16-spaces-invite = 邀請
+w16-spaces-create-room = 建立新聊天室

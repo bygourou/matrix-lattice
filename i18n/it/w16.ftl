@@ -16,3 +16,4 @@ w16-call-started = { $name } ha iniziato una chiamata
 w16-call-missed = Chiamata persa
 w16-call-ended = Chiamata terminata
 w16-spaces-invite = Invita
+w16-spaces-create-room = Crea una nuova stanza

@@ -291,6 +291,7 @@ impl SpacesPage {
                 Intent::OpenRoom(room) => format!("intent: open {}", room.as_str()),
                 Intent::OpenSettings(space) => format!("intent: settings {}", space.as_str()),
                 Intent::Invite(space) => format!("intent: invite {}", space.as_str()),
+                Intent::NewRoom(space) => format!("intent: new room in {}", space.as_str()),
                 Intent::OpenThread(room) => format!("intent: open threads {}", room.as_str()),
                 Intent::Error(text) => format!("intent: error {text}"),
             };
@@ -537,6 +538,13 @@ mod tests {
         let out = dump("explore_empty");
         assert!(out.contains("No rooms in this space."), "{out}");
         assert!(!out.contains("General"), "{out}");
+    }
+
+    #[test]
+    fn explore_empty_offers_add_and_create_rooms() {
+        let out = dump("explore_empty");
+        assert!(out.contains("Add existing room"), "{out}");
+        assert!(out.contains("Create new room"), "{out}");
     }
 
     #[test]

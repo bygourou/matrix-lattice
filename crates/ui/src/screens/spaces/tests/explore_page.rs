@@ -234,6 +234,37 @@ fn invite_message_asks_for_the_space_invite() {
 }
 
 #[test]
+fn explore_permissions_retried_on_next_core_event_when_hierarchy_is_empty() {
+    let mut state = joined_state();
+    let _ = state.update(Message::Explore(RoomId::from("!a:x")));
+    let request = permissions_request(&state.take_outbox());
+    state.on_event(&Event::Error {
+        area: Area::Rooms,
+        request: Some(request),
+        kind: ErrorKind::Network,
+    });
+    // The failure is not retried at once.
+    assert!(state.take_outbox().is_empty());
+
+    // An empty hierarchy sends no diff: the next core event reads the levels again.
+    state.on_event(&Event::Rooms(RoomsEvt::RoomListLoaded));
+    let retry = permissions_request(&state.take_outbox());
+    assert_ne!(retry, request);
+    state.on_event(&permissions_event(retry, "!a:x", 100, None));
+    assert!(state.can_manage());
+}
+
+#[test]
+fn create_room_button_asks_for_a_room_in_the_space() {
+    let mut state = exploring();
+    let _ = state.update(Message::NewRoom(RoomId::from("!a:x")));
+    assert_eq!(
+        state.take_intents(),
+        vec![Intent::NewRoom(RoomId::from("!a:x"))]
+    );
+}
+
+#[test]
 fn explore_uses_state_default_without_child_level() {
     assert!(exploring_with(50, None).can_manage());
     assert!(!exploring_with(49, None).can_manage());

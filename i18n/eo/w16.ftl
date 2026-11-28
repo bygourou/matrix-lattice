@@ -11,3 +11,4 @@ w16-call-started = { $name } komencis vokon
 w16-call-missed = Nerespondita voko
 w16-call-ended = Voko finiĝis
 w16-spaces-invite = Inviti
+w16-spaces-create-room = Krei novan ĉambron

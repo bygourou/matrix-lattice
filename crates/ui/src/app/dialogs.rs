@@ -292,6 +292,11 @@ impl App {
             SpaceScope::Space(space) => Some(space.clone()),
             SpaceScope::Home { .. } => None,
         };
+        self.open_create_room_in(space)
+    }
+
+    /// Opens the create-a-room dialog for a room that joins `space` (none: a room of no space).
+    pub(super) fn open_create_room_in(&mut self, space: Option<RoomId>) -> Task<Message> {
         self.open_dialog(Overlay::CreateRoom, |dialogs| {
             dialogs.create_room.open_in(space);
             screens::dialogs::create_room::State::focus_task()

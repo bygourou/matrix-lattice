@@ -16,3 +16,4 @@ w16-call-started = { $name } filluat një thirrje
 w16-call-missed = Thirrje e humbur
 w16-call-ended = Thirrja përfundoi
 w16-spaces-invite = Ftoje
+w16-spaces-create-room = Krijoni dhomë të re

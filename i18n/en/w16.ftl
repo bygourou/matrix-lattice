@@ -67,3 +67,4 @@ w16-call-missed = Missed call
 w16-call-ended = Call ended
 w16-spaces-invite = Invite
 w16-spaces-candidates-failed = Could not load the rooms to add. Try again.
+w16-spaces-create-room = Create new room

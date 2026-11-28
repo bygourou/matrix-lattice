@@ -10,3 +10,4 @@ w16-threads-title = שרשורים
 w16-call-started = { $name } התחיל שיחה
 w16-call-ended = השיחה הסתיימה
 w16-spaces-invite = הזמן
+w16-spaces-create-room = צור חדר חדש

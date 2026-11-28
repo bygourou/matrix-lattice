@@ -17,3 +17,4 @@ w16-call-started = { $name } startede et opkald
 w16-call-missed = Ubesvaret opkald
 w16-call-ended = Opkaldet er afsluttet
 w16-spaces-invite = Invitere
+w16-spaces-create-room = Opret nyt rum

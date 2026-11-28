@@ -16,3 +16,4 @@ w16-call-started = { $name } bir çağrı başlattı
 w16-call-missed = Cevapsız çağrı
 w16-call-ended = Çağrı sonlandı
 w16-spaces-invite = Davet et
+w16-spaces-create-room = Yeni Oda Oluştur

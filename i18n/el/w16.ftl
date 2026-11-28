@@ -13,3 +13,4 @@ w16-call-started = Ο { $name } ξεκίνησε μια κλήση
 w16-call-missed = Αναπάντητη κλήση
 w16-call-ended = Τέλος κλήσης
 w16-spaces-invite = Πρόσκληση
+w16-spaces-create-room = Δημιουργία νέου δωματίου

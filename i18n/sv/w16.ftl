@@ -19,3 +19,4 @@ w16-call-started = { $name } startade ett samtal
 w16-call-missed = Missat samtal
 w16-call-ended = Samtalet avslutades
 w16-spaces-invite = Bjud in
+w16-spaces-create-room = Skapa nytt rum

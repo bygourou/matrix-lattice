@@ -842,6 +842,7 @@ impl App {
                 Task::none()
             }
             screens::spaces::Intent::Invite(space) => self.open_invite(space),
+            screens::spaces::Intent::NewRoom(space) => self.open_create_room_in(Some(space)),
             screens::spaces::Intent::OpenThread(room) => {
                 // The threads panel opens in `flush`, once the room is the open one.
                 self.pending_threads = Some(room.clone());

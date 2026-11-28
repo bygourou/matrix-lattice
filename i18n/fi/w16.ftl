@@ -16,3 +16,4 @@ w16-call-started = { $name } aloitti puhelun
 w16-call-missed = Vastaamaton puhelu
 w16-call-ended = Puhelu päättyi
 w16-spaces-invite = Kutsu
+w16-spaces-create-room = Luo uusi huone

@@ -111,6 +111,18 @@ fn list<'a>(state: &'a State, explored: &'a Explored) -> Element<'a, Message> {
         list = list.push(notice(t!("w6-spaces-loading")));
     } else if state.visible_children().is_empty() && !failed {
         list = list.push(notice(t!("w6-spaces-empty")));
+        if state.can_manage() && state.adding.is_none() {
+            list = list.push(
+                row![
+                    button::secondary(&t!("w11-spaces-add-existing"), Some(Message::AddExisting),),
+                    button::secondary(
+                        &t!("w16-spaces-create-room"),
+                        Some(Message::NewRoom(explored.space.clone())),
+                    ),
+                ]
+                .spacing(tokens.space.x2),
+            );
+        }
     }
     let rows = virtual_list::virtual_list(
         &explored.list,

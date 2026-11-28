@@ -12,3 +12,4 @@ w16-call-started = { $name } ເລີ່ມໂທ
 w16-call-missed = ສາຍບໍ່ໄດ້ຮັບ
 w16-call-ended = ສິ້ນສຸດການໂທ
 w16-spaces-invite = ເຊີນ
+w16-spaces-create-room = ສ້າງຫ້ອງໃຫມ່
