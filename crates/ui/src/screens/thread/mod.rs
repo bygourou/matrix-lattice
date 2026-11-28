@@ -465,13 +465,18 @@ impl State {
             }
             None => self.timeline_view(room, ext, ctx),
         };
-        Column::new()
+        let content: Element<'a, app::Message> = Column::new()
             .width(Length::Fill)
             .height(Length::Fill)
             .push(header())
             .push(body)
             .push(composer)
-            .into()
+            .into();
+        // The remove confirmation of a reply, as the room view draws it.
+        match self.actions.overlay() {
+            Some(overlay) => widget::stack(vec![content, overlay.map(remap)]).into(),
+            None => content,
+        }
     }
 
     /// Forgets the open thread and its requests. Queued commands and intents are kept: the app
@@ -1175,6 +1180,32 @@ mod tests {
                 thread: Some(root("$root")),
             })]
         );
+    }
+
+    #[test]
+    fn remove_on_a_reply_asks_first_then_redacts_it() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        state.take_outbox();
+        let _ = state.update(Message::Action(room::actions::Message::AskRemove(
+            reply_target("$r1"),
+        )));
+        assert!(state.actions.overlay().is_some(), "the confirmation opens");
+        assert!(
+            state.take_outbox().is_empty(),
+            "nothing is removed before the confirmation"
+        );
+        let _ = state.update(Message::Action(room::actions::Message::ConfirmRemove));
+        let redacted: Vec<EventKey> = state
+            .take_outbox()
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Timeline(TimelineCmd::Redact { key, .. }) => Some(key),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(redacted, vec![EventKey::Remote(EventId::from("$r1"))]);
+        assert!(state.actions.overlay().is_none(), "the confirmation closes");
     }
 
     #[test]

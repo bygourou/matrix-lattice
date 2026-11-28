@@ -14,6 +14,7 @@ use crate::t;
 use crate::theme;
 use crate::widgets::badge;
 use crate::widgets::button;
+use crate::widgets::ellipsis::ellipsis;
 use crate::widgets::tabs::{self, Tab};
 use crate::widgets::time::{ClockFormat, local_zone, timeline_time};
 use crate::widgets::tooltip::{self, Position};
@@ -93,6 +94,19 @@ pub fn view<'a>(
         .into()
 }
 
+/// The sender's name and the text of the latest reply of `thread`, when the server sent both.
+fn latest_reply<'a>(thread: &'a ThreadRoot, members: &'a [Member]) -> Option<(&'a str, &'a str)> {
+    let (sender, body) = (
+        thread.latest_sender.as_ref()?,
+        thread.latest_body.as_deref()?,
+    );
+    let who = members
+        .iter()
+        .find(|member| member.id == *sender)
+        .map_or(sender.as_str(), display_name);
+    Some((who, body))
+}
+
 /// One thread: the sender and the text of its root, the reply count and the time when known. An
 /// unread thread has a dot after the sender. The whole row opens the thread.
 fn row_view<'a>(thread: &'a ThreadRoot, members: &'a [Member]) -> Element<'a, Message> {
@@ -140,7 +154,23 @@ fn row_view<'a>(thread: &'a ThreadRoot, members: &'a [Member]) -> Element<'a, Me
                 .color(colors.text_secondary),
         );
     }
-    if let Some(timestamp) = thread.timestamp_ms {
+    // The latest reply, as Element's thread list shows it: its sender, then one line of its text.
+    if let Some((who, latest)) = latest_reply(thread, members) {
+        details = details.push(
+            row![
+                text(streamer::name(who).into_owned())
+                    .size(tokens.font.size_body_xs)
+                    .color(colors.text_secondary),
+                ellipsis(streamer::preview(latest).into_owned())
+                    .size(tokens.font.size_body_sm)
+                    .color(colors.text_secondary),
+            ]
+            .spacing(tokens.space.x1)
+            .width(Length::Fill),
+        );
+    }
+    // The time of the latest activity: the latest reply's, when the server sent it.
+    if let Some(timestamp) = thread.latest_timestamp_ms.or(thread.timestamp_ms) {
         let when = timeline_time(timestamp, &local_zone(), ClockFormat::H24);
         if !when.is_empty() {
             details = details.push(
@@ -154,4 +184,59 @@ fn row_view<'a>(thread: &'a ThreadRoot, members: &'a [Member]) -> Element<'a, Me
     let row: Element<'_, Message> =
         button::content(details, Some(Message::OpenThreadRoot(thread.event.clone()))).into();
     tooltip::tooltip(row, &t!("w11-panel-threads-open"), Position::Left)
+}
+
+#[cfg(test)]
+mod tests {
+    use lattice_core::api::rooms::{Member, MemberState};
+    use lattice_core::api::timeline::ThreadRoot;
+    use lattice_core::api::{EventId, UserId};
+
+    use super::latest_reply;
+
+    fn thread(latest: Option<(&str, &str)>) -> ThreadRoot {
+        ThreadRoot {
+            event: EventId::from("$root"),
+            sender: UserId::from("@alice:lattice.test"),
+            body: Some("root".to_owned()),
+            timestamp_ms: Some(1_700_000_000_000),
+            replies: latest.map(|_| 2),
+            latest_sender: latest.map(|(sender, _)| UserId::from(sender)),
+            latest_body: latest.map(|(_, body)| body.to_owned()),
+            latest_event: None,
+            latest_timestamp_ms: None,
+            unread: false,
+        }
+    }
+
+    fn member(id: &str, name: Option<&str>) -> Member {
+        Member {
+            id: UserId::from(id),
+            display_name: name.map(str::to_owned),
+            avatar: None,
+            power_level: 0,
+            state: MemberState::Joined,
+        }
+    }
+
+    #[test]
+    fn latest_reply_names_its_sender_with_their_display_name() {
+        let members = [member("@bob:lattice.test", Some("Bob"))];
+        let thread = thread(Some(("@bob:lattice.test", "thread one")));
+        assert_eq!(latest_reply(&thread, &members), Some(("Bob", "thread one")));
+    }
+
+    #[test]
+    fn latest_reply_falls_back_to_the_user_id_of_an_unknown_sender() {
+        let thread = thread(Some(("@carol:lattice.test", "hi")));
+        assert_eq!(
+            latest_reply(&thread, &[]),
+            Some(("@carol:lattice.test", "hi"))
+        );
+    }
+
+    #[test]
+    fn no_latest_reply_without_the_server_summary() {
+        assert_eq!(latest_reply(&thread(None), &[]), None);
+    }
 }

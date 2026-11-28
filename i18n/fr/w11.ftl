@@ -644,6 +644,7 @@ w11-poll-missing-question = Rédigez une question.
 w11-poll-option = Réponse { $number }
 w11-poll-missing-option = Rédigez une réponse.
 w11-poll-add-option = Ajouter une réponse
+w11-poll-max-answers = Un sondage compte au plus { $count } réponses.
 w11-poll-remove-option = Supprimer
 w11-poll-type-label = Type de sondage
 w11-poll-type-open = Sondage ouvert

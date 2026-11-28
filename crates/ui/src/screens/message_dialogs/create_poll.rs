@@ -239,6 +239,13 @@ impl State {
             &t!("w11-poll-add-option"),
             can_add.then_some(Message::AddOption),
         ));
+        if self.options.len() >= MAX_ANSWERS {
+            body = body.push(
+                text(t!("w11-poll-max-answers", count = MAX_ANSWERS))
+                    .size(tokens.font.size_body_sm)
+                    .color(colors.text_secondary),
+            );
+        }
 
         let open_label = t!("w11-poll-type-open");
         let closed_label = t!("w11-poll-type-closed");
