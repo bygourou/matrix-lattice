@@ -16,6 +16,14 @@
 #      LATTICE_LOCK_WAIT (540, stays under the 600 s Bash tool limit),
 #      LATTICE_BUILD_TIMEOUT (1800 s per command, 3600 s for --exec which covers a whole check).
 set -uo pipefail
+# Disk guard: a full disk kills every agent at once (2026-11-28). Below LATTICE_MIN_FREE_GB
+# (20) free, refuse to build: delete worktree target/debug dirs that are no longer needed.
+min_free=${LATTICE_MIN_FREE_GB:-20}
+free_gb=$(df -P -BG "$(dirname "$0")" | awk 'NR==2 {gsub("G","",$4); print $4}')
+if [ -n "$free_gb" ] && [ "$free_gb" -lt "$min_free" ]; then
+  echo "tools/cargo: only ${free_gb}G free (< ${min_free}G): free disk space first (old target/debug dirs)" >&2
+  exit 1
+fi
 slots=${LATTICE_BUILD_SLOTS:-2}
 wait_s=${LATTICE_LOCK_WAIT:-540}
 lockdir="${XDG_RUNTIME_DIR:-/tmp}/lattice-build"
