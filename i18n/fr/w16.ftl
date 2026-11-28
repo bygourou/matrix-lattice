@@ -75,3 +75,5 @@ w16-voip-camera-failed = La caméra ne peut pas être activée dans cet appel.
 w16-spaces-invite = Inviter
 w16-spaces-candidates-failed = Impossible de charger les salons à ajouter. Réessayez.
 w16-spaces-create-room = Créer un nouveau salon
+w16-redacted-by = Message supprimé par { $name }
+w16-redacted-by-reason = Message supprimé par { $name } : { $reason }
