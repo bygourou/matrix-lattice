@@ -15,6 +15,7 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
 use crate::widgets::button;
+use crate::widgets::ellipsis::ellipsis;
 use crate::widgets::spinner::spinner_static;
 
 /// Side of the room avatar on the screen, in logical pixels.
@@ -247,11 +248,12 @@ fn invite_details<'a>(state: &'a State) -> Element<'a, Message> {
         details = details.push(line);
     }
     if let Some(topic) = preview.topic.as_deref().filter(|topic| !topic.is_empty()) {
+        // One line that ends with an ellipsis when it does not fit: a long topic must not run past
+        // the window edge, and an unbroken one has no word break to wrap at.
         details = details.push(
-            text(topic.to_owned())
+            ellipsis(topic.to_owned())
                 .size(tokens.font.size_body_md)
-                .color(tokens.colors.text_secondary)
-                .align_x(Horizontal::Center),
+                .color(tokens.colors.text_secondary),
         );
     }
     details.into()
@@ -307,6 +309,35 @@ mod tests {
             is_space: false,
             membership,
         }
+    }
+
+    #[test]
+    fn long_topic_stays_inside_a_narrow_screen() {
+        let topic = "x".repeat(300);
+        let state = State {
+            preview: Some(InvitePreview {
+                room: RoomId::from("!room:example.org"),
+                name: "Room".to_owned(),
+                topic: Some(topic.clone()),
+                avatar: None,
+                alias: None,
+                is_dm: false,
+                member_count: None,
+                inviter: None,
+            }),
+            ..State::default()
+        };
+        let room = room_with(Membership::Invited);
+        let mut sim = iced_test::simulator(container(view(&room, &state)).width(400.0));
+        let width = sim
+            .find(topic.as_str())
+            .expect("the topic is on screen")
+            .bounds()
+            .width;
+        assert!(
+            width <= 400.0,
+            "the topic is {width} px wide in a 400 px screen"
+        );
     }
 
     #[test]
