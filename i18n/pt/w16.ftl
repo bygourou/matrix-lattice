@@ -10,3 +10,4 @@ w16-rt-link-url = Ligação
 w16-rt-link-remove = Remover
 w16-rt-link-cancel = Cancelar
 w16-rt-link-save = Salvar
+w16-scheduled-list-cancel = Cancelar

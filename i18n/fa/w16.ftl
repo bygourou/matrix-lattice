@@ -5,3 +5,4 @@ w16-space-cancel = لغو
 w16-rt-link-remove = حذف کن
 w16-rt-link-cancel = لغو
 w16-rt-link-save = ذخیره
+w16-scheduled-list-cancel = لغو

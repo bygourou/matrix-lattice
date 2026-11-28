@@ -12,3 +12,4 @@ w16-rt-link-url = Dolen
 w16-rt-link-remove = Tynnu
 w16-rt-link-cancel = Canslo
 w16-rt-link-save = Cadw
+w16-scheduled-list-cancel = Canslo

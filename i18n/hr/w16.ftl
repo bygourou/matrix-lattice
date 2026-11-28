@@ -13,3 +13,4 @@ w16-rt-link-url = Poveznica
 w16-rt-link-remove = Ukloni
 w16-rt-link-cancel = Otkazati
 w16-rt-link-save = Spremi
+w16-scheduled-list-cancel = Otkazati

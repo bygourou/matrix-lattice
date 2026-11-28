@@ -101,37 +101,8 @@ impl State {
                 return;
             }
         }
-        // The rules and the URL cleaning follow the format the user typed in, not the markup of the
-        // mention pills: they run on the text pieces, before the links are made, so no link is ever
-        // rewritten. An edit gets no rule, only the URL cleaning.
         let had_text = !body.is_empty();
-        let plain = matches!(kind, TextKind::Text) && format != TextFormat::Html;
-        let rules: &[extras::text_mods::CompiledRule] =
-            if plain && !matches!(self.mode, Mode::Edit { .. }) {
-                &self.text_rules
-            } else {
-                &[]
-            };
-        let clean = plain && self.clean_urls;
-        if plain {
-            let rewrite = |piece: &str| extras::text_mods::outgoing(piece, rules, clean);
-            let mut linked = self.link_pills(&body, format, kind, &rewrite);
-            // The pieces together stay under the cap: past it, the rules are not applied.
-            if linked
-                .as_ref()
-                .is_some_and(|(text, _)| text.len() > extras::text_mods::MAX_OUTPUT_BYTES)
-            {
-                let clean_only = |piece: &str| extras::text_mods::outgoing(piece, &[], clean);
-                linked = self.link_pills(&body, format, kind, &clean_only);
-            }
-            match linked {
-                Some((linked, linked_format)) => {
-                    body = linked;
-                    format = linked_format;
-                }
-                None => body = rewrite(&body),
-            }
-        }
+        (body, format) = self.send_steps(body, format, kind);
         // Rules that leave nothing to send keep the text in the editor, as a refused command does.
         if had_text && body.is_empty() && attachments.is_empty() {
             self.command_error = Some(CommandError::RulesLeftNothing);
@@ -257,6 +228,82 @@ impl State {
             linked.push_str(&html_text(&rewrite(tail)));
             Some((linked, TextFormat::Html))
         }
+    }
+
+    /// The text and format a message is sent with, after its send-time steps. Plain text gets the
+    /// text rules and the URL cleaning, then its mention pills become links (see `link_pills`). The
+    /// rules follow the format the user typed in, not the markup of the pills: they run on the text
+    /// pieces, before the links are made, so no link is ever rewritten. An edit gets no rule, only
+    /// the URL cleaning. Other text is kept as it is.
+    pub(super) fn send_steps(
+        &self,
+        body: String,
+        format: TextFormat,
+        kind: TextKind,
+    ) -> (String, TextFormat) {
+        if !matches!(kind, TextKind::Text) || format == TextFormat::Html {
+            return (body, format);
+        }
+        let rules: &[extras::text_mods::CompiledRule] = if matches!(self.mode, Mode::Edit { .. }) {
+            &[]
+        } else {
+            &self.text_rules
+        };
+        let clean = self.clean_urls;
+        let rewrite = |piece: &str| extras::text_mods::outgoing(piece, rules, clean);
+        let mut linked = self.link_pills(&body, format, kind, &rewrite);
+        // The pieces together stay under the cap: past it, the rules are not applied.
+        if linked
+            .as_ref()
+            .is_some_and(|(text, _)| text.len() > extras::text_mods::MAX_OUTPUT_BYTES)
+        {
+            let clean_only = |piece: &str| extras::text_mods::outgoing(piece, &[], clean);
+            linked = self.link_pills(&body, format, kind, &clean_only);
+        }
+        match linked {
+            Some(linked) => linked,
+            None => (rewrite(&body), format),
+        }
+    }
+
+    /// The room and the message a schedule sends: the text as the composer would send it at once,
+    /// with its command, its send-time steps and its custom emoji. `None` unless the composer writes
+    /// a new message (no edit, no reply, no thread), without attachments, when the text is a command
+    /// that is not a message, or when nothing is left to send. A reply cannot be scheduled.
+    pub(super) fn scheduled_message(&self) -> Option<(RoomId, TextMessage)> {
+        if !matches!(self.mode, Mode::Normal) || self.thread.is_some() {
+            return None;
+        }
+        let room = self.room.clone()?;
+        let (format, text) = self.editor.scheduled_text()?;
+        let parsed = match format {
+            TextFormat::Html => None,
+            _ => commands::parse(&text, &room, format),
+        };
+        let (body, format, kind) = match parsed {
+            None => (text, format, TextKind::Text),
+            Some(Slash::Send { body, format, kind }) => (body, format, kind),
+            Some(_) => return None,
+        };
+        let (body, format) = self.send_steps(body, format, kind);
+        if body.is_empty() {
+            return None;
+        }
+        let emoticons = self.emoticons_in(&body);
+        Some((
+            room,
+            TextMessage {
+                body,
+                format,
+                kind,
+                emoticons,
+            },
+        ))
+    }
+
+    /// Whether the schedule menu offers the composer's message (see `scheduled_message`).
+    pub(super) fn schedulable(&self) -> bool {
+        self.scheduled_message().is_some()
     }
 
     /// Queues one `SendAttachment` per file, in order. Only the first one answers `in_reply_to`.

@@ -11,6 +11,7 @@ mod drafts;
 mod emoticons;
 mod mentions;
 mod rich;
+mod schedule;
 mod send;
 mod spelling;
 

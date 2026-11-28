@@ -421,6 +421,10 @@ impl State {
             &t!("w6-panel-send-message"),
             Position::Top,
         );
+        // Beside Send: the schedule menu, in the main timeline only (a thread is not scheduled).
+        let can_schedule = self.schedulable();
+        let schedule = (recording.is_none() && self.room.is_some() && self.thread.is_none())
+            .then(|| self.schedule_button(can_schedule));
 
         // The box holds the field, and on its right Element's buttons in its order: format, Aa,
         // emoji, attach, the composer buttons, then send. While recording it holds the recording
@@ -447,6 +451,10 @@ impl State {
                         tools = tools.push(button);
                     }
                 }
+                let tools = match schedule {
+                    Some(schedule) => tools.push(schedule.map(app::Message::Composer)),
+                    None => tools,
+                };
                 let tools = tools.push(send);
                 Row::new()
                     .align_y(Alignment::Center)
@@ -462,6 +470,9 @@ impl State {
         let mut stack = Column::new().spacing(spacing);
         if let Some(banner) = banner::view(&self.mode, can_send) {
             stack = stack.push(banner);
+        }
+        if self.scheduled > 0 && recording.is_none() {
+            stack = stack.push(banner::scheduled_view(self.scheduled));
         }
         if let Some(error) = self.command_error_view() {
             stack = stack.push(error);
@@ -667,6 +678,31 @@ impl State {
                 self.thread.is_none().then_some(Message::RecordVoice),
             ),
         ]
+    }
+
+    /// The schedule button beside Send: a round icon button that opens the schedule menu above it,
+    /// whose one entry is "Schedule message" (off while there is nothing to schedule).
+    pub(super) fn schedule_button(&self, can_schedule: bool) -> Element<'_, Message> {
+        let label = t!("w16-scheduled-menu-button");
+        let trigger = icon::round_icon_button(
+            Icon::Time,
+            IconButtonSize::Small,
+            Some(Message::ToggleScheduleMenu),
+        );
+        let entry = menu::Item::Action {
+            label: t!("w16-scheduled-menu-item").to_string(),
+            icon: None,
+            on_select: can_schedule.then_some(Message::ScheduleMessage),
+            destructive: false,
+        };
+        let menu = menu::menu_button(
+            trigger,
+            menu::Menu::new(vec![entry]),
+            self.schedule_open,
+            true,
+            Message::ScheduleMenu,
+        );
+        tooltip::tooltip(accessible::labelled(menu, &label), &label, Position::Top)
     }
 
     /// Applies what the widget and the popup did since the last drain: the widget's outputs and

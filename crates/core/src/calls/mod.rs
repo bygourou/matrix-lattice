@@ -15,7 +15,7 @@ pub(crate) mod video;
 mod watch;
 
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 use std::collections::BTreeMap;
 use std::fmt;

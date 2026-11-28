@@ -225,6 +225,10 @@ pub enum Overlay {
     /// The export chat dialog: the format, the range and the attachments of a room's export
     /// (`screens::dialogs::export_chat`).
     ExportChat,
+    /// The schedule message dialog: when the composer's text is sent (`screens::dialogs::schedule`).
+    Schedule,
+    /// The scheduled messages of the open room: send now or cancel (`screens::dialogs::scheduled_list`).
+    ScheduledList,
     /// The debug logs dialog: notes and the recent logs sent to the bug report server
     /// (`screens::dialogs::rageshake`).
     Rageshake,
@@ -310,6 +314,8 @@ pub enum Message {
     MembersDiff(RoomId, ListDiff<Member>),
     /// A diff of the joined spaces, for the space bar.
     SpacesDiff(ListDiff<SpaceSummary>),
+    /// A change of the scheduled messages of the account, every room (W16.1).
+    ScheduledDiff(ListDiff<lattice_core::api::ScheduledMessage>),
     /// A diff of the hierarchy of the explored space.
     SpaceChildrenDiff(RoomId, ListDiff<SpaceChild>),
     /// The picture chosen as the avatar of a room, as its MIME type and bytes; `None` when the
@@ -593,6 +599,8 @@ pub struct App {
     update_started: bool,
     /// The version the last update toast was raised for, so that each version gets one toast.
     update_toasted: Option<String>,
+    /// The scheduled messages of the account, every room, as the core's list sends them (W16.1).
+    scheduled: Vec<lattice_core::api::ScheduledMessage>,
     /// The last offer the manifest made, kept apart from the status: an install checks it.
     update_offer: Option<UpdateOffer>,
     /// Whether a check is running: at most one runs at a time.
@@ -762,6 +770,7 @@ impl App {
             update: None,
             update_started: false,
             update_toasted: None,
+            scheduled: Vec::new(),
             update_offer: None,
             update_in_flight: false,
             update_manual_pending: false,
@@ -899,6 +908,14 @@ impl App {
     /// Handles a message and returns the follow-up work.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.route(message);
+        // The composer's banner counts the open room's scheduled messages.
+        let scheduled = self.composer.room().map_or(0, |room| {
+            self.scheduled
+                .iter()
+                .filter(|item| &item.room == room)
+                .count()
+        });
+        self.composer.set_scheduled(scheduled);
         let outcome = self.auth_outcome();
         // A room a switch waits for opens once its shell is shown (see `App::open_room_of`).
         let opening = if self.screen == Screen::Shell {
@@ -1030,6 +1047,10 @@ impl App {
                     self.thread.set_pinned(self.room.pinned().clone());
                 }
                 let thread = self.thread.on_event(&event).map(Message::Thread);
+                // A scheduled message that could not be sent stays listed as failed: say so once.
+                if let Event::Scheduled(lattice_core::api::ScheduledEvt::Failed { .. }) = &event {
+                    self.error_toast(t!("w16-scheduled-send-failed"));
+                }
                 self.dialogs.quick_switcher.on_event(&event);
                 self.dialogs.on_event(&event);
                 self.answer_invite_check(&event);
@@ -1198,6 +1219,12 @@ impl App {
             Message::SpacesDiff(diff) => {
                 self.want_avatars(list_avatars(&diff));
                 self.spaces.on_spaces(diff);
+                Task::none()
+            }
+            Message::ScheduledDiff(diff) => {
+                if let Err(err) = diff.apply(&mut self.scheduled) {
+                    tracing::warn!("scheduled list out of step, it is sent again: {err}");
+                }
                 Task::none()
             }
             // The screen drops a diff of a space that is no longer the explored one.
@@ -1382,6 +1409,18 @@ impl App {
                         }
                     }
                     // Refused while the export runs or its save dialog is open: the dialog stays.
+                    Some(Overlay::Schedule) => {
+                        self.dialogs.schedule.cancel();
+                        if !self.dialogs.schedule.is_open() {
+                            self.overlay = None;
+                        }
+                    }
+                    Some(Overlay::ScheduledList) => {
+                        self.dialogs.scheduled_list.cancel();
+                        if !self.dialogs.scheduled_list.is_open() {
+                            self.overlay = None;
+                        }
+                    }
                     Some(Overlay::ExportChat) => {
                         self.dialogs.export_chat.cancel();
                         if !self.dialogs.export_chat.is_open() {

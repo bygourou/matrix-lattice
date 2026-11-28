@@ -66,6 +66,27 @@ impl State {
                     self.toggle_attach_menu()
                 }
             }
+            Message::ToggleScheduleMenu => self.toggle_schedule_menu(),
+            Message::ScheduleMenu(open) => {
+                if open == self.schedule_open {
+                    Task::none()
+                } else {
+                    self.toggle_schedule_menu()
+                }
+            }
+            Message::ScheduleMessage => {
+                self.schedule_open = false;
+                if let Some((room, message)) = self.scheduled_message() {
+                    self.intents.push(Intent::Schedule { room, message });
+                }
+                Task::none()
+            }
+            Message::OpenScheduled => {
+                if let Some(room) = self.room.clone() {
+                    self.intents.push(Intent::OpenScheduled(room));
+                }
+                Task::none()
+            }
             Message::PickFiles => {
                 self.attach_open = false;
                 self.intents.push(Intent::PickFiles);

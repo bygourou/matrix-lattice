@@ -6,3 +6,4 @@ w16-rt-link-button = Koppeling invoegen
 w16-rt-link-remove = Verwijderen
 w16-rt-link-cancel = Annuleer
 w16-rt-link-save = Opslaan
+w16-scheduled-list-cancel = Annuleer

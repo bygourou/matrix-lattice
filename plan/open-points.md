@@ -58,3 +58,4 @@ Audited against the code; everything else in those files was done.
 - **Process:** merge train, contract arbitration (`plan/contract-requests/README.md`; open: `w8-1` camera port) and harness upkeep are continuous W9 duties.
 
 - Flaky: core `extras::mute` timing test failed once (2026-11-28, W16.4 lane), passed on rerun.
+- Flaky: ui `logout_pushes_no_hidden_section` failed once under load (2026-11-28, W16.1 lane).

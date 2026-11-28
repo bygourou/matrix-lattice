@@ -10,3 +10,4 @@ w16-rt-link-url = Linkki
 w16-rt-link-remove = Poista
 w16-rt-link-cancel = Peruuta
 w16-rt-link-save = Tallenna
+w16-scheduled-list-cancel = Peruuta

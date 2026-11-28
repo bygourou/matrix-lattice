@@ -20,6 +20,7 @@ pub mod crypto;
 pub mod extras;
 pub mod media;
 pub mod rooms;
+pub mod scheduled;
 pub mod search;
 pub mod session;
 pub mod settings;

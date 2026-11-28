@@ -28,7 +28,7 @@ use lattice_core::api::rooms::{Member, RoomSummary};
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::timeline::{
     Draft, DraftFile, DraftKind, Emoticon, EventItem, EventKey, ImagePack, MessageKind, TextFormat,
-    TextKind, TimelineCmd, TimelineContent, TimelineEvt,
+    TextKind, TextMessage, TimelineCmd, TimelineContent, TimelineEvt,
 };
 use lattice_core::api::{Command, ErrorKind, Event, EventId, MxcUri, RequestId, RoomId, UserId};
 
@@ -134,6 +134,10 @@ pub struct State {
     picker_field: Id,
     /// The attach menu, while it is open (a column panel above the bar).
     attach_open: bool,
+    /// The schedule menu, while it is open (a column panel above the bar, beside Send).
+    schedule_open: bool,
+    /// How many messages the room has scheduled: the banner shows it (set by the app).
+    scheduled: usize,
     /// The format bar, while it is shown above the editor. Not saved: it starts hidden.
     show_formatting: bool,
     /// The link dialog of rich mode, while it is open (see [`LinkForm`]).
@@ -322,6 +326,8 @@ impl State {
             picker: None,
             picker_field,
             attach_open: false,
+            schedule_open: false,
+            scheduled: 0,
             show_formatting: false,
             link_form: None,
             link_text_field: Id::new("composer.link-text"),
@@ -402,6 +408,15 @@ pub enum Message {
     /// The attach menu asks to be opened (`true`) or closed (`false`): by its trigger, or by a
     /// press outside it or Escape.
     AttachMenu(bool),
+    /// The schedule button beside Send: opens the schedule menu, or closes it when it is open.
+    ToggleScheduleMenu,
+    /// The schedule menu asks to be opened (`true`) or closed (`false`), as the attach menu does.
+    ScheduleMenu(bool),
+    /// "Schedule message" in the schedule menu: closes the menu and asks the app to open the
+    /// schedule dialog for the composer's text. The text stays until the message is scheduled.
+    ScheduleMessage,
+    /// The "N scheduled" banner: asks the app to open the room's scheduled messages.
+    OpenScheduled,
     /// "File" in the attach menu: closes the menu and asks the app to pick files.
     PickFiles,
     /// "Poll" in the attach menu: closes the menu and asks the app to open the create poll dialog.
@@ -494,6 +509,16 @@ pub enum Intent {
         user: UserId,
         reason: Option<String>,
     },
+    /// "Schedule message" was picked: the app opens the schedule dialog for this message, in this
+    /// room. The message is the one the composer sends at once (see `scheduled_message`).
+    Schedule {
+        /// The room the message goes to.
+        room: RoomId,
+        /// The message to send.
+        message: TextMessage,
+    },
+    /// The "N scheduled" banner was pressed: the app opens the room's scheduled messages.
+    OpenScheduled(RoomId),
     /// A message for the user (an attachment was refused, or cannot be sent in a thread): the
     /// app shows it as a toast.
     Notify(String),

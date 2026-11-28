@@ -164,6 +164,8 @@ pub enum ListKey {
         /// The thread's root event.
         root: EventId,
     },
+    /// The scheduled messages of the account, every room (items: `ScheduledMessage`).
+    Scheduled,
 }
 
 /// The receiving end of one list. Dropping it unsubscribes: the sink then sees `Closed`.

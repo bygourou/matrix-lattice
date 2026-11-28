@@ -6,3 +6,4 @@ w16-rt-link-button = Escribir ligazón
 w16-rt-link-remove = Eliminar
 w16-rt-link-cancel = Cancelar
 w16-rt-link-save = Gardar
+w16-scheduled-list-cancel = Cancelar

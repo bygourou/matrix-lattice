@@ -13,3 +13,4 @@ w16-rt-link-url = Hivatkozás
 w16-rt-link-remove = Eltávolítás
 w16-rt-link-cancel = Mégse
 w16-rt-link-save = Mentés
+w16-scheduled-list-cancel = Mégse

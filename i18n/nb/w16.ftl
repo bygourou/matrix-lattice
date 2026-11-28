@@ -12,3 +12,4 @@ w16-rt-link-url = Lenke
 w16-rt-link-remove = Fjern
 w16-rt-link-cancel = Avbryt
 w16-rt-link-save = Lagre
+w16-scheduled-list-cancel = Avbryt

@@ -10,3 +10,4 @@ w16-rt-link-url = Tengill
 w16-rt-link-remove = Fjarlægja
 w16-rt-link-cancel = Hætta við
 w16-rt-link-save = Vista
+w16-scheduled-list-cancel = Hætta við

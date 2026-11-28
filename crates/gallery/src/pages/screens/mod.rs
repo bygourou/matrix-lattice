@@ -26,6 +26,8 @@ pub mod room_list;
 pub mod room_preview;
 pub mod room_settings;
 pub mod room_tiles;
+pub mod schedule_dialog;
+pub mod scheduled_list_dialog;
 pub mod search;
 pub mod share_location_dialog;
 pub mod share_room_dialog;
@@ -60,6 +62,8 @@ pub fn all() -> Vec<Page> {
         share_location_dialog::page(),
         share_room_dialog::page(),
         export_chat_dialog::page(),
+        schedule_dialog::page(),
+        scheduled_list_dialog::page(),
         rageshake_dialog::page(),
         feedback_dialog::page(),
         sign_out_dialog::page(),

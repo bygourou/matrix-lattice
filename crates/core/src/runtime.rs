@@ -20,6 +20,7 @@ use crate::extras::ExtrasHandler;
 use crate::media::MediaHandler;
 use crate::ports::CoreConfig;
 use crate::rooms::RoomsHandler;
+use crate::scheduled::ScheduledHandler;
 use crate::search::SearchHandler;
 use crate::session::SessionHandler;
 use crate::settings::SettingsHandler;
@@ -179,6 +180,7 @@ struct Handlers {
     settings: Arc<SettingsHandler>,
     calls: Arc<CallsHandler>,
     extras: Arc<ExtrasHandler>,
+    scheduled: Arc<ScheduledHandler>,
     /// The command tasks running, for the drain.
     inflight: Arc<InFlight>,
 }
@@ -195,6 +197,7 @@ impl Handlers {
         self.settings.start(ctx);
         self.calls.start(ctx);
         self.extras.start(ctx);
+        self.scheduled.start(ctx);
     }
 }
 
@@ -267,6 +270,9 @@ fn dispatch(cmd: Command, handlers: &Handlers, ctx: &CoreCtx) {
         Command::Settings(cmd) => spawn_command(&handlers.settings, ctx, &handlers.inflight, cmd),
         Command::Calls(cmd) => spawn_command(&handlers.calls, ctx, &handlers.inflight, cmd),
         Command::Extras(cmd) => spawn_command(&handlers.extras, ctx, &handlers.inflight, cmd),
+        Command::Scheduled(cmd) => {
+            spawn_command(&handlers.scheduled, ctx, &handlers.inflight, cmd);
+        }
     }
 }
 
@@ -293,6 +299,7 @@ fn list_area(key: &ListKey) -> Area {
             Area::Rooms
         }
         ListKey::Timeline(_) | ListKey::Thread { .. } => Area::Timeline,
+        ListKey::Scheduled => Area::Scheduled,
     }
 }
 
@@ -300,6 +307,7 @@ fn route_list(sub: ListSubscription, handlers: &Handlers, ctx: &CoreCtx) {
     match list_area(&sub.key) {
         Area::Rooms => spawn_list(&handlers.rooms, ctx, sub),
         Area::Timeline => spawn_list(&handlers.timeline, ctx, sub),
+        Area::Scheduled => spawn_list(&handlers.scheduled, ctx, sub),
         area => tracing::warn!(?area, key = ?sub.key, "no area serves this list"),
     }
 }

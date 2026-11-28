@@ -13,3 +13,4 @@ w16-rt-link-url = Ссылка
 w16-rt-link-remove = Удалить
 w16-rt-link-cancel = Отмена
 w16-rt-link-save = Сохранить
+w16-scheduled-list-cancel = Отмена

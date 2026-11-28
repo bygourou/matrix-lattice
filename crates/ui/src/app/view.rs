@@ -130,6 +130,19 @@ impl App {
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::ShareRoom(m)));
                 modal::modal(base, dialog, Some(Message::CloseOverlay))
             }
+            Some(Overlay::Schedule) => {
+                let dialog = self
+                    .dialogs
+                    .schedule
+                    .dialog(|m| Message::Dialogs(screens::dialogs::Message::Schedule(m)));
+                modal::modal(base, dialog, Some(Message::CloseOverlay))
+            }
+            Some(Overlay::ScheduledList) => {
+                let dialog = self.dialogs.scheduled_list.dialog(&self.scheduled, |m| {
+                    Message::Dialogs(screens::dialogs::Message::ScheduledList(m))
+                });
+                modal::modal(base, dialog, Some(Message::CloseOverlay))
+            }
             Some(Overlay::ExportChat) => {
                 // Refused while the export runs: the scrim and the close button do nothing then.
                 let busy = self.dialogs.export_chat.busy();
@@ -202,6 +215,8 @@ impl App {
                     | Overlay::RoomPreview
                     | Overlay::ShareRoom
                     | Overlay::ExportChat
+                    | Overlay::Schedule
+                    | Overlay::ScheduledList
                     | Overlay::Rageshake
                     | Overlay::Devtools
                     | Overlay::Feedback
@@ -472,6 +487,13 @@ impl App {
                     core: core.clone(),
                 },
                 spaces_sub,
+            ));
+            subs.push(Subscription::run_with(
+                ScheduledSource {
+                    key,
+                    core: core.clone(),
+                },
+                scheduled_sub,
             ));
             if let Some((space, generation)) = self.spaces.explored_key() {
                 let source = SpaceChildrenSource {

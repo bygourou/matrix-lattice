@@ -28,7 +28,7 @@ async fn send_text(
     kind: TextKind,
     emoticons: &[Emoticon],
 ) -> Result<(), TimelineError> {
-    let content = compose::build(body, format, kind, emoticons).with_relation(None);
+    let content = compose::text_content(body, format, kind, emoticons);
     timeline
         .send(AnyMessageLikeEventContent::RoomMessage(content))
         .await?;
