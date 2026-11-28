@@ -111,7 +111,10 @@ fn group<'a>(
     if !place.continuation {
         // The name line is as high as the avatar beside it, so the body (and the time in the
         // gutter) start just below both. The compact layout puts the time on this line.
-        let name = text(state::name(event, &event.sender))
+        // Cut with an ellipsis when long: a name with no space would not wrap and would run past
+        // the window edge.
+        let name = ellipsis(state::name(event, &event.sender))
+            .width(Length::Shrink)
             .size(tokens.font.size_body_md)
             .font(fonts::weight(tokens.font.weight_semibold))
             .color(name_colour(event.sender.as_str(), tokens));
@@ -277,7 +280,8 @@ fn bubble<'a>(
     if !own && !place.continuation {
         stack = stack.push(
             container(
-                text(state::name(event, &event.sender))
+                ellipsis(state::name(event, &event.sender))
+                    .width(Length::Shrink)
                     .size(tokens.font.size_body_md)
                     .font(fonts::weight(tokens.font.weight_semibold))
                     .color(name_colour(event.sender.as_str(), tokens)),
