@@ -1,13 +1,53 @@
 # Live QA: spaces
-Date: -   Commit: -   Tester: -
+Date: 2026-11-28   Commit: f9baefb   Tester: QA agent (claude-haiku-5-5)
 Sessions: spaces-alice (--user alice), spaces-bob (--user bob)
-C1 | TODO | steps: alice: click "+" in the left rail (the + at 33,132); tree 20 | expected: the create-space flow or the space menu opens; Escape closes it | got: - | shot: -
-C2 | TODO | steps: alice: create a space named "QA space" (follow the dialog: Name, then Create) | expected: the space appears in the left rail with its initial "Q" | got: - | shot: -
-C3 | TODO | steps: alice: click the space in the rail; tree 15 | expected: the space home opens with its rooms (none yet) and an "Add rooms" action | got: - | shot: -
-C4 | TODO | steps: alice: add "General" to the space (find the add-rooms action; select General) | expected: General shows in the space's room list | got: - | shot: -
-C5 | TODO | steps: alice: name the space with 200 characters and 🙂 שלום | expected: refused with an error or shown truncated; no crash | got: - | shot: -
-C6 | TODO | steps: alice: invite bob to the space (space menu, Invite) with @bob:localhost | expected: bob sees the invite (bob: tree shows "Invited" in the list) | got: - | shot: -
-C7 | TODO | steps: bob: accept the invite (click "Accept" or "Join"); wait "QA space" 20 | expected: the space appears in bob's rail | got: - | shot: -
-C8 | TODO | steps: alice: click the Home icon in the rail, then the space again; repeat 3 times fast | expected: no crash; the right rooms show each time | got: - | shot: -
-C9 | TODO | steps: alice: resize 700 800; tree 10; resize 1280 800 | expected: the rail stays usable; no clipped space icons | got: - | shot: -
-C10 | TODO | steps: alice: leave the space (space menu, Leave); confirm | expected: the space leaves the rail; General stays | got: - | shot: -
+C1 | ok | steps: alice: click "+" in the left rail (the + at 33,132); tree 20 | expected: the create-space flow or the space menu opens; Escape closes it | got: the + is at 33,192 here (33,132 hits the pre-existing "rl-space" icon); the Create a space dialog opens; Escape closes it | shot: -
+C2 | ok | steps: alice: create a space named "sp-QA space" (Next, Name, Next, clear the 3 default room names, Create) | expected: the space appears in the left rail with its initial "Q" | got: in the rail as "sp-QA space"; initial is "S" because of the "sp-" prefix | shot: -
+C3 | BUG(med) | steps: alice: click the space in the rail; tree 15 | expected: the space home opens with its rooms (none yet) and an "Add rooms" action | got: "Explore rooms" pane shows "No rooms in this space."; no "Add rooms"/"Add existing room" action (only the + menu with generic New room / Start chat / Explore) | shot: target/drive/spaces-alice/shots/006-space-home-empty.png
+C4 | ok | steps: alice: Home list, right-click General, "Add to space…", pick sp-QA space, Add | expected: General shows in the space's room list | got: General listed in sp-QA space (no add-rooms action used; room-menu path) | shot: target/drive/spaces-alice/shots/019-add-to-space-dialog.png
+C5 | BUG(low) | steps: alice: Settings > General, Room name = 193×"a" + " 🙂 שלום" (200 chars), Save | expected: refused with an error or shown truncated; no crash | got: saved in full (200 chars), no crash; the name overflows the pane header and the settings title instead of truncating (see bug notes) | shot: target/drive/spaces-alice/shots/020-space-name-200.png
+C6 | BUG(med) | steps: alice: space rail right-click (menu), then Settings; checked the space header, "..." and "+" | expected: space menu, Invite, bob sees the invite (bob: tree shows "Invited") | got: the space menu has Mark all as read / Explore rooms / Settings / Move up / Move down / Leave space; no Invite anywhere (Settings: General, Visibility, Roles & Permissions) | shot: target/drive/spaces-alice/shots/011-space-rail-rclick.png
+C7 | SKIP | steps: bob: accept the invite; wait "QA space" 20 | expected: the space appears in bob's rail | got: blocked by C6 (no invite was sent); bob joined the public sp-public via Explore public rooms instead (see X5) | shot: -
+C8 | ok | steps: alice: Home icon then the space, 3 times fast | expected: no crash; the right rooms show each time | got: no crash; the space list showed General each time, Home showed the Home list each time | shot: -
+C9 | ok | steps: alice: resize 700 800; tree 10; resize 1280 800 | expected: the rail stays usable; no clipped space icons | got: rail icons intact at 700 px; the timeline header and composer clip as normal; back to 1280 fine | shot: target/drive/spaces-alice/shots/023-resize-700.png
+C10 | BUG(low) | steps: alice: rail right-click sp-QA space, Leave space; confirm | expected: the space leaves the rail; General stays | got: space left the rail; General stayed in Home. Confirm dialog is drawn inside the 68 px rail: text wraps and the Leave button is clipped to "Leav" | shot: target/drive/spaces-alice/shots/024-leave-dialog.png
+X1 | ok | steps: alice: + in the rail, Public, Next, Name "sp-public", Next, clear defaults, Create | expected: space created as public | got: Public radio saved; Settings > Visibility shows Public; Preview space toggle on | shot: target/drive/spaces-alice/shots/027-sp-public-visibility.png
+X2 | BUG(med) | steps: alice: open sp-QA space, + in the list header, New room "sp-room-in-space", Create room | expected: room created inside the space (listed in the space) | got: room created but NOT in the space; it lists only in Home; view jumps to Welcome first, room appears ~3 s later | shot: target/drive/spaces-alice/shots/017-bug-newroom-not-in-space.png
+X3 | SKIP | steps: alice: look for a way to add a space as a child of a space (space menu, Add existing room, Add to space…) | expected: a subspace can be added and shown in the parent | got: harness: no UI path found; "Add to space…" only lists spaces for rooms, and "Add existing room" offers no spaces (see X4) | shot: -
+X4 | BUG(med) | steps: alice: sp-public explore pane, "Add existing room", filter "drive" | expected: rooms I am in that are not in the space are offered | got: "No room to add." even for drive-qa, which "Add to space…" offers; the pane has no space candidates either | shot: target/drive/spaces-alice/shots/049-add-existing-filter.png
+X5 | BUG(med) | steps: alice: sp-public has public room sp-pub-room; bob: Explore public rooms, Join sp-public; bob: rail right-click sp-public, Explore rooms | expected: bob sees sp-pub-room in the space hierarchy and joins it from there | got: bob's space explore shows "No rooms in this space."; bob joined sp-pub-room from the public directory instead (workaround; then it listed in bob's space list) | shot: target/drive/spaces-bob/shots/007-bob-space-explore-2.png
+X6 | ok | steps: alice: rail right-click sp-empty (no rooms), Leave space; confirm | expected: the space leaves; no rooms to keep | got: space left the rail with no extra dialog or error | shot: -
+X7 | ok | steps: alice: rail right-click a space: Move down, then Move up | expected: the rail order changes | got: Move down moved sp-empty below sp-public; Move up is in the menu | shot: target/drive/spaces-alice/shots/039-rail-3-spaces.png
+X8 | SKIP | steps: alice: drag sp-empty over the rail (drag 34 209 34 150) | expected: drag-reorder if supported | got: harness/app: drag did nothing (order unchanged); reorder works only via the menu (X7) | shot: target/drive/spaces-alice/shots/040-after-drag.png
+X9 | ok | steps: alice: space rail right-click > Settings: General (rename), Visibility, Roles & Permissions | expected: settings open and save | got: all three tabs open; rename saved; Visibility Private/Public/Ask to join works | shot: target/drive/spaces-alice/shots/013-space-settings-visibility.png
+X10 | ok | steps: alice: Home list right-click sp-room-in-space > Add to space… > sp-two | expected: room added to the chosen space | got: room listed in sp-two and still in sp-public | shot: target/drive/spaces-alice/shots/046-two-contents.png
+X11 | ok | steps: alice: Home list right-click General > Move to space… (to sp-public); then in sp-public right-click General > Move to space… > rl-space | expected: room added (no leave) then moved (leaves the current space) | got: General added to sp-public (Home text "added without leaving another space"), then removed from sp-public on move | shot: target/drive/spaces-alice/shots/031-move-from-space.png
+X12 | ok | steps: alice: Threads button at the bottom of the rail (33,288); bob: sp-pub-room > hover alice's message > Reply in thread > send | expected: bob's thread reply appears for alice in Threads | got: Threads shows "sp-pub-room, 1 unread thread"; alice's timeline shows "1 reply" with bob's text | shot: target/drive/spaces-alice/shots/038-alice-threads.png
+E1 | ok | steps: alice: create sp-empty (no rooms), open it, then leave it | expected: empty space shows an empty state and can be left | got: "No rooms in this space." and leave works; the missing add-rooms action is C3 | shot: target/drive/spaces-alice/shots/006-space-home-empty.png
+E2 | SKIP | steps: alice: space with 50 rooms | expected: list loads, scroll works | got: harness: too slow for the 50-room setup; not run
+E3 | SKIP | steps: alice: nested 3 levels | expected: three levels reachable | got: harness: blocked by X3 (no way to nest a space)
+E4 | ok | steps: alice: add sp-room-in-space to sp-public and to sp-two | expected: the room is listed in both spaces | got: listed in sp-public and in sp-two (the room was in both at once) | shot: target/drive/spaces-alice/shots/046-two-contents.png
+E5 | ok | steps: alice: open sp-room-in-space in sp-public, right-click it > Move to space… > sp-two | expected: room leaves sp-public, the view stays usable, no crash | got: removed from the sp-public list, room stays open, no crash; timeline shows an "Unsupported event m.space.parent" row (see bug notes) | shot: target/drive/spaces-alice/shots/045-e4-after-move.png
+
+## Bug notes
+- C3/E1 (med): a space home has no "Add rooms" action at all when it is empty. Workaround: "Add to space…" from a room's menu (C4). Shot 006.
+- C6 (med): no Invite option for a space (rail menu, Settings, space header). Bob cannot be invited to a space from the UI. Shot 011.
+- X2 (med): "New room" from a space's + menu creates the room in Home, not in the space. Also the view jumps to Welcome after Create and the room shows ~3 s later. Shot 017, 016.
+- X4 (med): "Add existing room" shows "No room to add." even when joined rooms (drive-qa) exist; they are offered by "Add to space…". Shot 049, 048.
+- X5 (med): bob's space explore shows "No rooms in this space." for public child sp-pub-room (alice's side lists it). Workaround: Explore public rooms, Join. Shot bob 007.
+- C5 (low): 200-char name is accepted in full; the header (list pane and timeline area) and the Settings title overflow the pane instead of truncating. Shot 020.
+- C10 (low): leave-space confirm is rendered inside the 68 px rail; text wraps and the button label is clipped. Shot 024.
+- Bob join (low): joining sp-public opens the space's own room timeline titled "Empty Room" with "Unsupported event m.space.child" and "alice changed the room settings". Shot bob 004.
+- E5 (low): moving a room out of a space adds "Unsupported event m.space.parent" to its timeline. Shot 045.
+
+## Harness notes
+- Rail coordinates in the spec assume no spaces: once a space exists (here the shared "rl-space" from another tester), the + is at 33,192 (alice) and the Threads icon moves down. Clicking 33,132 opened rl-space. The spec needs to name the rail items, not fixed coordinates.
+- The spec has only C1-C10. The other checks came from the brief; I added X1-X12 and E1-E5 as extra lines.
+- rl-space is a shared space that already contained General and Random. I used it only as the target of a Move (General was already in it), so its membership did not change; I did not create or remove anything in it.
+- C7 and X3/E3 depend on paths the UI does not expose (invite to space, add subspace), so they are SKIP, not a test failure.
+- X8 (drag reorder): the drag gesture did nothing; cannot tell "not supported" from a bad gesture. Move up/down works.
+- E2 (50 rooms) skipped: too slow for the setup budget.
+- `click "#input"` fails with ERR on a dialog step without inputs, and a click outside a modal closes it silently (I hit this once at 300,100). Bob's `+` click at 33,192 hit Threads; per-session rail positions are needed.
+- `find "+"` matches "Ctrl + K", so text search for the + is misleading; use the tree's icon buttons.
+- The "Add to space" and "Move to space" dialogs list radios in a different order per count of spaces; check the tree before clicking.
+- Sessions: spaces-alice and spaces-bob were started with --fresh and stopped at the end.
