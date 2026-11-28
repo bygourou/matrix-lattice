@@ -161,6 +161,34 @@ fn background_notification_shown_with_label_even_when_focused() {
 }
 
 #[test]
+fn input_in_the_window_marks_it_focused_so_the_open_room_stays_quiet() {
+    let (host, seen) = host_with_notifications();
+    let (mut app, _a, _b, key_a, _key_b) = two_accounts(host);
+    app.room.open(room_summary("!a:x", Membership::Joined));
+    let item = notification("!a:x");
+
+    // The Focused event was missed: as far as the app knows, the window is not focused.
+    let _ = app.update(Message::Core(
+        key_a,
+        Event::Rooms(RoomsEvt::Notification(item.clone())),
+    ));
+    assert_eq!(seen.lock().unwrap().len(), 1, "unfocused: shown");
+
+    // A key press reaches the focused window only, so it proves the focus.
+    let _ = app.update(Message::WindowInput);
+    assert!(app.window_focused);
+    let _ = app.update(Message::Core(
+        key_a,
+        Event::Rooms(RoomsEvt::Notification(item)),
+    ));
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        1,
+        "focused, in the open room: not shown"
+    );
+}
+
+#[test]
 fn badge_is_sum() {
     let (host, unread) = host_with_unread();
     let (mut app, _a, _b, _key_a, key_b) = two_accounts(host);

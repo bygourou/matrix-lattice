@@ -280,9 +280,11 @@ pub(super) fn user_activity(
     _window: iced::window::Id,
 ) -> Option<Message> {
     match event {
+        // Keys and buttons go to the focused window only: they prove its focus.
         iced::Event::Keyboard(keyboard::Event::KeyPressed { .. })
-        | iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_))
-        | iced::Event::Mouse(iced::mouse::Event::WheelScrolled { .. })
+        | iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_)) => Some(Message::WindowInput),
+        // A wheel scroll can reach the window under the pointer without focus: it proves nothing.
+        iced::Event::Mouse(iced::mouse::Event::WheelScrolled { .. })
         | iced::Event::Window(window::Event::Focused) => Some(Message::UserActivity),
         _ => None,
     }

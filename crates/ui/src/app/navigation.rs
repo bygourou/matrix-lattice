@@ -295,6 +295,15 @@ impl App {
         self.send_notification(key, item);
     }
 
+    /// Sets the presence back to Online on the shell (the user gave input).
+    pub(super) fn user_activity(&mut self) -> Task<Message> {
+        if self.screen == Screen::Shell {
+            let state = self.presence.on_activity(Instant::now());
+            self.send_presence(state);
+        }
+        Task::none()
+    }
+
     /// Handles an event of the window: reports moves and resizes, asks for the maximised state
     /// after a resize, and hides or quits on close.
     pub(super) fn window_event(&mut self, id: window::Id, event: window::Event) -> Task<Message> {
