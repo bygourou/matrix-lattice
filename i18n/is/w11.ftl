@@ -409,3 +409,4 @@ w11-slash-snowfall = Sendir skilaboðin með snjókomu
 w11-slash-spaceinvaders = Sendir skilaboðin með geimveruþema
 w11-slash-hearts = Sendir skilaboðin með hjörtum
 w11-sessions-verify = Sannreyna
+w11-search-quick-heading = Skilaboð

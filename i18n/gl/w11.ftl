@@ -404,3 +404,4 @@ w11-slash-snowfall = Engade neve caendo á mensaxe
 w11-slash-spaceinvaders = Envía a mensaxe cun efecto de decorado espacial
 w11-slash-hearts = Engádelle moitos corazóns á mensaxe
 w11-sessions-verify = Verificar
+w11-search-quick-heading = Mensaxes

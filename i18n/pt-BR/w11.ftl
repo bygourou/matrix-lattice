@@ -485,3 +485,4 @@ w11-slash-snowfall = Envia a mensagem com neve caindo
 w11-slash-spaceinvaders = Envia a mensagem com um efeito com tema espacial
 w11-slash-hearts = Envia a mensagem dada com corações
 w11-sessions-verify = Confirmar
+w11-search-quick-heading = Mensagens

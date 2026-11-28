@@ -478,3 +478,4 @@ w11-slash-snowfall = Hóeséssel küldi el az üzenetet
 w11-slash-spaceinvaders = Világűrös effekttel küldi el az üzenetet
 w11-slash-hearts = Szívecskékkel küldi el az üzenetet
 w11-sessions-verify = Ellenőrzés
+w11-search-quick-heading = Üzenetek

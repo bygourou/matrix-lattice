@@ -406,3 +406,4 @@ w11-slash-snowfall = Stuurt het bericht met sneeuwval
 w11-slash-spaceinvaders = Stuurt het bericht met space invaders
 w11-slash-hearts = Stuurt het bericht met hartjes
 w11-sessions-verify = Verifiëren
+w11-search-quick-heading = Berichten

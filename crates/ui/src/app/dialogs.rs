@@ -83,6 +83,11 @@ impl App {
                 self.close_explore();
                 self.open_room(&room)
             }
+            SwitcherOutcome::SearchMessages(query) => {
+                self.open_search();
+                self.search.run_query(query);
+                Task::none()
+            }
             SwitcherOutcome::Closed => Task::none(),
         };
         self.dialogs.quick_switcher.close();

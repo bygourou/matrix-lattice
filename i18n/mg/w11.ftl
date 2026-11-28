@@ -455,3 +455,4 @@ w11-slash-snowfall = Mandefa hafatra nomena miaraka amin'ny ranomandry
 w11-slash-spaceinvaders = Mandefa hafatra nomena miaraka amin'ny fiantraikan'ny habakabaka
 w11-slash-hearts = Mandefa hafatra nomena amin'ny fo
 w11-sessions-verify = Hamarinina
+w11-search-quick-heading = Hafatra

@@ -478,3 +478,4 @@ w11-slash-snowfall = Wysyła podaną wiadomość ze śniegiem
 w11-slash-spaceinvaders = Wysyła podaną wiadomość z efektem kosmicznym
 w11-slash-hearts = Wysyła podaną wiadomość z serduszkami
 w11-sessions-verify = Zweryfikuj
+w11-search-quick-heading = Wiadomości

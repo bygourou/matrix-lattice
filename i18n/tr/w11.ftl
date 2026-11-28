@@ -477,3 +477,4 @@ w11-slash-snowfall = Mesajı kartopu efekti ile gönderir
 w11-slash-spaceinvaders = Verilen mesajı uzay temalı bir efektle gönderir
 w11-slash-hearts = Verilen mesajı kalplerle gönderir
 w11-sessions-verify = Doğrula
+w11-search-quick-heading = Mesajlar

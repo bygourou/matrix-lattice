@@ -1072,3 +1072,6 @@ w11-slash-hearts = Sends the given message with hearts
 # --- task B ---
 w11-panel-copy-user-id = Copy user ID
 w11-sessions-verify = Verify
+w11-search-quick-heading = Messages
+w11-search-quick-messages = Search messages for “{ $query }”
+w11-search-quick-searching = Searching…

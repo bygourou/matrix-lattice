@@ -485,3 +485,4 @@ w11-slash-snowfall = Sender den gitte meldingen med snøfall
 w11-slash-spaceinvaders = Sender den gitte meldingen med en spaceinvaders effekt
 w11-slash-hearts = Sender den gitte meldingen med hjerter
 w11-sessions-verify = Bekreft
+w11-search-quick-heading = Meldinger

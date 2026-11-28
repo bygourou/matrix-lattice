@@ -490,3 +490,4 @@ w11-slash-snowfall = Saadab antud sõnumi koos lumesajuga
 w11-slash-spaceinvaders = Saadab antud sõnumi kosmoseteemalise efektiga
 w11-slash-hearts = Lisab sellele sõnumile südamed
 w11-sessions-verify = Verifitseeri
+w11-search-quick-heading = Sõnumid
