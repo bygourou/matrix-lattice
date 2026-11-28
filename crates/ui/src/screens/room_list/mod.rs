@@ -134,8 +134,10 @@ pub enum Message {
     MenuAction(RoomId, RoomAction),
     /// The leave confirmation was confirmed: the room is left.
     ConfirmLeave,
-    /// The leave confirmation was cancelled (its buttons, the scrim, or Escape).
+    /// The leave confirmation was cancelled (its buttons, the scrim).
     CancelLeave,
+    /// Escape: closes the leave confirmation when one is open, else collapses the filter row.
+    Escape,
     /// A space of the "Add to space" dialog was chosen, by its index in the offered spaces.
     PickSpace(usize),
     /// The dialog's action (Add or Move) was confirmed.
@@ -258,6 +260,14 @@ impl State {
             }
             Message::CancelLeave => {
                 self.leave = None;
+                Task::none()
+            }
+            Message::Escape => {
+                if self.leave.is_some() {
+                    self.leave = None;
+                } else {
+                    self.filters_expanded = false;
+                }
                 Task::none()
             }
             Message::PickSpace(index) => {
@@ -685,11 +695,11 @@ fn is_unread(room: &RoomSummary) -> bool {
     room.unread_count > 0 || room.highlight_count > 0 || room.marked_unread
 }
 
-/// The message of a key press: Escape cancels the leave dialog (a no-op when none is open),
-/// Alt with ArrowUp or ArrowDown selects a row, anything else means nothing.
+/// The message of a key press: Escape closes the leave dialog or collapses the filter row (see
+/// [`Message::Escape`]), Alt with ArrowUp or ArrowDown selects a row, anything else means nothing.
 fn shortcut_message(key: &Key, modifiers: Modifiers) -> Option<Message> {
     if matches!(key, Key::Named(Named::Escape)) {
-        return Some(Message::CancelLeave);
+        return Some(Message::Escape);
     }
     // Alt+Shift+Arrow is the unread shortcut (app), not a list selection.
     if !modifiers.alt() || modifiers.shift() {
@@ -939,10 +949,29 @@ mod tests {
     }
 
     #[test]
-    fn escape_cancels_the_leave_dialog() {
+    fn escape_closes_the_leave_dialog_first() {
+        let mut state = with_rooms(&["!a:x"]);
+        state.leave = Some((RoomId::from("!a:x"), "A".to_owned()));
+        state.filters_expanded = true;
+        let _task = state.update(Message::Escape);
+        assert!(state.leave.is_none());
+        assert!(state.filters_expanded, "one Escape closes one thing");
+    }
+
+    #[test]
+    fn escape_collapses_the_expanded_filter_row() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::FiltersExpanded(true));
+        let _task = state.update(Message::Escape);
+        assert!(!state.filters_expanded);
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn escape_key_is_the_escape_message() {
         assert!(matches!(
             shortcut_message(&Key::Named(Named::Escape), Modifiers::empty()),
-            Some(Message::CancelLeave)
+            Some(Message::Escape)
         ));
     }
 
