@@ -1,4 +1,5 @@
 use super::*;
+use crate::widgets::composer::rich::LinkState;
 
 impl State {
     /// Handles a message.
@@ -13,6 +14,7 @@ impl State {
                     | Message::Format(_)
                     | Message::ToggleRich
                     | Message::RichFormat(_)
+                    | Message::LinkOpen
             )
         {
             return Task::none();
@@ -107,6 +109,7 @@ impl State {
                 self.focus_editor()
             }
             Message::ToggleRich => {
+                self.link_form = None;
                 self.editor.set_rich(!self.editor.is_rich());
                 // The text is the same in both modes, but a list marker or a block break may move.
                 self.text_replaced();
@@ -118,6 +121,35 @@ impl State {
             }
             Message::RichFormat(action) => {
                 self.editor.apply_rich(action);
+                self.focus_editor()
+            }
+            Message::LinkOpen => self.open_link_form(),
+            Message::LinkText(text) => {
+                if let Some(form) = self.link_form.as_mut() {
+                    form.text = text;
+                }
+                Task::none()
+            }
+            Message::LinkUrl(url) => {
+                if let Some(form) = self.link_form.as_mut() {
+                    form.url = url;
+                }
+                Task::none()
+            }
+            Message::LinkSave => {
+                if self.save_link_form() {
+                    self.focus_editor()
+                } else {
+                    Task::none()
+                }
+            }
+            Message::LinkRemove => {
+                self.link_form = None;
+                self.editor.apply_rich(RichAction::RemoveLinks);
+                self.focus_editor()
+            }
+            Message::LinkCancel => {
+                self.link_form = None;
                 self.focus_editor()
             }
             Message::DraftTick(generation) => {
@@ -279,5 +311,65 @@ impl State {
     /// Takes what the composer asks the app to do.
     pub fn take_intents(&mut self) -> Vec<Intent> {
         std::mem::take(&mut self.intents)
+    }
+
+    /// Opens the link dialog for the selection: it edits the link there, or asks for the URL, and
+    /// for the text too when the selection is empty. Nothing opens outside rich mode, or where
+    /// links cannot be made (a code block, a mention).
+    fn open_link_form(&mut self) -> Task<Message> {
+        let (form, focus) = match self.editor.rich_link_state() {
+            Some(LinkState::Edit(url)) => (
+                LinkForm {
+                    text: String::new(),
+                    url,
+                    editing: true,
+                    show_text: false,
+                },
+                self.link_url_field.clone(),
+            ),
+            Some(LinkState::CreateWithText) => (
+                LinkForm {
+                    text: String::new(),
+                    url: String::new(),
+                    editing: false,
+                    show_text: true,
+                },
+                self.link_text_field.clone(),
+            ),
+            Some(LinkState::Create) => (
+                LinkForm {
+                    text: String::new(),
+                    url: String::new(),
+                    editing: false,
+                    show_text: false,
+                },
+                self.link_url_field.clone(),
+            ),
+            Some(LinkState::Disabled) | None => return Task::none(),
+        };
+        self.link_form = Some(form);
+        operation::focus(focus)
+    }
+
+    /// Saves the link dialog: links the selection (or the text the dialog gives, then the link)
+    /// and closes it. An incomplete dialog stays open. Returns whether the dialog closed.
+    fn save_link_form(&mut self) -> bool {
+        let Some(form) = self.link_form.as_ref() else {
+            return false;
+        };
+        if !form.can_save() {
+            return false;
+        }
+        let action = if form.show_text {
+            RichAction::LinkWithText {
+                url: form.url.clone(),
+                text: form.text.clone(),
+            }
+        } else {
+            RichAction::Link(form.url.clone())
+        };
+        self.link_form = None;
+        self.editor.apply_rich(action);
+        true
     }
 }

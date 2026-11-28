@@ -12,7 +12,7 @@
 //! breaks the line; otherwise plain Enter submits.
 
 use iced::keyboard::{Key, Modifiers, key::Named};
-use iced::widget::text_editor::{Binding, Status};
+use iced::widget::text_editor::{Action, Binding, Edit, Status};
 
 use super::editor::KeyPress;
 use super::{FormatAction, Message};
@@ -85,6 +85,9 @@ pub(super) fn binding(
             Some('i') if !modifiers.shift() => {
                 return Some(Binding::Custom(Message::Format(FormatAction::Italics)));
             }
+            Some('e') if !modifiers.shift() => {
+                return Some(Binding::Custom(Message::Format(FormatAction::Code)));
+            }
             Some('v') => return Some(paste()),
             _ => {}
         }
@@ -115,6 +118,28 @@ pub(super) fn sends_on_enter(modifiers: Modifiers, ctrl_enter: bool) -> bool {
 }
 
 /// Whether `modifiers` are Ctrl (Cmd on macOS) and nothing else but that.
+/// The rich-mode list keys: Tab indents the list item at the caret and Shift+Tab unindents it,
+/// when the model says they apply (`indent`, `unindent`; see [`State::rich_list_keys`]). Any other
+/// key, or a Tab the model cannot use, is `None`: Tab then keeps moving the focus.
+pub(super) fn rich_list(
+    press: &KeyPress,
+    indent: bool,
+    unindent: bool,
+) -> Option<Binding<Message>> {
+    if !matches!(press.status, Status::Focused { .. }) {
+        return None;
+    }
+    match press.modified_key {
+        Key::Named(Named::Tab) if indent && no_modifiers(press.modifiers) => {
+            Some(Binding::Custom(Message::Edit(Action::Edit(Edit::Indent))))
+        }
+        Key::Named(Named::Tab) if unindent && press.modifiers == Modifiers::SHIFT => {
+            Some(Binding::Custom(Message::Edit(Action::Edit(Edit::Unindent))))
+        }
+        _ => None,
+    }
+}
+
 fn command_only(modifiers: Modifiers) -> bool {
     modifiers.command() && !modifiers.alt() && !modifiers.shift()
 }
@@ -340,6 +365,45 @@ mod tests {
             binding(key_i(Modifiers::CTRL), false, false),
             Some(Binding::Custom(Message::Format(FormatAction::Italics)))
         );
+    }
+
+    #[test]
+    fn command_e_formats_inline_code() {
+        let key_e = press(
+            Key::Character("e".into()),
+            Code::KeyE,
+            Modifiers::CTRL,
+            FOCUSED,
+        );
+        assert_eq!(
+            binding(key_e, false, false),
+            Some(Binding::Custom(Message::Format(FormatAction::Code)))
+        );
+    }
+
+    #[test]
+    fn tab_indents_and_shift_tab_unindents_only_where_the_model_allows() {
+        let tab = press(
+            Key::Named(Named::Tab),
+            Code::Tab,
+            Modifiers::empty(),
+            FOCUSED,
+        );
+        let shift_tab = press(Key::Named(Named::Tab), Code::Tab, Modifiers::SHIFT, FOCUSED);
+        assert_eq!(
+            rich_list(&tab, true, true),
+            Some(Binding::Custom(Message::Edit(Action::Edit(Edit::Indent))))
+        );
+        assert_eq!(
+            rich_list(&shift_tab, true, true),
+            Some(Binding::Custom(Message::Edit(Action::Edit(Edit::Unindent))))
+        );
+        assert_eq!(
+            rich_list(&tab, false, true),
+            None,
+            "not in a list: Tab moves the focus"
+        );
+        assert_eq!(rich_list(&shift_tab, true, false), None);
     }
 
     #[test]

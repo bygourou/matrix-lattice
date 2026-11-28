@@ -24,7 +24,9 @@
 //! Nothing here panics on user input: HTML is parsed with `set_content_from_html`, and the
 //! model's panicking getters (`from_html`, `clear`, the markdown getters) are not used.
 
-use wysiwyg::{ActionState as WysiwygState, ComposerAction, ComposerModel, Location};
+use std::ops::Range;
+
+use wysiwyg::{ActionState as WysiwygState, ComposerAction, ComposerModel, LinkAction, Location};
 
 /// Error for content that the model refuses (invalid HTML).
 #[derive(Debug, thiserror::Error)]
@@ -85,6 +87,19 @@ pub struct Style {
     pub kind: StyleKind,
 }
 
+/// What the link button does at the selection (Element's link action).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkState {
+    /// A new link around the selection, which is not empty: the dialog asks for the URL.
+    Create,
+    /// A new link with its text: the selection is empty, so the dialog asks for both.
+    CreateWithText,
+    /// The selection is in a link to this URL: the dialog edits it.
+    Edit(String),
+    /// No link here (inside a code block or a mention).
+    Disabled,
+}
+
 /// Mentions in the message, as `m.mentions` needs them. Sorted, without duplicates.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Mentions {
@@ -104,6 +119,8 @@ pub struct Synced {
     pub styles: Vec<Style>,
     /// Caret position in `text`, as a display offset.
     pub caret: usize,
+    /// The display ranges of the mention pills, in text order (each one is one model character).
+    pub pills: Vec<Range<usize>>,
 }
 
 /// The rich-text model the composer drives. See the module docs for the offset rules.
@@ -174,6 +191,7 @@ impl RichModel {
             text,
             styles,
             caret: self.caret(),
+            pills: self.cache.pills(),
         }
     }
 
@@ -242,6 +260,45 @@ impl RichModel {
     pub fn set_link(&mut self, url: &str) {
         self.model.set_link(url.to_string(), Vec::new());
         self.refresh();
+    }
+
+    /// Links the selection to `url`, replacing the selection by `text` first (the link dialog
+    /// with no selection).
+    pub fn set_link_with_text(&mut self, url: &str, text: &str) {
+        self.model
+            .set_link_with_text(url.to_string(), text.to_string(), Vec::new());
+        self.refresh();
+    }
+
+    /// What the link button does at the selection.
+    pub fn link_state(&self) -> LinkState {
+        // The toolbar greys the link button where links cannot be made: the dialog does not open.
+        if self.action_states().link == ActionState::Disabled {
+            return LinkState::Disabled;
+        }
+        match self.model.get_link_action() {
+            LinkAction::CreateWithText => LinkState::CreateWithText,
+            LinkAction::Create => LinkState::Create,
+            LinkAction::Edit(url) => LinkState::Edit(url),
+            LinkAction::Disabled => LinkState::Disabled,
+        }
+    }
+
+    /// Replaces the display text `start..end` by a mention pill: a link to `url` showing `label`,
+    /// as one model edit. Returns `false`, and changes no text, when the model refuses it (inside
+    /// a link or a code block, or an invalid matrix URI).
+    pub fn insert_mention(&mut self, start: usize, end: usize, url: &str, label: &str) -> bool {
+        let before = self.cache.text.clone();
+        self.select(start, end);
+        self.model
+            .insert_mention(url.to_string(), label.to_string(), Vec::new());
+        self.refresh();
+        self.cache.text != before
+    }
+
+    /// The display ranges of the mention pills, in text order.
+    pub fn pills(&self) -> Vec<Range<usize>> {
+        self.cache.pills()
     }
 
     pub fn remove_links(&mut self) {
@@ -425,6 +482,15 @@ impl Rendered {
             }
         }
         (a, b)
+    }
+
+    /// The display ranges of the pills that are not empty.
+    fn pills(&self) -> Vec<Range<usize>> {
+        self.segs
+            .iter()
+            .filter(|s| s.atomic && s.d1 > s.d0)
+            .map(|s| s.d0..s.d1)
+            .collect()
     }
 
     fn display_of(&self, model: usize) -> usize {
@@ -1115,5 +1181,114 @@ mod tests {
         let message = m.message_html().expect("non-empty");
         let back = RichModel::from_html(&message).expect("valid html");
         assert_eq!(back.display(), m.display());
+    }
+
+    /// A model with `text` selected in full, after `format` was applied to it.
+    fn formatted(text: &str, format: impl FnOnce(&mut RichModel)) -> RichModel {
+        let mut m = RichModel::new();
+        edit(&mut m, text);
+        m.select(0, text.len());
+        format(&mut m);
+        m
+    }
+
+    #[test]
+    fn bulleted_list_html_and_plain() {
+        let m = formatted("one", RichModel::unordered_list);
+        assert_eq!(m.message_html().as_deref(), Some("<ul><li>one</li></ul>"));
+        assert_eq!(m.plain_text().trim_end(), "one");
+        assert_eq!(m.display().0, "• one");
+    }
+
+    #[test]
+    fn numbered_list_html_and_plain() {
+        let m = formatted("one", RichModel::ordered_list);
+        assert_eq!(m.message_html().as_deref(), Some("<ol><li>one</li></ol>"));
+        assert_eq!(m.plain_text().trim_end(), "one");
+        assert_eq!(m.display().0, "1. one");
+    }
+
+    #[test]
+    fn inline_code_html_and_plain() {
+        let m = formatted("x", RichModel::inline_code);
+        assert_eq!(m.message_html().as_deref(), Some("<code>x</code>"));
+        assert_eq!(m.plain_text().trim_end(), "x");
+    }
+
+    #[test]
+    fn code_block_html_and_plain() {
+        let m = formatted("x", RichModel::code_block);
+        assert_eq!(
+            m.message_html().as_deref(),
+            Some("<pre><code>x</code></pre>")
+        );
+        assert_eq!(m.plain_text().trim_end(), "x");
+    }
+
+    #[test]
+    fn quote_html_and_plain() {
+        let m = formatted("x", RichModel::quote);
+        assert_eq!(
+            m.message_html().as_deref(),
+            Some("<blockquote>x</blockquote>")
+        );
+        assert_eq!(m.plain_text().trim_end(), "x");
+    }
+
+    #[test]
+    fn link_with_text_html_and_plain() {
+        let mut m = RichModel::new();
+        edit(&mut m, "see ");
+        m.select(4, 4);
+        m.set_link_with_text("https://example.org", "docs");
+        assert_eq!(
+            m.message_html().as_deref(),
+            Some("see <a href=\"https://example.org\">docs</a>")
+        );
+        assert_eq!(m.plain_text().trim_end(), "see docs");
+    }
+
+    #[test]
+    fn link_state_offers_text_only_without_a_selection() {
+        let mut m = RichModel::new();
+        edit(&mut m, "see docs");
+        m.select(4, 4);
+        assert_eq!(m.link_state(), LinkState::CreateWithText);
+        m.select(4, 8);
+        assert_eq!(m.link_state(), LinkState::Create);
+        m.set_link("https://example.org");
+        m.select(5, 6);
+        assert_eq!(
+            m.link_state(),
+            LinkState::Edit("https://example.org".to_owned())
+        );
+    }
+
+    #[test]
+    fn mention_pill_html_plain_and_range() {
+        let mut m = RichModel::new();
+        edit(&mut m, "hi @al");
+        assert!(m.insert_mention(3, 6, "https://matrix.to/#/@alice:example.org", "@alice"));
+        let message = m.message_html().expect("not empty");
+        // The space after a pill is a no-break space in the message HTML (as Element's serializer
+        // writes it).
+        assert_eq!(
+            message,
+            "hi <a href=\"https://matrix.to/#/@alice:example.org\">@alice</a>\u{a0}"
+        );
+        assert_eq!(m.plain_text().trim_end(), "hi @alice");
+        assert_eq!(m.pills(), vec![3..9]);
+        assert_eq!(
+            m.mentions().user_ids,
+            vec!["@alice:example.org".to_string()]
+        );
+    }
+
+    #[test]
+    fn mention_refused_inside_a_code_block_changes_nothing() {
+        let mut m = formatted("@al", RichModel::code_block);
+        assert!(!m.insert_mention(0, 3, "https://matrix.to/#/@alice:example.org", "@alice"));
+        assert_eq!(m.display().0, "@al");
+        assert!(m.pills().is_empty());
     }
 }

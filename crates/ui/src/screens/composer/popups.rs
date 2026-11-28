@@ -48,6 +48,16 @@ impl State {
                 self.intents.push(Intent::Suggest { kind, query });
             }
             autocomplete::Out::Accepted { trigger, item } => {
+                // In rich mode a user becomes a pill of the model: one unit, sent as a link.
+                if let Some(user) = item.mention.as_deref() {
+                    let url = format!("https://matrix.to/#/{user}");
+                    if self
+                        .editor
+                        .insert_mention(trigger.range.clone(), &url, &item.text)
+                    {
+                        return;
+                    }
+                }
                 let start = trigger.range.start;
                 let applied = autocomplete::apply_with(
                     &mut self.editor,
@@ -351,10 +361,9 @@ impl State {
             return;
         };
         let text = self.editor.text();
-        let pills: Vec<Range<usize>> = self
-            .editor
-            .decorations(PILLS)
-            .iter()
+        let pills: Vec<Range<usize>> = [PILLS, editor::RICH_PILLS]
+            .into_iter()
+            .flat_map(|source| self.editor.decorations(source).iter())
             .map(|pill| pill.range.clone())
             .collect();
         let items: Vec<Decoration> = (*checker)(&text)

@@ -2,3 +2,11 @@
 w16-invite-toggle = Թույլատրել օգտատերերին հրավիրել ձեզ սենյակներ
 w16-invite-retry = Կրկին փորձել
 w16-invite-unsupported = Ձեր սերվերը չի իրականացնում այս գործառույթը։
+w16-rt-link-button = Զետեղել հղում
+w16-rt-link-title-create = Ստեղծել հղում
+w16-rt-link-title-edit = Խմբագրել հղումը
+w16-rt-link-text = Տեքստ
+w16-rt-link-url = Հղում
+w16-rt-link-remove = Հեռացնել
+w16-rt-link-cancel = Չեղարկել
+w16-rt-link-save = Պահպանել

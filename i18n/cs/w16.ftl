@@ -2,3 +2,11 @@
 w16-invite-toggle = Povolit uživatelům pozvat vás do místností
 w16-invite-retry = Zkuste to znovu
 w16-invite-unsupported = Váš server tuto funkci neimplementuje.
+w16-rt-link-button = Vložit odkaz
+w16-rt-link-title-create = Vytvořit odkaz
+w16-rt-link-title-edit = Upravit odkaz
+w16-rt-link-text = Text
+w16-rt-link-url = Odkaz
+w16-rt-link-remove = Smazat
+w16-rt-link-cancel = Storno
+w16-rt-link-save = Uložit

@@ -2,3 +2,11 @@
 w16-invite-toggle = Luba kasutajatel sind kutsida jututubadesse
 w16-invite-retry = Proovi uuesti
 w16-invite-unsupported = See funktsionaalsus pole sinu serveris kasutusel.
+w16-rt-link-button = Lisa link
+w16-rt-link-title-create = Tee link
+w16-rt-link-title-edit = Muuda linki
+w16-rt-link-text = Tekst
+w16-rt-link-url = Viide
+w16-rt-link-remove = Eemalda
+w16-rt-link-cancel = Loobu
+w16-rt-link-save = Salvesta

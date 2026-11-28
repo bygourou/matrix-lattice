@@ -10,6 +10,7 @@ mod attach;
 mod drafts;
 mod emoticons;
 mod mentions;
+mod rich;
 mod send;
 mod spelling;
 

@@ -27,7 +27,9 @@ use crate::registry::{Page, PageMsg, PageView};
 /// same, for a word with no replacement), `recording` (a voice message recorded: the recording bar
 /// shows in place of the field), `rich_toolbar` (rich mode, the rich format bar shown, "hello"
 /// selected and in bold), `rich_editing` (an edit of a formatted message, in rich mode) and
-/// `rich_replying` (a reply, typed in rich mode).
+/// `rich_replying` (a reply, typed in rich mode), `rich_lists` (rich mode, the bar shown, the
+/// caret in a bulleted list item with "hello" in bold: the list and bold buttons active) and
+/// `rich_link` (rich mode, the link dialog open on "docs" with the text not in a link).
 pub fn page() -> Page {
     Page {
         name: "composer_area",
@@ -46,6 +48,8 @@ pub fn page() -> Page {
             "rich_toolbar",
             "rich_editing",
             "rich_replying",
+            "rich_lists",
+            "rich_link",
         ],
         build,
     }
@@ -105,6 +109,32 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                 )));
             }
             let _ = state.update(ComposerMessage::RichFormat(RichAction::Italic));
+        }
+        "rich_lists" => {
+            let _ = state.update(ComposerMessage::ToggleRich);
+            type_text(&mut state, "hello");
+            for _ in 0..5 {
+                let _ = state.update(ComposerMessage::Editor(EditorMessage::Edit(
+                    Action::Select(Motion::Left),
+                )));
+            }
+            let _ = state.update(ComposerMessage::RichFormat(RichAction::Bold));
+            let _ = state.update(ComposerMessage::Editor(EditorMessage::Edit(Action::Move(
+                Motion::End,
+            ))));
+            let _ = state.update(ComposerMessage::RichFormat(RichAction::UnorderedList));
+            type_text(&mut state, "\nsecond item");
+            let _ = state.update(ComposerMessage::ToggleFormatting);
+        }
+        "rich_link" => {
+            let _ = state.update(ComposerMessage::ToggleRich);
+            type_text(&mut state, "see docs");
+            for _ in 0..4 {
+                let _ = state.update(ComposerMessage::Editor(EditorMessage::Edit(
+                    Action::Select(Motion::Left),
+                )));
+            }
+            let _ = state.update(ComposerMessage::LinkOpen);
         }
         _ => {}
     }
@@ -313,17 +343,17 @@ mod tests {
 
     #[test]
     fn markdown_fixtures_keep_the_markdown_bar() {
-        // The rich bar has text buttons ("Remove links", "1."); the Markdown bar has only icons.
+        // The rich bar has text buttons ("1.", "{ }"); the Markdown bar has only icons.
         for fixture in ["empty", "with_text", "replying", "editing", "formatting"] {
             let out = dump(fixture);
-            assert!(!out.contains("Remove links"), "{fixture}:\n{out}");
+            assert!(!out.contains("1."), "{fixture}:\n{out}");
         }
     }
 
     #[test]
     fn rich_toolbar_shows_the_rich_bar_and_bolds_the_selection() {
         let out = dump("rich_toolbar");
-        assert!(out.contains("Remove links"), "{out}");
+        assert!(out.contains("{ }"), "{out}");
         assert!(out.contains("1."), "{out}");
         let mut page = build("rich_toolbar");
         page.update(&PageMsg::new(Msg::Composer(ComposerMessage::Send)));
@@ -333,6 +363,30 @@ mod tests {
                 .any(|line| line.contains("<strong>hello</strong>")),
             "{log:?}"
         );
+    }
+
+    #[test]
+    fn rich_lists_shows_the_list_and_sends_the_bold_item_and_the_list() {
+        let out = dump("rich_lists");
+        assert!(out.contains("•"), "{out}");
+        let mut page = build("rich_lists");
+        page.update(&PageMsg::new(Msg::Composer(ComposerMessage::Send)));
+        let log = page.take_log();
+        assert!(
+            // Typing at the end of the bold "hello" carries the bold on, as the model does.
+            log.iter().any(|line| line.contains(
+                "<ul><li><strong>hello</strong></li><li><strong>second item</strong></li></ul>"
+            )),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn rich_link_shows_the_link_dialog_with_its_text_and_url_fields() {
+        let out = dump("rich_link");
+        assert!(out.contains("Save"), "{out}");
+        assert!(out.contains("Cancel"), "{out}");
+        assert!(!out.contains("Remove"), "a new link has no Remove: {out}");
     }
 
     #[test]

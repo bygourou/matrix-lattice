@@ -88,6 +88,10 @@ pub fn editor_id() -> Id {
     Id::new("composer.input")
 }
 
+/// The decoration source of the mention pills of rich mode. The model says where they are; they
+/// are set again after each change of the model (see [`State::insert_mention`]).
+pub const RICH_PILLS: &str = "rich-pills";
+
 /// A rich-text action of the format bar, applied to the selection in rich mode (see
 /// [`State::apply_rich`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +109,11 @@ pub enum RichAction {
     Unindent,
     /// Links the selection to this URL.
     Link(String),
+    /// Replaces the selection by `text`, then links it to `url` (the link dialog with no selection).
+    LinkWithText {
+        url: String,
+        text: String,
+    },
     RemoveLinks,
 }
 
@@ -502,6 +511,7 @@ impl State {
                 RichAction::Indent => rich.indent(),
                 RichAction::Unindent => rich.unindent(),
                 RichAction::Link(url) => rich.set_link(&url),
+                RichAction::LinkWithText { url, text } => rich.set_link_with_text(&url, &text),
                 RichAction::RemoveLinks => rich.remove_links(),
             }
         }
@@ -568,7 +578,74 @@ impl State {
             selection: None,
         });
         self.set_styles(synced.styles);
+        self.show_rich_pills(synced.pills);
         changed
+    }
+
+    /// Draws the mention pills of rich mode as chips, at the ranges the model gives. An empty or
+    /// too long list clears them: the pills then show as text.
+    fn show_rich_pills(&mut self, pills: Vec<Range<usize>>) {
+        let items: Vec<Decoration> = pills
+            .into_iter()
+            .enumerate()
+            .map(|(id, range)| Decoration {
+                id: id as u64,
+                range,
+                severity: Severity::Info,
+                stroke: Stroke::Chip,
+                tooltip: None,
+            })
+            .collect();
+        let text = self.text();
+        if self.decorations.set(RICH_PILLS, items, &text).is_err() {
+            self.decorations.clear(RICH_PILLS);
+        }
+    }
+
+    /// Turns the text `range` into a mention pill linking to `url` and showing `label`, in rich
+    /// mode. It is one model edit, so the pill is deleted as one unit. Returns `false`, and
+    /// changes nothing, when the composer is not in rich mode or disabled, the range is not in the
+    /// text, or the model refuses the mention (inside a link or a code block).
+    pub fn insert_mention(&mut self, range: Range<usize>, url: &str, label: &str) -> bool {
+        if !self.enabled || !self.is_rich() {
+            return false;
+        }
+        let before = self.text();
+        let valid = range.start <= range.end
+            && range.end <= before.len()
+            && before.is_char_boundary(range.start)
+            && before.is_char_boundary(range.end);
+        if !valid {
+            return false;
+        }
+        let inserted = match self.rich.as_mut() {
+            Some(rich) => rich.insert_mention(range.start, range.end, url, label),
+            None => false,
+        };
+        if !inserted {
+            return false;
+        }
+        self.history.break_run();
+        self.refresh_rich(&before);
+        self.outbox.push(Out::TextChanged);
+        true
+    }
+
+    /// Whether Tab (indent) and Shift+Tab (unindent) act on the list at the caret, in rich mode:
+    /// `(indent, unindent)`. Both are false outside rich mode, where Tab keeps moving the focus.
+    pub fn rich_list_keys(&self) -> (bool, bool) {
+        match self.rich_states() {
+            Some(states) => (
+                states.indent != rich::ActionState::Disabled,
+                states.unindent != rich::ActionState::Disabled,
+            ),
+            None => (false, false),
+        }
+    }
+
+    /// What the link button does at the selection, in rich mode; `None` outside it.
+    pub fn rich_link_state(&self) -> Option<rich::LinkState> {
+        self.rich.as_ref().map(|rich| rich.link_state())
     }
 
     /// Syncs the model with the editor after an edit that changed the editor text from `old`,
@@ -711,8 +788,17 @@ impl State {
     /// composer is disabled.
     pub fn apply_format(&mut self, action: FormatAction) {
         if self.is_rich() {
-            // Markdown markers would be literal text in the rich model: rich mode uses
-            // [`State::apply_rich`].
+            // Markdown markers would be literal text in the rich model: the same keys apply the
+            // rich action. A link needs its URL, which the link dialog asks for.
+            let rich = match action {
+                FormatAction::Bold => RichAction::Bold,
+                FormatAction::Italics => RichAction::Italic,
+                FormatAction::Strikethrough => RichAction::Strike,
+                FormatAction::Code => RichAction::InlineCode,
+                FormatAction::Quote => RichAction::Quote,
+                FormatAction::Link => return,
+            };
+            self.apply_rich(rich);
             return;
         }
         let text = self.text();
@@ -1089,13 +1175,14 @@ impl State {
     }
 }
 
-/// The display state of a model: its text, styles and caret, as a [`rich::Synced`].
+/// The display state of a model: its text, styles, caret and pills, as a [`rich::Synced`].
 fn synced_of(model: &rich::RichModel) -> rich::Synced {
     let (text, styles) = model.display();
     rich::Synced {
         text,
         styles,
         caret: model.caret(),
+        pills: model.pills(),
     }
 }
 
@@ -2529,6 +2616,118 @@ mod tests {
         // The model stores a no-break space as a space: the editor must show the space again.
         assert!(state.replace_range(1..2, "\u{a0}"));
         assert_eq!(state.text(), "a b");
+    }
+
+    /// Types `text` at the caret of the composer, as a paste does.
+    fn rich_type(state: &mut State, text: &str) {
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Paste(Arc::new(
+            text.to_owned(),
+        )))));
+    }
+
+    #[test]
+    fn rich_enter_continues_a_list_and_an_empty_item_leaves_it() {
+        let mut state = State::new();
+        state.set_rich(true);
+        rich_type(&mut state, "one");
+        state.apply_rich(RichAction::UnorderedList);
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Enter)));
+        rich_type(&mut state, "two");
+        assert_eq!(state.text(), "• one\n• two");
+        // Enter on the empty item: it leaves the list, so no marker is left on the new line.
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Enter)));
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Enter)));
+        let html = state.rich_html().expect("not empty");
+        assert_eq!(html.matches("<li>").count(), 2, "{html}");
+        assert!(!state.text().ends_with("• "), "{:?}", state.text());
+    }
+
+    #[test]
+    fn rich_tab_indents_a_list_item_and_shift_tab_outdents_it() {
+        let mut state = State::new();
+        state.set_rich(true);
+        rich_type(&mut state, "one");
+        state.apply_rich(RichAction::UnorderedList);
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Enter)));
+        rich_type(&mut state, "two");
+        // A top-level item cannot be outdented: Shift+Tab then keeps the focus.
+        assert_eq!(state.rich_list_keys(), (true, false));
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Indent)));
+        assert_eq!(state.text(), "• one\n  • two");
+        // Nothing comes before "two" at its level, so it cannot be indented again.
+        assert_eq!(state.rich_list_keys(), (false, true));
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Unindent)));
+        assert_eq!(state.text(), "• one\n• two");
+    }
+
+    #[test]
+    fn rich_tab_keeps_the_focus_outside_a_list() {
+        let mut state = State::new();
+        state.set_rich(true);
+        rich_type(&mut state, "plain");
+        assert_eq!(state.rich_list_keys(), (false, false));
+        state.set_rich(false);
+        assert_eq!(state.rich_list_keys(), (false, false));
+    }
+
+    #[test]
+    fn rich_format_keys_apply_the_rich_actions() {
+        let mut state = State::new();
+        state.set_rich(true);
+        rich_type(&mut state, "hello");
+        select_line(&mut state, 0, 5);
+        let _ = state.update(Message::Format(FormatAction::Bold));
+        assert!(
+            state
+                .rich_html()
+                .expect("not empty")
+                .contains("<strong>hello</strong>")
+        );
+        select_line(&mut state, 0, 5);
+        let _ = state.update(Message::Format(FormatAction::Code));
+        assert!(state.rich_html().expect("not empty").contains("<code>"));
+    }
+
+    #[test]
+    fn rich_mention_is_one_pill_deleted_as_one_unit() {
+        let mut state = State::new();
+        state.set_rich(true);
+        state.set_text("hi @al");
+        let url = "https://matrix.to/#/@alice:example.org";
+        assert!(state.insert_mention(3..6, url, "@alice"));
+        assert_eq!(state.text(), "hi @alice ");
+        assert_eq!(state.decorations(RICH_PILLS).len(), 1);
+        assert_eq!(state.decorations(RICH_PILLS)[0].range, 3..9);
+        // The space after the pill goes first, then one backspace inside the pill takes all of it.
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Backspace)));
+        assert_eq!(state.text(), "hi @alice");
+        let _ = state.update(Message::Edit(Action::Edit(Edit::Backspace)));
+        assert_eq!(state.text(), "hi ");
+        assert!(state.decorations(RICH_PILLS).is_empty());
+        assert!(!state.rich_html().unwrap_or_default().contains("matrix.to"));
+    }
+
+    #[test]
+    fn rich_mention_needs_rich_mode_and_a_model_that_accepts_it() {
+        let mut state = State::new();
+        state.set_text("hi @al");
+        assert!(!state.insert_mention(3..6, "https://matrix.to/#/@alice:example.org", "@alice"));
+        assert_eq!(state.text(), "hi @al");
+    }
+
+    #[test]
+    fn rich_html_of_a_sent_message_reopens_as_the_same_html() {
+        let html = "<ul><li>one</li></ul><p><a href=\"https://matrix.to/#/@alice:example.org\">Alice</a> <a href=\"https://example.org/\">docs</a></p>";
+        let mut state = State::new();
+        state.set_rich_html(html).expect("valid html");
+        let sent = state.rich_html().expect("not empty");
+        assert!(sent.contains("<a href=\"https://matrix.to/#/@alice:example.org\">Alice</a>"));
+        assert_eq!(state.decorations(RICH_PILLS).len(), 1, "the pill is drawn");
+        // The message opened for edit (or as a draft) is the message that was sent.
+        let mut again = State::new();
+        again.set_rich_html(&sent).expect("valid html");
+        assert_eq!(again.rich_html().as_deref(), Some(sent.as_str()));
+        assert_eq!(again.text(), state.text());
     }
 
     #[test]

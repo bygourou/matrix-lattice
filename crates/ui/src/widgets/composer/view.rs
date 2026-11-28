@@ -86,6 +86,7 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
     let is_empty = state.is_empty();
     let autocomplete = state.autocomplete;
     let ctrl_enter = state.ctrl_enter_to_send();
+    let (indent, unindent) = state.rich_list_keys();
     let enabled = state.is_enabled();
     let spacing = tokens.space.x2;
 
@@ -102,6 +103,7 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
         .max_height(line * MAX_LINES + padding.top + padding.bottom)
         .key_binding(move |press| {
             keys::autocomplete(&press, autocomplete)
+                .or_else(|| keys::rich_list(&press, indent, unindent))
                 .or_else(|| keys::binding(press, is_empty, ctrl_enter))
         })
         .marks(marks(state, &tokens))

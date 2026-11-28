@@ -2,3 +2,11 @@
 w16-invite-toggle = Permitir que usuários convidem você para salas
 w16-invite-retry = Tente novamente
 w16-invite-unsupported = Seu servidor não implementa esse recurso.
+w16-rt-link-button = Inserir link
+w16-rt-link-title-create = Criar uma ligação
+w16-rt-link-title-edit = Editar ligação
+w16-rt-link-text = Texto
+w16-rt-link-url = Ligação
+w16-rt-link-remove = Apagar
+w16-rt-link-cancel = Cancelar
+w16-rt-link-save = Salvar

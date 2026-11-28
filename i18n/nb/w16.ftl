@@ -2,3 +2,11 @@
 w16-invite-toggle = Tillat brukere å invitere deg til rom
 w16-invite-retry = Prøv igjen
 w16-invite-unsupported = Serveren din implementerer ikke denne funksjonen.
+w16-rt-link-button = Sett inn lenke
+w16-rt-link-title-create = Opprett en lenke
+w16-rt-link-title-edit = Rediger lenke
+w16-rt-link-text = Tekst
+w16-rt-link-url = Lenke
+w16-rt-link-remove = Fjern
+w16-rt-link-cancel = Avbryt
+w16-rt-link-save = Lagre

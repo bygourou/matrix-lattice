@@ -2,3 +2,11 @@
 w16-invite-toggle = 사용자가 방에 초대할 수 있도록 허용
 w16-invite-retry = 다시 시도
 w16-invite-unsupported = 귀하의 서버에서는 이 기능이 구현되어 있지 않습니다.
+w16-rt-link-button = 링크 삽입
+w16-rt-link-title-create = 링크 생성
+w16-rt-link-title-edit = 링크 수정
+w16-rt-link-text = 글자
+w16-rt-link-url = 링크
+w16-rt-link-remove = 제거
+w16-rt-link-cancel = 취소
+w16-rt-link-save = 저장

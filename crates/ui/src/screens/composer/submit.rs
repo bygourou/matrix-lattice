@@ -174,6 +174,7 @@ impl State {
         self.clear_pills();
         self.recheck_spelling();
         self.emoticons.clear();
+        self.link_form = None;
         self.mode = Mode::Normal;
         self.attach_open = false;
         self.command_error = None;
