@@ -3,11 +3,14 @@
 #
 # Usage:
 #   tools/drive build                          build the app with the drive feature (once)
-#   tools/drive start <name> [--user alice|bob|<new>] [--size WxH] [--no-login]
+#   tools/drive start <name> [--user alice|bob|<new>] [--size WxH] [--no-login] [--fresh]
 #                                              start testing/ if needed (seeds it once if
 #                                              #general:localhost is missing), launch an instance;
-#                                              with --user, sign in as that user (see below)
-#   tools/drive stop <name>|--all              stop instances
+#                                              with --user, sign in as that user (see below), unless
+#                                              the instance already restored its session (then nothing).
+#                                              --fresh wipes the instance first (no saved session)
+#   tools/drive restart <name> [start options] stop, then start again with the data kept
+#   tools/drive stop <name>|--all [--fresh]    stop instances (--fresh also wipes their data)
 #   tools/drive ls                             running instances
 #   tools/drive <name> <cmd> [args]            one command, below; the reply is at most 20 lines
 #
@@ -40,7 +43,9 @@
 # Every reply also lists the toasts that appeared since the previous reply (`toast: "..."`).
 # Sign-in with --user: Edit, focus the field and replace it with http://localhost:8008, Continue,
 # Continue, login, wait "Welcome". The accounts are alice and bob (password <user>-password).
-# An instance lives in target/drive/<name>/ (log, shots/, sock, data, the pid).
+# An instance lives in target/drive/<name>/ (log, shots/, sock, data, the pid). Its data (data/, cache/,
+# secrets.enc) and shots/ persist per name: a start or restart restores the session and the same device
+# (history stays decryptable); --fresh or stop --fresh deletes them.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -51,7 +56,13 @@ hs=http://localhost:8008
 
 die() { echo "ERR $*" >&2; exit 1; }
 
-alive() { [ -f "$1/pid" ] && kill -0 "$(cat "$1/pid")" 2>/dev/null; }
+# A zombie (exited, not yet reaped) is not alive: kill -0 would still succeed on it.
+alive() {
+  local pid st
+  pid=$(cat "$1/pid" 2>/dev/null) || return 1
+  st=$(ps -o stat= -p "$pid" 2>/dev/null | tr -d ' ')
+  [ -n "$st" ] && [ "${st:0:1}" != Z ]
+}
 
 case "${1:-}" in
   build)
@@ -64,7 +75,8 @@ case "${1:-}" in
     done
     exit 0 ;;
   stop)
-    [ $# -ge 2 ] || die "usage: tools/drive stop <name>|--all"
+    [ $# -ge 2 ] || die "usage: tools/drive stop <name>|--all [--fresh]"
+    fresh=0; [ "${3:-}" = --fresh ] && fresh=1
     names=("$2")
     [ "$2" = --all ] && names=($(for d in "$base"/*/; do [ -d "$d" ] && basename "$d"; done))
     for n in "${names[@]}"; do
@@ -73,24 +85,41 @@ case "${1:-}" in
       alive "$d" && { python3 -I tools/drive_client.py "$d/sock" quit >/dev/null 2>&1 || true; }
       for _ in $(seq 1 50); do alive "$d" || break; sleep 0.2; done
       alive "$d" && kill "$(cat "$d/pid")" 2>/dev/null
-      echo "stopped $n"
+      if [ "$fresh" = 1 ]; then rm -rf "$d"; echo "stopped $n (data wiped)"; else echo "stopped $n"; fi
     done
     exit 0 ;;
-  start)
-    [ $# -ge 2 ] || die "usage: tools/drive start <name> [--user alice|bob|<new>] [--size WxH] [--no-login]"
+  restart)
+    [ $# -ge 2 ] || die "usage: tools/drive restart <name> [start options]"
+    "$root/tools/drive" stop "$2" >/dev/null
     name=$2; shift 2
-    user=; size=1280x800; no_login=0
+    exec "$root/tools/drive" start "$name" "$@"
+    ;;
+  start)
+    [ $# -ge 2 ] || die "usage: tools/drive start <name> [--user alice|bob|<new>] [--size WxH] [--no-login] [--fresh]"
+    name=$2; shift 2
+    user=; size=1280x800; no_login=0; fresh=0
     while [ $# -gt 0 ]; do
       case "$1" in
         --user) user=${2:-}; shift 2 ;;
         --size) size=${2:-}; shift 2 ;;
         --no-login) no_login=1; shift ;;
+        --fresh) fresh=1; shift ;;
         *) die "unknown option $1" ;;
       esac
     done
     [ -x "$bin" ] || die "no binary: run tools/drive build"
     d=$base/$name
     alive "$d" && die "$name is already running"
+    # The data of an earlier start: the account it signs in as (the file `user`).
+    restoring=0; [ "$fresh" = 0 ] && [ -d "$d/data" ] && restoring=1
+    prev=$(cat "$d/user" 2>/dev/null || true)
+    if [ "$restoring" = 1 ] && [ -n "$user" ] && [ -n "$prev" ] && [ "$user" != "$prev" ]; then
+      die "$name holds the data of $prev: start it with --fresh to sign in as $user"
+    fi
+    if [ "$fresh" = 1 ]; then rm -rf "$d"; fi
+    # What a restart keeps: the profile (data, cache), the secrets, the shots and the account name.
+    [ -d "$d" ] && find "$d" -mindepth 1 -maxdepth 1 ! -name data ! -name cache ! -name 'secrets.enc*' \
+      ! -name shots ! -name user -exec rm -rf {} +
     if ! curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1; then
       (cd testing && ./setup.sh >/dev/null 2>&1 && docker compose up -d >/dev/null 2>&1)
       for _ in $(seq 1 90); do curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1 && break; sleep 1; done
@@ -106,11 +135,14 @@ case "${1:-}" in
       # compatibility layer provisions it); the app signs in through the UI.
       (cd testing && docker compose exec -T mas mas-cli manage register-user --yes \
         --ignore-password-complexity --password "$user-password" "$user" >/dev/null 2>&1 || true)
-      curl -fsS -X POST "$hs/_matrix/client/v3/login" -H 'Content-Type: application/json' \
-        -d "{\"type\":\"m.login.password\",\"identifier\":{\"type\":\"m.id.user\",\"user\":\"$user\"},\"password\":\"$user-password\"}" >/dev/null 2>&1 \
-        || echo "warning: $user cannot log in with $user-password" >&2
+      # A password login creates a device on the server: only for a new instance, not a restart.
+      if [ "$restoring" = 0 ]; then
+        curl -fsS -X POST "$hs/_matrix/client/v3/login" -H 'Content-Type: application/json' \
+          -d "{\"type\":\"m.login.password\",\"identifier\":{\"type\":\"m.id.user\",\"user\":\"$user\"},\"password\":\"$user-password\"}" >/dev/null 2>&1 \
+          || echo "warning: $user cannot log in with $user-password" >&2
+      fi
     fi
-    rm -rf "$d"; mkdir -p "$d"
+    mkdir -p "$d"
     [ -n "$user" ] && echo "$user" > "$d/user"
     # No browser: every opener the `open` crate tries is a shim that records the URL in <dir>/opened
     # (`tools/drive <name> login` finishes the OIDC sign-in with it).
@@ -130,6 +162,16 @@ case "${1:-}" in
     [ -S "$d/sock" ] || die "no socket after 30 s (see $d/log)"
     echo "started $name${user:+ (user $user: password ${user}-password)} dir $d"
     if [ -n "$user" ] && [ "$no_login" = 0 ]; then
+      # A restored session opens on the room list; a new instance on the sign-in screen. Wait for
+      # one of the two (the restore takes a few seconds: "Checking the server" shows meanwhile).
+      for _ in $(seq 1 75); do
+        screen=$(python3 -I tools/drive_client.py "$d/sock" tree 400 2>/dev/null)
+        case "$screen" in
+          *'"Show all filters"'*) echo "already signed in as $user (session restored, no sign-in)"; exit 0 ;;
+          *'"Create account"'*) break ;;
+        esac
+        sleep 0.4
+      done
       # The sign-in of the transcript: each step must answer OK, else stop here (the instance
       # keeps running: look at it, then `tools/drive stop $name`).
       step() {

@@ -67,6 +67,17 @@ pub trait PassphraseProvider: Send + Sync + 'static {
     fn passphrase(&self, creating: bool) -> Option<Zeroizing<String>>;
 }
 
+/// A passphrase that never changes: for the live-QA harness (`app`, feature `drive`), whose
+/// secrets files are throwaway. Never use it for a real account.
+#[derive(Debug, Clone, Copy)]
+pub struct FixedPassphrase(pub &'static str);
+
+impl PassphraseProvider for FixedPassphrase {
+    fn passphrase(&self, _creating: bool) -> Option<Zeroizing<String>> {
+        Some(Zeroizing::new(self.0.to_owned()))
+    }
+}
+
 /// [`SecretStore`] backed by an encrypted file protected by a passphrase.
 pub struct EncryptedFileSecrets {
     path: PathBuf,

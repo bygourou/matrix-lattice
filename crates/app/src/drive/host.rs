@@ -8,14 +8,19 @@ use iced::Size;
 use lattice_core::Core;
 use lattice_core::api::CoreHandle;
 use lattice_core::ports::{AccountSlot, CoreConfig};
+use lattice_core::session::saved_accounts;
 use lattice_core::shared::SharedStores;
-use lattice_core::test_util::MemorySecrets;
 use platform::open::SystemOpener;
+use platform::secrets::encrypted_file::{EncryptedFileSecrets, FixedPassphrase};
 use tokio::sync::mpsc;
 use ui::host::{AccountSlotReq, AccountsPort, Host, HostEvent, WindowInit};
 
 use super::pattern;
 use crate::glue::CoreRegistry;
+
+/// The passphrase of the drive's secrets file (`<dir>/secrets.enc`). Dev only: the file holds
+/// throwaway test accounts, never a real one.
+const DRIVE_PASSPHRASE: &str = "lattice-drive-dev-only";
 
 /// What the fakes record and what they answer from; the commands read and fill it.
 #[derive(Clone, Default)]
@@ -42,11 +47,17 @@ pub fn build(
     events: mpsc::UnboundedReceiver<HostEvent>,
 ) -> Built {
     let data_dir = dir.join("data");
+    // Secrets live in the instance directory, so a restarted instance keeps its session and its
+    // store passphrase (the same device, so the history stays decryptable).
+    let secrets = EncryptedFileSecrets::new(
+        dir.join("secrets.enc"),
+        Arc::new(FixedPassphrase(DRIVE_PASSPHRASE)),
+    );
     let template = CoreConfig {
         shared: SharedStores::new(&data_dir),
-        data_dir,
+        data_dir: data_dir.clone(),
         cache_dir: dir.join("cache"),
-        secrets: Arc::new(MemorySecrets::default()),
+        secrets: Arc::new(secrets),
         url_opener: Arc::new(SystemOpener),
         proxy: None,
         account: AccountSlot::Fresh,
@@ -65,7 +76,13 @@ pub fn build(
             core
         }
     };
-    let first = start(&template, AccountSlot::Fresh);
+    // As the app does: restore the saved account when there is one, else a fresh core signs in.
+    let slot = if saved_accounts(&data_dir).is_empty() {
+        AccountSlot::Fresh
+    } else {
+        AccountSlot::FirstSaved
+    };
+    let first = start(&template, slot);
     let accounts = {
         let stopping = Arc::clone(registry);
         let template = template.clone();

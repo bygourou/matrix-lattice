@@ -16,7 +16,7 @@ use iced::advanced::widget::{Id, Operation};
 use iced::{Rectangle, Theme, Vector};
 use iced_test::runtime::user_interface::UserInterface;
 
-use crate::widgets::accessible::{AccessibleLabel, IconOnly};
+use crate::widgets::accessible::{AccessibleLabel, IconOnly, OverlayLayer};
 
 /// Node lines printed before the `… N more` line, unless the caller asks for another cap.
 pub const DEFAULT_MAX_LINES: usize = 400;
@@ -30,6 +30,8 @@ pub enum Kind {
     Scrollable,
     Label,
     Button,
+    /// The start of an overlay (a modal) layer: the nodes after it are the topmost layer.
+    Overlay,
     Other,
 }
 
@@ -42,6 +44,7 @@ impl Kind {
             Kind::Scrollable => "scrollable",
             Kind::Label => "label",
             Kind::Button => "button",
+            Kind::Overlay => "overlay",
             Kind::Other => "other",
         }
     }
@@ -140,6 +143,8 @@ impl Operation for Collect {
         if let Some(label) = state.downcast_ref::<AccessibleLabel>() {
             self.label_box = Some(bounds);
             self.push(Kind::Label, Some(label.0.clone()), bounds);
+        } else if state.is::<OverlayLayer>() {
+            self.push(Kind::Overlay, None, bounds);
         } else if state.is::<IconOnly>() {
             let named = self
                 .label_box

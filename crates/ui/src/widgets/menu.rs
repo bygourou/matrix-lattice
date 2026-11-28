@@ -783,6 +783,12 @@ impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for PopoverOverlay<'_, '_, M
     }
 
     fn operate(&mut self, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+        // The drive reaches only the topmost overlay: an open menu is one (not drawn).
+        operation.custom(
+            None,
+            layout.bounds(),
+            &mut crate::widgets::accessible::OverlayLayer,
+        );
         self.list
             .as_widget_mut()
             .operate(self.tree, layout.child(0), renderer, operation);

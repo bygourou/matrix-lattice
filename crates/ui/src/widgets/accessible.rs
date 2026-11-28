@@ -19,6 +19,11 @@ use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessibleLabel(pub String);
 
+/// Marks the start of an overlay layer (a modal) over the screen: the drive's pointer commands
+/// reach only the widgets after it. Not drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OverlayLayer;
+
 /// Marks an icon-only button (its glyph has no text): the drive tree prints it as `button (icon)`.
 /// It is not an accessible name: a labelled icon button is named by [`labelled`] instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

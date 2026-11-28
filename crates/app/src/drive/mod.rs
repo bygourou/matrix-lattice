@@ -2,8 +2,8 @@
 //! Unix socket `<dir>/sock` (one command line per connection, text reply).
 //!
 //! The UI runs in a headless emulator (`ui::drive::emulator`) with real cores, tasks and
-//! subscriptions. Everything under `<dir>`: profile data, logs, shots. Secrets are in memory (no
-//! keyring), so a restarted instance is signed out. The host is faked: notifications are
+//! subscriptions. Everything under `<dir>`: profile data, logs, shots. Secrets are an encrypted
+//! file under `<dir>` (no keyring), so a restarted instance restores its session. The host is faked: notifications are
 //! recorded, there is no tray, file dialogs are answered from a queue, and the camera and the
 //! screen are test patterns (`pattern`).
 
