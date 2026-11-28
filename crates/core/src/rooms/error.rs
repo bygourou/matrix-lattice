@@ -37,6 +37,9 @@ pub enum RoomsError {
     /// The chat export was cancelled before it finished.
     #[error("export cancelled")]
     ExportCancelled,
+    /// Our power level does not allow editing the space's children.
+    #[error("space not editable")]
+    NotEditable,
 }
 
 impl RoomsError {
@@ -52,6 +55,7 @@ impl RoomsError {
     pub fn kind(&self) -> ErrorKind {
         match self {
             Self::RoomNotFound | Self::SpaceUnreadable => ErrorKind::NotFound,
+            Self::NotEditable => ErrorKind::Forbidden,
             Self::NotLoggedIn => ErrorKind::Auth,
             Self::Timeout => ErrorKind::Network,
             Self::NoReceiptTarget | Self::ExportCancelled => ErrorKind::Other(self.to_string()),

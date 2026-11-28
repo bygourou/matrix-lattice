@@ -27,6 +27,7 @@ mod space_hierarchy;
 mod space_list;
 mod space_manage;
 mod space_order;
+mod space_targets;
 mod spaces;
 mod state;
 mod state_writes;
@@ -464,6 +465,16 @@ impl AreaHandler for RoomsHandler {
             } => {
                 space_manage::remove_child(request, space, child, ctx).await;
             }
+            RoomsCmd::SpaceTargets { request, room } => {
+                let scope = self.state.scope.borrow().clone();
+                space_targets::targets(request, room, scope, &self.order, ctx).await;
+            }
+            RoomsCmd::MoveToSpace {
+                request,
+                room,
+                to,
+                from,
+            } => space_targets::move_to(request, room, to, from, ctx).await,
             RoomsCmd::CreateSpace {
                 request,
                 name,

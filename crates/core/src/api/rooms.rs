@@ -545,6 +545,27 @@ pub enum RoomsCmd {
         /// The child.
         child: RoomId,
     },
+    /// Asks which joined spaces `room` can be added to (the spaces where we may send
+    /// `m.space.child`), answered by [`RoomsEvt::SpaceTargets`].
+    SpaceTargets {
+        /// Request answered by [`RoomsEvt::SpaceTargets`].
+        request: RequestId,
+        /// The room to add.
+        room: RoomId,
+    },
+    /// Adds `room` to the space `to`, and removes it from the space `from` when given (a move).
+    /// `from` must be a space we may edit too. The add happens first: when the removal then fails,
+    /// the room stays in `to` and the failure is reported. Answered by [`RoomsEvt::ActionDone`].
+    MoveToSpace {
+        /// Request answered by [`RoomsEvt::ActionDone`].
+        request: RequestId,
+        /// The room to add.
+        room: RoomId,
+        /// The space it joins.
+        to: RoomId,
+        /// The space it leaves, for a move.
+        from: Option<RoomId>,
+    },
     /// Creates a space and its first rooms, answered by [`RoomsEvt::RoomCreated`] with the space.
     /// A first room that fails is reported by [`RoomsEvt::SpaceRoomFailed`] before the answer.
     CreateSpace {
@@ -784,6 +805,17 @@ pub enum RoomsEvt {
     SpaceMoved {
         /// The request being answered.
         request: RequestId,
+    },
+    /// Answer to [`RoomsCmd::SpaceTargets`].
+    SpaceTargets {
+        /// The request being answered.
+        request: RequestId,
+        /// The room to add.
+        room: RoomId,
+        /// The list's space, when it is a space we may edit: the one a move leaves.
+        current: Option<RoomId>,
+        /// The joined spaces the room can be added to, in the `Spaces` list order.
+        spaces: Vec<SpaceSummary>,
     },
     /// Answer to [`RoomsCmd::CreateDm`].
     DmReady {
