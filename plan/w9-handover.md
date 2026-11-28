@@ -62,8 +62,12 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
     thread) + 7 call items + drive log rotation.
   - `lattice-w11` `ws/w16-qa-fixes4`: read receipts, typing in group rooms, redaction scroll, "removed by"
     view, `member_count` + DM call fallback, spell check per edit, notification text, viewed-room race.
-  - `lattice-w15` `ws/w16-qa-e2ee2`: in-room user verification, pre-device UTD hidden, WatchBackupProgress,
-    space hierarchy hides public child.
+  - `lattice-w15` `ws/w16-qa-e2ee2`: DONE, ready to merge (`997fea1` user-verification titles, `3f980ed`
+    WatchBackupProgress sent; no UI consumes BackupProgress yet). Open: SAS sticks at "Working…" 2/3 tries;
+    pre-device UTD indistinguishable from the generic "verify for history" line; space hierarchy is a
+    snapshot (child added while Explore is open shows only after reopen) - needs a core design call.
+    It restarted docker `postgres mas` (they had exited) and its `stop --all` killed `fx-c11`, `fx-c11b`, `qa-h`.
+- RULE for every tester/implementer brief: never `tools/drive stop --all`; stop only your own sessions.
   - `lattice-w12` `ws/w16-qa-threads`: DONE, ready to merge (4 commits, ui 3742 / gallery 883 green).
     Not done: undisclosed poll tallies (code already hides them; needs a live repro with a screenshot),
     threads C-14 orphan stubs, C-16 blank timeline on re-entry. Its `stop --all --fresh` wiped drive
