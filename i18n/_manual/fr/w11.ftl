@@ -452,6 +452,7 @@ w11-location-place-help = « lat, lon », un lien geo: ou un lien OpenStreetMa
 w11-location-description = Description (facultative)
 w11-location-invalid = Ce n’est pas un lieu. Utilisez « lat, lon », un lien geo: ou un lien de carte.
 w11-location-share-failed = Le lieu n’a pas pu être partagé. Réessayez.
+w11-location-no-map = Aucune carte n’est configurée : il n’y a pas de carte où choisir un lieu. Saisissez les coordonnées ou collez un lien de carte.
 w11-share-room-title = Partager le salon
 w11-share-room-copied = Copié
 w11-copied = Copié
