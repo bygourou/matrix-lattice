@@ -328,6 +328,10 @@ impl App {
 
     /// Asks the host for a desktop notification of a message of account `key`.
     pub(super) fn send_notification(&self, key: AccountKey, item: &NotificationItem) {
+        // The Notifications tab's "for this session" switch turns desktop notifications off.
+        if !self.user_settings.desktop_notifications() {
+            return;
+        }
         // The StreamerMode feature hides the names and the body from the desktop, too.
         let (room_name, sender_name, body) = streamer::notification(
             &item.room_name,

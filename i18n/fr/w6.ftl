@@ -535,6 +535,7 @@ w6-user-settings-keyboard-close-dialog = Fermer le dialogue ou le menu contextue
 w6-user-settings-notif-loading = Chargement…
 w6-user-settings-notif-load-failed = Impossible de charger les paramètres de notification.
 w6-user-settings-notif-retry = Réessayez
+w6-user-settings-notif-desktop-session = Activer les notifications de bureau pour cette session
 w6-user-settings-notif-error = Impossible d’enregistrer la modification. Les paramètres ont été rechargés.
 w6-user-settings-notif-default-title = Notifications par défaut
 w6-user-settings-notif-direct-messages = Messages directs
