@@ -324,6 +324,63 @@ async fn add_to_space_writes_only_the_target() {
     server.server().verify().await;
 }
 
+#[tokio::test]
+async fn candidates_are_joined_rooms_that_are_not_children() {
+    let server = MatrixMockServer::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let client = server.client_builder().build().await;
+    let own = client.user_id().unwrap().to_string();
+    let mut rooms = fixture(&own);
+    // ROOM is already a child of SPACE_EDITABLE.
+    for (id, state) in rooms.iter_mut() {
+        if *id == SPACE_EDITABLE {
+            state.push(json!({
+                "type": "m.space.child",
+                "state_key": ROOM,
+                "event_id": "$child:localhost",
+                "sender": BOB,
+                "origin_server_ts": 1,
+                "content": { "via": ["localhost"] },
+            }));
+        }
+    }
+    let (ctx, mut rx) = synced_ctx(&server, client, dir.path(), rooms).await;
+    let request = RequestId::next();
+
+    candidates(request, RoomId::from(SPACE_EDITABLE), &ctx).await;
+
+    let got = await_event(&mut rx, TIMEOUT, |evt| {
+        matches!(evt, Event::Rooms(RoomsEvt::SpaceCandidates { request: got, .. }) if *got == request)
+    })
+    .await;
+    let Some(Event::Rooms(RoomsEvt::SpaceCandidates { rooms, .. })) = got else {
+        panic!("expected the candidates, got {got:?}");
+    };
+    let mut ids: Vec<&str> = rooms.iter().map(|room| room.id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec![SPACE_OTHER, SPACE_READONLY]);
+}
+
+#[tokio::test]
+async fn candidates_of_a_space_we_cannot_edit_are_forbidden() {
+    let server = MatrixMockServer::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let client = server.client_builder().build().await;
+    let own = client.user_id().unwrap().to_string();
+    let (ctx, mut rx) = synced_ctx(&server, client, dir.path(), fixture(&own)).await;
+    let request = RequestId::next();
+
+    candidates(request, RoomId::from(SPACE_READONLY), &ctx).await;
+
+    assert!(matches!(
+        answer_of(&mut rx, request).await,
+        Some(Event::Error {
+            kind: ErrorKind::Forbidden,
+            ..
+        })
+    ));
+}
+
 /// The bodies of the `createRoom` requests the server received.
 async fn create_bodies(server: &MatrixMockServer) -> Vec<Value> {
     let requests = server

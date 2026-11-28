@@ -291,7 +291,6 @@ impl SpacesPage {
                 Intent::OpenRoom(room) => format!("intent: open {}", room.as_str()),
                 Intent::OpenSettings(space) => format!("intent: settings {}", space.as_str()),
                 Intent::Invite(space) => format!("intent: invite {}", space.as_str()),
-                Intent::AddExisting(space) => format!("intent: add existing {}", space.as_str()),
                 Intent::OpenThread(room) => format!("intent: open threads {}", room.as_str()),
                 Intent::Error(text) => format!("intent: error {text}"),
             };

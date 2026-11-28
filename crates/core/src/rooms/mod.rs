@@ -476,6 +476,9 @@ impl AreaHandler for RoomsHandler {
                 to,
                 from,
             } => space_targets::move_to(request, room, to, from, ctx).await,
+            RoomsCmd::SpaceCandidates { request, space } => {
+                space_targets::candidates(request, space, ctx).await;
+            }
             RoomsCmd::CreateSpace {
                 request,
                 name,

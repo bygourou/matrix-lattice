@@ -58,3 +58,4 @@ w16-threads-count = { $count ->
     [one] 1 fil non lu
    *[other] { $count } fils non lus
 }
+w16-spaces-candidates-failed = Impossible de charger les salons à ajouter. Réessayez.

@@ -205,10 +205,10 @@ fn explore_shows_add_remove_with_power() {
     assert!(state.can_manage());
 
     let _ = state.update(Message::AddExisting);
-    assert_eq!(
-        state.take_intents(),
-        vec![Intent::AddExisting(RoomId::from("!a:x"))]
-    );
+    assert!(matches!(
+        state.take_outbox().as_slice(),
+        [Command::Rooms(RoomsCmd::SpaceCandidates { .. })]
+    ));
     let _ = state.update(Message::RemoveChild(RoomId::from("!c:x")));
     assert_eq!(remove_requests(&state.take_outbox()).len(), 1);
 }
