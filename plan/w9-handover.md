@@ -60,3 +60,13 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
   background notification, sign out one, restart restores both); QA leftovers in plan/qa-2026-11-27.md (image
   bubble 8 px strip, lobby dropdowns "Default" after a choice, Wayland window list); 8.6 legacy VoIP (optional);
   release 9.8 (changelog, version bump, signing, dry run).
+
+## Workflow since D35 (2026-11-28)
+- Briefs point to `docs/roles/brief.md` instead of repeating rules. Lanes commit on their ws/ branch.
+- Merge with `tools/merge-lane <branch>...` (one check run for the group). Free disk with `tools/prune-targets`.
+- Models: Haiku for implementation, testing and code reading; Sonnet for root-cause hunts and tricky core work,
+  ideally fed a Haiku explorer's map first. Haiku resume fails ("No API key"): start a fresh agent that reads
+  `git log main..` and `git diff` first.
+- Big self-contained chunks (a QA wave plus its fixes) can run as a separate top-level session
+  (`claude -p --model claude-sonnet-5-5`, brief on stdin, `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`) that drives
+  its own Haiku subagents and reports in a few lines.
