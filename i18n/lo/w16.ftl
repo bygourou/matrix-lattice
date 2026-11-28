@@ -6,3 +6,4 @@ w16-rt-link-button = ໃສ່ລິ້ງ
 w16-rt-link-remove = ເອົາອອກ
 w16-rt-link-cancel = ຍົກເລີກ
 w16-rt-link-save = ບັນທຶກ
+w16-threads-title = ກະທູ້

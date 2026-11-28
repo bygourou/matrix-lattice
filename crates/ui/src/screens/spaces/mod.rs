@@ -15,13 +15,14 @@ mod bar;
 mod drag;
 mod explore;
 mod manage;
+mod threads_centre;
 
 use std::collections::{HashMap, HashSet};
 
 use iced::{Element, Point, Task};
 use lattice_core::api::rooms::{
     HierarchyPage, Membership, Permissions, RoomAccess, RoomSummary, RoomsCmd, RoomsEvt,
-    SpaceChild, SpaceScope, SpaceSummary,
+    SpaceChild, SpaceScope, SpaceSummary, UnreadThreadRoom,
 };
 use lattice_core::api::settings::{ALL_ROOMS_IN_HOME, SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId, UserId};
@@ -104,6 +105,8 @@ pub struct State {
     own_server: Option<String>,
     /// Whether "Mark all as read" sends private read receipts (see [`State::set_private_receipts`]).
     private_receipts: bool,
+    /// The threads activity centre: the rooms with unread threads and its popup (W16.3).
+    threads: threads_centre::ThreadsCentre,
 }
 
 impl Default for State {
@@ -141,6 +144,7 @@ impl Default for State {
             own_server: None,
             // Private until the app says otherwise: the receipts are then never public by mistake.
             private_receipts: true,
+            threads: threads_centre::ThreadsCentre::default(),
         }
     }
 }
@@ -416,6 +420,12 @@ pub enum Message {
     CreateConfirm,
     /// Closes the form. Nothing happens while the creation waits.
     CreateCancel,
+    /// Opens or closes the threads popup (the button of the bar).
+    ThreadsToggle,
+    /// Closes the threads popup (a press outside it, or a row chosen).
+    ThreadsClose,
+    /// Opens the room with unread threads in its threads panel; closes the popup.
+    ThreadsOpen(RoomId),
 }
 
 /// What the screen asks the app to do.
@@ -433,11 +443,23 @@ pub enum Intent {
     /// Opens the picker of the rooms to add to the space: the app gives it the joined rooms
     /// (see [`State::open_add_existing`]).
     AddExisting(RoomId),
+    /// Opens a room with unread threads, with its threads panel shown once the room is open.
+    OpenThread(RoomId),
     /// An action failed and the user should know: the app shows this text as an error toast.
     Error(String),
 }
 
 impl State {
+    /// Applies a diff of the rooms with unread threads (the `UnreadThreads` list).
+    pub fn on_unread_threads(&mut self, diff: ListDiff<UnreadThreadRoom>) {
+        self.threads.on_diff(diff);
+    }
+
+    /// Whether the threads popup is open.
+    pub fn threads_open(&self) -> bool {
+        self.threads.is_open()
+    }
+
     /// Applies a diff of the joined spaces. When the space shown is no longer joined, the core
     /// goes back to the home; when the explored space is no longer joined, the explore page
     /// closes. A diff that does not apply empties the list, and then only the home check runs:
@@ -775,6 +797,12 @@ impl State {
             Message::CreateBack => self.back_create(),
             Message::CreateConfirm => self.confirm_create(),
             Message::CreateCancel => self.cancel_create(),
+            Message::ThreadsToggle => self.threads.toggle(),
+            Message::ThreadsClose => self.threads.close(),
+            Message::ThreadsOpen(room) => {
+                self.threads.close();
+                self.intents.push(Intent::OpenThread(room));
+            }
         }
         Task::none()
     }

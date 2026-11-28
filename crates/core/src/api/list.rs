@@ -157,6 +157,8 @@ pub enum ListKey {
     Spaces,
     /// The children of a space from its hierarchy, paginated (items: `SpaceChild`).
     SpaceChildren(RoomId),
+    /// The rooms with unread threads, for the threads activity centre (items: `UnreadThreadRoom`).
+    UnreadThreads,
     /// The events of one thread, its root first.
     Thread {
         /// The room the thread is in.

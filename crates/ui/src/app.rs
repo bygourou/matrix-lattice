@@ -17,6 +17,7 @@ use lattice_core::api::extras::{THEME_MAX_BYTES, ThemeText};
 use lattice_core::api::media::{MediaCmd, MediaEvt, MediaRef};
 use lattice_core::api::rooms::{
     Member, Membership, NotificationItem, RoomSummary, SpaceChild, SpaceScope, SpaceSummary,
+    UnreadThreadRoom,
 };
 use lattice_core::api::search::SearchCmd;
 use lattice_core::api::session::PresenceState;
@@ -310,6 +311,8 @@ pub enum Message {
     MembersDiff(RoomId, ListDiff<Member>),
     /// A diff of the joined spaces, for the space bar.
     SpacesDiff(ListDiff<SpaceSummary>),
+    /// A diff of the rooms with unread threads, for the threads button of the space bar.
+    UnreadThreadsDiff(ListDiff<UnreadThreadRoom>),
     /// A diff of the hierarchy of the explored space.
     SpaceChildrenDiff(RoomId, ListDiff<SpaceChild>),
     /// The picture chosen as the avatar of a room, as its MIME type and bytes; `None` when the
@@ -474,6 +477,8 @@ pub struct App {
     /// A room opened before the room list had it (a room just upgraded). It is opened when a
     /// room-list diff brings it in. A new explicit open of another room forgets it.
     pending_open: Option<RoomId>,
+    /// A room opened from the threads popup: its threads panel opens once the room is the open one.
+    pending_threads: Option<RoomId>,
     /// The room preview asked for by an alias permalink, with the alias and the servers of the
     /// link. A new click replaces it.
     pending_alias: Option<(RequestId, String, Vec<String>)>,
@@ -709,6 +714,7 @@ impl App {
             shell: Default::default(),
             room_list: Default::default(),
             pending_open: None,
+            pending_threads: None,
             pending_alias: None,
             pending_link: None,
             room: Default::default(),
@@ -1198,6 +1204,11 @@ impl App {
             Message::SpacesDiff(diff) => {
                 self.want_avatars(list_avatars(&diff));
                 self.spaces.on_spaces(diff);
+                Task::none()
+            }
+            Message::UnreadThreadsDiff(diff) => {
+                self.want_avatars(list_avatars(&diff));
+                self.spaces.on_unread_threads(diff);
                 Task::none()
             }
             // The screen drops a diff of a space that is no longer the explored one.

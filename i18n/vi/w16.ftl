@@ -10,3 +10,4 @@ w16-rt-link-url = Liên kết
 w16-rt-link-remove = Xoá
 w16-rt-link-cancel = Huỷ bỏ
 w16-rt-link-save = Lưu
+w16-threads-title = Chủ đề

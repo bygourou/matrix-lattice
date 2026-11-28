@@ -28,3 +28,9 @@ w16-rt-link-url = Lien
 w16-rt-link-remove = Supprimer
 w16-rt-link-cancel = Annuler
 w16-rt-link-save = Enregistrer
+w16-threads-title = Fils de discussion
+w16-threads-empty = Aucun fil de discussion non lu
+w16-threads-count = { $count ->
+    [one] 1 fil non lu
+   *[other] { $count } fils non lus
+}

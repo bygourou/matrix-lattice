@@ -12,3 +12,4 @@ w16-rt-link-url = Tautan
 w16-rt-link-remove = Hapus
 w16-rt-link-cancel = Batalkan
 w16-rt-link-save = Simpan
+w16-threads-title = Utasan

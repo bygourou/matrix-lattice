@@ -32,6 +32,7 @@ mod spaces;
 mod state;
 mod state_writes;
 mod sync;
+mod thread_unread;
 mod upgrade;
 
 pub use error::RoomsError;
@@ -519,6 +520,7 @@ impl AreaHandler for RoomsHandler {
                 members::subscribe(sub, room, ctx);
             }
             ListKey::Spaces => space_list::subscribe(sub, ctx, Arc::clone(&self.order)),
+            ListKey::UnreadThreads => thread_unread::subscribe(sub, ctx),
             ListKey::SpaceChildren(ref space) => {
                 let space = space.clone();
                 space_hierarchy::subscribe(sub, space, ctx);

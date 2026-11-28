@@ -62,6 +62,31 @@ pub(super) fn spaces_sub(source: &SpacesSource) -> impl Stream<Item = Message> +
         .map(Message::SpacesDiff)
 }
 
+/// The active account's core as the input of the unread threads subscription. Its identity is the
+/// account: a switch restarts it.
+#[derive(Clone)]
+pub(super) struct UnreadThreadsSource {
+    pub(super) key: AccountKey,
+    pub(super) core: CoreHandle,
+}
+
+impl Hash for UnreadThreadsSource {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        "lattice-unread-threads".hash(state);
+        self.key.hash(state);
+    }
+}
+
+/// Builder for the unread threads subscription (`run_with` needs a fn taking the data).
+pub(super) fn unread_threads_sub(
+    source: &UnreadThreadsSource,
+) -> impl Stream<Item = Message> + use<> {
+    source
+        .core
+        .subscribe_list::<UnreadThreadRoom>(ListKey::UnreadThreads)
+        .map(Message::UnreadThreadsDiff)
+}
+
 /// The active account's core and the explored space as the input of the hierarchy subscription.
 /// Its identity is the account, the space and the generation of its hierarchy: exploring another
 /// space switches the stream, and a refresh of the hierarchy restarts it.

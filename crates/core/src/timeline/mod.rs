@@ -18,7 +18,7 @@ mod quote;
 mod reactions;
 mod receipts;
 mod registry;
-mod room_lists;
+pub(crate) mod room_lists;
 pub(crate) mod sanitize;
 mod send;
 mod state;

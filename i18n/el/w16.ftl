@@ -7,3 +7,4 @@ w16-rt-link-url = Σύνδεσμος
 w16-rt-link-remove = Αφαίρεση
 w16-rt-link-cancel = Ακύρωση
 w16-rt-link-save = Αποθήκευση
+w16-threads-title = Νήμα εκτέλεσης

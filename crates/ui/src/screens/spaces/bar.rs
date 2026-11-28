@@ -19,7 +19,7 @@ use iced::{Background, Border, Element, Length, Padding};
 use lattice_core::api::RoomId;
 use lattice_core::api::rooms::{SpaceScope, SpaceSummary};
 
-use super::{Message, OpenMenu, Shown, State, drag};
+use super::{Message, OpenMenu, Shown, State, drag, threads_centre};
 use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, Tokens};
@@ -227,12 +227,12 @@ const STATUS_HEIGHT: f32 = 120.0;
 const SEPARATOR_HEIGHT: f32 = 1.0;
 
 /// Height of the parts of the bar that are not rows, in logical pixels: its padding, the Home
-/// tile and the "+" tile, the separator under Home (`has_spaces`), the status lines
-/// (`has_status`, see [`STATUS_HEIGHT`]), and the spacings between the parts.
+/// tile, the "+" tile and the Threads tile, the separator under Home (`has_spaces`), the status
+/// lines (`has_status`, see [`STATUS_HEIGHT`]), and the spacings between the parts.
 fn chrome_height(tokens: &Tokens, has_spaces: bool, has_status: bool) -> f32 {
     let spacing = tokens.space.x2;
     let tile = row_height(tokens);
-    let mut height = 2.0 * spacing + 2.0 * tile + 2.0 * spacing;
+    let mut height = 2.0 * spacing + 3.0 * tile + 3.0 * spacing;
     if has_spaces {
         height += spacing + SEPARATOR_HEIGHT;
     }
@@ -308,7 +308,8 @@ fn bar_content(state: &State, available: f32) -> Element<'_, Message> {
                 .width(Length::Fill)
                 .height(Length::Fixed(list)),
         )
-        .push(create_button(lane));
+        .push(create_button(lane))
+        .push(threads_button(state, lane));
     if let Some(status) = status {
         body = body.push(status);
     }
@@ -465,6 +466,28 @@ fn create_button(lane: Lane) -> Element<'static, Message> {
     let tile = tile(icon.into(), false, Message::OpenCreateSpace);
     let tile = tooltip::tooltip(tile, &t!("w11-spaces-create-title"), Position::Right);
     lane_row(tile, lane, None, None)
+}
+
+/// The Threads button at the foot of the bar: the threads icon, its badge (see
+/// [`threads_centre::indicator`]) and the popup of the rooms with unread threads, which opens
+/// above the button's right side (a popover, closed by a press outside it).
+fn threads_button(state: &State, lane: Lane) -> Element<'_, Message> {
+    let tokens = theme::active();
+    let icon = container(icon::icon(
+        Icon::Threads,
+        HOME_ICON_SIZE,
+        tokens.colors.icon_primary,
+    ))
+    .width(Length::Fixed(avatar::MD))
+    .height(Length::Fixed(avatar::MD))
+    .align_x(Horizontal::Center)
+    .align_y(Vertical::Center);
+    let open = state.threads.is_open();
+    let tile = tile(icon.into(), open, Message::ThreadsToggle);
+    let tile = tooltip::tooltip(tile, &t!("w16-threads-title"), Position::Right);
+    let badge = state.threads.indicator().map(threads_centre::badge_element);
+    let trigger = lane_row(tile, lane, badge, None);
+    menu::popover(trigger, state.threads.panel(), open, Message::ThreadsClose)
 }
 
 /// The Home button, selected while the home is shown, with its "Show all rooms" menu.

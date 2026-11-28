@@ -106,6 +106,26 @@ async fn read_threads(
     Ok((threads, next_token(page.prev_batch_token, from.as_deref())))
 }
 
+/// The first page of the room's thread roots, newest activity first, each with its `unread`
+/// flag (see `thread_unread`). The threads activity centre scans every room with this.
+pub(crate) async fn scan_threads(room: &Room) -> matrix_sdk::Result<Vec<ThreadRoot>> {
+    let page = room
+        .list_threads(ListThreadsOptions {
+            include_threads: IncludeThreads::All,
+            from: None,
+            limit: Some(uint!(20)),
+        })
+        .await?;
+    let mut threads = Vec::new();
+    for event in &page.chunk {
+        if let Some(mut root) = thread_root(event.raw()) {
+            root.unread = thread_unread(room, &root).await;
+            threads.push(root);
+        }
+    }
+    Ok(threads)
+}
+
 /// Whether the user has unread replies in `root`, see `unread_from`. A root that is not a
 /// thread, and a failed receipt lookup, count as read.
 async fn thread_unread(room: &Room, root: &ThreadRoot) -> bool {
@@ -273,7 +293,7 @@ fn next_token(next: Option<String>, from: Option<&str>) -> Option<String> {
 /// The contract's view of a thread root. `None` when the event does not parse. A redacted root
 /// is kept without a body. The bundled `m.thread` summary is read from the raw JSON, and a
 /// malformed summary is dropped without dropping the root.
-fn thread_root(raw: &Raw<AnySyncTimelineEvent>) -> Option<ThreadRoot> {
+pub(crate) fn thread_root(raw: &Raw<AnySyncTimelineEvent>) -> Option<ThreadRoot> {
     let json: Value = raw.deserialize_as().ok()?;
     // The summary is stripped before parsing: a malformed one would make ruma reject the whole
     // event, and the root must stay listed. It is read from `json` below.
@@ -709,6 +729,43 @@ mod tests {
             "unexpected answer: {got:?}"
         );
         h.server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn scan_threads_marks_a_root_without_receipt_unread() {
+        let h = harness().await;
+        mount_threads(
+            &h.server,
+            json!({
+                "chunk": [root(
+                    "$root:localhost",
+                    "@bob:localhost",
+                    "hi",
+                    1000,
+                    Some(json!({
+                        "count": 1,
+                        "latest_event": {
+                            "event_id": "$last:localhost",
+                            "type": "m.room.message",
+                            "sender": "@carol:localhost",
+                            "origin_server_ts": 2500,
+                            "content": { "msgtype": "m.text", "body": "last" },
+                        },
+                    })),
+                )],
+            }),
+        )
+        .await;
+        let client = h.ctx.client().expect("the harness logs in");
+        let room = client
+            .get_room(matrix_sdk::ruma::room_id!("!room:localhost"))
+            .expect("the room is synced");
+
+        let roots = scan_threads(&room).await.expect("the scan answers");
+
+        assert_eq!(roots.len(), 1);
+        assert!(roots[0].unread, "no receipt: the thread is unread");
+        assert_eq!(roots[0].latest_timestamp_ms, Some(2500));
     }
 
     #[tokio::test]

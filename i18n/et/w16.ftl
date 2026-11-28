@@ -12,3 +12,4 @@ w16-rt-link-url = Viide
 w16-rt-link-remove = Eemalda
 w16-rt-link-cancel = Loobu
 w16-rt-link-save = Salvesta
+w16-threads-title = Jutulõngad

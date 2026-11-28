@@ -11,3 +11,4 @@ w16-rt-link-url = Link
 w16-rt-link-remove = Fjern
 w16-rt-link-cancel = Afbryd
 w16-rt-link-save = Gem
+w16-threads-title = Tråde

@@ -8,3 +8,4 @@ w16-rt-link-url = Nuoroda
 w16-rt-link-remove = Pašalinti
 w16-rt-link-cancel = Atšaukti
 w16-rt-link-save = Išsaugoti
+w16-threads-title = Temos

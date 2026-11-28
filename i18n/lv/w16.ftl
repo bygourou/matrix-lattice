@@ -10,3 +10,4 @@ w16-rt-link-url = Saite
 w16-rt-link-remove = Dzēst
 w16-rt-link-cancel = Atcelt
 w16-rt-link-save = Saglabāt
+w16-threads-title = Pavedieni

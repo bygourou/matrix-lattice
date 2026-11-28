@@ -473,6 +473,13 @@ impl App {
                 },
                 spaces_sub,
             ));
+            subs.push(Subscription::run_with(
+                UnreadThreadsSource {
+                    key,
+                    core: core.clone(),
+                },
+                unread_threads_sub,
+            ));
             if let Some((space, generation)) = self.spaces.explored_key() {
                 let source = SpaceChildrenSource {
                     key,

@@ -28,3 +28,9 @@ w16-rt-link-url = Link
 w16-rt-link-remove = Remove
 w16-rt-link-cancel = Cancel
 w16-rt-link-save = Save
+w16-threads-title = Threads
+w16-threads-empty = No unread threads
+w16-threads-count = { $count ->
+    [one] 1 unread thread
+   *[other] { $count } unread threads
+}

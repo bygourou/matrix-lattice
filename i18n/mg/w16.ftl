@@ -10,3 +10,4 @@ w16-rt-link-url = Rohy
 w16-rt-link-remove = Esorina
 w16-rt-link-cancel = Hanafoana
 w16-rt-link-save = Hitahiry
+w16-threads-title = Zanaka lahy

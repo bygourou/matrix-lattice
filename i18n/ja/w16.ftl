@@ -10,3 +10,4 @@ w16-rt-link-url = リンク
 w16-rt-link-remove = 削除
 w16-rt-link-cancel = キャンセル
 w16-rt-link-save = 保存
+w16-threads-title = スレッド

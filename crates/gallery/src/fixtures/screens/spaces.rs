@@ -4,7 +4,8 @@
 
 use lattice_core::api::RoomId;
 use lattice_core::api::rooms::{
-    Membership, Permissions, PowerDefaults, RoomSummary, SpaceChild, SpaceSummary,
+    Membership, Permissions, PowerDefaults, RoomSummary, SpaceChild, SpaceSummary, ThreadLevel,
+    UnreadThreadRoom,
 };
 
 /// The top-level space of the fixtures, with the child space `DESIGN_ID` and the rooms of the
@@ -188,4 +189,30 @@ fn child(
         suggested,
         children_count: 0,
     }
+}
+
+/// The rooms with unread threads of the threads centre (W16.3), in the core's order: a highlight
+/// (`highlight`) makes the strongest one a mention, else it is a notification, then activity.
+pub fn unread_threads(highlight: bool) -> Vec<UnreadThreadRoom> {
+    let top = if highlight {
+        ThreadLevel::Highlight
+    } else {
+        ThreadLevel::Notification
+    };
+    vec![
+        UnreadThreadRoom {
+            room: RoomId::from(SYNC_ID),
+            name: "Design sync".to_owned(),
+            avatar: None,
+            level: top,
+            unread_threads: 2,
+        },
+        UnreadThreadRoom {
+            room: RoomId::from(GENERAL_ID),
+            name: "General".to_owned(),
+            avatar: None,
+            level: ThreadLevel::Activity,
+            unread_threads: 1,
+        },
+    ]
 }

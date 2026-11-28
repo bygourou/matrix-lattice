@@ -13,3 +13,4 @@ w16-rt-link-url = Link
 w16-rt-link-remove = Usuń
 w16-rt-link-cancel = Anuluj
 w16-rt-link-save = Zapisz
+w16-threads-title = Wątki
