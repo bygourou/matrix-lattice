@@ -11,3 +11,4 @@ w16-threads-title = ძაფები
 w16-call-started = { $name }დაიწყო ზარი
 w16-call-missed = გამოტოვებული ზარი
 w16-call-ended = ზარი დასრულდა
+w16-spaces-invite = მოწვევა

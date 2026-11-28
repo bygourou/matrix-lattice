@@ -15,3 +15,4 @@ w16-threads-title = Hilos
 w16-call-started = { $name } inicio una llamada
 w16-call-missed = Llamada perdida
 w16-call-ended = La llamada ha terminado
+w16-spaces-invite = Invitar

@@ -254,6 +254,9 @@ pub(super) struct Explored {
     /// Whether our power level reaches the one that adds children to the space. `false` until
     /// the levels are read, so the page offers no change it cannot make.
     can_manage: bool,
+    /// Whether our power level reaches the one that invites users to the space. `false` until the
+    /// levels are read.
+    can_invite: bool,
 }
 
 /// A room of the picker: a joined room or space that is not in the explored space yet.
@@ -386,6 +389,8 @@ pub enum Message {
     CancelLeave,
     /// Opens the settings of a space.
     Settings(RoomId),
+    /// Opens the invite dialog for the space (the room invite dialog, for the space).
+    Invite(RoomId),
     /// Asks the core for the next page of the explored hierarchy.
     LoadMore,
     /// Removes a room from the explored space.
@@ -440,6 +445,8 @@ pub enum Intent {
     OpenRoom(RoomId),
     /// Opens the settings of a space.
     OpenSettings(RoomId),
+    /// Opens the invite dialog of a space.
+    Invite(RoomId),
     /// Opens the picker of the rooms to add to the space: the app gives it the joined rooms
     /// (see [`State::open_add_existing`]).
     AddExisting(RoomId),
@@ -626,6 +633,7 @@ impl State {
                 {
                     explored.permissions = None;
                     explored.can_manage = reaches_child_level(permissions);
+                    explored.can_invite = permissions.own_level >= permissions.defaults.invite;
                 }
             }
             Event::Error {
@@ -754,6 +762,7 @@ impl State {
             }
             Message::CancelLeave => self.confirm_leave = None,
             Message::Settings(space) => self.intents.push(Intent::OpenSettings(space)),
+            Message::Invite(space) => self.intents.push(Intent::Invite(space)),
             Message::LoadMore => self.load_more(),
             Message::RemoveChild(room) => self.remove_child(room),
             Message::AddExisting => {
@@ -1026,6 +1035,7 @@ impl State {
             permissions: Some(request),
             permissions_failed: false,
             can_manage: false,
+            can_invite: false,
         });
         self.adding = None;
         self.create = None;

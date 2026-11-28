@@ -18,3 +18,4 @@ w16-threads-title = Niti
 w16-call-started = { $name } započeo/la je poziv
 w16-call-missed = Propušteni poziv
 w16-call-ended = Poziv je završio
+w16-spaces-invite = Pozovi

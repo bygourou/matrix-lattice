@@ -12,3 +12,4 @@ w16-threads-title = Νήμα εκτέλεσης
 w16-call-started = Ο { $name } ξεκίνησε μια κλήση
 w16-call-missed = Αναπάντητη κλήση
 w16-call-ended = Τέλος κλήσης
+w16-spaces-invite = Πρόσκληση

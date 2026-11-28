@@ -18,3 +18,4 @@ w16-threads-title = Wątki
 w16-call-started = { $name } rozpoczął połączenie
 w16-call-missed = Nieodebrane połączenie
 w16-call-ended = Połączenie zakończone
+w16-spaces-invite = Zaproś

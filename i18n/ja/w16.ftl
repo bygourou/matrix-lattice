@@ -15,3 +15,4 @@ w16-threads-title = スレッド
 w16-call-started = { $name }が通話を開始しました
 w16-call-missed = 不在着信
 w16-call-ended = 通話が終了しました
+w16-spaces-invite = 招待

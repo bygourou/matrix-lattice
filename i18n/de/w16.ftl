@@ -18,3 +18,4 @@ w16-threads-title = Threads
 w16-call-started = { $name } hat einen Anruf gestartet
 w16-call-missed = Verpasster Anruf
 w16-call-ended = Anruf beendet
+w16-spaces-invite = Einladen

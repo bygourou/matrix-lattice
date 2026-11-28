@@ -17,3 +17,4 @@ w16-threads-title = Utasan
 w16-call-started = { $name } memulai sebuah panggilan
 w16-call-missed = Panggilan terlewat
 w16-call-ended = Panggilan berakhir
+w16-spaces-invite = Undang

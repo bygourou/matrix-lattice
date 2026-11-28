@@ -18,3 +18,4 @@ w16-threads-title = Гілки
 w16-call-started = { $name } розпочинає виклик
 w16-call-missed = Пропущений виклик
 w16-call-ended = Виклик завершено
+w16-spaces-invite = Запросити

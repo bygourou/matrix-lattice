@@ -60,3 +60,4 @@ w16-threads-count = { $count ->
 w16-call-started = { $name } a commencé un appel
 w16-call-missed = Appel manqué
 w16-call-ended = Appel terminé
+w16-spaces-invite = Inviter

@@ -17,3 +17,4 @@ w16-threads-title = Tråder
 w16-call-started = { $name } startet en samtale
 w16-call-missed = Ubesvarte anrop
 w16-call-ended = Samtalen ble avsluttet
+w16-spaces-invite = Inviter

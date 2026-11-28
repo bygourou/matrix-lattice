@@ -60,6 +60,12 @@ pub fn view(state: &State) -> Element<'_, Message> {
     let mut header = row![title, Space::new().width(Length::Fill)]
         .spacing(tokens.space.x2)
         .align_y(Vertical::Center);
+    if state.adding.is_none() && state.can_invite() {
+        header = header.push(button::secondary(
+            &t!("w16-spaces-invite"),
+            Some(Message::Invite(explored.space.clone())),
+        ));
+    }
     if state.adding.is_none() && state.can_manage() {
         header = header.push(button::secondary(
             &t!("w11-spaces-add-existing"),
