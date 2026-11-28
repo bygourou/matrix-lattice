@@ -4,8 +4,8 @@
 //! `lattice_core::api` data; no network.
 
 use iced::{Element, Point};
-use lattice_core::api::ListDiff;
-use lattice_core::api::rooms::RoomListFilter;
+use lattice_core::api::rooms::{RoomListFilter, RoomsCmd};
+use lattice_core::api::{Area, Command, ErrorKind, Event, ListDiff, RoomId, RoomsEvt};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::room_list::{Message, RoomAction, State};
@@ -18,8 +18,11 @@ use crate::registry::{Page, PageMsg, PageView};
 /// The page, with fixtures `default`, `selected` (the second row selected), `filtered` (the
 /// Unread chip selected), `context_menu` (the context menu open on the first row),
 /// `leave_confirm` (the leave confirmation open on the first row), `long` (500 rows, to check
-/// that only the visible rows are drawn), `empty` (no rows) and `streamer` (the default rows with
-/// the Streamer mode on: no names, no avatars, no previews).
+/// that only the visible rows are drawn), `empty` (no rows), `streamer` (the default rows with
+/// the Streamer mode on: no names, no avatars, no previews), and the "Add to space" dialog of the
+/// first row: `space_picker` (loaded), `space_picker_move` ("Move to space", the list's space
+/// left out), `space_picker_loading`, `space_picker_empty` (no space to add to) and
+/// `space_picker_error` (the move refused).
 pub fn page() -> Page {
     Page {
         name: "room_list",
@@ -32,6 +35,11 @@ pub fn page() -> Page {
             "long",
             "empty",
             "streamer",
+            "space_picker",
+            "space_picker_move",
+            "space_picker_loading",
+            "space_picker_empty",
+            "space_picker_error",
         ],
         build,
     }
@@ -61,6 +69,11 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             "leave_confirm" => {
                 let _ = state.update(Message::MenuAction(first, RoomAction::Leave));
             }
+            "space_picker"
+            | "space_picker_move"
+            | "space_picker_loading"
+            | "space_picker_empty"
+            | "space_picker_error" => open_space_picker(&mut state, first, fixture),
             _ => {}
         }
     }
@@ -72,6 +85,57 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         log: Vec::new(),
         streamer: fixture == "streamer",
     })
+}
+
+/// Opens the "Add to space" (or "Move to space") dialog of `room`, and answers its request the
+/// way the core would for the fixture. The list's space is "Lattice HQ" in the move fixture.
+fn open_space_picker(state: &mut State, room: RoomId, fixture: &str) {
+    let action = if fixture == "space_picker_move" {
+        RoomAction::MoveToSpace
+    } else {
+        RoomAction::AddToSpace
+    };
+    let _ = state.update(Message::MenuAction(room.clone(), action));
+    let Some(request) = take_request(state, |command| match command {
+        Command::Rooms(RoomsCmd::SpaceTargets { request, .. }) => Some(*request),
+        _ => None,
+    }) else {
+        return;
+    };
+    if fixture == "space_picker_loading" {
+        return;
+    }
+    let spaces = if fixture == "space_picker_empty" {
+        Vec::new()
+    } else {
+        fixtures::spaces()
+    };
+    let current = (fixture == "space_picker_move").then(|| RoomId::from("!hq:fixture"));
+    state.on_event(&Event::Rooms(RoomsEvt::SpaceTargets {
+        request,
+        room,
+        current,
+        spaces,
+    }));
+    if fixture == "space_picker_error" {
+        let _ = state.update(Message::PickSpace(0));
+        let _ = state.update(Message::ConfirmSpacePicker);
+        if let Some(request) = take_request(state, |command| match command {
+            Command::Rooms(RoomsCmd::MoveToSpace { request, .. }) => Some(*request),
+            _ => None,
+        }) {
+            state.on_event(&Event::Error {
+                area: Area::Rooms,
+                request: Some(request),
+                kind: ErrorKind::Forbidden,
+            });
+        }
+    }
+}
+
+/// The first command of the outbox that `pick` accepts; the outbox is emptied.
+fn take_request<T>(state: &mut State, pick: impl Fn(&Command) -> Option<T>) -> Option<T> {
+    state.take_outbox().iter().find_map(pick)
 }
 
 /// The page: the screen, the extension registries it draws its menus from, its messages
@@ -147,6 +211,55 @@ mod tests {
         assert!(!out.contains("Design review"), "{out}");
         assert!(!out.contains("Are you coming to the meeting?"), "{out}");
         assert!(out.contains(ui::screens::extras::streamer::MASK), "{out}");
+    }
+
+    // The enabled radio labels are not in the transcript (iced draws them as radio primitives),
+    // so these check the dialog's title and action; the spaces offered are checked in ui.
+    #[test]
+    fn space_picker_is_the_add_dialog() {
+        let out = dump("space_picker");
+        assert!(
+            out.contains(ui::t!("w16-space-add-title").as_str()),
+            "{out}"
+        );
+        assert!(
+            out.contains(ui::t!("w16-space-add-action").as_str()),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn space_picker_move_is_the_move_dialog() {
+        let out = dump("space_picker_move");
+        assert!(
+            out.contains(ui::t!("w16-space-move-title").as_str()),
+            "{out}"
+        );
+        assert!(
+            out.contains(ui::t!("w16-space-move-action").as_str()),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn space_picker_loading_says_so() {
+        let out = dump("space_picker_loading");
+        assert!(out.contains(ui::t!("w16-space-loading").as_str()), "{out}");
+    }
+
+    #[test]
+    fn space_picker_empty_says_why() {
+        let out = dump("space_picker_empty");
+        assert!(out.contains(ui::t!("w16-space-empty").as_str()), "{out}");
+    }
+
+    #[test]
+    fn space_picker_error_shows_the_refusal() {
+        let out = dump("space_picker_error");
+        assert!(
+            out.contains(ui::t!("w16-space-error-forbidden").as_str()),
+            "{out}"
+        );
     }
 
     #[test]

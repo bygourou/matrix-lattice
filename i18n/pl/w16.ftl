@@ -3,3 +3,5 @@ w16-invite-title = Zaproszenia
 w16-invite-toggle = Zezwól użytkownikom na zapraszanie Cię do pokojów
 w16-invite-retry = Spróbuj ponownie
 w16-invite-unsupported = Twój dostawca konta nie wspiera tej funkcji.
+w16-space-add-action = Dodaj
+w16-space-cancel = Anuluj

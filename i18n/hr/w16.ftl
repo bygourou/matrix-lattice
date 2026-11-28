@@ -3,3 +3,5 @@ w16-invite-title = Pozivnice
 w16-invite-toggle = Dopustite korisnicima da vas pozovu u sobe
 w16-invite-retry = Pokušaj ponovo
 w16-invite-unsupported = Vaš davatelj usluge računa ne nudi ovu značajku.
+w16-space-add-action = Dodaj
+w16-space-cancel = Otkazati

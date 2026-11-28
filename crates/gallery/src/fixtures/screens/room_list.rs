@@ -2,7 +2,7 @@
 //! relative to the moment the fixture is built, so the rows always show the same kind of time.
 
 use lattice_core::api::RoomId;
-use lattice_core::api::rooms::{Membership, RoomSummary};
+use lattice_core::api::rooms::{Membership, RoomSummary, SpaceSummary};
 
 const MINUTE_MS: u64 = 60_000;
 const HOUR_MS: u64 = 3_600_000;
@@ -19,6 +19,30 @@ pub fn rooms(fixture: &str) -> Vec<RoomSummary> {
         "long" => (0..500).map(|index| long_room(index, now)).collect(),
         "empty" => Vec::new(),
         _ => default_rooms(now),
+    }
+}
+
+/// The joined spaces of the "Add to space" dialog: three, the first one being the space the list
+/// shows (a move leaves it).
+pub fn spaces() -> Vec<SpaceSummary> {
+    vec![
+        space("!hq:fixture", "Lattice HQ"),
+        space("!notes:fixture", "Matrix Notes"),
+        space("!garden:fixture", "Garden Club"),
+    ]
+}
+
+fn space(id: &str, name: &str) -> SpaceSummary {
+    SpaceSummary {
+        id: RoomId::from(id),
+        name: name.to_owned(),
+        avatar: None,
+        topic: None,
+        parents: Vec::new(),
+        children_count: 2,
+        unread_count: 0,
+        highlight_count: 0,
+        order: None,
     }
 }
 

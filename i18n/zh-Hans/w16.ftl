@@ -3,3 +3,5 @@ w16-invite-title = 邀请
 w16-invite-toggle = 允许用户邀请你到房间
 w16-invite-retry = 重试
 w16-invite-unsupported = 你的账户提供者不提供此功能。
+w16-space-add-action = 添加
+w16-space-cancel = 取消

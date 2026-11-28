@@ -22,6 +22,10 @@ pub enum Action {
     SetFavourite(bool),
     /// Adds (`true`) or removes the low-priority tag.
     SetLowPriority(bool),
+    /// Opens the "Add to space" dialog: the room joins a space we can edit.
+    AddToSpace,
+    /// Opens the "Move to space" dialog: the room joins a space, and leaves the list's space.
+    MoveToSpace,
     /// Copies the room's matrix.to link to the clipboard (F54).
     CopyLink,
     /// Opens the room settings dialog.
@@ -85,6 +89,8 @@ pub(super) fn items(room: &RoomSummary, developer_mode: bool) -> Option<Menu<Mes
         entry(read_label, read_action, false),
         entry(favourite_label, favourite_action, false),
         entry(low_label, low_action, false),
+        entry(t!("w16-space-menu-add"), Action::AddToSpace, false),
+        entry(t!("w16-space-menu-move"), Action::MoveToSpace, false),
         entry(t!("w11-room-list-menu-copy-link"), Action::CopyLink, false),
         entry(t!("w11-room-list-menu-settings"), Action::Settings, false),
         entry(t!("w11-room-list-menu-report"), Action::Report, true),

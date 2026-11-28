@@ -3,3 +3,5 @@ w16-invite-title = Einladungen
 w16-invite-toggle = Nutzern erlauben, dich in Chats einzuladen
 w16-invite-retry = Erneut versuchen
 w16-invite-unsupported = Dein Kontoanbieter stellt diese Funktion nicht bereit.
+w16-space-add-action = Hinzufügen
+w16-space-cancel = Abbrechen

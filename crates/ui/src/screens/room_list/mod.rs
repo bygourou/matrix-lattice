@@ -15,12 +15,13 @@
 mod context_menu;
 mod header;
 mod row;
+mod space_picker;
 
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{column, container, text};
 use iced::{Element, Length, Point, Subscription, Task};
 use lattice_core::api::rooms::{RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd};
-use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId};
+use lattice_core::api::{Area, Command, Event, ListDiff, RequestId, RoomId, RoomsEvt};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, MenuItem, RoomListTarget, RoomTarget};
@@ -69,6 +70,8 @@ pub struct State {
     private_receipts: bool,
     /// Developer mode is on: the room menus list the developer tools entry.
     developer_mode: bool,
+    /// The "Add to space" / "Move to space" dialog, while it is open.
+    space_picker: Option<space_picker::SpacePicker>,
 }
 
 impl Default for State {
@@ -89,6 +92,7 @@ impl Default for State {
             // Private until the app says otherwise: the receipts are then never public by mistake.
             private_receipts: true,
             developer_mode: false,
+            space_picker: None,
         }
     }
 }
@@ -132,6 +136,12 @@ pub enum Message {
     ConfirmLeave,
     /// The leave confirmation was cancelled (its buttons, the scrim, or Escape).
     CancelLeave,
+    /// A space of the "Add to space" dialog was chosen, by its index in the offered spaces.
+    PickSpace(usize),
+    /// The dialog's action (Add or Move) was confirmed.
+    ConfirmSpacePicker,
+    /// The "Add to space" dialog was cancelled (its buttons, the scrim, or Escape).
+    CancelSpacePicker,
 }
 
 /// What the room list asks the app to do: the compose menu's entries, whose dialogs are 6.10a,
@@ -250,6 +260,27 @@ impl State {
                 self.leave = None;
                 Task::none()
             }
+            Message::PickSpace(index) => {
+                if let Some(picker) = self.space_picker.as_mut() {
+                    picker.pick(index);
+                }
+                Task::none()
+            }
+            Message::ConfirmSpacePicker => {
+                let request = RequestId::next();
+                if let Some(command) = self
+                    .space_picker
+                    .as_mut()
+                    .and_then(|picker| picker.confirm(request))
+                {
+                    self.outbox.push(command);
+                }
+                Task::none()
+            }
+            Message::CancelSpacePicker => {
+                self.space_picker = None;
+                Task::none()
+            }
         }
     }
 
@@ -292,6 +323,17 @@ impl State {
         }
     }
 
+    /// Opens the "Add to space" / "Move to space" dialog of `room` and asks the core for the spaces
+    /// it can go to.
+    fn open_space_picker(&mut self, room: RoomId, mode: space_picker::Mode) {
+        let request = RequestId::next();
+        self.outbox.push(Command::Rooms(RoomsCmd::SpaceTargets {
+            request,
+            room: room.clone(),
+        }));
+        self.space_picker = Some(space_picker::SpacePicker::new(room, mode, request));
+    }
+
     /// Does the context-menu entry `action` on `room`. Leave asks for a confirmation first.
     fn room_action(&mut self, room: RoomId, action: RoomAction) {
         match action {
@@ -317,6 +359,8 @@ impl State {
                     value,
                 }))
             }
+            RoomAction::AddToSpace => self.open_space_picker(room, space_picker::Mode::Add),
+            RoomAction::MoveToSpace => self.open_space_picker(room, space_picker::Mode::Move),
             RoomAction::CopyLink => self.intents.push(Intent::CopyLink(room)),
             RoomAction::Settings => self.intents.push(Intent::OpenSettings(room)),
             RoomAction::Report => self.intents.push(Intent::ReportRoom(room)),
@@ -350,8 +394,42 @@ impl State {
         self.list.apply_diff_task(diff).map(Message::List)
     }
 
-    /// Applies a core event. The room list changes only through its stream for now.
-    pub fn on_event(&mut self, _event: &Event) {}
+    /// Applies a core event: the answers the "Add to space" dialog waits for. The room list
+    /// changes otherwise only through its stream.
+    pub fn on_event(&mut self, event: &Event) {
+        let Some(pending) = self
+            .space_picker
+            .as_ref()
+            .and_then(|picker| picker.pending())
+        else {
+            return;
+        };
+        match event {
+            Event::Rooms(RoomsEvt::SpaceTargets {
+                request,
+                current,
+                spaces,
+                ..
+            }) if *request == pending => {
+                if let Some(picker) = self.space_picker.as_mut() {
+                    picker.set_targets(current.clone(), spaces.clone());
+                }
+            }
+            Event::Rooms(RoomsEvt::ActionDone { request }) if *request == pending => {
+                self.space_picker = None;
+            }
+            Event::Error {
+                area: Area::Rooms,
+                request: Some(request),
+                kind,
+            } if *request == pending => {
+                if let Some(picker) = self.space_picker.as_mut() {
+                    picker.fail(kind.clone());
+                }
+            }
+            _ => {}
+        }
+    }
 
     /// Takes the commands to send to the core. The app calls this after each update.
     pub fn take_outbox(&mut self) -> Vec<Command> {
@@ -480,6 +558,13 @@ impl State {
         ]
         .height(Length::Fill)
         .into();
+        if let Some(picker) = &self.space_picker {
+            return modal::modal(
+                base,
+                space_picker::dialog(picker),
+                Some(app::Message::RoomList(Message::CancelSpacePicker)),
+            );
+        }
         match &self.leave {
             None => base,
             Some((_, name)) => modal::modal(
@@ -1490,5 +1575,133 @@ mod tests {
         assert_eq!(only.unread_neighbour(false), None);
 
         assert_eq!(State::default().unread_neighbour(true), None);
+    }
+
+    /// A joined space, as the `SpaceTargets` answer lists it.
+    fn space(id: &str) -> lattice_core::api::rooms::SpaceSummary {
+        lattice_core::api::rooms::SpaceSummary {
+            id: RoomId::from(id),
+            name: id.to_owned(),
+            avatar: None,
+            topic: None,
+            parents: Vec::new(),
+            children_count: 0,
+            unread_count: 0,
+            highlight_count: 0,
+            order: None,
+        }
+    }
+
+    /// The request of the single `SpaceTargets` command in the outbox.
+    fn targets_request(state: &mut State) -> RequestId {
+        match state.take_outbox().as_slice() {
+            [Command::Rooms(RoomsCmd::SpaceTargets { request, .. })] => *request,
+            other => panic!("expected one SpaceTargets, got {other:?}"),
+        }
+    }
+
+    /// The only command in the outbox, owned.
+    fn only_command(state: &mut State) -> Command {
+        let mut outbox = state.take_outbox();
+        assert_eq!(outbox.len(), 1, "{outbox:?}");
+        outbox.remove(0)
+    }
+
+    #[test]
+    fn context_menu_offers_add_and_move_to_space() {
+        let labels = labels(&context_menu::items(&room("!a:x"), false).expect("a menu"));
+        assert!(labels.contains(&t!("w16-space-menu-add")), "{labels:?}");
+        assert!(labels.contains(&t!("w16-space-menu-move")), "{labels:?}");
+    }
+
+    #[test]
+    fn add_to_space_asks_for_targets_then_adds_the_chosen_space() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::MenuAction(
+            RoomId::from("!a:x"),
+            RoomAction::AddToSpace,
+        ));
+        let request = targets_request(&mut state);
+        state.on_event(&Event::Rooms(RoomsEvt::SpaceTargets {
+            request,
+            room: RoomId::from("!a:x"),
+            current: None,
+            spaces: vec![space("!s:x")],
+        }));
+        let _task = state.update(Message::PickSpace(0));
+        let _task = state.update(Message::ConfirmSpacePicker);
+        let Command::Rooms(RoomsCmd::MoveToSpace { room, to, from, .. }) = only_command(&mut state)
+        else {
+            panic!("expected one MoveToSpace");
+        };
+        assert_eq!(
+            (room, to, from),
+            (RoomId::from("!a:x"), RoomId::from("!s:x"), None)
+        );
+    }
+
+    #[test]
+    fn move_to_space_leaves_the_list_space_and_never_offers_it() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::MenuAction(
+            RoomId::from("!a:x"),
+            RoomAction::MoveToSpace,
+        ));
+        let request = targets_request(&mut state);
+        state.on_event(&Event::Rooms(RoomsEvt::SpaceTargets {
+            request,
+            room: RoomId::from("!a:x"),
+            current: Some(RoomId::from("!cur:x")),
+            spaces: vec![space("!cur:x"), space("!other:x")],
+        }));
+        let _task = state.update(Message::PickSpace(0));
+        let _task = state.update(Message::ConfirmSpacePicker);
+        let Command::Rooms(RoomsCmd::MoveToSpace { to, from, .. }) = only_command(&mut state)
+        else {
+            panic!("expected one MoveToSpace");
+        };
+        assert_eq!(
+            (to, from),
+            (RoomId::from("!other:x"), Some(RoomId::from("!cur:x")))
+        );
+    }
+
+    #[test]
+    fn space_picker_failure_keeps_it_open_and_success_closes_it() {
+        let mut state = with_rooms(&["!a:x"]);
+        let _task = state.update(Message::MenuAction(
+            RoomId::from("!a:x"),
+            RoomAction::AddToSpace,
+        ));
+        let request = targets_request(&mut state);
+        state.on_event(&Event::Rooms(RoomsEvt::SpaceTargets {
+            request,
+            room: RoomId::from("!a:x"),
+            current: None,
+            spaces: vec![space("!s:x")],
+        }));
+        let _task = state.update(Message::PickSpace(0));
+        let _task = state.update(Message::ConfirmSpacePicker);
+        let Command::Rooms(RoomsCmd::MoveToSpace { request, .. }) = only_command(&mut state) else {
+            panic!("expected one MoveToSpace");
+        };
+        state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Forbidden,
+        });
+        assert!(
+            state
+                .space_picker
+                .as_ref()
+                .is_some_and(|picker| picker.pending().is_none())
+        );
+
+        let _task = state.update(Message::ConfirmSpacePicker);
+        let Command::Rooms(RoomsCmd::MoveToSpace { request, .. }) = only_command(&mut state) else {
+            panic!("expected a second MoveToSpace");
+        };
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request }));
+        assert!(state.space_picker.is_none());
     }
 }

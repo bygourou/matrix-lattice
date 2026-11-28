@@ -3,3 +3,5 @@ w16-invite-title = Inbjudningar
 w16-invite-toggle = Tillåt användare att bjuda in dig till rum
 w16-invite-retry = Försök igen
 w16-invite-unsupported = Din kontoleverantör erbjuder inte den här funktionen.
+w16-space-add-action = Lägg till
+w16-space-cancel = Avbryt

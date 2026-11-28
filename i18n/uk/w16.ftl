@@ -3,3 +3,5 @@ w16-invite-title = Запрошення
 w16-invite-toggle = Дозволити користувачам запрошувати вас до кімнат
 w16-invite-retry = Спробувати ще раз
 w16-invite-unsupported = Постачальник вашого облікового запису не пропонує цю функцію.
+w16-space-add-action = Додати
+w16-space-cancel = Скасувати

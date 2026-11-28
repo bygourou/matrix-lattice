@@ -2,3 +2,5 @@
 w16-invite-toggle = Luba kasutajatel sind kutsida jututubadesse
 w16-invite-retry = Proovi uuesti
 w16-invite-unsupported = See funktsionaalsus pole sinu serveris kasutusel.
+w16-space-add-action = Lisa
+w16-space-cancel = Loobu

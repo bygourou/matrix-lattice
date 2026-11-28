@@ -2,3 +2,5 @@
 w16-invite-toggle = Tillat brukere å invitere deg til rom
 w16-invite-retry = Prøv igjen
 w16-invite-unsupported = Serveren din implementerer ikke denne funksjonen.
+w16-space-add-action = Legg til
+w16-space-cancel = Avbryt

@@ -2,3 +2,5 @@
 w16-invite-toggle = Permitir que usuários convidem você para salas
 w16-invite-retry = Tente novamente
 w16-invite-unsupported = Seu servidor não implementa esse recurso.
+w16-space-add-action = Adicionar
+w16-space-cancel = Cancelar

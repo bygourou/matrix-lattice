@@ -2,3 +2,5 @@
 w16-invite-toggle = 사용자가 방에 초대할 수 있도록 허용
 w16-invite-retry = 다시 시도
 w16-invite-unsupported = 귀하의 서버에서는 이 기능이 구현되어 있지 않습니다.
+w16-space-add-action = 추가
+w16-space-cancel = 취소

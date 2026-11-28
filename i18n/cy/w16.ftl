@@ -2,3 +2,5 @@
 w16-invite-toggle = Caniatáu i ddefnyddwyr eich gwahodd i ystafelloedd
 w16-invite-retry = Ceisiwch eto
 w16-invite-unsupported = Nid yw eich gweinydd yn gweithredu'r nodwedd hon.
+w16-space-add-action = Ychwanegu
+w16-space-cancel = Canslo

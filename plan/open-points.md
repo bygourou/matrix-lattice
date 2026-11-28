@@ -56,3 +56,5 @@ Audited against the code; everything else in those files was done.
 - **Parity audit** (9.7): go through the element-web settings tabs and features once M3 items land.
 - **Encrypted-file secret store** uses PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305, not argon2 (deliberate deviation).
 - **Process:** merge train, contract arbitration (`plan/contract-requests/README.md`; open: `w8-1` camera port) and harness upkeep are continuous W9 duties.
+
+- Flaky: core `extras::mute` timing test failed once (2026-11-28, W16.4 lane), passed on rerun.

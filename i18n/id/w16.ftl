@@ -2,3 +2,5 @@
 w16-invite-toggle = Izinkan pengguna mengundang Anda ke ruangan
 w16-invite-retry = Coba lagi
 w16-invite-unsupported = Server Anda tidak menerapkan fitur ini.
+w16-space-add-action = Tambahkan
+w16-space-cancel = Batalkan

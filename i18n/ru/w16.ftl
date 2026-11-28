@@ -3,3 +3,5 @@ w16-invite-title = Приглашения
 w16-invite-toggle = Разрешить пользователям приглашать вас в комнаты
 w16-invite-retry = Попробовать ещё раз
 w16-invite-unsupported = На вашем сервере эта функция не реализована.
+w16-space-add-action = Добавить
+w16-space-cancel = Отмена

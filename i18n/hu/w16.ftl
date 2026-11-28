@@ -3,3 +3,5 @@ w16-invite-title = Meghívások
 w16-invite-toggle = Felhasználók meghívhatják szobákba
 w16-invite-retry = Újrapróbálkozás
 w16-invite-unsupported = A fiókszolgáltatója nem támogatja ezt a funkciót.
+w16-space-add-action = Hozzáadás
+w16-space-cancel = Mégse

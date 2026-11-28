@@ -2,3 +2,5 @@
 w16-invite-toggle = Povoliť používateľom pozývať vás do miestností
 w16-invite-retry = Skúste to znova
 w16-invite-unsupported = Váš server túto funkciu nepodporuje.
+w16-space-add-action = Pridať
+w16-space-cancel = Zrušiť

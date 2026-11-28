@@ -224,7 +224,11 @@ async fn write_order(
 
 /// Sets the `m.space.child` state of `child` in `space`, with the child's routing servers.
 /// The write replaces the whole content, so the child's current `order` is kept.
-async fn write_child(space: &Room, child: &RoomId, suggested: bool) -> Result<(), RoomsError> {
+pub(super) async fn write_child(
+    space: &Room,
+    child: &RoomId,
+    suggested: bool,
+) -> Result<(), RoomsError> {
     let child_id = parse_room(child)?;
     let mut content = SpaceChildEventContent::new(route_of(space, &child_id).await);
     content.suggested = suggested;
@@ -246,7 +250,7 @@ async fn write_child(space: &Room, child: &RoomId, suggested: bool) -> Result<()
 }
 
 /// Empties the `m.space.child` state of `child` in `space`, which removes the child.
-async fn clear_child(space: &Room, child: &RoomId) -> Result<(), RoomsError> {
+pub(super) async fn clear_child(space: &Room, child: &RoomId) -> Result<(), RoomsError> {
     let child_id = parse_room(child)?;
     space
         .send_state_event_raw("m.space.child", child_id.as_str(), json!({}))
@@ -257,7 +261,7 @@ async fn clear_child(space: &Room, child: &RoomId) -> Result<(), RoomsError> {
 
 /// Routing servers for `child`: the servers of its joined members when we know the room,
 /// otherwise the server part of its room ID (empty for room versions without one).
-async fn route_of(space: &Room, child: &OwnedRoomId) -> Vec<OwnedServerName> {
+pub(super) async fn route_of(space: &Room, child: &OwnedRoomId) -> Vec<OwnedServerName> {
     if let Some(child_room) = space.client().get_room(child)
         && let Ok(servers) = child_room.route().await
         && !servers.is_empty()
@@ -381,7 +385,7 @@ fn raw<T: Serialize>(value: &T) -> Result<Raw<T>, RoomsError> {
 }
 
 /// Parses a room ID; anything else is reported as an invalid room.
-fn parse_room(room: &RoomId) -> Result<OwnedRoomId, RoomsError> {
+pub(super) fn parse_room(room: &RoomId) -> Result<OwnedRoomId, RoomsError> {
     matrix_sdk::ruma::RoomId::parse(room.as_str())
         .map_err(|_| RoomsError::Sdk("invalid room id".to_owned()))
 }

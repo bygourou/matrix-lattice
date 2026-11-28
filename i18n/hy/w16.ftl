@@ -2,3 +2,5 @@
 w16-invite-toggle = Թույլատրել օգտատերերին հրավիրել ձեզ սենյակներ
 w16-invite-retry = Կրկին փորձել
 w16-invite-unsupported = Ձեր սերվերը չի իրականացնում այս գործառույթը։
+w16-space-add-action = Ավելացնել
+w16-space-cancel = Չեղարկել
