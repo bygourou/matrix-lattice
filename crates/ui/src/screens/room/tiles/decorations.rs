@@ -18,6 +18,7 @@ use lattice_core::api::timeline::{
 use lattice_core::api::{Command, EventId, RequestId, RoomId, UserId};
 
 use super::Message as TileMessage;
+use super::media::Custom;
 use crate::app;
 use crate::screens::extras::streamer;
 use crate::screens::room;
@@ -202,13 +203,14 @@ fn shield_text(reason: ShieldReason) -> String {
 /// under the body. `upload` is the percent of the attachment being uploaded, if any.
 /// `thread_link` is whether the thread summary link is drawn (not in the thread view).
 /// `show_receipts` is whether the read receipt avatars are drawn (the account setting).
-/// `emoji` is the loaded image of a custom emoji, for the reaction keys that are `mxc://` URIs.
+/// `emoji` is the image and the `:shortcode:` of a custom emoji, for the reaction keys that are
+/// `mxc://` URIs.
 pub fn below<'a>(
     event: &EventItem,
     upload: Option<u32>,
     thread_link: bool,
     show_receipts: bool,
-    emoji: &dyn Fn(&str) -> Option<Handle>,
+    emoji: &dyn Fn(&str) -> Custom,
     tokens: &Tokens,
 ) -> Option<Element<'a, app::Message>> {
     let mut lines: Vec<Element<'a, app::Message>> = Vec::new();
@@ -236,7 +238,7 @@ pub fn below<'a>(
 fn reactions<'a>(
     key: &EventKey,
     groups: &[ReactionGroup],
-    emoji: &dyn Fn(&str) -> Option<Handle>,
+    emoji: &dyn Fn(&str) -> Custom,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     let pills: Vec<Element<'a, app::Message>> = groups
@@ -247,11 +249,12 @@ fn reactions<'a>(
 }
 
 /// One reaction: `key count`, highlighted when the user reacted with it. A custom emoji key is
-/// drawn as its image while it is loaded, else as a neutral placeholder: its key is never shown.
+/// drawn as its image while it is loaded, else as its `:shortcode:` when a pack names it, else as
+/// a neutral placeholder: its key is never shown.
 fn reaction_pill<'a>(
     key: &EventKey,
     group: &ReactionGroup,
-    emoji: &dyn Fn(&str) -> Option<Handle>,
+    emoji: &dyn Fn(&str) -> Custom,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     let toggle = wrap(Message::ToggleReaction(key.clone(), group.key.clone()));
@@ -259,7 +262,14 @@ fn reaction_pill<'a>(
     let picture: Element<'a, app::Message> = if group.key.starts_with("mxc://") {
         match reaction_image(&group.key, emoji) {
             Some(handle) => image(handle).height(Length::Fixed(REACTION_LINE)).into(),
-            None => emoji_placeholder(tokens),
+            None => match reaction_name(&group.key, emoji) {
+                Some(name) => text(name)
+                    .size(tokens.font.size_body_sm)
+                    .color(ink)
+                    .wrapping(Wrapping::None)
+                    .into(),
+                None => emoji_placeholder(tokens),
+            },
         }
     } else {
         // The emoji in the emoji font (colour glyphs).
@@ -284,10 +294,20 @@ fn reaction_pill<'a>(
 }
 
 /// The image of a reaction whose key is a custom emoji (`mxc://`), once it is loaded. `None` for
-/// a text key, and while the emoji loads or when it failed: the pill then shows a placeholder.
-pub fn reaction_image(key: &str, emoji: &dyn Fn(&str) -> Option<Handle>) -> Option<Handle> {
+/// a text key, and while the emoji loads or when it failed.
+pub fn reaction_image(key: &str, emoji: &dyn Fn(&str) -> Custom) -> Option<Handle> {
     if key.starts_with("mxc://") {
-        emoji(key)
+        emoji(key).image
+    } else {
+        None
+    }
+}
+
+/// The `:shortcode:` drawn for a custom emoji key that is not loaded, when a pack of the room
+/// names it. `None` for a text key.
+pub fn reaction_name(key: &str, emoji: &dyn Fn(&str) -> Custom) -> Option<String> {
+    if key.starts_with("mxc://") {
+        emoji(key).name
     } else {
         None
     }
@@ -745,10 +765,24 @@ mod tests {
 
     #[test]
     fn reaction_image_is_only_for_a_loaded_custom_emoji_key() {
-        let loaded = |mxc: &str| (mxc == "mxc://h/e").then(|| Handle::from_rgba(1, 1, vec![0; 4]));
+        let loaded = |mxc: &str| Custom {
+            image: (mxc == "mxc://h/e").then(|| Handle::from_rgba(1, 1, vec![0; 4])),
+            name: None,
+        };
         assert!(reaction_image("mxc://h/e", &loaded).is_some());
         assert!(reaction_image("mxc://h/other", &loaded).is_none());
         assert!(reaction_image("👍", &loaded).is_none());
+    }
+
+    #[test]
+    fn reaction_name_is_the_shortcode_of_a_custom_emoji_key_only() {
+        let named = |mxc: &str| Custom {
+            image: None,
+            name: (mxc == "mxc://h/e").then(|| ":e:".to_owned()),
+        };
+        assert_eq!(reaction_name("mxc://h/e", &named).as_deref(), Some(":e:"));
+        assert!(reaction_name("mxc://h/other", &named).is_none());
+        assert!(reaction_name("👍", &named).is_none());
     }
 
     #[test]

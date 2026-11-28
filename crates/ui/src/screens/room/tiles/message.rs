@@ -4,13 +4,13 @@
 
 use std::collections::HashSet;
 
-use iced::widget::image::Handle;
 use iced::widget::{Space, column, container, row, text};
 use iced::{Background, Color, Element, Length, Padding};
 use lattice_core::api::timeline::{
     EventItem, MessageKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
 };
 
+use super::media::Custom;
 use super::{GUTTER, decorations, state};
 use crate::app;
 use crate::display_prefs::{DisplayPrefs, MessageLayout};
@@ -75,14 +75,14 @@ pub struct Place {
 /// A message tile: `body` (the rich text, the picture, the file) in the layout the account chose
 /// (`prefs.layout`). `place` tells whether the row continues a run, and whether it is hovered.
 /// `upload` is the percent of an attachment being sent, shown under the body. `emoji` is the
-/// loaded image of a custom emoji, for the reaction keys that are `mxc://` URIs.
+/// image and `:shortcode:` of a custom emoji, for the reaction keys that are `mxc://` URIs.
 pub fn view<'a>(
     event: &'a EventItem,
     place: Place,
     body: Element<'a, app::Message>,
     upload: Option<u32>,
     prefs: &DisplayPrefs,
-    emoji: &dyn Fn(&str) -> Option<Handle>,
+    emoji: &dyn Fn(&str) -> Custom,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     match prefs.layout {
@@ -100,7 +100,7 @@ fn group<'a>(
     body: Element<'a, app::Message>,
     upload: Option<u32>,
     prefs: &DisplayPrefs,
-    emoji: &dyn Fn(&str) -> Option<Handle>,
+    emoji: &dyn Fn(&str) -> Custom,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     let compact = prefs.compact_layout;
@@ -185,7 +185,7 @@ fn irc<'a>(
     body: Element<'a, app::Message>,
     upload: Option<u32>,
     prefs: &DisplayPrefs,
-    emoji: &dyn Fn(&str) -> Option<Handle>,
+    emoji: &dyn Fn(&str) -> Custom,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     // The time leads every row, as the IRC layout shows it.
@@ -234,7 +234,7 @@ fn bubble<'a>(
     body: Element<'a, app::Message>,
     upload: Option<u32>,
     prefs: &DisplayPrefs,
-    emoji: &dyn Fn(&str) -> Option<Handle>,
+    emoji: &dyn Fn(&str) -> Custom,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     let own = event.is_own;
@@ -575,8 +575,8 @@ mod tests {
         event
     }
 
-    fn no_emoji(_: &str) -> Option<Handle> {
-        None
+    fn no_emoji(_: &str) -> Custom {
+        Custom::default()
     }
 
     /// Builds the tile of `event` in `prefs` (the view is built, not drawn).

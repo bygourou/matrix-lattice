@@ -77,7 +77,7 @@ impl State {
                     body,
                     upload,
                     &self.prefs,
-                    &|mxc| self.emoji.image(mxc),
+                    &|mxc| self.emoji.custom(mxc),
                     tokens,
                 );
                 // The whole row, its top padding included, reports the pointer.

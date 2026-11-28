@@ -264,6 +264,7 @@ fn answer_previews(state: &mut tiles::State, fail_maps: bool, answer_quotes: boo
 /// the core does after a fetch. The others stay text. The requests were queued by the syncs and
 /// the parses, and are not sent anywhere.
 fn answer_emoji(state: &mut tiles::State) {
+    state.set_emoji_names(&fixtures::emoji_packs());
     for uri in fixtures::loaded_emoji() {
         let _ = state.update(tiles::Message::Emoji(tiles::EmojiMsg::Decoded(
             (*uri).to_owned(),
@@ -534,11 +535,13 @@ mod tests {
     }
 
     #[test]
-    fn custom_emoji_reactions_show_their_key_only_while_not_loaded() {
+    fn custom_emoji_reactions_show_their_shortcode_while_not_loaded() {
         // The loaded custom emoji is drawn as its picture (not in the text dump); the one that is
-        // not loaded shows a placeholder, never its mxc URI. The Unicode emoji stays text.
+        // not loaded shows its `:missing:` shortcode from the room's pack, never its mxc URI. The
+        // Unicode emoji stays text.
         let out = dump("custom_emoji");
         assert!(!out.contains("mxc://"), "{out}");
+        assert!(out.contains("text \":missing:\""), "{out}");
         assert!(out.contains("text \"\u{1F44D}\""), "{out}");
     }
 

@@ -7,6 +7,20 @@ impl State {
         self.invite.on_event(event);
         match event {
             Event::Timeline(TimelineEvt::ImagePacks { request, packs, .. })
+                if Some(*request) == self.names_request =>
+            {
+                self.names_request = None;
+                self.tiles.set_emoji_names(packs);
+                Task::none()
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if Some(*request) == self.names_request => {
+                self.names_request = None;
+                Task::none()
+            }
+            Event::Timeline(TimelineEvt::ImagePacks { request, packs, .. })
                 if Some(*request) == self.packs_request =>
             {
                 self.packs_arrived(packs);

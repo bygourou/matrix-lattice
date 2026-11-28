@@ -10,7 +10,7 @@ use iced::Task;
 use iced::widget::image::Handle;
 use lattice_core::api::media::{MediaRef, ThumbnailSize};
 use lattice_core::api::timeline::{
-    MessageKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
+    ImagePack, MessageKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
 };
 use lattice_core::api::{Command, MediaCmd, MediaEvt, MxcUri, RequestId};
 
@@ -477,12 +477,24 @@ pub enum EmojiMsg {
     Decoded(String, Option<Handle>),
 }
 
+/// What a custom emoji is drawn with: its image once decoded, and its `:shortcode:` text when the
+/// room's packs name it. The text stands in while the image loads, and when it failed.
+#[derive(Clone, Debug, Default)]
+pub struct Custom {
+    /// The decoded image.
+    pub image: Option<Handle>,
+    /// The `:shortcode:` text, when a pack names the emoji.
+    pub name: Option<String>,
+}
+
 /// The custom emoji of the screen, by `mxc://` URI: the image each one is drawn with, once its
 /// thumbnail is decoded. Each URI is asked from the core once while it is kept. The cache is
 /// bounded by [`MAX_EMOJI`].
 #[derive(Default)]
 pub struct Emoji {
     slots: HashMap<String, Slot>,
+    /// The shortcode of each custom emoji the room's packs name, by `mxc://` URI.
+    names: HashMap<String, String>,
     /// The URIs in the order they were asked: the oldest goes first when the cache is full.
     order: VecDeque<String>,
     /// The URI each fetch in flight is for.
@@ -516,6 +528,27 @@ impl Emoji {
             Some(Slot::Ready(handle)) => Some(handle.clone()),
             _ => None,
         }
+    }
+
+    /// What the custom emoji `mxc` is drawn with: its image, and its `:shortcode:` when a pack
+    /// names it.
+    pub fn custom(&self, mxc: &str) -> Custom {
+        Custom {
+            image: self.image(mxc),
+            name: self
+                .names
+                .get(mxc)
+                .map(|shortcode| format!(":{shortcode}:")),
+        }
+    }
+
+    /// Keeps the shortcodes of the emoji of `packs`, which replace the names of the room before.
+    pub fn set_names(&mut self, packs: &[ImagePack]) {
+        self.names = packs
+            .iter()
+            .flat_map(|pack| pack.emoticons.iter())
+            .map(|emoticon| (emoticon.mxc.as_str().to_owned(), emoticon.shortcode.clone()))
+            .collect();
     }
 
     /// Asks the core for the emoji of `uris` that are not in the cache yet: one fetch per URI,
@@ -681,6 +714,27 @@ mod tests {
         assert!(emoji.image("mxc://h/ok").is_some());
         assert!(emoji.image("mxc://h/bad").is_none());
         assert!(emoji.want(uris(&["ok", "bad"])).is_empty());
+    }
+
+    #[test]
+    fn a_custom_emoji_is_named_by_its_pack_shortcode_while_it_is_not_loaded() {
+        let mut emoji = Emoji::default();
+        emoji.set_names(&[ImagePack {
+            id: "user".to_owned(),
+            name: "Zorbs".to_owned(),
+            avatar: None,
+            emoticons: vec![lattice_core::api::timeline::Emoticon {
+                shortcode: "zorb".to_owned(),
+                mxc: MxcUri::from("mxc://h/zorb"),
+                body: None,
+            }],
+        }]);
+        let named = emoji.custom("mxc://h/zorb");
+        assert!(named.image.is_none());
+        assert_eq!(named.name.as_deref(), Some(":zorb:"));
+        assert!(emoji.custom("mxc://h/other").name.is_none());
+        emoji.set_names(&[]);
+        assert!(emoji.custom("mxc://h/zorb").name.is_none());
     }
 
     #[test]

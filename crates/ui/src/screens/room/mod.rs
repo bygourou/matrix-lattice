@@ -157,6 +157,9 @@ pub struct State {
     reaction_picker: Option<(actions::Target, emoji_picker::State)>,
     /// The image packs of the room asked for the reaction picker: only its answer is applied.
     packs_request: Option<RequestId>,
+    /// The image packs of the open room asked for the shortcodes of its reactions: only its answer
+    /// is applied.
+    names_request: Option<RequestId>,
     /// The custom emoji of the reaction picker's packs, by `mxc://` URI. Its own cache: the
     /// tiles keep theirs for the reactions they draw.
     picker_emoji: tiles::Emoji,
@@ -211,6 +214,7 @@ impl Default for State {
             fully_read: None,
             reaction_picker: None,
             packs_request: None,
+            names_request: None,
             picker_emoji: tiles::Emoji::default(),
             reaction_recent: Vec::new(),
             me: None,
@@ -365,6 +369,17 @@ impl State {
         let joined = room.membership == Membership::Joined;
         self.close_room();
         self.tiles.set_encrypted(room.is_encrypted);
+        self.tiles.set_emoji_names(&[]);
+        self.names_request = None;
+        if joined {
+            let request = RequestId::next();
+            self.names_request = Some(request);
+            self.outbox
+                .push(Command::Timeline(TimelineCmd::GetImagePacks {
+                    request,
+                    room: Some(room.id.clone()),
+                }));
+        }
         let request = RequestId::next();
         self.settings_request = Some(request);
         self.outbox.push(Command::Rooms(RoomsCmd::GetRoomSettings {

@@ -4,10 +4,10 @@
 
 use lattice_core::api::media::{MediaRef, UrlPreview};
 use lattice_core::api::timeline::{
-    EventItem, EventKey, FileInfo, ImageInfo, LiveLocationInfo, MembershipChange, MembershipKind,
-    MessageContent, MessageKind, Poll, PollAnswer, PollKind, ProfileChange, QuotePreview,
-    ReactionGroup, StateChange, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
-    VideoInfo, VirtualItem,
+    Emoticon, EventItem, EventKey, FileInfo, ImageInfo, ImagePack, LiveLocationInfo,
+    MembershipChange, MembershipKind, MessageContent, MessageKind, Poll, PollAnswer, PollKind,
+    ProfileChange, QuotePreview, ReactionGroup, StateChange, TimelineContent, TimelineItem,
+    TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem,
 };
 use lattice_core::api::{EventId, MxcUri, RoomId, UserId};
 
@@ -20,6 +20,22 @@ const LOADED_EMOJI: &[&str] = &["mxc://example.org/party"];
 /// The custom emoji URIs whose image the page answers with, as the core would after a fetch.
 pub fn loaded_emoji() -> &'static [&'static str] {
     LOADED_EMOJI
+}
+
+/// The room's image pack of the `custom_emoji` fixture: `party` (loaded) and `missing` (not), so
+/// a reaction whose image does not load shows its `:missing:` shortcode.
+pub fn emoji_packs() -> Vec<ImagePack> {
+    let emoticon = |shortcode: &str| Emoticon {
+        shortcode: shortcode.to_owned(),
+        mxc: MxcUri::from(format!("mxc://example.org/{shortcode}")),
+        body: None,
+    };
+    vec![ImagePack {
+        id: "room".to_owned(),
+        name: "Party".to_owned(),
+        avatar: None,
+        emoticons: vec![emoticon("party"), emoticon("missing")],
+    }]
 }
 
 /// Id of the first row of the membership run of the `memberships` fixtures.
