@@ -15,3 +15,4 @@ w16-threads-title = Rrjedha
 w16-call-started = { $name } filluat një thirrje
 w16-call-missed = Thirrje e humbur
 w16-call-ended = Thirrja përfundoi
+w16-voip-ended-answered-elsewhere = Thirrjes iu përgjigj në një tjetër pajisje.

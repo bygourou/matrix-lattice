@@ -6,7 +6,9 @@ use super::*;
 
 use iced::Length;
 use iced::widget::{column, container};
-use lattice_core::api::calls::{CallIntent, CallsCmd, CallsEvt};
+use lattice_core::api::calls::{
+    CallIntent, CallsCmd, CallsEvt, LegacyCallState, LegacyCallVm, LegacyEndReason,
+};
 
 use crate::screens::call::{IncomingCall, incoming};
 
@@ -24,6 +26,21 @@ pub(super) struct IncomingRing {
     silenced: bool,
 }
 
+/// A 1:1 call that rings (W16.9e): its toast, and its ringtone while it plays. It is kept while the
+/// call rings; an answer, a decline or an end of the call takes it away.
+pub(super) struct LegacyRing {
+    /// The account the call rings for.
+    account: AccountKey,
+    /// The direct message of the call.
+    room: RoomId,
+    /// The toast of the call.
+    toast: u64,
+    /// The ringtone, once it plays.
+    ringtone: Option<Shared<dyn HostPlayback>>,
+    /// The toast was closed: no ringtone plays for this ring any more.
+    silenced: bool,
+}
+
 /// An answer of the incoming call toast or of its ringtone, routed back to the app.
 #[derive(Debug, Clone)]
 pub enum IncomingAction {
@@ -36,6 +53,12 @@ pub enum IncomingAction {
     For(AccountKey, Box<IncomingAction>),
     /// The ringtone of the ring of a notification started, or could not.
     RingtoneStarted(EventId, Result<Shared<dyn HostPlayback>, String>),
+    /// Answers the 1:1 call that rings in the room (with the media the caller offers).
+    LegacyAnswer(RoomId),
+    /// Declines the 1:1 call that rings in the room.
+    LegacyReject(RoomId),
+    /// The ringtone of the 1:1 call started, or could not.
+    LegacyRingtone(Result<Shared<dyn HostPlayback>, String>),
 }
 
 /// The core handle as the input of the video frames subscription. Its identity is a constant.
@@ -221,6 +244,9 @@ impl App {
     /// Starts a call of the open room (the header's voice or video button): its screen opens the
     /// lobby for `intent`, and the join is sent from there. Nothing happens without an open room and
     /// its screen, or while this device is in that call or joining it.
+    ///
+    /// In a direct message with no group call running, the call is a 1:1 call (`m.call.*`), as in
+    /// Element: the core checks that the room is a pair of joined members.
     pub(super) fn start_call(&mut self, intent: CallIntent) -> Task<Message> {
         let Some(room) = self.room.current().cloned() else {
             return Task::none();
@@ -229,6 +255,17 @@ impl App {
             return Task::none();
         };
         if screen.holds_call() {
+            return Task::none();
+        }
+        let group_call = screen.has_call();
+        if self.room.is_direct() && !group_call {
+            let video = matches!(intent, CallIntent::Video);
+            let request = RequestId::next();
+            self.send(Command::Calls(CallsCmd::PlaceLegacyCall {
+                request,
+                room,
+                video,
+            }));
             return Task::none();
         }
         self.call_view_message(room, CallMessage::OpenLobby(intent))
@@ -263,7 +300,29 @@ impl App {
             } if self.pending_declines.remove(request) => {
                 self.error_toast(t!("w8-call-decline-failed"));
             }
+            // Only the core's own changes of a 1:1 call ring or end it: an answer to a command has
+            // its request and reaches the screen of its room below.
+            Event::Calls(CallsEvt::LegacyCall {
+                room,
+                call,
+                request: None,
+            }) => {
+                tasks.push(self.legacy_changed(room, call.as_ref()));
+            }
             _ => {}
+        }
+        // A 1:1 call has a screen of its room from its first event (a ring, in a room not open).
+        if let Event::Calls(CallsEvt::LegacyCall {
+            room,
+            call: Some(_),
+            ..
+        }) = event
+            && !self.call_screens.contains_key(room)
+        {
+            self.call_screens
+                .insert(room.clone(), CallScreen::new(room.clone()));
+            let watch = Command::Calls(CallsCmd::WatchRoom { room: room.clone() });
+            self.send(watch);
         }
         let mut cmds = Vec::new();
         if let Some(room) = stray_preview(&self.call_screens, event) {
@@ -275,6 +334,20 @@ impl App {
         }
         cmds.extend(route_event(&mut self.call_screens, event));
         if let Event::Calls(CallsEvt::Left { room, .. }) = event {
+            cmds.extend(drop_ended(
+                &mut self.call_screens,
+                self.call_room.as_ref(),
+                room,
+            ));
+        }
+        // A 1:1 call that ended leaves its room's screen too, unless the room is the open one.
+        if let Event::Calls(CallsEvt::LegacyCall {
+            room,
+            call: Some(call),
+            ..
+        }) = event
+            && matches!(call.state, LegacyCallState::Ended(_))
+        {
             cmds.extend(drop_ended(
                 &mut self.call_screens,
                 self.call_room.as_ref(),
@@ -434,6 +507,12 @@ impl App {
                 self.ringtone_started(&notification, result);
                 Task::none()
             }
+            IncomingAction::LegacyAnswer(room) => self.legacy_answer(room),
+            IncomingAction::LegacyReject(room) => self.legacy_reject(room),
+            IncomingAction::LegacyRingtone(result) => {
+                self.legacy_ringtone(result);
+                Task::none()
+            }
         }
     }
 
@@ -523,6 +602,146 @@ impl App {
         }
     }
 
+    /// A 1:1 call changed in `room`. A call that rings shows its toast and plays the ringtone; a call
+    /// that ended shows why (the reasons the user did not cause); any other state, or none, takes the
+    /// ring away: it was answered, declined, or ended.
+    fn legacy_changed(&mut self, room: &RoomId, call: Option<&LegacyCallVm>) -> Task<Message> {
+        let Some(call) = call else {
+            return self.end_legacy_ring(room);
+        };
+        match &call.state {
+            LegacyCallState::Ringing => self.legacy_ring_shown(room, call.video),
+            LegacyCallState::Ended(reason) => {
+                let task = self.end_legacy_ring(room);
+                self.legacy_end_toast(*reason);
+                task
+            }
+            _ => self.end_legacy_ring(room),
+        }
+    }
+
+    /// Shows the toast of the 1:1 call that rings in `room` and starts its ringtone. A ring already
+    /// shown for `room` is not shown again; another room's ring is replaced.
+    fn legacy_ring_shown(&mut self, room: &RoomId, video: bool) -> Task<Message> {
+        if self
+            .legacy_ring
+            .as_ref()
+            .is_some_and(|ring| ring.room == *room)
+        {
+            return Task::none();
+        }
+        let replaced = match self.legacy_ring.as_ref().map(|ring| ring.room.clone()) {
+            Some(other) => self.end_legacy_ring(&other),
+            None => Task::none(),
+        };
+        let account = self.shown_key();
+        let name = self.room_name_of(account, room);
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1);
+        let answer = Message::ToastAction(
+            id,
+            Box::new(Message::IncomingCall(IncomingAction::LegacyAnswer(
+                room.clone(),
+            ))),
+        );
+        let reject = Message::ToastAction(
+            id,
+            Box::new(Message::IncomingCall(IncomingAction::LegacyReject(
+                room.clone(),
+            ))),
+        );
+        self.shell
+            .push_toast(incoming::legacy_toast(id, &name, video, answer, reject));
+        self.legacy_ring = Some(LegacyRing {
+            account,
+            room: room.clone(),
+            toast: id,
+            ringtone: None,
+            silenced: false,
+        });
+        let play = self.host.play_audio.clone();
+        let job =
+            tokio::task::spawn_blocking(move || play(incoming::ringtone_wav()).map(Shared::new));
+        let ringtone = Task::perform(
+            async move { job.await.unwrap_or_else(|err| Err(err.to_string())) },
+            |result| Message::IncomingCall(IncomingAction::LegacyRingtone(result)),
+        );
+        Task::batch([replaced, ringtone])
+    }
+
+    /// Takes away the ring of the 1:1 call in `room`, if one shows: its toast goes, its ringtone
+    /// stops.
+    fn end_legacy_ring(&mut self, room: &RoomId) -> Task<Message> {
+        if !self
+            .legacy_ring
+            .as_ref()
+            .is_some_and(|ring| ring.room == *room)
+        {
+            return Task::none();
+        }
+        let Some(ring) = self.legacy_ring.take() else {
+            return Task::none();
+        };
+        if let Some(player) = ring.ringtone {
+            stop_host_player(&player);
+        }
+        self.dismiss_toast(ring.toast)
+    }
+
+    /// Shows why a 1:1 call ended, when the user did not end it: busy, no answer, answered on another
+    /// device, or a failed media.
+    fn legacy_end_toast(&mut self, reason: LegacyEndReason) {
+        match reason {
+            LegacyEndReason::Busy => self.info_toast(t!("w16-voip-ended-busy")),
+            LegacyEndReason::NoAnswer => self.info_toast(t!("w16-voip-ended-no-answer")),
+            LegacyEndReason::AnsweredElsewhere => {
+                self.info_toast(t!("w16-voip-ended-answered-elsewhere"));
+            }
+            LegacyEndReason::Failed => self.error_toast(t!("w16-voip-ended-failed")),
+            LegacyEndReason::Hangup | LegacyEndReason::Rejected => {}
+        }
+    }
+
+    /// Answers the 1:1 call that rings in `room`: its toast goes, and the room opens. The answer is
+    /// the core's; the call view follows its state.
+    fn legacy_answer(&mut self, room: RoomId) -> Task<Message> {
+        let dismissed = self.end_legacy_ring(&room);
+        let open = if self.room.current() == Some(&room) {
+            Task::none()
+        } else {
+            self.open_room(&room)
+        };
+        let request = RequestId::next();
+        self.send(Command::Calls(CallsCmd::AnswerLegacyCall { request, room }));
+        Task::batch([dismissed, open])
+    }
+
+    /// Declines the 1:1 call that rings in `room`: its toast goes, and the decline goes to the core.
+    fn legacy_reject(&mut self, room: RoomId) -> Task<Message> {
+        let dismissed = self.end_legacy_ring(&room);
+        let request = RequestId::next();
+        self.send(Command::Calls(CallsCmd::RejectLegacyCall { request, room }));
+        dismissed
+    }
+
+    /// Keeps the ringtone of the 1:1 call that started. It stops at once when the ring is over or its
+    /// toast was closed since.
+    fn legacy_ringtone(&mut self, result: Result<Shared<dyn HostPlayback>, String>) {
+        let player = match result {
+            Ok(player) => player,
+            Err(err) => {
+                tracing::warn!(error = %err, "the ringtone of a 1:1 call could not play");
+                return;
+            }
+        };
+        match self.legacy_ring.as_mut() {
+            Some(ring) if !ring.silenced && ring.ringtone.is_none() => {
+                ring.ringtone = Some(player);
+            }
+            _ => stop_host_player(&player),
+        }
+    }
+
     /// Keeps the ringtone that started for the ring of `notification`. It stops at once when the
     /// ring is over or its toast was closed since.
     fn ringtone_started(
@@ -549,6 +768,12 @@ impl App {
     /// The toast `id` was closed: the ring it shows stays known (it does not ring again), but its
     /// ringtone stops and does not start.
     pub(super) fn silence_toast(&mut self, id: u64) {
+        if let Some(ring) = self.legacy_ring.as_mut().filter(|ring| ring.toast == id) {
+            ring.silenced = true;
+            if let Some(player) = ring.ringtone.take() {
+                stop_host_player(&player);
+            }
+        }
         for ring in self.incoming.values_mut().filter(|ring| ring.toast == id) {
             ring.silenced = true;
             if let Some(player) = ring.ringtone.take() {
@@ -572,6 +797,14 @@ impl App {
                 tasks.push(self.dismiss_toast(id));
             }
         }
+        if let Some(room) = self
+            .legacy_ring
+            .as_ref()
+            .filter(|ring| ring.account == key)
+            .map(|ring| ring.room.clone())
+        {
+            tasks.push(self.end_legacy_ring(&room));
+        }
         Task::batch(tasks)
     }
 
@@ -582,6 +815,11 @@ impl App {
             if let Some(player) = ring.ringtone {
                 stop_host_player(&player);
             }
+        }
+        if let Some(ring) = self.legacy_ring.take()
+            && let Some(player) = ring.ringtone
+        {
+            stop_host_player(&player);
         }
         self.pending_declines.clear();
         self.pending_lobby = None;
@@ -672,7 +910,8 @@ impl App {
 mod tests {
     use super::*;
     use crate::host::{HostPlayback, PlaybackProgress};
-    use lattice_core::api::{Area, ErrorKind};
+    use lattice_core::api::calls::{CallMemberVm, RoomCallVm};
+    use lattice_core::api::{Area, DeviceId, ErrorKind};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
@@ -989,6 +1228,155 @@ mod tests {
             intent: CallIntent::Video,
             ring: true,
         }
+    }
+
+    /// A direct message of two joined members, as the room list holds it.
+    fn dm_room(id: &str) -> RoomSummary {
+        RoomSummary {
+            is_dm: true,
+            ..joined(id)
+        }
+    }
+
+    /// An app on the shell with the direct message `id` open, and its call screen made.
+    fn app_in_dm(id: &str) -> (App, lattice_core::api::CoreEndpoint) {
+        let (handle, endpoint) = CoreHandle::channel();
+        let mut app = App::new(Some(handle));
+        app.screen = Screen::Shell;
+        let _ = app.room_list.on_diff(ListDiff::Reset(vec![dm_room(id)]));
+        app.room.open(dm_room(id));
+        app.sync_call_screens();
+        (app, endpoint)
+    }
+
+    /// A 1:1 call event of `room` in `state`, from the peer or as the answer of `request`.
+    fn legacy(room: &RoomId, state: LegacyCallState, request: Option<RequestId>) -> Event {
+        Event::Calls(CallsEvt::LegacyCall {
+            request,
+            room: room.clone(),
+            call: Some(LegacyCallVm {
+                call_id: "call-1".to_owned(),
+                peer: UserId::from("@alice:example.org"),
+                video: false,
+                outgoing: false,
+                state,
+            }),
+        })
+    }
+
+    #[test]
+    fn dm_call_button_places_a_legacy_call() {
+        let (mut app, mut endpoint) = app_in_dm("!dm:lattice.test");
+        let _ = drain(&mut endpoint);
+
+        let _ = app.start_call(CallIntent::Video);
+        let commands = drain(&mut endpoint);
+        assert!(commands.iter().any(|command| matches!(
+            command,
+            Command::Calls(CallsCmd::PlaceLegacyCall { video: true, .. })
+        )));
+        assert!(!app.call_screens[&room("!dm:lattice.test")].in_lobby());
+    }
+
+    #[test]
+    fn dm_with_a_group_call_running_keeps_the_group_call() {
+        let dm = room("!dm:lattice.test");
+        let (mut app, mut endpoint) = app_in_dm("!dm:lattice.test");
+        let _ = app.calls_event(&Event::Calls(CallsEvt::RoomCall {
+            room: dm.clone(),
+            call: Some(RoomCallVm {
+                members: vec![CallMemberVm {
+                    user: UserId::from("@alice:example.org"),
+                    device: DeviceId::from("PHONE"),
+                    joined_at_ms: None,
+                }],
+                intent: None,
+                joined_by_me: false,
+            }),
+        }));
+        let _ = drain(&mut endpoint);
+
+        let _ = app.start_call(CallIntent::Audio);
+        let commands = drain(&mut endpoint);
+        assert!(
+            !commands
+                .iter()
+                .any(|command| matches!(command, Command::Calls(CallsCmd::PlaceLegacyCall { .. })))
+        );
+        assert!(app.call_screens[&dm].in_lobby());
+    }
+
+    #[test]
+    fn legacy_ring_answer_connects_then_hangup_ends_the_call() {
+        let _rt = runtime();
+        let _guard = _rt.enter();
+        let dm = room("!dm:example.org");
+        let (mut app, mut endpoint) = app_in_room("!design:lattice.test");
+        let _ = drain(&mut endpoint);
+        let next = app.next_toast_id;
+
+        let _ = app.calls_event(&legacy(&dm, LegacyCallState::Ringing, None));
+        assert_eq!(app.next_toast_id, next.wrapping_add(1));
+        assert!(app.call_screens[&dm].legacy_live());
+
+        let _ = app.incoming_action(IncomingAction::LegacyAnswer(dm.clone()));
+        assert!(app.legacy_ring.is_none());
+        assert!(drain(&mut endpoint).iter().any(|command| matches!(
+            command,
+            Command::Calls(CallsCmd::AnswerLegacyCall { room, .. }) if *room == dm
+        )));
+
+        let _ = app.calls_event(&legacy(&dm, LegacyCallState::Connected, None));
+        assert!(app.call_screens[&dm].in_call());
+
+        let _ = app.call_view_message(dm.clone(), CallMessage::Leave);
+        assert!(drain(&mut endpoint).iter().any(|command| matches!(
+            command,
+            Command::Calls(CallsCmd::HangupLegacyCall { room, .. }) if *room == dm
+        )));
+
+        let _ = app.calls_event(&legacy(
+            &dm,
+            LegacyCallState::Ended(LegacyEndReason::Hangup),
+            None,
+        ));
+        // The room is not open: its screen goes with the call.
+        assert!(!app.call_screens.contains_key(&dm));
+    }
+
+    #[test]
+    fn legacy_ring_reject_sends_reject_and_dismisses_the_toast() {
+        let _rt = runtime();
+        let _guard = _rt.enter();
+        let dm = room("!dm:example.org");
+        let (mut app, mut endpoint) = app_in_room("!design:lattice.test");
+        let _ = drain(&mut endpoint);
+
+        let _ = app.calls_event(&legacy(&dm, LegacyCallState::Ringing, None));
+        let _ = app.incoming_action(IncomingAction::LegacyReject(dm.clone()));
+        assert!(app.legacy_ring.is_none());
+        assert!(drain(&mut endpoint).iter().any(|command| matches!(
+            command,
+            Command::Calls(CallsCmd::RejectLegacyCall { room, .. }) if *room == dm
+        )));
+    }
+
+    #[test]
+    fn legacy_ring_answered_elsewhere_dismisses_the_toast() {
+        let _rt = runtime();
+        let _guard = _rt.enter();
+        let dm = room("!dm:example.org");
+        let (mut app, _endpoint) = app_in_room("!design:lattice.test");
+
+        let _ = app.calls_event(&legacy(&dm, LegacyCallState::Ringing, None));
+        assert!(app.legacy_ring.is_some());
+        let _ = app.calls_event(&legacy(
+            &dm,
+            LegacyCallState::Ended(LegacyEndReason::AnsweredElsewhere),
+            None,
+        ));
+        assert!(app.legacy_ring.is_none());
+        assert!(!app.call_screens.contains_key(&dm));
     }
 
     #[test]

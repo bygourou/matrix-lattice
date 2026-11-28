@@ -15,3 +15,4 @@ w16-threads-title = Chủ đề
 w16-call-started = { $name } đã bắt đầu một cuộc gọi
 w16-call-missed = Cuộc gọi nhỡ
 w16-call-ended = Cuộc gọi đã kết thúc
+w16-voip-ended-answered-elsewhere = Cuộc gọi đã được trả lời trên một thiết bị khác.

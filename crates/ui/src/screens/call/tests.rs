@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lattice_core::api::calls::{
-    AudioDeviceVm, AudioSettings, CallIntent, CallParticipantVm, CallsCmd, CallsEvt, LocalMediaVm,
-    ScreenSourceInfo, ScreenSourceKind, VideoFrameVm, VideoFrames, VideoKey, VideoSource,
+    AudioDeviceVm, AudioSettings, CallIntent, CallParticipantVm, CallsCmd, CallsEvt,
+    LegacyCallState, LegacyCallVm, LegacyEndReason, LocalMediaVm, ScreenSourceInfo,
+    ScreenSourceKind, VideoFrameVm, VideoFrames, VideoKey, VideoSource,
 };
 use lattice_core::api::{Area, Command, DeviceId, ErrorKind, Event, RequestId, RoomId, UserId};
 
@@ -1292,4 +1293,106 @@ fn remote_tiles_keep_their_camera_in_the_grid() {
     let state = with_remotes(&[ALICE]);
     assert!(!shows_share(&state, Some(ALICE)));
     assert!(!shows_share(&state, Some("@me:example.org:LATTICE")));
+}
+
+fn legacy_event(room: &RoomId, state: LegacyCallState) -> Event {
+    Event::Calls(CallsEvt::LegacyCall {
+        request: None,
+        room: room.clone(),
+        call: Some(LegacyCallVm {
+            call_id: "call-1".to_owned(),
+            peer: UserId::from("@alice:example.org"),
+            video: true,
+            outgoing: false,
+            state,
+        }),
+    })
+}
+
+fn sent_commands(state: &mut CallScreen) -> Vec<Command> {
+    state.take_outbox()
+}
+
+#[test]
+fn legacy_ring_leave_declines_and_connected_leave_hangs_up() {
+    let room = room();
+    let mut state = CallScreen::new(room.clone());
+    state.on_event(&legacy_event(&room, LegacyCallState::Ringing));
+    assert!(state.legacy_live());
+    assert!(state.holds_call());
+    assert!(!state.in_call(), "a ring is answered from its toast first");
+
+    let _ = state.update(CallMessage::Leave);
+    assert!(matches!(
+        sent_commands(&mut state).as_slice(),
+        [Command::Calls(CallsCmd::RejectLegacyCall { .. })]
+    ));
+
+    state.on_event(&legacy_event(&room, LegacyCallState::Connected));
+    assert!(state.in_call());
+    let _ = state.update(CallMessage::Leave);
+    assert!(matches!(
+        sent_commands(&mut state).as_slice(),
+        [Command::Calls(CallsCmd::HangupLegacyCall { .. })]
+    ));
+}
+
+#[test]
+fn legacy_call_ended_leaves_the_screen_idle() {
+    let room = room();
+    let mut state = CallScreen::new(room.clone());
+    state.on_event(&legacy_event(&room, LegacyCallState::Connected));
+    state.on_event(&legacy_event(
+        &room,
+        LegacyCallState::Ended(LegacyEndReason::Hangup),
+    ));
+    assert!(!state.legacy_live());
+    assert!(!state.in_call());
+    assert!(state.is_idle());
+}
+
+#[test]
+fn legacy_camera_toggle_goes_to_the_call_and_a_failure_is_shown() {
+    let room = room();
+    let mut state = CallScreen::new(room.clone());
+    state.on_event(&legacy_event(&room, LegacyCallState::Connected));
+    let _ = state.update(CallMessage::ToggleCamera);
+    let request = match sent_commands(&mut state).as_slice() {
+        [
+            Command::Calls(CallsCmd::SetCameraOn {
+                request,
+                room: r,
+                on: true,
+            }),
+        ] if *r == room => *request,
+        other => panic!("one camera command on: {other:?}"),
+    };
+    state.on_event(&Event::Error {
+        area: Area::Calls,
+        request: Some(request),
+        kind: ErrorKind::Network,
+    });
+    assert_eq!(
+        state.error.as_deref(),
+        Some(t!("w16-voip-camera-failed").as_str())
+    );
+}
+
+#[test]
+fn legacy_camera_answer_updates_the_local_media() {
+    let room = room();
+    let mut state = CallScreen::new(room.clone());
+    state.on_event(&legacy_event(&room, LegacyCallState::Connected));
+    state.on_event(&Event::Calls(CallsEvt::LocalMedia {
+        room: room.clone(),
+        media: LocalMediaVm {
+            audio_available: true,
+            mic_muted: true,
+            camera_on: true,
+            screen_sharing: false,
+            screen_share_available: false,
+        },
+    }));
+    assert!(state.local.camera_on);
+    assert!(state.local.mic_muted);
 }

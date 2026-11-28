@@ -60,8 +60,12 @@ struct Active {
     base: Base,
     /// Whether the call has a microphone to send with.
     audio_available: bool,
+    /// Whether the call has a camera track: it starts with the camera, and no video is added later.
+    camera_available: bool,
     /// Whether the microphone is muted.
     mic_muted: bool,
+    /// Whether the camera is on (its track is enabled). Always false without a camera track.
+    camera_on: bool,
     /// The commands of the driver.
     commands: mpsc::UnboundedSender<Command>,
 }
@@ -191,6 +195,7 @@ impl LegacyCalls {
                     );
                 }
             };
+        let camera_available = peer_media.has_camera();
         let mut runner = Runner::new(
             Machine::new(me, new_id()),
             peer_media,
@@ -234,14 +239,14 @@ impl LegacyCalls {
             &self.active,
             room_id.clone(),
             base.clone(),
-            audio_available,
+            (audio_available, camera_available),
             launch,
         );
         let vm = base.vm(LegacyCallState::Inviting);
         *active = Some(call);
         ctx.emit(Event::Calls(CallsEvt::LocalMedia {
             room: room_id.clone(),
-            media: local_media(audio_available, false, video),
+            media: local_media(audio_available, false, camera_available),
         }));
         ctx.emit(Event::Calls(CallsEvt::LegacyCall {
             request: Some(request),
@@ -276,18 +281,40 @@ impl LegacyCalls {
         let _ = call.commands.send(Command::SetMicrophone(muted));
         ctx.emit(Event::Calls(CallsEvt::LocalMedia {
             room: room_id.clone(),
-            media: local_media(call.audio_available, muted, call.base.video),
+            media: local_media(call.audio_available, muted, call.camera_on),
         }));
         true
     }
 
-    /// Whether a legacy call of this device has its camera on (in any room).
-    pub(crate) async fn camera_on(&self) -> bool {
-        self.active
-            .lock()
-            .await
-            .as_ref()
-            .is_some_and(|call| call.base.video)
+    /// Turns the camera of the call of `room_id` on or off. `false` when no legacy call is in that
+    /// room. A call without a camera track (it started audio-only, or the camera did not start)
+    /// fails with `CameraUnavailable`: the camera is chosen when the call starts.
+    pub(crate) async fn set_camera(
+        &self,
+        ctx: &CoreCtx,
+        request: RequestId,
+        room_id: &RoomId,
+        on: bool,
+    ) -> bool {
+        let mut active = self.active.lock().await;
+        let Some(call) = active.as_mut().filter(|call| call.room == *room_id) else {
+            return false;
+        };
+        if !call.camera_available {
+            ctx.error(
+                Area::Calls,
+                Some(request),
+                CallsError::CameraUnavailable.kind(),
+            );
+            return true;
+        }
+        call.camera_on = on;
+        let _ = call.commands.send(Command::SetCamera(on));
+        ctx.emit(Event::Calls(CallsEvt::LocalMedia {
+            room: room_id.clone(),
+            media: local_media(call.audio_available, call.mic_muted, on),
+        }));
+        true
     }
 
     /// Runs one UI control of the call of `room_id`, and answers it with the state it leads to.
@@ -332,7 +359,8 @@ impl LegacyCalls {
     }
 
     /// Handles one timeline event of a room: a call event goes to the call of that room; an invite
-    /// rings when this device is idle. Events of this user's own sessions are not calls of the peer.
+    /// rings when this device is idle. Events of this user's own sessions go to the call as
+    /// [`Input::Own`] (the machine ignores this session's own echo); they never ring.
     async fn on_timeline(&self, ctx: &CoreCtx, raw: &Raw<AnySyncTimelineEvent>, room: Room) {
         let Some(timeline) = read(raw) else {
             return;
@@ -341,20 +369,24 @@ impl LegacyCalls {
         let Some(me) = client.user_id().map(ToOwned::to_owned) else {
             return;
         };
-        if timeline.sender == me || room.state() != RoomState::Joined {
+        if room.state() != RoomState::Joined {
             return;
         }
+        let own = timeline.sender == me;
         let room_id = RoomId::from(room.room_id().as_str());
         let mut active = self.active.lock().await;
         if let Some(call) = active.as_ref() {
             if call.room == room_id {
-                let _ = call
-                    .commands
-                    .send(Command::Input(Input::Remote(timeline.call)));
+                let input = if own {
+                    Input::Own(timeline.call)
+                } else {
+                    Input::Remote(timeline.call)
+                };
+                let _ = call.commands.send(Command::Input(input));
             }
             return;
         }
-        if matches!(timeline.call, CallEvent::Invite { .. }) {
+        if !own && matches!(timeline.call, CallEvent::Invite { .. }) {
             self.ring(ctx, &client, &room, room_id, timeline, &mut active)
                 .await;
         }
@@ -405,6 +437,7 @@ impl LegacyCalls {
                     return;
                 }
             };
+        let camera_available = peer_media.has_camera();
         let mut runner = Runner::new(
             Machine::new(me, new_id()),
             peer_media,
@@ -437,25 +470,30 @@ impl LegacyCalls {
             started,
             timers,
         };
+        ctx.emit(Event::Calls(CallsEvt::LocalMedia {
+            room: room_id.clone(),
+            media: local_media(audio_available, false, camera_available),
+        }));
         *active = Some(launch_call(
             ctx,
             &self.active,
             room_id,
             base,
-            audio_available,
+            (audio_available, camera_available),
             launch,
         ));
     }
 }
 
 /// Starts the driver of a call and its watcher, which reports the call's states to the UI and
-/// clears the call of this device when it ends.
+/// clears the call of this device when it ends. `media` is whether the call has a microphone and a
+/// camera track.
 fn launch_call(
     ctx: &CoreCtx,
     current: &Arc<Current>,
     room: RoomId,
     base: Base,
-    audio_available: bool,
+    (audio_available, camera_available): (bool, bool),
     launch: Launch,
 ) -> Active {
     let Launch {
@@ -495,7 +533,9 @@ fn launch_call(
         room,
         base,
         audio_available,
+        camera_available,
         mic_muted: false,
+        camera_on: camera_available,
         commands: tx,
     }
 }
@@ -596,11 +636,11 @@ async fn direct_peer(room: &Room, me: &OwnedUserId) -> Option<OwnedUserId> {
 }
 
 /// The local media of a 1:1 call.
-fn local_media(audio_available: bool, mic_muted: bool, video: bool) -> LocalMediaVm {
+fn local_media(audio_available: bool, mic_muted: bool, camera_on: bool) -> LocalMediaVm {
     LocalMediaVm {
         audio_available,
         mic_muted,
-        camera_on: video,
+        camera_on,
         screen_sharing: false,
         screen_share_available: false,
     }
@@ -813,6 +853,45 @@ mod tests {
             .expect("driver");
         assert_eq!(next(&mut reports).await, "Some(Ringing)");
         assert_eq!(next(&mut reports).await, "Some(Ended(NoAnswer))");
+    }
+
+    #[tokio::test]
+    async fn answer_from_another_own_device_stops_the_ring() {
+        let (commands, mut reports) = start();
+        commands
+            .send(Command::Input(Input::Remote(invite("c-1", 60_000))))
+            .expect("driver");
+        assert_eq!(next(&mut reports).await, "Some(Ringing)");
+        commands
+            .send(Command::Input(Input::Own(CallEvent::Answer {
+                call_id: OwnedVoipId::from("c-1"),
+                party_id: Some(OwnedVoipId::from("LAPTOP")),
+                version: Version::V1,
+                answer: sdp("answer", "other-device"),
+            })))
+            .expect("driver");
+        assert_eq!(next(&mut reports).await, "Some(Ended(AnsweredElsewhere))");
+    }
+
+    #[tokio::test]
+    async fn own_echo_keeps_the_ring_until_we_decline() {
+        let (commands, mut reports) = start();
+        commands
+            .send(Command::Input(Input::Remote(invite("c-1", 60_000))))
+            .expect("driver");
+        assert_eq!(next(&mut reports).await, "Some(Ringing)");
+        commands
+            .send(Command::Input(Input::Own(CallEvent::Reject {
+                call_id: OwnedVoipId::from("c-1"),
+                party_id: OwnedVoipId::from("ME"),
+                version: Version::V1,
+            })))
+            .expect("driver");
+        commands
+            .send(Command::Input(Input::Reject))
+            .expect("driver");
+        assert_eq!(next(&mut reports).await, "send reject");
+        assert_eq!(next(&mut reports).await, "Some(Ended(Rejected))");
     }
 
     #[test]

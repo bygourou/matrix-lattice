@@ -17,3 +17,4 @@ w16-threads-title = Թեմաներ
 w16-call-started = { $name }-ն սկսել է զանգ
 w16-call-missed = Բաց թողնված զանգ
 w16-call-ended = Զանգն ավարտվել է
+w16-voip-ended-answered-elsewhere = Զանգին պատասխանվել է մեկ այլ սարքից։

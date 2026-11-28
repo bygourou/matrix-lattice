@@ -15,3 +15,4 @@ w16-threads-title = Pavedieni
 w16-call-started = { $name } uzsāka zvanu
 w16-call-missed = Neatbildēts zvans
 w16-call-ended = Zvans beidzās
+w16-voip-ended-answered-elsewhere = Uz zvanu tika atbildēts no citas ierīces.

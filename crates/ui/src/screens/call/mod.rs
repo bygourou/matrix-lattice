@@ -9,6 +9,7 @@
 //! back to [`CallScreen::on_event`].
 
 pub mod incoming;
+mod legacy;
 mod lobby;
 pub mod pip;
 mod tiles;
@@ -21,14 +22,15 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 use iced::Element;
 use iced::Task;
 use iced::widget::Column;
 use iced::widget::image::Handle;
 use lattice_core::api::calls::{
-    CallIntent, CallParticipantVm, CallsCmd, CallsEvt, LocalMediaVm, RoomCallVm, ScreenSourceInfo,
-    VideoFrames, VideoKey,
+    CallIntent, CallParticipantVm, CallsCmd, CallsEvt, LegacyCallState, LegacyCallVm, LocalMediaVm,
+    RoomCallVm, ScreenSourceInfo, VideoFrames, VideoKey,
 };
 use lattice_core::api::{Command, DeviceId, Event, RequestId, RoomId, UserId};
 
@@ -89,6 +91,12 @@ pub struct CallScreen {
     own_identity: Option<String>,
     /// The call of the room, `None` when nobody is in it.
     call: Option<RoomCallVm>,
+    /// The 1:1 call of the room, as the core last sent it (`None` when there is none).
+    legacy: Option<LegacyCallVm>,
+    /// When the 1:1 call connected: its duration counts from then.
+    connected_since: Option<Instant>,
+    /// The camera command of the 1:1 call waiting for its answer: a failure is shown.
+    legacy_camera: Option<RequestId>,
     /// Whether this device is in the call.
     joined: bool,
     /// The join waiting for its answer.
@@ -177,6 +185,9 @@ impl CallScreen {
             encrypted: false,
             own_identity: None,
             call: None,
+            legacy: None,
+            connected_since: None,
+            legacy_camera: None,
             joined: false,
             joining: None,
             joining_lobby: None,
@@ -214,19 +225,21 @@ impl CallScreen {
         self.encrypted = encrypted;
     }
 
-    /// Whether this device is in the call.
+    /// Whether this device is in the call. A 1:1 call that is placed or connected counts as a call.
     pub fn in_call(&self) -> bool {
-        self.joined
+        self.joined || self.legacy_in_call()
     }
 
-    /// Whether this device is in the call or joining it: the screen must outlive a room switch.
+    /// Whether this device is in the call or joining it: the screen must outlive a room switch. A
+    /// 1:1 call that rings or runs holds it too.
     pub fn holds_call(&self) -> bool {
-        self.joined || self.joining.is_some()
+        self.joined || self.joining.is_some() || self.legacy_live()
     }
 
-    /// Whether a call runs in the room: somebody is in it, or this device is.
+    /// Whether a call runs in the room: somebody is in it, or this device is, or a 1:1 call rings.
     pub fn has_call(&self) -> bool {
         self.joined
+            || self.legacy_live()
             || self
                 .call
                 .as_ref()
@@ -237,6 +250,42 @@ impl CallScreen {
     /// then empty, and the room shows no call banner.
     pub fn is_idle(&self) -> bool {
         self.lobby.is_none() && self.joining.is_none() && self.error.is_none() && !self.has_call()
+    }
+
+    /// The 1:1 call of the room, as the core last sent it.
+    pub(super) fn legacy(&self) -> Option<&LegacyCallVm> {
+        self.legacy.as_ref()
+    }
+
+    /// Whether a 1:1 call of this device is live here: ringing, placed, connecting or connected.
+    pub fn legacy_live(&self) -> bool {
+        self.legacy
+            .as_ref()
+            .is_some_and(|call| !matches!(call.state, LegacyCallState::Ended(_)))
+    }
+
+    /// Whether the live 1:1 call is on screen as a call: placed, connecting or connected (a ring is
+    /// answered from its toast first).
+    fn legacy_in_call(&self) -> bool {
+        self.legacy.as_ref().is_some_and(|call| {
+            matches!(
+                call.state,
+                LegacyCallState::Inviting
+                    | LegacyCallState::Connecting
+                    | LegacyCallState::Connected
+            )
+        })
+    }
+
+    /// The LiveKit identity of the other side of the 1:1 call, the key of its camera frames.
+    pub(super) fn legacy_peer_key(&self) -> Option<String> {
+        self.legacy_live()
+            .then(|| {
+                self.legacy
+                    .as_ref()
+                    .map(|call| call.peer.as_str().to_owned())
+            })
+            .flatten()
     }
 
     /// Handles a message.
@@ -324,6 +373,9 @@ impl CallScreen {
             return;
         }
         let request = RequestId::next();
+        if self.legacy_live() {
+            self.legacy_camera = Some(request);
+        }
         self.outbox.push(Command::Calls(CallsCmd::SetCameraOn {
             request,
             room: self.room.clone(),
@@ -331,8 +383,13 @@ impl CallScreen {
         }));
     }
 
-    /// Queues the leave, when this device is in the call.
+    /// Queues the leave, when this device is in the call. A 1:1 call that rings is declined, one in
+    /// progress is hung up.
     fn leave(&mut self) {
+        if self.legacy_live() {
+            self.hang_up_legacy();
+            return;
+        }
         if !self.can_act() {
             return;
         }
@@ -342,6 +399,21 @@ impl CallScreen {
             room: self.room.clone(),
         }));
         self.leaving = Some(request);
+    }
+
+    /// Queues the end of the 1:1 call: its ring is declined, its call is hung up.
+    fn hang_up_legacy(&mut self) {
+        let Some(call) = self.legacy.as_ref() else {
+            return;
+        };
+        let request = RequestId::next();
+        let room = self.room.clone();
+        let command = if call.state == LegacyCallState::Ringing {
+            CallsCmd::RejectLegacyCall { request, room }
+        } else {
+            CallsCmd::HangupLegacyCall { request, room }
+        };
+        self.outbox.push(Command::Calls(command));
     }
 
     /// Queues the listing of the screens and windows that can be shared, when this device is in the
@@ -388,7 +460,7 @@ impl CallScreen {
 
     /// Whether the in-call controls may send a command now.
     fn can_act(&self) -> bool {
-        self.joined && self.leaving.is_none()
+        (self.joined || self.legacy_live()) && self.leaving.is_none()
     }
 
     /// Keeps the frames of this room. A frame whose pixels are the same `Arc` as before keeps its
@@ -466,6 +538,9 @@ impl CallScreen {
             CallsEvt::CameraPreview { request, room, .. } if self.is_ours(room) => {
                 self.camera_preview(*request);
             }
+            CallsEvt::LegacyCall { room, call, .. } if self.is_ours(room) => {
+                self.legacy_changed(call.clone());
+            }
             CallsEvt::AudioDevices {
                 request,
                 inputs,
@@ -476,6 +551,23 @@ impl CallScreen {
             CallsEvt::CameraDeviceSet { request } => self.camera_device_set(*request),
             _ => {}
         }
+    }
+
+    /// The 1:1 call of the room changed. A `None` answer to a command that found no call does not end
+    /// a live one. The duration counts from the moment the call connects.
+    fn legacy_changed(&mut self, call: Option<LegacyCallVm>) {
+        if call.is_none() && self.legacy_live() {
+            return;
+        }
+        let connected = call
+            .as_ref()
+            .is_some_and(|call| call.state == LegacyCallState::Connected);
+        if !connected {
+            self.connected_since = None;
+        } else if self.connected_since.is_none() {
+            self.connected_since = Some(Instant::now());
+        }
+        self.legacy = call;
     }
 
     /// The error answering the pending join, leave or lobby request, if it is one.
@@ -495,6 +587,9 @@ impl CallScreen {
         } else if self.listing == Some(request) {
             self.listing = None;
             self.error = Some(t!("w8-call-share-list-failed"));
+        } else if self.legacy_camera == Some(request) {
+            self.legacy_camera = None;
+            self.error = Some(t!("w16-voip-camera-failed"));
         } else {
             self.lobby_error(request);
         }

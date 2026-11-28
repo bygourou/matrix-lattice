@@ -320,14 +320,10 @@ impl CallsHandler {
     /// Turns the camera on or off: in the call of `room` when this device is in it (the camera is
     /// published or unpublished, answered with the local media), else the local preview of `room`.
     async fn set_camera_on(&self, ctx: &CoreCtx, request: RequestId, room_id: RoomId, on: bool) {
-        // A 1:1 call with video holds the camera; its camera is not switched from here yet.
+        // A legacy 1:1 call in this room has its own camera track: it is muted or unmuted there.
         #[cfg(feature = "calls")]
-        if self.legacy.camera_on().await {
-            return ctx.error(
-                Area::Calls,
-                Some(request),
-                CallsError::CameraUnavailable.kind(),
-            );
+        if self.legacy.set_camera(ctx, request, &room_id, on).await {
+            return;
         }
         // The preview lock comes first, as for every camera start.
         let mut preview = self.preview.lock().await;

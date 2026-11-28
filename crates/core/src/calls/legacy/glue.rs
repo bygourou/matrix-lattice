@@ -49,12 +49,15 @@ pub trait Peer: Send {
     ) -> impl Future<Output = Result<(), LegacyError>> + Send;
     /// Enables or disables the microphone track (a muted microphone sends silence).
     fn set_microphone(&mut self, _enabled: bool) {}
+    /// Enables or disables the camera track (a disabled camera sends black). No-op without a camera.
+    fn set_camera(&mut self, _enabled: bool) {}
     /// Closes the connection and its tracks. Nothing is called after it.
     fn close(&mut self);
 }
 
 /// What the driver of a call is told: a machine input, the local answer to the ringing call (the
-/// answer is created on the peer first, so it is not a plain [`Input`]), or a microphone change.
+/// answer is created on the peer first, so it is not a plain [`Input`]), or a microphone or camera
+/// change.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     /// Feed this input to the machine.
@@ -63,6 +66,8 @@ pub enum Command {
     Answer,
     /// Mute or unmute the microphone of the call.
     SetMicrophone(bool),
+    /// Enable or disable the camera track of the call.
+    SetCamera(bool),
 }
 
 /// Where the call events and the call state go.
@@ -235,6 +240,10 @@ async fn step<P: Peer, O: Outbox>(
         Command::Answer => runner.answer(now).await,
         Command::SetMicrophone(enabled) => {
             runner.peer.set_microphone(enabled);
+            Ok(Vec::new())
+        }
+        Command::SetCamera(enabled) => {
+            runner.peer.set_camera(enabled);
             Ok(Vec::new())
         }
     };

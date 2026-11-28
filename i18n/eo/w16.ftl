@@ -10,3 +10,4 @@ w16-threads-title = Fadenoj
 w16-call-started = { $name } komencis vokon
 w16-call-missed = Nerespondita voko
 w16-call-ended = Voko finiĝis
+w16-voip-ended-answered-elsewhere = La voko estis respondita per alia aparato.

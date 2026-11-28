@@ -136,8 +136,11 @@ pub enum Input {
     IceFailed,
     /// Local media could not start.
     MediaFailed,
-    /// A legacy call event from the room.
+    /// A legacy call event from the room, sent by the peer.
     Remote(CallEvent),
+    /// A legacy call event from another session of our own user (W16.9e). Our own session's echo is
+    /// ignored; while ringing, another session's answer or decline ends the ring.
+    Own(CallEvent),
     /// A timer is due (see [`Timer`]).
     Tick,
 }
@@ -216,6 +219,7 @@ impl Machine {
             }
             Input::MediaFailed => self.hang_up(HangupReason::UserMediaFailed, &mut out),
             Input::Remote(event) => self.remote(now, event, &mut out),
+            Input::Own(event) => self.own(event, &mut out),
             Input::Tick => self.tick(now, &mut out),
         }
         out
@@ -441,6 +445,27 @@ impl Machine {
             }
             _ => {}
         }
+    }
+
+    /// An event of another session of our user. Only a ring is affected: another session that
+    /// answers ends it as answered elsewhere; a decline from another session ends it as rejected.
+    fn own(&mut self, event: CallEvent, out: &mut Vec<Effect>) {
+        let State::Ringing(call) = &self.state else {
+            return;
+        };
+        if call.call_id != *event.call_id() || event.party_id() == Some(&self.party) {
+            return;
+        }
+        let reason = match event {
+            CallEvent::Answer { .. } | CallEvent::SelectAnswer { .. } => {
+                EndReason::AnsweredElsewhere
+            }
+            CallEvent::Reject { .. } | CallEvent::Hangup { .. } => EndReason::Rejected,
+            CallEvent::Invite { .. }
+            | CallEvent::Candidates { .. }
+            | CallEvent::Negotiate { .. } => return,
+        };
+        self.set(State::Ended(reason), out);
     }
 
     /// The peer answered our invite: its session is locked, the answer goes to the media, the

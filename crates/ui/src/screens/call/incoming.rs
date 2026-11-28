@@ -43,6 +43,27 @@ pub fn toast<M: Clone>(id: u64, call: &IncomingCall, join: M, decline: M) -> Toa
         .duration(None)
 }
 
+/// The toast of a 1:1 call that rings in the room named `room_name`: Answer (with the media the caller
+/// offers; the camera can be turned off in the call view) and Reject. A toast takes two actions at
+/// most. It stays until one of them is pressed or its close button is.
+pub fn legacy_toast<M: Clone>(
+    id: u64,
+    room_name: &str,
+    video: bool,
+    answer: M,
+    reject: M,
+) -> Toast<M> {
+    let text = if video {
+        t!("w16-voip-incoming-video", room = room_name)
+    } else {
+        t!("w16-voip-incoming-voice", room = room_name)
+    };
+    Toast::new(id, Kind::Info, text)
+        .action(t!("w16-voip-answer"), answer)
+        .action(t!("w16-voip-reject"), reject)
+        .duration(None)
+}
+
 /// Sample rate of the ringtone (Hz), mono 16-bit.
 const RATE: u32 = 8_000;
 /// Length of the ringtone (s): the tone repeats until it is stopped.
