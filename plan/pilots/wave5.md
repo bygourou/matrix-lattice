@@ -33,7 +33,7 @@ Worktree `~/Desktop/lattice-w8` (branch `ws/w16-qa-calls`): first `git merge mai
 "Starting camera…"; 5. 1:1 call view placement.
 Then BUG rows from Part A: one Haiku implementer per group of related bugs, in worktrees
 `~/Desktop/lattice-w11`, `-w12`, `-w15` (each: `git checkout -B ws/w16-qa-w5-<n> main`). Use a Sonnet
-subagent (`model: "claude-bridge/claude-sonnet-5-5"`, general-purpose) only for a root cause Haiku could
+subagent (`subagent_type: sonnet-implementer`) only for a root cause Haiku could
 not find, and feed it the Haiku explorer's file map first.
 Implementers commit on their branch (any mix of items in one commit is fine), run `tools/check -p <crate>`
 for touched crates (`--ship` for core when calls code changes), and never merge into main.

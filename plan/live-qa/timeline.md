@@ -41,3 +41,13 @@ C-19 | ok | steps: alice: hover bob's "timeline-18 bob reply", click "Reply"; cl
 - Other testers use General, media-qa and drive-qa at the same time; the room list reorders constantly. I used only timeline-qa for my checks.
 - Shots are in target/drive/timeline-alice/shots/ and target/drive/timeline-bob/shots/ (the drive puts them there).
 - Both sessions are stopped at the end (see the final reply).
+
+Re-check Commit ccdfe18   Date: 2026-11-29   Sessions: timeline-r-a (tlra), timeline-r-b (tlrb), room "timeline-r-qa" (tlra created, invited tlrb, tlrb accepted)
+R1 | ok | steps: a (tlra): "timeline-r-1 read receipt a to b" sent; b (tlrb) had it on screen at the bottom; a: shot. Then b: "timeline-r-2 reply from b" sent with a on screen at the bottom; b: shot | expected: the other side shows the receipt avatar under the last message, both directions | got: a->b: bob's red "T" under alice's r-1 on alice's side; b->a: alice's purple "T" under bob's r-2 on bob's side | shot: target/drive/timeline-r-a/shots/001-r1-a-after-bob-read.png, target/drive/timeline-r-b/shots/002-r1-b-receipt.png
+R2 | ok | steps: a sent timeline-r-n1..n10 (timeline scrolls); a: hover "timeline-r-n5 filler line", "..." → Remove (no reason) → Remove | expected: no jump; newest message stays at the bottom | got: n10 stayed at y=706 before and after; n5 became "Message deleted" in place; no jump to top | shot: target/drive/timeline-r-a/shots/003-r2-a-after-remove.png
+R3 | BUG(med) | steps: a: "timeline-r-n11 reason target" sent; hover (nth 2), "..." → Remove; Reason "spam test r3"; Remove. Same with reason on n6 earlier | expected: a "removed by tlra: spam test r3" line on both sides | got: both sides show only "Message deleted"; no "removed by" line and no reason text anywhere (checked tree and shots) | shot: target/drive/timeline-r-b/shots/004-r3-b-final.png (a: target/drive/timeline-r-a/shots/005-r3-a-final.png)
+
+## Re-check bug notes (ccdfe18)
+- R3 (med): the reason typed in the "Reason (optional)" field is not shown. Redaction with and without a reason both render as plain "Message deleted" on both clients. Not checked: whether the reason is stored in the redaction event at all (no CLI/log access used).
+- R3 harness: my first R3 attempt (reason "spam test r3") removed n6 instead of n8, because the hover action bar was on a different row after the reflow. The R3 result is the same for both removals (plain "Message deleted" on both sides), so it is not row-specific. The R3 row above uses the fresh n11 removal.
+- R2 harness: only the n5 removal is evidence for R2 (no reason, timeline stayed at the bottom). The later n6 and n11 removals happened at the bottom and are not used for R2.

@@ -1,13 +1,25 @@
 # Live QA: search
-Date: -   Commit: -   Tester: -
-Sessions: search-alice (--user alice), search-bob (--user bob). Use General, which has "Hello from alice" and "polish ok"
-C1 | TODO | steps: alice: click "Search" (the field at top-left, "Ctrl + K"); type "polish"; tree 15 | expected: the search results show the message from General with its room name | got: - | shot: -
-C2 | TODO | steps: alice: search "zzzz-no-match"; tree 10 | expected: an empty state ("No results" or similar), no crash | got: - | shot: -
-C3 | TODO | steps: alice: search with an empty string (type nothing; key enter) | expected: nothing happens or results are cleared; no crash | got: - | shot: -
-C4 | TODO | steps: alice: search 300 characters | expected: no crash; empty state or results | got: - | shot: -
-C5 | TODO | steps: alice: search "Été" (unicode); search "שלום"; search "🙂" | expected: each query runs; no crash; garbled text is a BUG | got: - | shot: -
-C6 | TODO | steps: alice: search "hello"; click a result (tree shows its text); wait "Hello from alice" 10 | expected: the room opens at the message (the timeline shows it) | got: - | shot: -
-C7 | TODO | steps: alice: search "polish", then clear (key a ctrl; key backspace) | expected: the search clears; the room list returns | got: - | shot: -
-C8 | TODO | steps: alice: search "polish" quickly, type "x" after, then key escape | expected: no stale results; Escape closes the search | got: - | shot: -
-C9 | TODO | steps: alice: resize 700 800; open search; tree 10; resize 1280 800 | expected: the search panel fits; results readable | got: - | shot: -
-C10 | TODO | steps: bob: send "findme qa" in General; alice: search "findme" | expected: alice finds bob's message | got: - | shot: -
+Date: 2026-11-28   Commit: ccdfe18   Tester: haiku-search
+Sessions: search-a, search-b (users searcha / searchb, fresh; see notes)
+C1 | BUG(med) | steps: alice: click "Search" (the field at top-left, "Ctrl + K"); type "polish"; tree 15 | expected: the search results show the message from General with its room name | got: top-left Search opens the Quick switcher, which lists rooms/people only; "polish" → "No results" (message hits only in room "Search messages" panel, see bug note) | shot: target/drive/search-a/shots/002-c1-quick-switcher-polish.png
+C2 | ok | steps: alice: search "zzzz-no-match"; tree 10 | expected: an empty state ("No results" or similar), no crash | got: "No results" shown under the query, no crash (first query; later re-query lost the row, see notes) | shot: target/drive/search-a/shots/005-c2-nomatch.png
+C3 | ok | steps: alice: search with an empty string (type nothing; key enter) | expected: nothing happens or results are cleared; no crash | got: Enter on the empty field closed the Quick switcher; no crash | shot: -
+C4 | BUG(low) | steps: alice: search 300 characters | expected: no crash; empty state or results | got: no crash, but the switcher shows neither results nor an empty state (blank under the input) | shot: target/drive/search-a/shots/006-c4-300chars.png
+C5 | ok | steps: alice: search "Été" (unicode); search "שלום"; search "🙂" | expected: each query runs; no crash; garbled text is a BUG | got: all three typed and shown intact in the field (tree text exact); no crash; no "No results" row appeared for them (see notes) | shot: target/drive/search-a/shots/007-c5-unicode-emoji.png
+C6 | ok | steps: alice: search "hello"; click a result (tree shows its text); wait "Hello from alice" 10 | expected: the room opens at the message (the timeline shows it) | got: searched "hello" in room "Search messages" (top-left gives no message hits); clicked "search-2 Hello from searcha"; room opened with that message highlighted | shot: target/drive/search-a/shots/012-c6-open-at-message.png
+C7 | ok | steps: alice: search "polish", then clear (key a ctrl; key backspace) | expected: the search clears; the room list returns | got: cleared to "Type a query and press Enter to search."; room list unchanged (search-qa) | shot: target/drive/search-a/shots/013-c7-cleared.png
+C8 | BUG(low) | steps: alice: search "polish" quickly, type "x" after, then key escape | expected: no stale results; Escape closes the search | got: Escape closes the search; but after typing "x" the old "polish" hits stay listed until Enter (Enter then gives "No messages found") | shot: target/drive/search-a/shots/014-c8-stale-before-enter.png
+C9 | ok | steps: alice: resize 700 800; open search; tree 10; resize 1280 800 | expected: the search panel fits; results readable | got: Quick switcher and message search panel both fit and read clearly at 700x800; back to 1280x800 fine (Room info panel at 700 hides the timeline, see notes) | shot: target/drive/search-a/shots/016-c9-narrow-switcher.png, target/drive/search-a/shots/017-c9-narrow-msgsearch.png
+C10 | ok | steps: bob: send "findme qa" in General; alice: search "findme" | expected: alice finds bob's message | got: searchb sent "search-3 findme qa" in search-qa; searcha's room "Search messages" for "findme" found it (top-left search does not, see C1) | shot: target/drive/search-a/shots/004-c-msgsearch-findme.png
+
+## Bug notes
+- C1 (med): The top-left Search (Ctrl+K) is the Quick switcher; it searches room and people names only. Message text ("polish", "findme") returns "No results". Message search works from the room header "Search messages" icon (This room / All rooms). Workaround: use the room panel. Expected per the check: message hits in the switcher.
+- C4 (low): A 300-character query in the Quick switcher shows an empty area; no "No results" line, no results.
+- C8 (low): In the message search panel, editing the query ("polish" → "polishx") keeps the previous results on screen until Enter is pressed. The field shows the new text while the list shows old hits.
+- Not counted (unresolved): the Quick switcher's "No results" row showed for the first "zzzz-no-match" query (shot 005) but was absent on later identical queries and for "Été" / "🙂" (shots 007-009). Not reproduced cleanly; possible intermittent empty-state rendering. Worth a look by whoever owns the switcher.
+- Layout (not a search check): at 700x800 opening Room info takes the whole right side and hides the timeline (shot target/drive/search-a/shots/015-c9-narrow-search.png).
+
+## Notes on the run
+- Used fresh users searcha / searchb (not alice/bob) and sessions search-a / search-b, as instructed. General was not used.
+- The seeded messages were made by the testers in their own private room "search-qa" (created by searcha, invited searchb, accepted): "search-1 polish ok", "search-2 Hello from searcha" (searcha), "search-3 findme qa" (searchb). Checks that named alice, General or "Hello from alice" were run with these equivalents.
+- Stopped both sessions with `stop --fresh` at the end.

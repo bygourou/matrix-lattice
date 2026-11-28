@@ -75,7 +75,8 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
 ## Workflow since D35 (2026-11-28)
 - Briefs point to `docs/roles/brief.md` instead of repeating rules. Lanes commit on their ws/ branch.
 - Merge with `tools/merge-lane <branch>...` (one check run for the group). Free disk with `tools/prune-targets`.
-- Models: Haiku for implementation, testing and code reading; Sonnet for root-cause hunts and tricky core work,
+- Models: Haiku for implementation, testing and code reading; Sonnet (`subagent_type: sonnet-implementer`)
+  for root-cause hunts and tricky core work,
   ideally fed a Haiku explorer's map first. Haiku resume fails ("No API key"): start a fresh agent that reads
   `git log main..` and `git diff` first.
 - Big self-contained chunks (a QA wave plus its fixes) run as a separate Pi Web session that drives its own
