@@ -46,7 +46,7 @@ Ghost mode; clean URLs; anonymise uploads; blur media; streamer mode (right pane
 
 ## Carried over from the retired W0-W9 task files
 Audited against the code; everything else in those files was done.
-- **Multi-account** (was 1.13, M3): N sessions side by side, one Core per account (D33). Nothing exists yet. Big, cross-layer.
+- **Multi-account** (W14): code complete (`069978d`), see `plan/W14-multi-account.md`. Pending: manual test with two accounts on the test Synapse, RSS with 1/3/5 accounts, presence to every account.
 - **Accessibility** (5.13, M3): no accesskit yet, only labels (`widgets/accessible.rs`). See D24/D27.
 - **Themes extra** (5.14): still open: compact layout mode and a font family override (high contrast, IRC/bubble layouts, font scale, custom theme JSON are done).
 - **Rich text composer** (5.7): toolbar has bold, italics, strikethrough, code, quote, link; lists, code blocks and pills in the toolbar not confirmed.

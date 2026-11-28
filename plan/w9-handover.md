@@ -50,3 +50,13 @@ Use this file to resume the lead (W9) role after a context reset. Backlog: `plan
 empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto main (`bd0e045`), the empty objects
 (unreachable from every branch) deleted, `git fsck` clean. Backups to delete once satisfied:
 `~/Desktop/element-rust-git-backup-2026-11-27` (copy of .git before repair), `~/Desktop/lattice-w8-crashed-src.tgz`.
+
+## State 2026-11-28
+- main = `069978d`, green: core --ship 1799, ui --ship 3612, gallery 866, app 19.
+- Merged since 2026-11-27: chat export + review fixes; QA batches 1 and 2; W13 T1-T3, T5-T12 (T13 flake already
+  fixed, T14 timings now printed by tools/check, T15 not needed: compile is not dominant); W14 multi-account phases
+  1a-6 with two review rounds (data-loss guards: account claims before any store erase/open).
+- Open: manual tests for Em (calls 8.4b-8.5 in plan/W8-calls.md; multi-account: add second account, switch,
+  background notification, sign out one, restart restores both); QA leftovers in plan/qa-2026-11-27.md (image
+  bubble 8 px strip, lobby dropdowns "Default" after a choice, Wayland window list); 8.6 legacy VoIP (optional);
+  release 9.8 (changelog, version bump, signing, dry run).
