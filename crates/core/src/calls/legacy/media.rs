@@ -99,6 +99,9 @@ impl LegacyPeer {
             .map_err(media_error)?;
 
         let remote = Arc::new(Mutex::new(Vec::new()));
+        // libwebrtc calls `on_track` from its own thread: the decoder is spawned on this runtime.
+        let runtime = tokio::runtime::Handle::try_current()
+            .map_err(|err| LegacyError::Media(err.to_string()))?;
         let (tx, key, channel) = (
             inputs.clone(),
             plan.remote_key.clone(),
@@ -107,7 +110,7 @@ impl LegacyPeer {
         let sink = Arc::clone(&remote);
         pc.on_track(Some(Box::new(move |event: TrackEvent| {
             if let MediaStreamTrack::Video(track) = event.track {
-                let video = LegacyVideo::start(channel.clone(), key.clone(), track);
+                let video = LegacyVideo::start(&runtime, channel.clone(), key.clone(), track);
                 sink.lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(video);
@@ -131,6 +134,9 @@ impl LegacyPeer {
             }
             IceConnectionState::Failed => {
                 let _ = tx.send(Command::Input(Input::IceFailed));
+            }
+            IceConnectionState::Disconnected => {
+                let _ = tx.send(Command::Input(Input::IceDisconnected));
             }
             _ => {}
         })));
@@ -229,10 +235,12 @@ impl Drop for LegacyPeer {
 
 impl Peer for LegacyPeer {
     async fn create_offer(&mut self) -> Result<Sdp, LegacyError> {
+        // The offer has a video line only for a call with video: the callee reads the media of the
+        // call from it, so a voice call must not offer video.
         let options = OfferOptions {
             ice_restart: false,
             offer_to_receive_audio: true,
-            offer_to_receive_video: true,
+            offer_to_receive_video: self.has_camera(),
         };
         let offer = self.pc.create_offer(options).await.map_err(media_error)?;
         Ok(sdp_of(&offer))
@@ -363,9 +371,10 @@ mod tests {
         }
     }
 
-    /// A real libwebrtc peer with no devices: its offer is local, no network is needed.
+    /// A real libwebrtc peer with no devices: its offer is local, no network is needed. Without a
+    /// camera the offer is audio only, so the callee takes the call for a voice call.
     #[tokio::test]
-    async fn offer_of_a_peer_without_devices_has_audio_and_video() {
+    async fn offer_of_a_peer_without_devices_is_audio_only() {
         let (inputs, _rx) = tokio::sync::mpsc::unbounded_channel();
         let plan = MediaPlan {
             servers: Vec::new(),
@@ -382,7 +391,7 @@ mod tests {
         let offer = peer.create_offer().await.expect("offer");
         assert_eq!(offer.session_type, "offer");
         assert!(offer.sdp.contains("m=audio"), "{}", offer.sdp);
-        assert!(offer.sdp.contains("m=video"), "{}", offer.sdp);
+        assert!(!offer.sdp.contains("m=video"), "{}", offer.sdp);
     }
 
     #[test]

@@ -14,6 +14,10 @@ pub const DEFAULT_LIFETIME_MS: u64 = 60_000;
 /// The shortest gap between two batches of local candidates: 200 ms.
 pub const CANDIDATE_BATCH_MS: u64 = 200;
 
+/// How long a connected call waits after ICE reports `disconnected` before it ends: a peer that
+/// went away does not come back, and `failed` alone comes much later.
+pub const ICE_DISCONNECT_GRACE_MS: u64 = 5_000;
+
 /// The session of the other side. Unknown until its first answer (outgoing calls); locked
 /// from the invite (incoming calls). `Locked(None)` is a version 0 peer, which has no party.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +83,8 @@ pub enum Timer {
     Expiry,
     /// The candidate batch is due.
     CandidateBatch,
+    /// The ICE disconnection grace is over: the call ends if ICE is still disconnected.
+    IceGrace,
 }
 
 /// What happens next, for the caller to run.
@@ -134,6 +140,8 @@ pub enum Input {
     Connected,
     /// ICE failed: `ice_failed` before media flowed, `ice_timeout` after.
     IceFailed,
+    /// ICE reports `disconnected`: the call ends unless it connects again within the grace.
+    IceDisconnected,
     /// Local media could not start.
     MediaFailed,
     /// A legacy call event from the room, sent by the peer.
@@ -161,6 +169,8 @@ pub struct Machine {
     batch_scheduled: bool,
     /// Remote candidates that cannot be applied yet, with the session they came from.
     buffered: Vec<(Option<OwnedVoipId>, Candidate)>,
+    /// When ICE reported `disconnected` on a connected call, until it connects again.
+    disconnected_since: Option<u64>,
 }
 
 impl Machine {
@@ -174,6 +184,7 @@ impl Machine {
             last_batch_at: None,
             batch_scheduled: false,
             buffered: Vec::new(),
+            disconnected_since: None,
         }
     }
 
@@ -217,6 +228,7 @@ impl Machine {
                 };
                 self.hang_up(reason, &mut out);
             }
+            Input::IceDisconnected => self.ice_disconnected(now, &mut out),
             Input::MediaFailed => self.hang_up(HangupReason::UserMediaFailed, &mut out),
             Input::Remote(event) => self.remote(now, event, &mut out),
             Input::Own(event) => self.own(event, &mut out),
@@ -318,12 +330,34 @@ impl Machine {
     }
 
     fn connected(&mut self, out: &mut Vec<Effect>) {
+        self.disconnected_since = None;
         if let State::Connecting(call) = self.state.clone() {
             self.set(State::Connected(call), out);
         }
     }
 
+    /// ICE lost its connection: a connected call gets the grace before it ends (see
+    /// [`ICE_DISCONNECT_GRACE_MS`]). Other states are not affected.
+    fn ice_disconnected(&mut self, now: u64, out: &mut Vec<Effect>) {
+        if !matches!(self.state, State::Connected(_)) || self.disconnected_since.is_some() {
+            return;
+        }
+        self.disconnected_since = Some(now);
+        out.push(Effect::Schedule {
+            at_ms: now.saturating_add(ICE_DISCONNECT_GRACE_MS),
+            timer: Timer::IceGrace,
+        });
+    }
+
     fn tick(&mut self, now: u64, out: &mut Vec<Effect>) {
+        let grace_over = self
+            .disconnected_since
+            .is_some_and(|since| now >= since.saturating_add(ICE_DISCONNECT_GRACE_MS));
+        if grace_over && matches!(self.state, State::Connected(_)) {
+            self.disconnected_since = None;
+            self.hang_up(HangupReason::IceTimeout, out);
+            return;
+        }
         match self.state.clone() {
             State::Inviting(call) if call.expires_at.is_some_and(|at| at <= now) => {
                 out.push(Effect::Send(CallEvent::Hangup {

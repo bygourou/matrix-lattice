@@ -1055,3 +1055,37 @@ fn own_invite_never_rings_or_ends_a_ring() {
     );
     assert_eq!(kind(m.state()), "ringing");
 }
+
+#[test]
+fn ice_disconnect_ends_the_connected_call_after_the_grace() {
+    let mut m = connected();
+    let effects = m.handle(1_000, Input::IceDisconnected);
+    assert!(effects.contains(&Effect::Schedule {
+        at_ms: 1_000 + ICE_DISCONNECT_GRACE_MS,
+        timer: Timer::IceGrace,
+    }));
+    m.handle(1_000 + ICE_DISCONNECT_GRACE_MS - 1, Input::Tick);
+    assert_eq!(kind(m.state()), "connected", "the grace is not over");
+    m.handle(1_000 + ICE_DISCONNECT_GRACE_MS, Input::Tick);
+    assert_eq!(
+        m.state(),
+        &State::Ended(EndReason::Hangup(HangupReason::IceTimeout))
+    );
+}
+
+#[test]
+fn ice_reconnect_within_the_grace_keeps_the_call() {
+    let mut m = connected();
+    m.handle(1_000, Input::IceDisconnected);
+    m.handle(2_000, Input::Connected);
+    m.handle(1_000 + ICE_DISCONNECT_GRACE_MS, Input::Tick);
+    assert_eq!(kind(m.state()), "connected");
+}
+
+#[test]
+fn ice_disconnect_before_connected_is_ignored() {
+    let mut m = connecting();
+    let effects = m.handle(0, Input::IceDisconnected);
+    assert!(effects.is_empty());
+    assert_eq!(kind(m.state()), "connecting");
+}

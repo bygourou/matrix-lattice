@@ -41,6 +41,8 @@ use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 #[cfg(feature = "calls")]
 use livekit::webrtc::video_track::RtcVideoTrack;
+#[cfg(feature = "calls")]
+use tokio::runtime::Handle;
 
 use super::CallsError;
 use crate::api::RoomId;
@@ -599,11 +601,17 @@ pub(crate) struct LegacyVideo {
 
 #[cfg(feature = "calls")]
 impl LegacyVideo {
-    /// Decodes `track` into `key` from now on. Must run inside the tokio runtime.
-    pub(crate) fn start(channel: VideoChannel, key: VideoKey, track: RtcVideoTrack) -> Self {
+    /// Decodes `track` into `key` from now on, on the tasks of `runtime`. Callable from any thread:
+    /// libwebrtc fires `on_track` on its own thread, where `tokio::spawn` has no runtime to use.
+    pub(crate) fn start(
+        runtime: &Handle,
+        channel: VideoChannel,
+        key: VideoKey,
+        track: RtcVideoTrack,
+    ) -> Self {
         let shared = Arc::new(Shared::new());
         channel.claim(&key, &shared);
-        let decoder = tokio::spawn(decode_rtc(
+        let decoder = runtime.spawn(decode_rtc(
             track,
             key.clone(),
             channel.clone(),
@@ -1048,6 +1056,32 @@ mod tests {
             data: vec![200; 16],
         };
         push_to_track(&source, &frame);
+    }
+
+    /// libwebrtc fires `on_track` on a thread with no runtime entered: the decoder must start from
+    /// there, on the handle of the runtime (`tokio::spawn` would panic on that thread).
+    #[cfg(feature = "calls")]
+    #[tokio::test]
+    async fn legacy_video_starts_from_a_thread_outside_the_runtime() {
+        let handle = Handle::current();
+        let source = NativeVideoSource::new(
+            VideoResolution {
+                width: 2,
+                height: 2,
+            },
+            false,
+        );
+        let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source))
+            .rtc_track();
+        let key = VideoKey {
+            room: RoomId::from("!a:localhost"),
+            participant: "@bob:localhost:PHONE".to_owned(),
+            source: VideoSource::Camera,
+        };
+        let channel = channel();
+        let started =
+            std::thread::spawn(move || LegacyVideo::start(&handle, channel, key, track)).join();
+        assert!(started.is_ok(), "the decoder did not start off the runtime");
     }
 
     fn screen_key() -> VideoKey {
