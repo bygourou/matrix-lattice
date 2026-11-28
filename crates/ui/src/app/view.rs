@@ -16,11 +16,12 @@ impl App {
         } else if self.spaces.main_page_open() {
             self.spaces.view_explore().map(Message::Spaces)
         } else {
-            self.with_call(self.room.view(
+            self.room.view(
                 &self.extensions,
                 &ctx,
                 self.composer.view(&self.extensions, &ctx),
-            ))
+                self.open_call_view(),
+            )
         };
         // The user menu: our name and avatar, the accounts, then the extension items after the
         // built-in ones and the extension badges over the avatar.
@@ -306,6 +307,7 @@ impl App {
                     &self.extensions,
                     &ctx,
                     self.composer.view(&self.extensions, &ctx),
+                    self.open_call_view(),
                 )
             }
             Screen::Composer => self.composer.view(
