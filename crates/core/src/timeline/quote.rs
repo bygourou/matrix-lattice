@@ -74,9 +74,10 @@ async fn read(
         .and_then(|member| member.display_name())
         .map_or_else(|| text.sender.clone(), |name| name.to_owned());
     let room_id = sdk_room.room_id().as_str().to_owned();
-    let room_name = sdk_room
-        .cached_display_name()
-        .map_or_else(|| room_id.clone(), |name| name.to_string());
+    let room_name = sdk_room.cached_display_name().map_or_else(
+        || room_id.clone(),
+        |name| crate::rooms::name::name_text(&name),
+    );
 
     Ok(QuotePreview {
         room: RoomId::from(room_id),

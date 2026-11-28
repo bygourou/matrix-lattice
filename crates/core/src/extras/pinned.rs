@@ -93,9 +93,10 @@ pub(super) fn summaries(state: &StoreState, ctx: &CoreCtx, ids: &[RoomId]) -> Ve
             if !matches!(room.state(), RoomState::Joined) {
                 return None;
             }
-            let name = room
-                .cached_display_name()
-                .map_or_else(|| id.as_str().to_owned(), |name| name.to_string());
+            let name = room.cached_display_name().map_or_else(
+                || id.as_str().to_owned(),
+                |name| crate::rooms::name::name_text(&name),
+            );
             Some(PinnedRoom {
                 room: id.clone(),
                 name,

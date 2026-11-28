@@ -190,7 +190,9 @@ async fn room_packs_of(client: &Client, room_id: &str) -> Vec<ImagePack> {
 /// The packs of `room`, one per state key. For a state key, the first of the two state types
 /// that yields a pack wins. The packs are named by the room's name.
 async fn read_room_packs(room: &Room) -> Vec<ImagePack> {
-    let name = room.cached_display_name().map(|name| name.to_string());
+    let name = room
+        .cached_display_name()
+        .map(|name| crate::rooms::name::name_text(&name));
     let room_id = room.room_id().to_string();
     let mut by_key: BTreeMap<String, ImagePack> = BTreeMap::new();
     for event_type in ROOM_PACK_TYPES {

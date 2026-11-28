@@ -498,7 +498,7 @@ fn map_diff<T: Clone, U>(diff: VectorDiff<T>, mut to_item: impl FnMut(T) -> U) -
 fn to_vm(room: &Room) -> RoomSummary {
     let name = room
         .cached_display_name()
-        .map(|name| name.to_string())
+        .map(|name| super::name::name_text(&name))
         .unwrap_or_else(|| room.room_id().to_string());
     RoomSummary {
         id: RoomId::from(room.room_id().as_str()),
