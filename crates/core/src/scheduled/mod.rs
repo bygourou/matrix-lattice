@@ -17,8 +17,10 @@ mod tests;
 
 pub use error::ScheduledError;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use matrix_sdk::Client;
@@ -29,7 +31,7 @@ use tokio::sync::{Mutex, MutexGuard, watch};
 
 use crate::api::timeline::TextMessage;
 use crate::api::{
-    Area, ErrorKind, Event, ListKey, ListSubscription, RequestId, RoomId, ScheduleMode,
+    Area, ErrorKind, Event, ListDiff, ListKey, ListSubscription, RequestId, RoomId, ScheduleMode,
     ScheduledCmd, ScheduledEvt, ScheduledId, ScheduledMessage, ScheduledState, SinkState,
 };
 use crate::ctx::{AreaHandler, CoreCtx};
@@ -85,6 +87,7 @@ impl ScheduledHandler {
                 clock,
                 book: Mutex::new(None),
                 view: watch::Sender::new(Arc::new(Vec::new())),
+                corrupt_reported: AtomicBool::new(false),
             }),
         }
     }
@@ -98,6 +101,8 @@ struct Inner {
     book: Mutex<Option<Book>>,
     /// The list the subscriptions send; each change replaces it.
     view: watch::Sender<Arc<Vec<ScheduledMessage>>>,
+    /// Whether a corrupt file was already reported: it is reported once, not on every pass.
+    corrupt_reported: AtomicBool,
 }
 
 /// The pending messages of one account.
@@ -110,6 +115,9 @@ struct Book {
     entries: Vec<Entry>,
     /// When the homeserver's delayed events were last read back, in milliseconds.
     read_back_ms: u64,
+    /// The messages an operation holds now: a due send, a cancel, a send now. Not saved: a restart
+    /// ends every operation.
+    in_flight: HashSet<ScheduledId>,
 }
 
 /// What happens to one scheduled message in the book.
@@ -179,22 +187,25 @@ impl Inner {
         if !guard.as_ref().is_some_and(|book| book.user == user) {
             let path = store::path_in(&account_dir(&ctx.config().data_dir, &user));
             let entries = store::load(&path).await?;
+            self.corrupt_reported.store(false, Ordering::Relaxed);
             self.publish(&entries);
             *guard = Some(Book {
                 user,
                 path,
                 entries,
                 read_back_ms: 0,
+                in_flight: HashSet::new(),
             });
         }
         Ok((guard, client))
     }
 
-    /// Saves the book's messages, then sends them to the subscribers.
+    /// Saves the book's messages, then sends them to the subscribers. The subscribers get the list
+    /// even when the save fails: it is what this device holds.
     async fn commit(&self, book: &Book) -> Result<(), ScheduledError> {
-        store::save(&book.path, &book.entries).await?;
+        let saved = store::save(&book.path, &book.entries).await;
         self.publish(&book.entries);
-        Ok(())
+        saved
     }
 
     /// Replaces the list the subscribers see.
@@ -219,7 +230,8 @@ impl Inner {
     }
 
     /// Lists a message for `send_at_ms`: held by the homeserver when it supports delayed events and
-    /// the time is still ahead, else by this device.
+    /// accepts the delay, else by this device. The time must be in the future. The homeserver is
+    /// asked without the lock held, so a slow request does not stall the list.
     async fn schedule_message(
         &self,
         ctx: &CoreCtx,
@@ -227,8 +239,12 @@ impl Inner {
         message: TextMessage,
         send_at_ms: u64,
     ) -> Result<ScheduledMessage, ScheduledError> {
-        let (mut guard, client) = self.lock_book(ctx).await?;
-        let book = guard.as_mut().ok_or(ScheduledError::NotLoggedIn)?;
+        let now = self.now();
+        if send_at_ms <= now {
+            return Err(ScheduledError::NotInFuture);
+        }
+        let (guard, client) = self.lock_book(ctx).await?;
+        drop(guard);
         let room_id = OwnedRoomId::try_from(room.as_str())
             .map_err(|_| ScheduledError::RoomNotFound(room.as_str().to_owned()))?;
         if client.get_room(&room_id).is_none() {
@@ -236,11 +252,19 @@ impl Inner {
         }
         let txn = TransactionId::new();
         let id = ScheduledId(txn.to_string());
-        let now = self.now();
-        let delay_id = if send_at_ms > now && homeserver_holds(&client).await {
+        let delay_id = if homeserver_holds(&client).await {
             let delay = Duration::from_millis(send_at_ms - now);
             let content = build_content(&message);
-            Some(server::create_delayed(&client, room_id, txn, delay, &content).await?)
+            match server::create_delayed(&client, room_id, txn, delay, &content).await {
+                Ok(delay_id) => Some(delay_id),
+                Err(err) => {
+                    // The homeserver refused the delay: this device sends the message when it is due.
+                    tracing::warn!(
+                        "the homeserver refused the delayed message, this device sends it: {err}"
+                    );
+                    None
+                }
+            }
         } else {
             None
         };
@@ -256,18 +280,34 @@ impl Inner {
             },
             state: ScheduledState::Pending,
         };
-        book.entries.push(Entry {
+        let entry = Entry {
             item: item.clone(),
             delay_id: delay_id.clone(),
-        });
-        if let Err(err) = self.commit(book).await {
-            book.entries.pop();
-            if let Some(delay_id) = delay_id {
-                cancel_quietly(&client, &delay_id).await;
+        };
+        let saved = match self.lock_book(ctx).await {
+            Ok((mut guard, _)) => match guard.as_mut() {
+                Some(book) => {
+                    book.entries.push(entry);
+                    let saved = self.commit(book).await;
+                    if saved.is_err() {
+                        book.entries.pop();
+                        self.publish(&book.entries);
+                    }
+                    saved
+                }
+                None => Err(ScheduledError::NotLoggedIn),
+            },
+            Err(err) => Err(err),
+        };
+        match saved {
+            Ok(()) => Ok(item),
+            Err(err) => {
+                if let Some(delay_id) = delay_id {
+                    cancel_quietly(&client, &delay_id).await;
+                }
+                Err(err)
             }
-            return Err(err);
         }
-        Ok(item)
     }
 
     /// Cancels a message, and answers `Cancelled`.
@@ -278,17 +318,46 @@ impl Inner {
         }
     }
 
-    /// Removes a message, and cancels its delayed event when the homeserver holds it.
+    /// Removes a message, and cancels its delayed event when the homeserver holds it. A message that
+    /// is being sent now is refused.
     async fn cancel_message(&self, ctx: &CoreCtx, id: &ScheduledId) -> Result<(), ScheduledError> {
+        let (client, entry) = self.claim(ctx, id).await?;
+        let cancelled = match (&entry.delay_id, &entry.item.state) {
+            (Some(delay_id), ScheduledState::Pending) => {
+                server::update(&client, delay_id, UpdateAction::Cancel).await
+            }
+            _ => Ok(()),
+        };
+        match cancelled {
+            Ok(()) => self.change(id, Change::Forget).await,
+            Err(err) => {
+                self.release(id).await;
+                Err(err)
+            }
+        }
+    }
+
+    /// Marks `id` as in flight, so no other operation on it runs meanwhile, and returns the client
+    /// with a copy of the message. Refused when the message is no longer listed, or is in flight.
+    async fn claim(
+        &self,
+        ctx: &CoreCtx,
+        id: &ScheduledId,
+    ) -> Result<(Client, Entry), ScheduledError> {
         let (mut guard, client) = self.lock_book(ctx).await?;
         let book = guard.as_mut().ok_or(ScheduledError::NotLoggedIn)?;
         let index = position(&book.entries, id)?;
-        let entry = &book.entries[index];
-        if let (Some(delay_id), ScheduledState::Pending) = (&entry.delay_id, &entry.item.state) {
-            server::update(&client, delay_id, UpdateAction::Cancel).await?;
+        if !book.in_flight.insert(id.clone()) {
+            return Err(ScheduledError::InFlight);
         }
-        book.entries.remove(index);
-        self.commit(book).await
+        Ok((client, book.entries[index].clone()))
+    }
+
+    /// Ends an operation on `id` that leaves the message as it is.
+    async fn release(&self, id: &ScheduledId) {
+        if let Some(book) = self.book.lock().await.as_mut() {
+            book.in_flight.remove(id);
+        }
     }
 
     /// Sends a message now, and answers `SentNow`.
@@ -300,50 +369,53 @@ impl Inner {
     }
 
     /// Sends a message now. A message the homeserver holds is sent by it, and the read-back confirms
-    /// it later; any other message (or a failed one) is sent by this device.
+    /// it later; any other message (or a failed one) is sent by this device. A message being sent
+    /// now is refused.
     async fn send_now_message(
         &self,
         ctx: &CoreCtx,
         id: &ScheduledId,
     ) -> Result<(), ScheduledError> {
-        let (mut guard, client) = self.lock_book(ctx).await?;
-        let book = guard.as_mut().ok_or(ScheduledError::NotLoggedIn)?;
-        let index = position(&book.entries, id)?;
-        let entry = book.entries[index].clone();
+        let (client, entry) = self.claim(ctx, id).await?;
         if let (Some(delay_id), ScheduledState::Pending) = (&entry.delay_id, &entry.item.state) {
-            server::update(&client, delay_id, UpdateAction::Send).await?;
-            book.read_back_ms = 0;
+            let sent = server::update(&client, delay_id, UpdateAction::Send).await;
+            self.release(id).await;
+            sent?;
+            if let Some(book) = self.book.lock().await.as_mut() {
+                book.read_back_ms = 0;
+            }
             return Ok(());
         }
-        drop(guard);
         let result = send_entry(&client, &entry).await;
-        self.settle(ctx, id, result).await
+        self.settle(id, result).await
     }
 
-    /// Applies the result of a send from this device: a sent message is removed, a failed one
-    /// stays listed as failed. Returns the result, so the caller answers or reports it.
+    /// Applies the result of a send from this device: a sent message is removed, a failed one stays
+    /// listed as failed. A sent message is removed in memory even when the file cannot be saved, so
+    /// it is never sent again; the save failure is logged. Returns the result, for the caller.
     async fn settle(
         &self,
-        ctx: &CoreCtx,
         id: &ScheduledId,
         result: Result<(), ScheduledError>,
     ) -> Result<(), ScheduledError> {
-        match &result {
-            Ok(()) => self.change(ctx, id, Change::Forget).await?,
-            Err(err) => self.change(ctx, id, Change::Fail(err.kind())).await?,
+        let change = match &result {
+            Ok(()) => Change::Forget,
+            Err(err) => Change::Fail(err.kind()),
+        };
+        if let Err(err) = self.change(id, change).await {
+            tracing::warn!("cannot save the scheduled messages after a send: {err}");
         }
         result
     }
 
-    /// Changes one message of the book, if it is still listed, and saves the book.
-    async fn change(
-        &self,
-        ctx: &CoreCtx,
-        id: &ScheduledId,
-        change: Change,
-    ) -> Result<(), ScheduledError> {
-        let (mut guard, _client) = self.lock_book(ctx).await?;
-        let book = guard.as_mut().ok_or(ScheduledError::NotLoggedIn)?;
+    /// Changes one message of the book, if it is still listed, releases it, and saves the book. The
+    /// change is kept in memory when the save fails.
+    async fn change(&self, id: &ScheduledId, change: Change) -> Result<(), ScheduledError> {
+        let mut guard = self.book.lock().await;
+        let Some(book) = guard.as_mut() else {
+            return Ok(());
+        };
+        book.in_flight.remove(id);
         let Some(index) = book.entries.iter().position(|entry| &entry.item.id == id) else {
             return Ok(());
         };
@@ -367,30 +439,23 @@ impl Inner {
             return;
         };
         let now = self.now();
-        let due: Vec<Entry> = match self.lock_book(ctx).await {
-            Ok((guard, _)) => guard
-                .as_ref()
-                .map(|book| {
-                    book.entries
-                        .iter()
-                        .filter(|entry| {
-                            entry.delay_id.is_none()
-                                && entry.item.state == ScheduledState::Pending
-                                && entry.item.send_at_ms <= now
-                        })
-                        .cloned()
-                        .collect()
-                })
-                .unwrap_or_default(),
+        let due = match self.claim_due(ctx, now).await {
+            Ok(due) => due,
             Err(err) => {
                 tracing::debug!("scheduled messages not loaded: {err}");
+                // A corrupt file is kept, and reported once: every pass would repeat it.
+                if matches!(err, ScheduledError::Corrupt(_))
+                    && !self.corrupt_reported.swap(true, Ordering::Relaxed)
+                {
+                    ctx.error(Area::Scheduled, None, err.kind());
+                }
                 return;
             }
         };
         for entry in due {
             let result = send_entry(&client, &entry).await;
             let (id, room) = (entry.item.id, entry.item.room);
-            match self.settle(ctx, &id, result).await {
+            match self.settle(&id, result).await {
                 Ok(()) => ctx.emit(Event::Scheduled(ScheduledEvt::Sent { id, room })),
                 Err(err) => ctx.emit(Event::Scheduled(ScheduledEvt::Failed {
                     id,
@@ -400,6 +465,30 @@ impl Inner {
             }
         }
         self.read_back(ctx, &client).await;
+    }
+
+    /// The messages this device sends now: the pending ones due by `now` that no operation holds.
+    /// They are marked in flight, so a cancel or a send now is refused until their send is settled.
+    async fn claim_due(&self, ctx: &CoreCtx, now: u64) -> Result<Vec<Entry>, ScheduledError> {
+        let (mut guard, _) = self.lock_book(ctx).await?;
+        let Some(book) = guard.as_mut() else {
+            return Ok(Vec::new());
+        };
+        let due: Vec<Entry> = book
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.delay_id.is_none()
+                    && entry.item.state == ScheduledState::Pending
+                    && entry.item.send_at_ms <= now
+                    && !book.in_flight.contains(&entry.item.id)
+            })
+            .cloned()
+            .collect();
+        for entry in &due {
+            book.in_flight.insert(entry.item.id.clone());
+        }
+        Ok(due)
     }
 
     /// Reads back the homeserver's delayed events, every [`READ_BACK_MS`]: a sent one leaves the
@@ -437,17 +526,13 @@ impl Inner {
                         self.forget_and_report(ctx, id, room).await;
                     } else if let Some(error) = data.error {
                         let kind = ErrorKind::Other(error.message);
-                        if self
-                            .change(ctx, &id, Change::Fail(kind.clone()))
-                            .await
-                            .is_ok()
-                        {
+                        if self.change(&id, Change::Fail(kind.clone())).await.is_ok() {
                             ctx.emit(Event::Scheduled(ScheduledEvt::Failed { id, room, kind }));
                         }
                     }
                 }
                 Err(err) if matches!(err.kind(), ErrorKind::NotFound) => {
-                    if let Err(err) = self.change(ctx, &id, Change::Forget).await {
+                    if let Err(err) = self.change(&id, Change::Forget).await {
                         tracing::warn!("cannot forget a message the homeserver lost: {err}");
                     }
                 }
@@ -458,13 +543,14 @@ impl Inner {
 
     /// Removes a message the homeserver sent, and reports it.
     async fn forget_and_report(&self, ctx: &CoreCtx, id: ScheduledId, room: RoomId) {
-        match self.change(ctx, &id, Change::Forget).await {
+        match self.change(&id, Change::Forget).await {
             Ok(()) => ctx.emit(Event::Scheduled(ScheduledEvt::Sent { id, room })),
             Err(err) => tracing::warn!("cannot forget a sent message: {err}"),
         }
     }
 
-    /// Serves a `ListKey::Scheduled` subscription: the list, re-sent in full on each change.
+    /// Serves a `ListKey::Scheduled` subscription: the list, as item changes (`ListDiff`) from the
+    /// list the UI shows. A full reset goes out first, and again only when the UI falls behind.
     fn spawn_list(&self, sub: ListSubscription, ctx: &CoreCtx) {
         let mut sink = match sub.into_sink::<ScheduledMessage>() {
             Ok(sink) => sink,
@@ -475,11 +561,25 @@ impl Inner {
         };
         let mut view = self.view.subscribe();
         ctx.lists().spawn(ListKey::Scheduled, async move {
+            let mut shown: Vec<ScheduledMessage> = Vec::new();
             loop {
                 let items: Arc<Vec<ScheduledMessage>> = view.borrow_and_update().clone();
-                if matches!(sink.reset(items.to_vec()).await, SinkState::Closed) {
+                let mut state = SinkState::Sent;
+                if !sink.needs_reset() {
+                    for diff in diff_items(&shown, &items) {
+                        state = sink.send(diff);
+                        if !matches!(state, SinkState::Sent) {
+                            break;
+                        }
+                    }
+                }
+                if sink.needs_reset() || matches!(state, SinkState::NeedsReset) {
+                    state = sink.reset(items.to_vec()).await;
+                }
+                if matches!(state, SinkState::Closed) {
                     break;
                 }
+                shown = items.to_vec();
                 if view.changed().await.is_err() {
                     break;
                 }
@@ -532,6 +632,53 @@ async fn cancel_quietly(client: &Client, delay_id: &str) {
     if let Err(err) = server::update(client, delay_id, UpdateAction::Cancel).await {
         tracing::warn!("cannot cancel a delayed event after a failed save: {err}");
     }
+}
+
+/// The item changes that turn the list `old` into `new`, as the UI applies them. The list keeps the
+/// order the messages were scheduled in, so the changes are removes, inserts and sets. A list whose
+/// kept messages changed order is sent again in full.
+fn diff_items(
+    old: &[ScheduledMessage],
+    new: &[ScheduledMessage],
+) -> Vec<ListDiff<ScheduledMessage>> {
+    let kept: Vec<&ScheduledId> = old
+        .iter()
+        .map(|item| &item.id)
+        .filter(|id| new.iter().any(|item| &item.id == *id))
+        .collect();
+    let mut wanted = new.iter();
+    if !kept.iter().all(|id| wanted.any(|item| &item.id == *id)) {
+        return vec![ListDiff::Reset(new.to_vec())];
+    }
+    let mut diffs = Vec::new();
+    let mut shown = old.to_vec();
+    for index in (0..shown.len()).rev() {
+        if !new.iter().any(|item| item.id == shown[index].id) {
+            shown.remove(index);
+            diffs.push(ListDiff::Remove { index });
+        }
+    }
+    for (index, item) in new.iter().enumerate() {
+        match shown.get(index) {
+            Some(current) if current.id == item.id => {
+                if current != item {
+                    shown[index] = item.clone();
+                    diffs.push(ListDiff::Set {
+                        index,
+                        value: item.clone(),
+                    });
+                }
+            }
+            _ => {
+                shown.insert(index, item.clone());
+                diffs.push(ListDiff::Insert {
+                    index,
+                    value: item.clone(),
+                });
+            }
+        }
+    }
+    diffs
 }
 
 /// The index of the message `id` in the book.

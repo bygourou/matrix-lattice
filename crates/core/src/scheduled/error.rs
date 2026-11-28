@@ -22,6 +22,12 @@ pub enum ScheduledError {
     /// The scheduled-messages file exists but is not a list of messages. It is left untouched.
     #[error("scheduled messages file is corrupt: {0}")]
     Corrupt(String),
+    /// The time is not in the future: the message would be due at once, so it is refused.
+    #[error("the time is not in the future")]
+    NotInFuture,
+    /// The message is being sent now: it cannot be cancelled or sent again until that ends.
+    #[error("the message is being sent")]
+    InFlight,
     /// A homeserver request failed.
     #[error("request failed: {0}")]
     Http(#[from] HttpError),

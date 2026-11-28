@@ -2,7 +2,8 @@
 //!
 //! The UI schedules, cancels and sends now; each command with a [`RequestId`] gets exactly one
 //! answer. The pending messages travel as the [`ListKey::Scheduled`](super::ListKey::Scheduled)
-//! list (`ListDiff<ScheduledMessage>`), re-sent in full when it changes. A homeserver that
+//! list (`ListDiff<ScheduledMessage>`): a reset first, then one item change per message added,
+//! removed or changed. A homeserver that
 //! advertises MSC4140 (delayed events) holds the message itself ([`ScheduleMode::Server`]);
 //! otherwise this device sends it when it is due ([`ScheduleMode::Local`]). The list survives a
 //! restart.

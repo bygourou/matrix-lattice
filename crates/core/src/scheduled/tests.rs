@@ -278,12 +278,260 @@ async fn due_message_is_sent_with_the_content_of_a_send_text() {
     assert_eq!(sent, vec![serde_json::to_value(expected).expect("JSON")]);
 }
 
+/// The account the fixture logs in.
+const USER: &str = "@alice:localhost";
+
+/// Matches a request that carries the MSC4140 delay: a delayed create.
+struct DelayedCreate;
+
+impl wiremock::Match for DelayedCreate {
+    fn matches(&self, request: &wiremock::Request) -> bool {
+        request
+            .url
+            .query_pairs()
+            .any(|(key, _)| key == "org.matrix.msc4140.delay")
+    }
+}
+
+/// The scheduled-messages file of the fixture's account.
+fn book_file(fixture: &Fixture) -> std::path::PathBuf {
+    store::path_in(&account_dir(&fixture.ctx.config().data_dir, USER))
+}
+
+/// A scheduled plain message `id`, due at `BASE_MS + 60_000`.
+fn msg(id: &str) -> ScheduledMessage {
+    ScheduledMessage {
+        id: ScheduledId(id.to_owned()),
+        room: RoomId::from(ROOM),
+        message: plain(id),
+        send_at_ms: BASE_MS + 60_000,
+        mode: ScheduleMode::Local,
+        state: ScheduledState::Pending,
+    }
+}
+
+#[tokio::test]
+async fn cancel_and_send_now_are_refused_while_a_due_send_is_in_flight() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fixture = fixture(dir.path(), FakeClock::at(BASE_MS), false).await;
+    // The homeserver answers late, so the due pass is still sending when the other commands come.
+    Mock::given(method("PUT"))
+        .and(path_regex(SEND_PATH))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "event_id": "$sent:localhost" }))
+                .set_delay(Duration::from_millis(300)),
+        )
+        .expect(1)
+        .mount(fixture.server.server())
+        .await;
+    let item = listed_item(&schedule(&fixture, "in flight", BASE_MS + 60_000).await);
+    fixture.clock.set(BASE_MS + 60_000);
+    let pass = {
+        let inner = Arc::clone(&fixture.handler.inner);
+        let ctx = fixture.ctx.clone();
+        tokio::spawn(async move { inner.tick(&ctx).await })
+    };
+    // Wait until the pass holds the message.
+    while !fixture
+        .handler
+        .inner
+        .book
+        .lock()
+        .await
+        .as_ref()
+        .is_some_and(|book| book.in_flight.contains(&item.id))
+    {
+        tokio::task::yield_now().await;
+    }
+    let mut events = fixture.ctx.subscribe_events();
+    for command in [
+        ScheduledCmd::Cancel {
+            request: RequestId::next(),
+            id: item.id.clone(),
+        },
+        ScheduledCmd::SendNow {
+            request: RequestId::next(),
+            id: item.id.clone(),
+        },
+    ] {
+        fixture.handler.handle(command, &fixture.ctx).await;
+    }
+
+    let refused = drain(&mut events);
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    assert!(
+        refused.iter().all(|event| matches!(
+            event,
+            Event::Error {
+                area: Area::Scheduled,
+                ..
+            }
+        )),
+        "{refused:?}"
+    );
+    pass.await.expect("the pass ends");
+    assert_eq!(
+        drain(&mut events),
+        vec![Event::Scheduled(ScheduledEvt::Sent {
+            id: item.id,
+            room: RoomId::from(ROOM),
+        })]
+    );
+    assert!(listed(&fixture).is_empty());
+    fixture.server.server().verify().await;
+}
+
+#[tokio::test]
+async fn sent_message_is_not_sent_again_when_the_save_fails() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fixture = fixture(dir.path(), FakeClock::at(BASE_MS), false).await;
+    mount_send_ok(&fixture.server, 1).await;
+    let item = listed_item(&schedule(&fixture, "once", BASE_MS + 60_000).await);
+    // The save writes a temporary file first: a directory in its place makes every save fail.
+    std::fs::create_dir(book_file(&fixture).with_extension("json.tmp"))
+        .expect("a directory in the way");
+    fixture.clock.set(BASE_MS + 60_000);
+    let mut events = fixture.ctx.subscribe_events();
+
+    tick(&fixture).await;
+    tick(&fixture).await;
+
+    assert_eq!(
+        drain(&mut events),
+        vec![Event::Scheduled(ScheduledEvt::Sent {
+            id: item.id,
+            room: RoomId::from(ROOM),
+        })]
+    );
+    assert!(
+        listed(&fixture).is_empty(),
+        "the sent message is not listed"
+    );
+    fixture.server.server().verify().await;
+}
+
+#[tokio::test]
+async fn corrupt_file_is_reported_once_and_kept() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fixture = fixture(dir.path(), FakeClock::at(BASE_MS), false).await;
+    let file = book_file(&fixture);
+    std::fs::create_dir_all(file.parent().expect("a parent directory")).expect("account dir");
+    std::fs::write(&file, b"not json").expect("write");
+    let mut events = fixture.ctx.subscribe_events();
+
+    tick(&fixture).await;
+    tick(&fixture).await;
+
+    let errors: Vec<Event> = drain(&mut events)
+        .into_iter()
+        .filter(|event| matches!(event, Event::Error { .. }))
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(matches!(
+        &errors[0],
+        Event::Error {
+            area: Area::Scheduled,
+            request: None,
+            kind: ErrorKind::Other(_),
+        }
+    ));
+    assert_eq!(std::fs::read(&file).expect("read"), b"not json");
+}
+
+#[tokio::test]
+async fn refused_delayed_event_falls_back_to_this_device() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fixture = fixture(dir.path(), FakeClock::at(BASE_MS), true).await;
+    // The homeserver advertises delayed events, but refuses this one. Mounted first, it answers the
+    // delayed create (a send with the delay parameter) before the plain send mock does.
+    Mock::given(method("PUT"))
+        .and(path_regex(SEND_PATH))
+        .and(DelayedCreate)
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "errcode": "M_UNKNOWN",
+            "error": "delayed events are off",
+        })))
+        .mount(fixture.server.server())
+        .await;
+    mount_send_ok(&fixture.server, 1).await;
+    let item = listed_item(&schedule(&fixture, "fallback", BASE_MS + 60_000).await);
+    assert_eq!(item.mode, ScheduleMode::Local);
+    fixture.clock.set(BASE_MS + 60_000);
+    let mut events = fixture.ctx.subscribe_events();
+
+    tick(&fixture).await;
+
+    assert_eq!(
+        drain(&mut events),
+        vec![Event::Scheduled(ScheduledEvt::Sent {
+            id: item.id,
+            room: RoomId::from(ROOM),
+        })]
+    );
+    fixture.server.server().verify().await;
+}
+
+#[tokio::test]
+async fn schedule_in_the_past_is_refused() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fixture = fixture(dir.path(), FakeClock::at(BASE_MS), false).await;
+
+    let answer = schedule(&fixture, "late", BASE_MS).await;
+
+    assert!(
+        matches!(
+            answer,
+            Event::Error {
+                area: Area::Scheduled,
+                request: Some(_),
+                kind: ErrorKind::Other(_),
+            }
+        ),
+        "{answer:?}"
+    );
+    assert!(listed(&fixture).is_empty());
+}
+
+#[test]
+fn list_changes_are_item_diffs_that_rebuild_the_list() {
+    let (a, b, c) = (msg("a"), msg("b"), msg("c"));
+    let mut failed_b = b.clone();
+    failed_b.state = ScheduledState::Failed(ErrorKind::Network);
+    let cases = [
+        (vec![], vec![a.clone(), b.clone()]),
+        (vec![a.clone(), b.clone()], vec![b.clone()]),
+        (
+            vec![a.clone(), b.clone()],
+            vec![a.clone(), failed_b, c.clone()],
+        ),
+        (
+            vec![a.clone(), b.clone(), c.clone()],
+            vec![c.clone(), a.clone()],
+        ),
+    ];
+    for (old, new) in cases {
+        let mut list = old.clone();
+        for diff in diff_items(&old, &new) {
+            diff.apply(&mut list).expect("the diff applies");
+        }
+        assert_eq!(list, new);
+    }
+    assert!(
+        diff_items(std::slice::from_ref(&a), &[a.clone(), b])
+            .iter()
+            .all(|diff| !matches!(diff, ListDiff::Reset(_))),
+        "an append is an item change, not a reset"
+    );
+}
+
 #[tokio::test]
 async fn failed_send_stays_listed_as_failed_and_is_not_retried() {
     let dir = tempfile::tempdir().expect("temp dir");
     let fixture = fixture(dir.path(), FakeClock::at(BASE_MS), false).await;
     mount_send_forbidden(&fixture.server, 1).await;
-    let item = listed_item(&schedule(&fixture, "refused", BASE_MS).await);
+    let item = listed_item(&schedule(&fixture, "refused", BASE_MS + 1_000).await);
+    fixture.clock.set(BASE_MS + 1_000);
     let mut events = fixture.ctx.subscribe_events();
 
     tick(&fixture).await;

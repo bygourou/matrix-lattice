@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncWriteExt;
 
 use super::error::ScheduledError;
 use crate::api::ScheduledMessage;
@@ -51,7 +52,8 @@ pub(super) async fn load(path: &Path) -> Result<Vec<Entry>, ScheduledError> {
     }
 }
 
-/// Writes `entries` to `path`, replacing the file: a temporary file, then a rename.
+/// Writes `entries` to `path`, replacing the file: a temporary file that is synced to the disk,
+/// then a rename, so a crash leaves either the previous list or the new one.
 pub(super) async fn save(path: &Path, entries: &[Entry]) -> Result<(), ScheduledError> {
     if let Some(dir) = path.parent() {
         tokio::fs::create_dir_all(dir)
@@ -64,9 +66,11 @@ pub(super) async fn save(path: &Path, entries: &[Entry]) -> Result<(), Scheduled
     };
     let bytes = serde_json::to_vec_pretty(&file)?;
     let tmp = path.with_extension("json.tmp");
-    tokio::fs::write(&tmp, &bytes)
-        .await
-        .map_err(|err| ScheduledError::Io(err.to_string()))?;
+    let io = |err: std::io::Error| ScheduledError::Io(err.to_string());
+    let mut out = tokio::fs::File::create(&tmp).await.map_err(io)?;
+    out.write_all(&bytes).await.map_err(io)?;
+    out.sync_all().await.map_err(io)?;
+    drop(out);
     tokio::fs::rename(&tmp, path)
         .await
         .map_err(|err| ScheduledError::Io(err.to_string()))
