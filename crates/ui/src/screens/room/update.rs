@@ -59,6 +59,10 @@ impl State {
                 self.intents.push(Intent::OpenPermalink(url));
                 Task::none()
             }
+            Message::Tile(tiles::Message::AcceptVerification(flow)) => {
+                self.intents.push(Intent::AcceptVerification(flow));
+                Task::none()
+            }
             // A quote of the open room jumps in place; a quote of another room is opened by the app.
             Message::Tile(tiles::Message::Quote(room, event)) => {
                 if self.current() == Some(&room) {

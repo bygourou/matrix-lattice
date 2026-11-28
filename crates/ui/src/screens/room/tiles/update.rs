@@ -19,6 +19,8 @@ impl State {
             Message::OpenVideo(_) => {}
             // The room view (or the thread) takes the click before it reaches the tiles.
             Message::Voice(..) => {}
+            // The room view (or the thread) takes the accept before it reaches the tiles.
+            Message::AcceptVerification(_) => {}
             Message::ToggleGroup(first) => {
                 let Some(run) = self
                     .groups

@@ -6,7 +6,7 @@ use std::pin::pin;
 
 use futures_util::{FutureExt, StreamExt};
 use matrix_sdk::Client;
-use matrix_sdk::encryption::recovery::EnableProgress;
+use matrix_sdk::encryption::recovery::{EnableProgress, RecoveryError};
 use matrix_sdk_base::crypto::store::types::RoomKeyCounts;
 
 use crate::api::crypto::{CryptoEvt, RecoveryStep, SecretString};
@@ -50,6 +50,11 @@ pub(super) async fn enable(
             after_trust_change(&client, nudge).await;
             emit_key(request, &key, ctx);
             dehydration::start_with_key(ctx, client, SecretString(key));
+        }
+        // Set up elsewhere (another client or an earlier session): the existing key must be entered.
+        Err(RecoveryError::BackupExistsOnServer) => {
+            tracing::info!("recovery not enabled: a key backup already exists on the server");
+            ctx.emit(Event::Crypto(CryptoEvt::RecoveryExists { request }));
         }
         Err(err) => report(request, ctx, CryptoError::from(err)),
     }
@@ -151,7 +156,7 @@ mod tests {
     use crate::test_util::{self, await_event};
 
     use super::super::test_support::{
-        AccountData, ctx_with_client, drain, logged_in, recovery_key_of,
+        AccountData, ctx_with_client, drain, logged_in, logged_in_with_backup, recovery_key_of,
     };
 
     #[test]
@@ -313,6 +318,26 @@ mod tests {
                 Some(Event::Crypto(CryptoEvt::RecoveryKey { request: got, .. })) if *got == request
             ),
             "the key must be the last event: {events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn enable_answers_recovery_exists_when_a_backup_is_on_the_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, client, _data) = logged_in_with_backup(AccountData::default(), true).await;
+        let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client));
+        let request = RequestId::next();
+
+        enable(request, None, &Nudge::default(), &ctx).await;
+
+        let events = drain(&mut rx);
+        assert!(
+            events.contains(&Event::Crypto(CryptoEvt::RecoveryExists { request })),
+            "expected RecoveryExists: {events:?}"
+        );
+        assert!(
+            recovery_key_of(&events).is_none(),
+            "no key may be made over an existing backup"
         );
     }
 

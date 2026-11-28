@@ -362,6 +362,10 @@ impl App {
                 self.open_search();
                 Task::none()
             }
+            Intent::AcceptVerification(flow) => self
+                .verification
+                .update(screens::verification::Message::AcceptIncoming(flow))
+                .map(Message::Verification),
             Intent::OpenNotifications => self.open_notifications(),
             Intent::StartCall(intent) => self.start_call(intent),
             Intent::OpenPermalink(link) => self.open_permalink(&link),
