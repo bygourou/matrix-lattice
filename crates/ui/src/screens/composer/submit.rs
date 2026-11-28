@@ -306,8 +306,8 @@ impl State {
         self.scheduled_message().is_some()
     }
 
-    /// Queues one `SendAttachment` per file, in order. Only the first one answers `in_reply_to`.
-    /// The commands are not logged: their `Debug` prints the bytes.
+    /// Queues one `SendAttachment` per file, in order, and sends the first. Only the first one
+    /// answers `in_reply_to`. The commands are not logged: their `Debug` prints the bytes.
     pub(super) fn send_attachments(
         &mut self,
         room: &RoomId,
@@ -325,8 +325,8 @@ impl State {
             } else {
                 (name, bytes)
             };
-            self.outbox
-                .push(Command::Timeline(TimelineCmd::SendAttachment {
+            self.attachment_waiting
+                .push_back(Command::Timeline(TimelineCmd::SendAttachment {
                     request,
                     room: room.clone(),
                     name: sent_name,
@@ -336,6 +336,31 @@ impl State {
                     in_reply_to: in_reply_to.take(),
                 }));
         }
+        self.send_next_attachment();
+    }
+
+    /// The core answered `request`: when it is the file in flight, the next file goes out.
+    pub(super) fn attachment_answered(&mut self, request: &RequestId) {
+        if self.attachment_in_flight.as_ref() == Some(request) {
+            self.attachment_in_flight = None;
+            self.send_next_attachment();
+        }
+    }
+
+    /// Sends the next file waiting, unless the one sent before is not queued yet. The core
+    /// queues a file once it is prepared, and files prepared at different speeds would otherwise
+    /// reach the room out of order.
+    pub(super) fn send_next_attachment(&mut self) {
+        if self.attachment_in_flight.is_some() {
+            return;
+        }
+        let Some(command) = self.attachment_waiting.pop_front() else {
+            return;
+        };
+        if let Command::Timeline(TimelineCmd::SendAttachment { request, .. }) = &command {
+            self.attachment_in_flight = Some(*request);
+        }
+        self.outbox.push(command);
     }
 
     /// The command that sends `body` in the current mode: an edit, a reply, or a new text. In a

@@ -283,6 +283,7 @@ impl State {
             }
             Event::Timeline(TimelineEvt::Queued { request, .. }) => {
                 self.attachment_requests.remove(request);
+                self.attachment_answered(request);
                 Task::none()
             }
             Event::Media(evt) => self.emoji.on_evt(evt).map(Message::Emoji),
@@ -292,6 +293,7 @@ impl State {
                 ..
             } => {
                 self.emoji.on_error(request);
+                self.attachment_answered(request);
                 if let Some(name) = self.attachment_requests.remove(request) {
                     let reason = match kind {
                         ErrorKind::Other(text) => text.clone(),

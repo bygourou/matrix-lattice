@@ -119,17 +119,34 @@ pub(super) fn two_files(state: &mut State) {
     let _ = state.add_attachment(Attachment::new("b.txt", "text/plain", vec![3]));
 }
 
-/// The attachments sent, oldest first: the name and the event answered.
+/// The attachments sent, oldest first: the name and the event answered. Each one is answered
+/// `Queued` as the core does, which lets the next one go out.
 pub(super) fn attachments_sent(state: &mut State) -> Vec<(String, Option<EventId>)> {
-    messages(state)
-        .into_iter()
-        .filter_map(|cmd| match cmd {
-            TimelineCmd::SendAttachment {
-                name, in_reply_to, ..
-            } => Some((name, in_reply_to)),
-            _ => None,
-        })
-        .collect()
+    let mut sent = Vec::new();
+    loop {
+        let mut answered = Vec::new();
+        for cmd in messages(state) {
+            if let TimelineCmd::SendAttachment {
+                request,
+                name,
+                in_reply_to,
+                ..
+            } = cmd
+            {
+                sent.push((name, in_reply_to));
+                answered.push(request);
+            }
+        }
+        if answered.is_empty() {
+            return sent;
+        }
+        for request in answered {
+            let _ = state.on_event(&Event::Timeline(TimelineEvt::Queued {
+                request,
+                room: room(),
+            }));
+        }
+    }
 }
 
 #[test]
@@ -141,15 +158,53 @@ fn attachments_are_sent_as_send_attachment() {
     assert!(
         matches!(
             cmds.as_slice(),
-            [
-                TimelineCmd::SendAttachment { name: first, caption: None, .. },
-                TimelineCmd::SendAttachment { name: second, caption: None, .. },
-            ] if first == "a.txt" && second == "b.txt"
+            [TimelineCmd::SendAttachment { name, caption: None, .. }] if name == "a.txt"
         ),
         "{cmds:?}"
     );
     assert!(other_intents(&mut state).is_empty());
     assert!(state.editor.attachments().is_empty());
+}
+
+#[test]
+fn each_file_waits_for_the_one_before_it_to_be_queued() {
+    let mut state = open();
+    two_files(&mut state);
+    send(&mut state);
+    let first = match messages(&mut state).as_slice() {
+        [TimelineCmd::SendAttachment { request, name, .. }] if name == "a.txt" => *request,
+        other => panic!("only the first file goes out at once: {other:?}"),
+    };
+    // Nothing more while the first one is not queued.
+    assert!(messages(&mut state).is_empty());
+    let _ = state.on_event(&Event::Timeline(TimelineEvt::Queued {
+        request: first,
+        room: room(),
+    }));
+    assert!(matches!(
+        messages(&mut state).as_slice(),
+        [TimelineCmd::SendAttachment { name, .. }] if name == "b.txt"
+    ));
+}
+
+#[test]
+fn a_refused_file_does_not_hold_up_the_next() {
+    let mut state = open();
+    two_files(&mut state);
+    send(&mut state);
+    let first = match messages(&mut state).as_slice() {
+        [TimelineCmd::SendAttachment { request, .. }] => *request,
+        other => panic!("{other:?}"),
+    };
+    let _ = state.on_event(&Event::Error {
+        area: Area::Timeline,
+        request: Some(first),
+        kind: ErrorKind::Other("too big".to_owned()),
+    });
+    assert!(matches!(
+        messages(&mut state).as_slice(),
+        [TimelineCmd::SendAttachment { name, .. }] if name == "b.txt"
+    ));
 }
 
 #[test]
@@ -177,8 +232,8 @@ fn attachment_replies_only_when_text_empty() {
     assert!(
         matches!(
             cmds.as_slice(),
-            [TimelineCmd::Reply { body, .. }, TimelineCmd::SendAttachment { .. }, TimelineCmd::SendAttachment { .. }]
-                if body == "fine"
+            [TimelineCmd::Reply { body, .. }, TimelineCmd::SendAttachment { name, .. }]
+                if body == "fine" && name == "a.txt"
         ),
         "{cmds:?}"
     );
