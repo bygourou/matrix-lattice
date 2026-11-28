@@ -37,6 +37,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ("w10.ftl", include_str!("../../../../i18n/en/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/en/w11.ftl")),
     ("w14.ftl", include_str!("../../../../i18n/en/w14.ftl")),
+    ("w16.ftl", include_str!("../../../../i18n/en/w16.ftl")),
 ];
 
 const CS: &[(&str, &str)] = &[
@@ -131,6 +132,7 @@ const FR: &[(&str, &str)] = &[
     ("w10.ftl", include_str!("../../../../i18n/fr/w10.ftl")),
     ("w11.ftl", include_str!("../../../../i18n/fr/w11.ftl")),
     ("w14.ftl", include_str!("../../../../i18n/fr/w14.ftl")),
+    ("w16.ftl", include_str!("../../../../i18n/fr/w16.ftl")),
 ];
 
 const GL: &[(&str, &str)] = &[

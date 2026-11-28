@@ -15,7 +15,7 @@ use lattice_core::api::settings::{
     SHOW_CODE_LINE_NUMBERS, SHOW_DISPLAYNAME_CHANGES, SHOW_JOIN_LEAVES, SHOW_NSFW_PUBLIC_ROOMS,
     SHOW_PILL_AVATAR, SHOW_READ_RECEIPTS, SHOW_REDACTIONS, SHOW_TYPING_NOTIFICATIONS,
     SUGGEST_EMOJI, SURROUND_WITH, SYNTAX_HIGHLIGHT_DETECTION, TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS,
-    URL_PREVIEWS_E2EE, USE_MARKDOWN,
+    URL_PREVIEWS_E2EE, USE_COMPACT_LAYOUT, USE_MARKDOWN,
 };
 
 /// The account setting that holds the message layout, by its key.
@@ -60,6 +60,9 @@ impl MessageLayout {
 pub struct DisplayPrefs {
     /// How the messages are drawn (an account setting, see [`LAYOUT_KEY`]).
     pub layout: MessageLayout,
+    /// The compact Modern layout (a device setting, see [`USE_COMPACT_LAYOUT`]). Only the Modern
+    /// layout honours it.
+    pub compact_layout: bool,
     /// 12-hour timestamps instead of 24-hour.
     pub twelve_hour_timestamps: bool,
     /// Every message shows its time, not only the first of a run.
@@ -131,6 +134,7 @@ impl Default for DisplayPrefs {
     fn default() -> Self {
         Self {
             layout: MessageLayout::default(),
+            compact_layout: USE_COMPACT_LAYOUT.default,
             twelve_hour_timestamps: TWELVE_HOUR_TIMESTAMPS.default,
             always_show_timestamps: ALWAYS_SHOW_TIMESTAMPS.default,
             show_join_leaves: SHOW_JOIN_LEAVES.default,
@@ -215,9 +219,10 @@ const SETTINGS: [(BoolSetting, Field); 29] = [
 ];
 
 /// The device setting behind each field, by its key.
-const DEVICE_SETTINGS: [(BoolSetting, Field); 2] = [
+const DEVICE_SETTINGS: [(BoolSetting, Field); 3] = [
     (URL_PREVIEWS, |p| &mut p.url_previews),
     (URL_PREVIEWS_E2EE, |p| &mut p.url_previews_e2ee),
+    (USE_COMPACT_LAYOUT, |p| &mut p.compact_layout),
 ];
 
 impl DisplayPrefs {
@@ -380,6 +385,31 @@ mod tests {
         // The account keys are not device keys.
         assert!(!prefs.apply("urlPreviewsEnabled", Some(&serde_json::json!(false))));
         assert_eq!(prefs, before);
+    }
+
+    #[test]
+    fn compact_layout_is_a_device_switch() {
+        let mut prefs = DisplayPrefs::default();
+        assert!(!prefs.compact_layout);
+        assert!(prefs.apply_device(USE_COMPACT_LAYOUT.key, Some(&serde_json::json!(true))));
+        assert!(prefs.compact_layout);
+        assert!(prefs.apply_device(USE_COMPACT_LAYOUT.key, None));
+        assert!(!prefs.compact_layout);
+
+        // Not an account key: the account values leave it alone.
+        prefs.compact_layout = true;
+        assert!(!prefs.apply(USE_COMPACT_LAYOUT.key, Some(&serde_json::json!(false))));
+        let mut values = BTreeMap::new();
+        values.insert(USE_COMPACT_LAYOUT.key.to_owned(), serde_json::json!(false));
+        prefs.set_account_values(&values);
+        assert!(prefs.compact_layout);
+
+        // The device values set it.
+        let mut device = BTreeMap::new();
+        device.insert(USE_COMPACT_LAYOUT.key.to_owned(), serde_json::json!(true));
+        let mut fresh = DisplayPrefs::default();
+        fresh.from_device_values(&device);
+        assert!(fresh.compact_layout);
     }
 
     #[test]

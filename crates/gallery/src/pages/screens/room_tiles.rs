@@ -52,7 +52,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// with the attribution under it), `locations_map_loading` (the same, the tiles still loading) and
 /// `locations_map_failed` (the same, the tile server failed: the plain layout, without picture),
 /// `room_tiles_irc` (a run, a message of another sender and an own one, in the IRC message layout)
-/// and `room_tiles_bubble` (the same rows in the message bubbles layout), with their
+/// and `room_tiles_bubble` (the same rows in the message bubbles layout), `room_tiles_compact`
+/// (the same rows in the compact Modern layout, every time shown on the name line), with their
 /// `_streamer` variants (the streamer mode on: the names are masked),
 /// `live_location_active` (a live share that runs, with its latest position and "Live until"),
 /// `live_location_ended` (the share is over: its last position and "Live location ended") and
@@ -78,6 +79,7 @@ pub fn page() -> Page {
             "room_tiles_bubble",
             "room_tiles_irc_streamer",
             "room_tiles_bubble_streamer",
+            "room_tiles_compact",
             "link_previews",
             "link_previews_disabled",
             "link_previews_image",
@@ -128,6 +130,11 @@ fn prefs_of(fixture: &str) -> DisplayPrefs {
         },
         "room_tiles_irc_streamer" => DisplayPrefs {
             layout: MessageLayout::Irc,
+            ..DisplayPrefs::default()
+        },
+        "room_tiles_compact" => DisplayPrefs {
+            compact_layout: true,
+            always_show_timestamps: true,
             ..DisplayPrefs::default()
         },
         "link_previews_disabled" => DisplayPrefs {

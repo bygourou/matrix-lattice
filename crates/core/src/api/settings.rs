@@ -122,6 +122,9 @@ bool_settings! {
     /// Device level: start with the window hidden. Lattice's own key (Element Desktop only has the
     /// `--hidden` argument). Read before the window opens, so a change applies on the next start.
     START_MINIMISED = "Lattice.startMinimised", false;
+    /// Device level, Element's key: the compact Modern layout (tighter rows, smaller avatars, the
+    /// time on the name line). Only the Modern layout uses it.
+    USE_COMPACT_LAYOUT = "useCompactLayout", false;
     /// Device level, Element's key: show the tray icon and hide the window to it on close.
     MINIMISE_TO_TRAY = "Electron.showTrayIcon", true;
     /// Device level, Element's key: render with the GPU. Read before the window opens, so a change
@@ -293,5 +296,13 @@ mod tests {
         assert!(!SEND_READ_RECEIPTS.read(Some(&serde_json::json!(false))));
         assert!(ALL_ROOMS_IN_HOME.read(Some(&serde_json::json!(true))));
         assert!(!ALL_ROOMS_IN_HOME.read(Some(&serde_json::json!("yes"))));
+    }
+
+    #[test]
+    fn compact_layout_is_elements_device_key_off_by_default() {
+        assert_eq!(USE_COMPACT_LAYOUT.key, "useCompactLayout");
+        assert!(!USE_COMPACT_LAYOUT.read(None));
+        assert!(USE_COMPACT_LAYOUT.read(Some(&serde_json::json!(true))));
+        assert!(!USE_COMPACT_LAYOUT.read(Some(&serde_json::json!("yes"))));
     }
 }

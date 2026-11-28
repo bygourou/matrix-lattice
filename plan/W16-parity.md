@@ -8,7 +8,7 @@ Format: `plan/FORMAT.md`. One brief per item (explorer outline → haiku impleme
 - [ ] 16.3 Threads activity centre (space bar entry, unread threads across rooms)
 - [ ] 16.4 Room list: pin (favourite order) and move to space (context menu)
 - [ ] 16.5 Rich-text toolbar: lists, code blocks, mention pills (finish 5.7)
-- [ ] 16.6 Compact layout (Appearance › layout; timeline density)
+- [x] 16.6 Compact layout (Appearance › layout; timeline density). Done: device toggle `useCompactLayout` (Modern only), Modern tiles honour it; font family override still missing.
 - [ ] 16.7 Custom emoji in chat effects
 - [ ] 16.8 Live location against the local Synapse (fix what breaks)
 - [ ] 16.9 Legacy 1:1 VoIP (8.6)

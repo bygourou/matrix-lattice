@@ -42,6 +42,11 @@ const TIMELINE_MAX_WIDTH: f32 = 1200.0;
 /// Top padding of the first row of a group (logical px). The rows that continue a group have none.
 const GROUP_TOP: f32 = 14.0;
 
+/// The compact Modern layout (Element's compact option): the top padding of a group's first row
+/// and the avatar beside its name (logical px). The time sits on the name line.
+const GROUP_TOP_COMPACT: f32 = 4.0;
+const AVATAR_COMPACT: f32 = 20.0;
+
 /// Space above and below each line of a row (logical px), and the height of one line of body
 /// text. Element's group layout.
 const LINE_TOP: f32 = 1.0;
@@ -98,19 +103,27 @@ fn group<'a>(
     emoji: &dyn Fn(&str) -> Option<Handle>,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
+    let compact = prefs.compact_layout;
+    let (top, avatar_size) = group_metrics(compact, place.continuation);
+    let show_time = place.hovered || prefs.always_show_timestamps;
     let body_row = row![body].push(decorations::inline(event, tokens));
     let mut lines = column![];
     if !place.continuation {
         // The name line is as high as the avatar beside it, so the body (and the time in the
-        // gutter) start just below both.
-        let head = container(
-            text(state::name(event, &event.sender))
-                .size(tokens.font.size_body_md)
-                .font(fonts::weight(tokens.font.weight_semibold))
-                .color(name_colour(event.sender.as_str(), tokens)),
-        )
-        .height(Length::Fixed(AVATAR))
-        .align_y(iced::alignment::Vertical::Center);
+        // gutter) start just below both. The compact layout puts the time on this line.
+        let name = text(state::name(event, &event.sender))
+            .size(tokens.font.size_body_md)
+            .font(fonts::weight(tokens.font.weight_semibold))
+            .color(name_colour(event.sender.as_str(), tokens));
+        let mut name_line = row![name]
+            .spacing(tokens.space.x2)
+            .align_y(iced::alignment::Vertical::Center);
+        if compact && show_time {
+            name_line = name_line.push(time_text(event, prefs, tokens));
+        }
+        let head = container(name_line)
+            .height(Length::Fixed(avatar_size))
+            .align_y(iced::alignment::Vertical::Center);
         lines = lines.push(head).push(decorations::above(event, tokens));
     }
     lines = lines.push(body_row).push(decorations::below(
@@ -121,19 +134,20 @@ fn group<'a>(
         emoji,
         tokens,
     ));
-    let show_time = place.hovered || prefs.always_show_timestamps;
     // The gutter: the avatar beside the name line of a group's first row, then the time beside
     // the first body line, while the row is hovered or on every row when the account shows all
-    // times (Element's group layout).
+    // times (Element's group layout). The compact layout's first row has its time on the name line.
     let mut gutter = column![].width(Length::Fixed(GUTTER));
     if !place.continuation {
         let avatar = Avatar::new(event.sender.as_str(), event.sender_name.as_deref())
             .mxc(event.sender_avatar.as_ref().map(|media| &media.uri))
-            .size(AVATAR)
+            .size(avatar_size)
             .view();
         gutter = gutter.push(container(avatar).padding(Padding::new(0.0).left(tokens.space.x2)));
     }
-    if show_time {
+    if compact && !place.continuation {
+        // The time is on the name line.
+    } else if show_time {
         gutter = gutter.push(time_text(event, prefs, tokens));
     } else {
         // The time's place is kept when it is hidden, so hovering a row never changes its height.
@@ -145,11 +159,22 @@ fn group<'a>(
         place.hovered,
         tokens,
     );
-    let top = if place.continuation { 0.0 } else { GROUP_TOP };
     container(line)
         .width(Length::Fill)
         .padding(Padding::new(0.0).top(top))
         .into()
+}
+
+/// The top padding and the avatar size of a group's row: the compact layout's are smaller, and
+/// the rows that continue a group have no top padding.
+fn group_metrics(compact: bool, continuation: bool) -> (f32, f32) {
+    let top = match (continuation, compact) {
+        (true, _) => 0.0,
+        (false, true) => GROUP_TOP_COMPACT,
+        (false, false) => GROUP_TOP,
+    };
+    let avatar = if compact { AVATAR_COMPACT } else { AVATAR };
+    (top, avatar)
 }
 
 /// The IRC layout: one line per message, with the time, then the sender's name in a fixed column
@@ -541,6 +566,74 @@ mod tests {
             panic!("not an event");
         };
         assert_eq!(body(event), "* Alice waves");
+    }
+
+    fn event_of_row(row: &TimelineItem) -> &EventItem {
+        let TimelineItemKind::Event(event) = &row.kind else {
+            panic!("not an event");
+        };
+        event
+    }
+
+    fn no_emoji(_: &str) -> Option<Handle> {
+        None
+    }
+
+    /// Builds the tile of `event` in `prefs` (the view is built, not drawn).
+    fn render(event: &EventItem, place: Place, prefs: &DisplayPrefs) {
+        let body: Element<'_, app::Message> = iced::widget::text("Hello").into();
+        let _ = view(event, place, body, None, prefs, &no_emoji, &Tokens::light());
+    }
+
+    #[test]
+    fn compact_group_has_smaller_top_and_avatar() {
+        let (compact_top, compact_avatar) = group_metrics(true, false);
+        let (top, avatar) = group_metrics(false, false);
+        assert!(compact_top < top);
+        assert!(compact_avatar < avatar);
+        assert_eq!(group_metrics(true, true).0, 0.0);
+        assert_eq!(group_metrics(false, true).0, 0.0);
+    }
+
+    #[test]
+    fn compact_group_renders_first_and_continuation_rows() {
+        let row = text_at("a", "@alice:x", 0);
+        let event = event_of_row(&row);
+        let compact = DisplayPrefs {
+            layout: MessageLayout::Group,
+            compact_layout: true,
+            ..DisplayPrefs::default()
+        };
+        let always = DisplayPrefs {
+            always_show_timestamps: true,
+            ..compact
+        };
+        for prefs in [compact, always] {
+            for continuation in [false, true] {
+                for hovered in [false, true] {
+                    let place = Place {
+                        continuation,
+                        hovered,
+                        thread_link: false,
+                    };
+                    render(event, place, &prefs);
+                }
+            }
+        }
+        // The same row in the layout of the switch off, so the toggle changes only the metrics.
+        let plain = DisplayPrefs {
+            compact_layout: false,
+            ..compact
+        };
+        render(
+            event,
+            Place {
+                continuation: false,
+                hovered: true,
+                thread_link: false,
+            },
+            &plain,
+        );
     }
 
     #[test]

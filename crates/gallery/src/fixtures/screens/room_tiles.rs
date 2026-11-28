@@ -46,7 +46,8 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         "room_tiles_irc"
         | "room_tiles_bubble"
         | "room_tiles_irc_streamer"
-        | "room_tiles_bubble_streamer" => layouts(),
+        | "room_tiles_bubble_streamer"
+        | "room_tiles_compact" => layouts(),
         "link_previews" | "link_previews_disabled" => link_previews(),
         "link_previews_image" => link_previews_image(),
         "link_quotes" | "link_quotes_loading" => link_quotes(),

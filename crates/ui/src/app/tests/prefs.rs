@@ -557,6 +557,7 @@ fn refused_set_keeps_app_prefs() {
         mode: Mode::Dark,
         high_contrast: true,
         font_scale: 1.25,
+        compact_layout: false,
     };
 
     let _ = app.update(core_event(Event::Error {
@@ -571,6 +572,7 @@ fn refused_set_keeps_app_prefs() {
             mode: Mode::Dark,
             high_contrast: true,
             font_scale: 1.25,
+            compact_layout: false,
         }
     );
 }
@@ -621,6 +623,7 @@ fn theme_tokens_forced_dark_high_contrast_ignores_system() {
         mode: Mode::Dark,
         high_contrast: true,
         font_scale: 1.0,
+        compact_layout: false,
     };
 
     assert_eq!(

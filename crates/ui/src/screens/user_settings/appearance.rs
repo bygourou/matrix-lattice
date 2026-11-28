@@ -5,7 +5,7 @@
 
 use iced::Element;
 use iced::widget::column;
-use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
+use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt, USE_COMPACT_LAYOUT};
 use lattice_core::api::{Command, Event, RequestId};
 use serde_json::{Value, json};
 
@@ -21,6 +21,8 @@ pub const THEME_KEY: &str = "theme";
 pub const HIGH_CONTRAST_KEY: &str = "high_contrast";
 /// Device setting: the text size, a number (`1.0` is the default).
 pub const FONT_SCALE_KEY: &str = "font_scale";
+/// Device setting: the compact Modern layout, a boolean (Element's `useCompactLayout`).
+pub const COMPACT_KEY: &str = USE_COMPACT_LAYOUT.key;
 
 /// The level a key of this tab is stored at: the message layout is an account setting, the
 /// others are device settings.
@@ -47,6 +49,8 @@ pub struct Prefs {
     pub high_contrast: bool,
     /// The text size, a factor of the default (one of [`FONT_SCALES`]).
     pub font_scale: f32,
+    /// The compact Modern layout (see [`COMPACT_KEY`]).
+    pub compact_layout: bool,
 }
 
 impl Default for Prefs {
@@ -55,6 +59,7 @@ impl Default for Prefs {
             mode: Mode::System,
             high_contrast: false,
             font_scale: 1.0,
+            compact_layout: false,
         }
     }
 }
@@ -83,6 +88,11 @@ impl Prefs {
                     .and_then(scale_of)
                     .unwrap_or(defaults.font_scale);
             }
+            COMPACT_KEY => {
+                self.compact_layout = value
+                    .and_then(Value::as_bool)
+                    .unwrap_or(defaults.compact_layout);
+            }
             _ => return false,
         }
         *self != before
@@ -100,6 +110,7 @@ impl Prefs {
             THEME_KEY => json!(mode_name(self.mode)),
             HIGH_CONTRAST_KEY => json!(self.high_contrast),
             FONT_SCALE_KEY => scale_value(self.font_scale),
+            COMPACT_KEY => json!(self.compact_layout),
             _ => Value::Null,
         }
     }
@@ -194,6 +205,8 @@ pub enum Message {
     HighContrast(bool),
     /// Chooses the text size.
     FontScale(FontScale),
+    /// Turns the compact Modern layout on or off.
+    Compact(bool),
 }
 
 impl State {
@@ -205,7 +218,7 @@ impl State {
     /// Queues the reads of the three appearance settings, and the account read of the message
     /// layout (all the account settings, one request).
     pub fn load(&mut self, outbox: &mut Vec<Command>) {
-        for key in [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY] {
+        for key in [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY, COMPACT_KEY] {
             let request = RequestId::next();
             self.loads.push(request);
             outbox.push(Command::Settings(SettingsCmd::Get {
@@ -325,6 +338,7 @@ impl State {
             Message::Theme(mode) => self.choose(THEME_KEY, json!(mode_name(mode)), outbox),
             Message::Layout(layout) => self.choose(LAYOUT_KEY, json!(layout.key()), outbox),
             Message::HighContrast(on) => self.choose(HIGH_CONTRAST_KEY, json!(on), outbox),
+            Message::Compact(on) => self.choose(COMPACT_KEY, json!(on), outbox),
             Message::FontScale(FontScale(scale)) => {
                 self.choose(FONT_SCALE_KEY, scale_value(scale), outbox);
             }
@@ -380,6 +394,12 @@ impl State {
             radio::radio_group(&themes, Some(self.prefs.mode), Message::Theme),
             heading(&tokens, t!("w10-layout-title")),
             radio::radio_group(&layouts, Some(self.layout), Message::Layout),
+            // Element's compact option is offered by the Modern layout only.
+            toggle::toggle(
+                t!("w16-layout-compact"),
+                self.prefs.compact_layout,
+                (self.layout == MessageLayout::Group).then_some(Message::Compact),
+            ),
             toggle::toggle(
                 t!("w6-user-settings-appearance-high-contrast"),
                 self.prefs.high_contrast,
@@ -507,6 +527,7 @@ mod tests {
             mode: Mode::Dark,
             high_contrast: true,
             font_scale: 1.5,
+            compact_layout: false,
         };
 
         assert!(prefs.apply(THEME_KEY, Some(&json!(3))));
@@ -520,6 +541,7 @@ mod tests {
             mode: Mode::Dark,
             high_contrast: true,
             font_scale: 1.5,
+            compact_layout: false,
         };
         assert!(prefs.apply(THEME_KEY, None));
         assert!(prefs.apply(HIGH_CONTRAST_KEY, None));
@@ -558,6 +580,7 @@ mod tests {
             mode: Mode::Dark,
             high_contrast: true,
             font_scale: 1.0,
+            compact_layout: false,
         };
         assert_eq!(forced_dark_hc.tokens(Variant::Light), Tokens::dark_hc());
     }
@@ -587,7 +610,10 @@ mod tests {
 
         let loads = loads_of(&outbox);
         let keys: Vec<&str> = loads.iter().map(|(_, key)| key.as_str()).collect();
-        assert_eq!(keys, [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY]);
+        assert_eq!(
+            keys,
+            [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY, COMPACT_KEY]
+        );
         assert!(outbox.iter().all(|command| matches!(
             command,
             Command::Settings(SettingsCmd::Get {
@@ -759,6 +785,58 @@ mod tests {
     }
 
     #[test]
+    fn compact_applies_the_device_value() {
+        let mut prefs = Prefs::default();
+        assert!(!prefs.compact_layout);
+        assert!(prefs.apply(COMPACT_KEY, Some(&json!(true))));
+        assert!(prefs.compact_layout);
+        assert!(prefs.apply(COMPACT_KEY, None));
+        assert!(!prefs.compact_layout);
+        assert!(!prefs.apply(COMPACT_KEY, Some(&json!(false))));
+    }
+
+    #[test]
+    fn choose_compact_persists_on_this_device() {
+        let mut state = State::new();
+        let mut outbox = Vec::new();
+
+        state.update(Message::Compact(true), &mut outbox);
+
+        assert!(state.prefs.compact_layout);
+        let (request, key, value) = only_set(&outbox);
+        assert_eq!(key, COMPACT_KEY);
+        assert_eq!(value, json!(true));
+        assert_eq!(
+            state.pending.first().map(|write| write.request),
+            Some(request)
+        );
+        assert!(outbox.iter().all(|command| !matches!(
+            command,
+            Command::Settings(SettingsCmd::Set {
+                level: SettingLevel::Account,
+                ..
+            })
+        )));
+    }
+
+    #[test]
+    fn compact_answer_from_load_is_shown() {
+        let mut state = State::new();
+        let mut outbox = Vec::new();
+        state.load(&mut outbox);
+        let request = loads_of(&outbox)
+            .into_iter()
+            .find(|(_, key)| key == COMPACT_KEY)
+            .map(|(request, _)| request)
+            .expect("a compact read");
+
+        state.on_event(&answer(request, COMPACT_KEY, Some(json!(true))));
+
+        assert!(state.prefs.compact_layout);
+        assert!(state.confirmed.compact_layout);
+    }
+
+    #[test]
     fn value_answer_sets_prefs() {
         let mut state = State::new();
         let mut outbox = Vec::new();
@@ -776,7 +854,11 @@ mod tests {
 
         assert_eq!(state.prefs.mode, Mode::Dark);
         assert!(state.prefs.high_contrast);
-        assert_eq!(state.loads.len(), 1, "the font size is still awaited");
+        assert_eq!(
+            state.loads.len(),
+            2,
+            "the font size and the compact layout are still awaited"
+        );
     }
 
     #[test]
