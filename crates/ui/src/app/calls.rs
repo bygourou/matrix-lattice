@@ -697,7 +697,14 @@ impl App {
             LegacyEndReason::AnsweredElsewhere => {
                 self.info_toast(t!("w16-voip-ended-answered-elsewhere"));
             }
-            LegacyEndReason::Failed => self.error_toast(t!("w16-voip-ended-failed")),
+            LegacyEndReason::Failed => {
+                // An error toast stays until dismissed by default: this one goes on its own.
+                let id = self.next_toast_id;
+                self.next_toast_id = self.next_toast_id.wrapping_add(1);
+                let toast = Toast::new(id, Kind::Error, t!("w16-voip-ended-failed"))
+                    .duration(Some(std::time::Duration::from_secs(8)));
+                self.shell.push_toast(toast);
+            }
             LegacyEndReason::Hangup | LegacyEndReason::Rejected => {}
         }
     }

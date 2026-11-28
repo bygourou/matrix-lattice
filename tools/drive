@@ -116,10 +116,13 @@ case "${1:-}" in
     if [ "$restoring" = 1 ] && [ -n "$user" ] && [ -n "$prev" ] && [ "$user" != "$prev" ]; then
       die "$name holds the data of $prev: start it with --fresh to sign in as $user"
     fi
-    if [ "$fresh" = 1 ]; then rm -rf "$d"; fi
-    # What a restart keeps: the profile (data, cache), the secrets, the shots and the account name.
+    # --fresh drops everything but the logs; a restart keeps the profile (data, cache), the secrets,
+    # the shots, the account name and the logs.
+    if [ "$fresh" = 1 ]; then
+      [ -d "$d" ] && find "$d" -mindepth 1 -maxdepth 1 ! -name 'log*' -exec rm -rf {} +
+    fi
     [ -d "$d" ] && find "$d" -mindepth 1 -maxdepth 1 ! -name data ! -name cache ! -name 'secrets.enc*' \
-      ! -name shots ! -name user -exec rm -rf {} +
+      ! -name shots ! -name user ! -name 'log*' -exec rm -rf {} +
     if ! curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1; then
       (cd testing && ./setup.sh >/dev/null 2>&1 && docker compose up -d >/dev/null 2>&1)
       for _ in $(seq 1 90); do curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1 && break; sleep 1; done
@@ -152,6 +155,10 @@ case "${1:-}" in
     for opener in gio gvfs-open gnome-open kde-open kde-open5 exo-open wslview sensible-browser x-www-browser; do
       ln -sf xdg-open "$d/bin/$opener"
     done
+    # Keep the logs of the last three starts: log is the current one, log.1 the previous, log.3 the oldest.
+    rm -f "$d/log.3"
+    for i in 2 1; do [ -f "$d/log.$i" ] && mv "$d/log.$i" "$d/log.$((i + 1))"; done
+    [ -f "$d/log" ] && mv "$d/log" "$d/log.1"
     PATH="$d/bin:$PATH" ICED_BACKEND=tiny-skia setsid nohup "$bin" --drive "$d" --size "$size" >"$d/log" 2>&1 < /dev/null &
     echo $! > "$d/pid"
     for _ in $(seq 1 150); do
