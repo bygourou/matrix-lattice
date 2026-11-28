@@ -20,4 +20,4 @@ itself gives the task, the files to write, and the report length.
 9. When resuming a dead predecessor's work, read `git log main..` and `git diff` first.
 10. Report in the line count the brief gives.
 11. Live checks (`tools/drive`): use fresh users per task (`--user <name> --fresh`). Never
-    reset the alice/bob keys. Stop all your sessions at the end (`tools/drive stop --all`).
+    reset the alice/bob keys. Stop only your own sessions at the end (`tools/drive stop <name>`); never `stop --all`, other lanes share the machine.

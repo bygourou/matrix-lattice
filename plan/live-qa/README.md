@@ -7,7 +7,7 @@ Run everything from the repo root. Each command prints a short reply (at most 20
 - Build once if `tools/drive ls` fails with "no binary": `tools/drive build` (slow, 600000 ms timeout).
 - Start: `tools/drive start <area>-alice --user alice` (signs in by itself, ~10 s), and
   `tools/drive start <area>-bob --user bob` for a second person. Without `--user` you get a signed-out app.
-- Stop: `tools/drive stop <area>-alice` (and `-bob`), or `tools/drive stop --all`. `tools/drive ls` lists running ones.
+- Stop: `tools/drive stop <area>-alice` (and `-bob`) (only your own; never `stop --all`, other lanes share the machine). `tools/drive ls` lists running ones.
 - Restart: `tools/drive restart <area>-alice` (stop, then start again with the data kept), for reconnect checks.
   A restored session needs no sign-in: the reply says `already signed in as alice (session restored, ...)`.
   The device is the same, so the history from before the restart still decrypts.
