@@ -136,6 +136,11 @@ pub struct State {
     attach_open: bool,
     /// The format bar, while it is shown above the editor. Not saved: it starts hidden.
     show_formatting: bool,
+    /// The link dialog of rich mode, while it is open (see [`LinkForm`]).
+    link_form: Option<LinkForm>,
+    /// The ids of the link dialog's text and URL fields, for the focus.
+    link_text_field: Id,
+    link_url_field: Id,
     /// The thread the composer writes to (its root), `None` for the main timeline.
     thread: Option<EventId>,
     /// The saved emoji recents, most recent first.
@@ -236,6 +241,27 @@ struct ExternalPopup {
     items: Vec<menu::Item<Message>>,
 }
 
+/// The link dialog of rich mode (Element's link modal): the URL, and the text when the selection
+/// is empty. Open over the composer until saved, removed or cancelled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LinkForm {
+    /// The text of the link, asked for when `show_text`.
+    text: String,
+    /// The URL of the link.
+    url: String,
+    /// Whether the selection is already in a link: the dialog edits it, and Remove shows.
+    editing: bool,
+    /// Whether the dialog asks for the text too (the selection is empty).
+    show_text: bool,
+}
+
+impl LinkForm {
+    /// Save needs a URL, and the text when it is asked for.
+    fn can_save(&self) -> bool {
+        !self.url.trim().is_empty() && (!self.show_text || !self.text.trim().is_empty())
+    }
+}
+
 /// A user picked in the `@` popup, shown as a pill: the label is the text the pill covers.
 #[derive(Debug, Clone, PartialEq)]
 struct Pill {
@@ -297,6 +323,9 @@ impl State {
             picker_field,
             attach_open: false,
             show_formatting: false,
+            link_form: None,
+            link_text_field: Id::new("composer.link-text"),
+            link_url_field: Id::new("composer.link-url"),
             thread: None,
             recent: Vec::new(),
             tone: 0,
@@ -394,6 +423,18 @@ pub enum Message {
     ToggleRich,
     /// A button of the rich text format bar: applies the action to the selection.
     RichFormat(RichAction),
+    /// The link button of the rich text format bar: opens the link dialog, or closes it.
+    LinkOpen,
+    /// The text field of the link dialog changed.
+    LinkText(String),
+    /// The URL field of the link dialog changed.
+    LinkUrl(String),
+    /// Save of the link dialog: links the selection (or the text the dialog gives) and closes it.
+    LinkSave,
+    /// Remove of the link dialog: removes the link at the selection and closes the dialog.
+    LinkRemove,
+    /// Cancel of the link dialog: closes it, the text is unchanged.
+    LinkCancel,
     /// The debounce of a draft save ran out: saves the draft when `generation` is still the
     /// current one (see [`State::schedule_draft`]).
     DraftTick(u64),

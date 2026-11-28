@@ -2,3 +2,11 @@
 w16-invite-retry = Andramo indray
 w16-space-add-action = Ametraka
 w16-space-cancel = Hanafoana
+w16-rt-link-button = Ampidiro rohy
+w16-rt-link-title-create = Mamorona rohy
+w16-rt-link-title-edit = Ahitsio rohy
+w16-rt-link-text = Text
+w16-rt-link-url = Rohy
+w16-rt-link-remove = Esorina
+w16-rt-link-cancel = Hanafoana
+w16-rt-link-save = Hitahiry

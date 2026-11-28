@@ -2,3 +2,6 @@
 w16-invite-retry = נסה שוב
 w16-space-add-action = הוספה
 w16-space-cancel = ביטול
+w16-rt-link-remove = הסר
+w16-rt-link-cancel = ביטול
+w16-rt-link-save = שמירה

@@ -2,3 +2,11 @@
 w16-invite-retry = Thử lại
 w16-space-add-action = Thêm
 w16-space-cancel = Huỷ bỏ
+w16-rt-link-button = Chèn liên kết
+w16-rt-link-title-create = Tạo liên kết
+w16-rt-link-title-edit = Sửa liên kết
+w16-rt-link-text = Chữ
+w16-rt-link-url = Liên kết
+w16-rt-link-remove = Xoá
+w16-rt-link-cancel = Huỷ bỏ
+w16-rt-link-save = Lưu

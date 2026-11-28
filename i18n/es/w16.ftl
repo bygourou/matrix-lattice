@@ -2,3 +2,11 @@
 w16-invite-retry = Intentarlo de nuevo
 w16-space-add-action = Añadir
 w16-space-cancel = Cancelar
+w16-rt-link-button = Insertar enlace
+w16-rt-link-title-create = Crear un enlace
+w16-rt-link-title-edit = Editar enlace
+w16-rt-link-text = Texto
+w16-rt-link-url = Enlace
+w16-rt-link-remove = Eliminar
+w16-rt-link-cancel = Cancelar
+w16-rt-link-save = Guardar

@@ -2,3 +2,7 @@
 w16-invite-retry = Probeer opnieuw
 w16-space-add-action = Toevoegen
 w16-space-cancel = Annuleer
+w16-rt-link-button = Koppeling invoegen
+w16-rt-link-remove = Verwijderen
+w16-rt-link-cancel = Annuleer
+w16-rt-link-save = Opslaan

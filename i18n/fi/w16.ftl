@@ -2,3 +2,11 @@
 w16-invite-retry = Yritä uudelleen
 w16-space-add-action = Lisää
 w16-space-cancel = Peruuta
+w16-rt-link-button = Lisää linkki
+w16-rt-link-title-create = Luo linkki
+w16-rt-link-title-edit = Muokkaa linkkiä
+w16-rt-link-text = Teksti
+w16-rt-link-url = Linkki
+w16-rt-link-remove = Poista
+w16-rt-link-cancel = Peruuta
+w16-rt-link-save = Tallenna

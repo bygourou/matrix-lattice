@@ -2,3 +2,6 @@
 w16-invite-retry = Reprovu
 w16-space-add-action = Aldoni
 w16-space-cancel = Nuligi
+w16-rt-link-remove = Forigi
+w16-rt-link-cancel = Nuligi
+w16-rt-link-save = Konservi

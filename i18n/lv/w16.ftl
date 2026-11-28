@@ -2,3 +2,11 @@
 w16-invite-retry = Mēģiniet vēlreiz
 w16-space-add-action = Pievienot
 w16-space-cancel = Atcelt
+w16-rt-link-button = Ievietot saiti
+w16-rt-link-title-create = Izveidot saiti
+w16-rt-link-title-edit = Rediģēt saiti
+w16-rt-link-text = Teksts
+w16-rt-link-url = Saite
+w16-rt-link-remove = Dzēst
+w16-rt-link-cancel = Atcelt
+w16-rt-link-save = Saglabāt

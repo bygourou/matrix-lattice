@@ -2,3 +2,7 @@
 w16-invite-retry = სცადეთ კიდევ ერთხელ
 w16-space-add-action = რჩეულებში
 w16-space-cancel = გაუქმება
+w16-rt-link-url = Ბმული
+w16-rt-link-remove = წაშლა
+w16-rt-link-cancel = გაუქმება
+w16-rt-link-save = შენახვა

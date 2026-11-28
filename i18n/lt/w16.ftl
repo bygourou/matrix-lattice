@@ -2,3 +2,9 @@
 w16-invite-retry = Bandykite vėl
 w16-space-add-action = Pridėti
 w16-space-cancel = Atšaukti
+w16-rt-link-button = Įterpti nuorodą
+w16-rt-link-title-edit = Redaguoti nuorodą
+w16-rt-link-url = Nuoroda
+w16-rt-link-remove = Pašalinti
+w16-rt-link-cancel = Atšaukti
+w16-rt-link-save = Išsaugoti

@@ -2,3 +2,11 @@
 w16-invite-retry = Riprovoni
 w16-space-add-action = Shtojeni
 w16-space-cancel = Anuloje
+w16-rt-link-button = Futni lidhje
+w16-rt-link-title-create = Krijoni një lidhje
+w16-rt-link-title-edit = Përpunoni lidhje
+w16-rt-link-text = Tekst
+w16-rt-link-url = Lidhje
+w16-rt-link-remove = Hiqe
+w16-rt-link-cancel = Anuloje
+w16-rt-link-save = Ruaje

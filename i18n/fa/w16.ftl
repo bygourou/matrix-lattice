@@ -2,3 +2,6 @@
 w16-invite-retry = دوباره امتحان کنید
 w16-space-add-action = افزودن
 w16-space-cancel = لغو
+w16-rt-link-remove = حذف کن
+w16-rt-link-cancel = لغو
+w16-rt-link-save = ذخیره

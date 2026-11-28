@@ -2,3 +2,11 @@
 w16-invite-retry = 再試一次
 w16-space-add-action = 新增
 w16-space-cancel = 取消
+w16-rt-link-button = 插入連結
+w16-rt-link-title-create = 建立連結
+w16-rt-link-title-edit = 編輯連結
+w16-rt-link-text = 文字
+w16-rt-link-url = 連結
+w16-rt-link-remove = 移除
+w16-rt-link-cancel = 取消
+w16-rt-link-save = 儲存

@@ -6,8 +6,13 @@ Format: `plan/FORMAT.md`. One brief per item (explorer outline → haiku impleme
 - [ ] 16.1 Scheduled send (composer menu, list/cancel pending, MSC4140 delayed events if the server supports it)
 - [x] 16.2 Invite rules (Settings › Security: who can invite me; account data `m.invite_permission_config`) — gap: no client-side hiding of blocked invites and no per-user/server lists; Element has neither (server enforces the block, UI is one switch)
 - [ ] 16.3 Threads activity centre (space bar entry, unread threads across rooms)
+<<<<<<< HEAD
 - [x] 16.4 Room list: pin (favourite order) and move to space (context menu). Done: pin is the existing Favourite toggle (Element's room menu has no reorder); Add/Move to space dialog (`room_list/space_picker.rs`, `RoomsCmd::SpaceTargets` / `MoveToSpace`).
 - [ ] 16.5 Rich-text toolbar: lists, code blocks, mention pills (finish 5.7)
+=======
+- [ ] 16.4 Room list: pin (favourite order) and move to space (context menu)
+- [x] 16.5 Rich-text toolbar: lists, code blocks, mention pills (finish 5.7). Done: Enter/Tab list keys, Ctrl+E code, link dialog, pills in rich mode, gallery `rich_lists`/`rich_link`; plain body still tag-stripped, see contract request w16-1.
+>>>>>>> ws/w16-richtext
 - [x] 16.6 Compact layout (Appearance › layout; timeline density). Done: device toggle `useCompactLayout` (Modern only), Modern tiles honour it; font family override still missing.
 - [ ] 16.7 Custom emoji in chat effects
 - [ ] 16.8 Live location against the local Synapse (fix what breaks)

@@ -1,4 +1,5 @@
 use super::*;
+use crate::widgets::text_field::text_field;
 
 /// The label of a Markdown link: the characters Markdown reads as markup (`\`, brackets, emphasis,
 /// code and strikethrough marks) are escaped, so that the link text is the label.
@@ -151,8 +152,6 @@ pub(super) fn rich_format_bar<'a>(
         (enabled && state != ActionState::Disabled)
             .then(|| app::Message::Composer(Message::RichFormat(action)))
     };
-    // Remove links has no state of its own in the model: it always applies (it does nothing
-    // without a link).
     let actions = [
         (
             RichGlyph::Icon(Icon::Bold),
@@ -220,12 +219,6 @@ pub(super) fn rich_format_bar<'a>(
             RichAction::Unindent,
             t!("w11-composer-format-unindent"),
         ),
-        (
-            RichGlyph::Icon(Icon::Link),
-            ActionState::Enabled,
-            RichAction::RemoveLinks,
-            t!("w11-composer-format-remove-links"),
-        ),
     ];
     let buttons = actions.into_iter().map(|(glyph, state, action, label)| {
         rich_button(
@@ -235,10 +228,73 @@ pub(super) fn rich_format_bar<'a>(
             &label,
         )
     });
-    Row::with_children(buttons)
+    // The link button opens the link dialog (see `link_form_view`), so it is not a `RichAction`.
+    let link_press = (enabled && states.link != ActionState::Disabled)
+        .then(|| app::Message::Composer(Message::LinkOpen));
+    let link = rich_button(
+        RichGlyph::Icon(Icon::Link),
+        states.link == ActionState::Reversed,
+        link_press,
+        &t!("w16-rt-link-button"),
+    );
+    Row::with_children(buttons.chain(std::iter::once(link)))
         .spacing(tokens.space.x1)
         .align_y(Alignment::Center)
         .into()
+}
+
+/// The link dialog of rich mode (Element's link modal), above the editor: the text field when the
+/// selection is empty, the URL field, then Remove (when the selection is in a link), Cancel and
+/// Save. Enter in a field saves; Save is disabled until the dialog is complete.
+pub(super) fn link_form_view<'a>(
+    form: &LinkForm,
+    text_id: Id,
+    url_id: Id,
+) -> Element<'a, app::Message> {
+    let tokens = theme::active();
+    let msg = |message: Message| app::Message::Composer(message);
+    let title = if form.editing {
+        t!("w16-rt-link-title-edit")
+    } else {
+        t!("w16-rt-link-title-create")
+    };
+    let mut column = Column::new().spacing(tokens.space.x2).push(text(title));
+    if form.show_text {
+        let field = text_field(
+            Some(&t!("w16-rt-link-text")),
+            &form.text,
+            "",
+            move |value| msg(Message::LinkText(value)),
+        )
+        .id(text_id)
+        .on_submit(msg(Message::LinkSave));
+        column = column.push(field);
+    }
+    let url = text_field(
+        Some(&t!("w16-rt-link-url")),
+        &form.url,
+        "https://",
+        move |value| msg(Message::LinkUrl(value)),
+    )
+    .id(url_id)
+    .on_submit(msg(Message::LinkSave));
+    let mut buttons = Row::new().spacing(tokens.space.x2);
+    if form.editing {
+        buttons = buttons.push(button::destructive_secondary(
+            &t!("w16-rt-link-remove"),
+            Some(msg(Message::LinkRemove)),
+        ));
+    }
+    buttons = buttons
+        .push(button::secondary(
+            &t!("w16-rt-link-cancel"),
+            Some(msg(Message::LinkCancel)),
+        ))
+        .push(button::primary(
+            &t!("w16-rt-link-save"),
+            form.can_save().then(|| msg(Message::LinkSave)),
+        ));
+    column.push(url).push(buttons).into()
 }
 
 /// The rows of the spelling popover: one button per replacement, or a line saying there is none.
@@ -423,6 +479,13 @@ impl State {
                 Some(states) => stack.push(rich_format_bar(states, enabled)),
                 None => stack.push(format_bar(enabled)),
             };
+        }
+        if let Some(form) = &self.link_form {
+            stack = stack.push(link_form_view(
+                form,
+                self.link_text_field.clone(),
+                self.link_url_field.clone(),
+            ));
         }
         // The stack is inset like the composer box, so the banner text starts where the typed text
         // does; the rule above the box spans the pane.

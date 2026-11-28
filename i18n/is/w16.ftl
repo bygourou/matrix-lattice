@@ -2,3 +2,11 @@
 w16-invite-retry = Reyna aftur
 w16-space-add-action = Bæta við
 w16-space-cancel = Hætta við
+w16-rt-link-button = Setja inn tengil
+w16-rt-link-title-create = Búa til tengil
+w16-rt-link-title-edit = Breyta tengli
+w16-rt-link-text = Texti
+w16-rt-link-url = Tengill
+w16-rt-link-remove = Fjarlægja
+w16-rt-link-cancel = Hætta við
+w16-rt-link-save = Vista

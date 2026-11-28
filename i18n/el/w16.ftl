@@ -2,3 +2,8 @@
 w16-invite-retry = Προσπαθήστε ξανά
 w16-space-add-action = Προσθήκη
 w16-space-cancel = Ακύρωση
+w16-rt-link-button = Εισαγωγή συνδέσμου
+w16-rt-link-url = Σύνδεσμος
+w16-rt-link-remove = Αφαίρεση
+w16-rt-link-cancel = Ακύρωση
+w16-rt-link-save = Αποθήκευση

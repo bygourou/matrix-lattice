@@ -2,3 +2,7 @@
 w16-invite-retry = ລອງໃໝ່ອີກຄັ້ງ
 w16-space-add-action = ຕື່ມ
 w16-space-cancel = ຍົກເລີກ
+w16-rt-link-button = ໃສ່ລິ້ງ
+w16-rt-link-remove = ເອົາອອກ
+w16-rt-link-cancel = ຍົກເລີກ
+w16-rt-link-save = ບັນທຶກ

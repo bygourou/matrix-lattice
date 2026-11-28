@@ -2,3 +2,11 @@
 w16-invite-retry = Yeniden deneyin
 w16-space-add-action = Ekle
 w16-space-cancel = İptal
+w16-rt-link-button = Bağlantı ekle
+w16-rt-link-title-create = Bağlantı Oluştur
+w16-rt-link-title-edit = Bağlantıyı Düzenle
+w16-rt-link-text = Metin
+w16-rt-link-url = Bağlantı
+w16-rt-link-remove = Kaldır
+w16-rt-link-cancel = İptal
+w16-rt-link-save = Kaydet

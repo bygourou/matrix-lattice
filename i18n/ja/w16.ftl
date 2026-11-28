@@ -2,3 +2,11 @@
 w16-invite-retry = もう一度試す
 w16-space-add-action = 追加
 w16-space-cancel = キャンセル
+w16-rt-link-button = リンクを挿入
+w16-rt-link-title-create = リンクを作成
+w16-rt-link-title-edit = リンクを編集
+w16-rt-link-text = テキスト
+w16-rt-link-url = リンク
+w16-rt-link-remove = 削除
+w16-rt-link-cancel = キャンセル
+w16-rt-link-save = 保存
