@@ -485,3 +485,4 @@ w11-slash-snowfall = 입력한 메시지를 눈 내리는 효과와 함께 보�
 w11-slash-spaceinvaders = 입력한 메시지를 우주테마 효과와 함께 보냅니다.
 w11-slash-hearts = 지정된 메시지를 하트효과와 함께 전송합니다
 w11-sessions-verify = 확인
+w11-search-quick-heading = 메시지

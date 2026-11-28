@@ -483,3 +483,4 @@ w11-slash-snowfall = 发送指定消息时附加“下雪”特效
 w11-slash-spaceinvaders = 向指定消息发送具有“太空主题”的特效
 w11-slash-hearts = 向指定消息发送“爱心”
 w11-sessions-verify = 验证
+w11-search-quick-heading = 消息

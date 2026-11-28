@@ -485,3 +485,4 @@ w11-slash-snowfall = Kirim pesan dengan salju
 w11-slash-spaceinvaders = Kirim pesan dengan efek luar angkasa
 w11-slash-hearts = Kirim pesan dengan hati
 w11-sessions-verify = Lakukan verifikasi
+w11-search-quick-heading = Pesan

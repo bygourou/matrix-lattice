@@ -464,3 +464,4 @@ w11-slash-snowfall = Envía el mensaje con copos de nieve
 w11-slash-spaceinvaders = Envía un mensaje con efectos espaciales
 w11-slash-hearts = Envía corazones junto al mensaje
 w11-sessions-verify = Verificar
+w11-search-quick-heading = Mensajes

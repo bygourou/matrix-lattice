@@ -352,3 +352,4 @@ w11-slash-snowfall = Siunčia pateiktą žinutę su sniego krituliais
 w11-slash-spaceinvaders = Siunčia pateiktą žinutę su kosmoso temos efektu
 w11-slash-hearts = Siunčia pateiktą žinutę su širdelėmis
 w11-sessions-verify = Patvirtinti
+w11-search-quick-heading = Žinutės

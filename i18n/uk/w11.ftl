@@ -483,3 +483,4 @@ w11-slash-snowfall = Надсилає це повідомлення зі сні�
 w11-slash-spaceinvaders = Надсилає це повідомлення з космічними ефектами
 w11-slash-hearts = Надсилає це повідомлення з сердечками
 w11-sessions-verify = Звірити
+w11-search-quick-heading = Повідомлення

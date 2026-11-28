@@ -355,3 +355,4 @@ w11-slash-rainfall = שלח הודעה זו עם גשם נופל
 w11-slash-snowfall = שלח הודעה זו עם שלג נופל
 w11-slash-spaceinvaders = שולח את ההודעה הנתונה עם אפקט בנושא חלל
 w11-sessions-verify = אימות
+w11-search-quick-heading = הודעות

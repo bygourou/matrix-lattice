@@ -446,3 +446,4 @@ w11-slash-rainfall = Στέλνει το δεδομένο μήνυμα με βρ
 w11-slash-snowfall = Στέλνει το δεδομένο μήνυμα με χιονόπτωση
 w11-slash-spaceinvaders = Στέλνει το δεδομένο μήνυμα με εφέ διαστημικού θέματος
 w11-sessions-verify = Επαλήθευση
+w11-search-quick-heading = Μηνύματα

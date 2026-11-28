@@ -434,3 +434,4 @@ w11-slash-snowfall = メッセージを降雪と共に送信
 w11-slash-spaceinvaders = メッセージを宇宙のテーマのエフェクトと共に送信
 w11-slash-hearts = メッセージをハートと共に送信
 w11-sessions-verify = 認証
+w11-search-quick-heading = メッセージ

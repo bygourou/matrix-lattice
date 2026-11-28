@@ -138,6 +138,8 @@ pub enum Choice {
     Person(UserId),
     /// A public room we are not in: joined, then opened.
     Public(RoomId),
+    /// Search the messages for the query, in the message search.
+    Messages,
 }
 
 /// Dialog messages.
@@ -164,6 +166,8 @@ pub enum Message {
 pub enum Outcome {
     /// Open this room (selected in the room list).
     OpenRoom(RoomId),
+    /// Search the messages for this query (trimmed, not empty).
+    SearchMessages(String),
     /// Closed without a choice (Escape).
     Closed,
 }
@@ -345,6 +349,13 @@ impl State {
             }
         }
 
+        if self.searching() && !self.has_matches() {
+            list = list.push(
+                text(t!("w11-search-quick-searching"))
+                    .size(tokens.font.size_root)
+                    .color(colors.text_secondary),
+            );
+        }
         if self.shows_no_results() {
             list = list.push(
                 text(t!("w6-quick-switcher-no-results"))
@@ -422,9 +433,14 @@ impl State {
     /// Whether the dialog says "No results": nothing local or remote matches a query long
     /// enough to be searched, and no search is still awaited.
     fn shows_no_results(&self) -> bool {
-        self.sections.is_empty()
+        !self.has_matches()
             && self.query.trim().chars().count() >= MIN_SEARCH_CHARS
             && !self.searching()
+    }
+
+    /// Whether a room, a person or a public room matches (the message row does not count).
+    fn has_matches(&self) -> bool {
+        self.rows().any(|row| row.choice != Choice::Messages)
     }
 
     /// Stores the new query and, when it is long enough, asks the core for people and public
@@ -489,6 +505,10 @@ impl State {
         self.failed = false;
         match choice {
             Choice::Room(room) => self.finish(Outcome::OpenRoom(room)),
+            Choice::Messages => {
+                let query = self.query.trim().to_owned();
+                self.finish(Outcome::SearchMessages(query));
+            }
             Choice::Person(user) => {
                 let request = RequestId::next();
                 self.outbox.push(Command::Rooms(RoomsCmd::CreateDm {
@@ -589,6 +609,18 @@ impl State {
 
         let public: Vec<Row> = self.public_hits().into_iter().map(public_row).collect();
         push_section(&mut sections, t!("w6-quick-switcher-public"), public);
+
+        let term = self.query.trim();
+        if !term.is_empty() {
+            let row = Row {
+                choice: Choice::Messages,
+                avatar_id: "messages".to_owned(),
+                avatar: None,
+                name: t!("w11-search-quick-messages", query = term),
+                detail: String::new(),
+            };
+            push_section(&mut sections, t!("w11-search-quick-heading"), vec![row]);
+        }
 
         sections
     }
@@ -788,9 +820,13 @@ mod tests {
         state
     }
 
-    /// The results shown, in order.
+    /// The room, person and public room results shown, in order (not the message row).
     fn choices(state: &State) -> Vec<Choice> {
-        state.rows().map(|row| row.choice.clone()).collect()
+        state
+            .rows()
+            .map(|row| row.choice.clone())
+            .filter(|choice| *choice != Choice::Messages)
+            .collect()
     }
 
     /// The requests of the people and directory searches in the outbox, which must hold
@@ -937,15 +973,17 @@ mod tests {
     }
 
     #[test]
-    fn arrows_and_enter_do_nothing_without_results() {
+    fn arrows_and_enter_only_reach_the_message_row_without_results() {
         let mut state = typed(&[], "zzz");
         let _ = searches(&mut state);
         let _ = state.update(Message::MoveDown);
         let _ = state.update(Message::MoveUp);
-        assert_eq!(state.highlighted(), None);
+        assert_eq!(state.highlighted(), Some(&Choice::Messages));
         let _ = state.update(Message::Submit);
-        assert!(state.is_open());
-        assert_eq!(state.take_outcome(), None);
+        assert_eq!(
+            state.take_outcome(),
+            Some(Outcome::SearchMessages("zzz".to_owned()))
+        );
         assert!(state.take_outbox().is_empty());
     }
 
@@ -985,7 +1023,7 @@ mod tests {
 
         // The people answer arrives later and is shown above the public rooms.
         state.on_event(&users_answer(users, vec![user("@alice:x", Some("Alice"))]));
-        assert_eq!(state.rows().count(), 3);
+        assert_eq!(state.rows().count(), 4, "three results and the message row");
         assert_eq!(
             state.highlighted(),
             Some(&Choice::Public(RoomId::from("!two:x")))
@@ -1239,8 +1277,41 @@ mod tests {
         state.on_event(&users_answer(users, Vec::new()));
         state.on_event(&directory_answer(directory, Vec::new()));
         assert!(!state.searching());
-        assert!(state.sections.is_empty());
+        assert!(!state.has_matches());
         assert!(state.shows_no_results());
+    }
+
+    #[test]
+    fn message_row_searches_the_query_when_no_room_matches() {
+        let mut state = typed(&[], "polish");
+        let (users, directory) = searches(&mut state);
+        state.on_event(&users_answer(users, Vec::new()));
+        state.on_event(&directory_answer(directory, Vec::new()));
+        assert!(state.shows_no_results());
+        assert!(state.rows().map(|row| &row.choice).eq([&Choice::Messages]));
+
+        let _ = state.update(Message::Submit);
+        assert_eq!(
+            state.take_outcome(),
+            Some(Outcome::SearchMessages("polish".to_owned()))
+        );
+    }
+
+    #[test]
+    fn message_row_is_not_a_match() {
+        let mut state = typed(&[], "zzz");
+        let (users, directory) = searches(&mut state);
+        assert!(!state.has_matches());
+        assert!(state.searching());
+        state.on_event(&users_answer(users, Vec::new()));
+        state.on_event(&directory_answer(directory, Vec::new()));
+        assert!(state.shows_no_results());
+    }
+
+    #[test]
+    fn no_message_row_for_a_blank_query() {
+        let state = typed(&[room("!a:x", "Alpha")], "   ");
+        assert!(state.rows().all(|row| row.choice != Choice::Messages));
     }
 
     #[test]

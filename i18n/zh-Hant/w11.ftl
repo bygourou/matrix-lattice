@@ -456,3 +456,4 @@ w11-slash-snowfall = 與雪球一同傳送指定訊息
 w11-slash-spaceinvaders = 與太空主題效果一起傳送指定的訊息
 w11-slash-hearts = 與愛心一同傳送指定的訊息
 w11-sessions-verify = 驗證
+w11-search-quick-heading = 訊息

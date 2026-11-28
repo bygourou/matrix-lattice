@@ -461,3 +461,4 @@ w11-slash-snowfall = Sender den angivne besked med snefald
 w11-slash-spaceinvaders = Sender den pågældende besked med en effekt der har rumrejse tema.
 w11-slash-hearts = Sender den angivne besked med hjerter
 w11-sessions-verify = Verificér
+w11-search-quick-heading = Beskeder
