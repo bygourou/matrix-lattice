@@ -93,13 +93,16 @@ def main() -> int:
         return 2
     path, args = sys.argv[1], sys.argv[2:]
     line = " ".join(quote(a) for a in args) + "\n"
-    # `wait` can take its own timeout; give the socket that plus the settle time.
+    # `wait`/`gone` can take their own timeout, `sleep` its milliseconds: give the socket that
+    # plus the settle time.
     patience = 30.0
-    if args[0] == "wait" and len(args) > 2:
-        try:
+    try:
+        if args[0] in ("wait", "gone") and len(args) > 2:
             patience = float(args[2]) + 15.0
-        except ValueError:
-            pass
+        elif args[0] == "sleep" and len(args) > 1:
+            patience = float(args[1]) / 1000 + 15.0
+    except ValueError:
+        pass
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(patience)
         try:

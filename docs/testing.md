@@ -11,6 +11,7 @@ and a short excerpt when red; the full output is in a log file you grep, never c
 | 4 | `tools/shot <page> [--dark]` | ~1k tokens | only when the task is about looks; 800 px PNG, look once |
 | 5 | `tools/e2e [test]` | minutes | orchestrators/W9 only: real Synapse + MAS in docker (`testing/`), tests in `testing/e2e/`. Log: `target/e2e.log` |
 | 6 | `tools/perf [ui\|core]` | ~2 min | W9: performance budgets as `PERF` lines (over budget = warning, not failure) |
+| 7 | `tools/drive start <name> --user alice`, then `tools/drive <name> <cmd>` | ~20 lines per reply | W15 live QA: the real app, headless, driven from bash (`tools/drive` lists every command). Campaign: `plan/live-qa/` |
 
 `tools/check -p core --ship` and `tools/check -p ui --ship` also check the features that ship by default
 (core: calls, search-index; ui: video), which the plain run skips. Run both before merging changes under them.

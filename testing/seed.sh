@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Seeds the running test homeserver: users alice and bob, a public room, a pending
-# invite and an encrypted DM. Run once after `docker compose up -d` (fails if the users
-# already exist; reset with `docker compose down -v && rm -rf data && ./setup.sh`).
+# invite and an encrypted DM. Run once after `docker compose up -d`. An existing user is kept (its
+# password must be the one above: the login step fails otherwise). Reset everything with
+# `docker compose down -v && rm -rf data && ./setup.sh`.
 set -euo pipefail
 cd "$(dirname "$0")"
 HS=http://localhost:8008
@@ -14,9 +15,9 @@ for _ in $(seq 1 90); do
 done
 curl -fsS "$HS/_matrix/client/versions" >/dev/null
 
-register() { # user password
+register() { # user password (an existing user is kept)
   docker compose exec -T mas mas-cli manage register-user --yes \
-    --ignore-password-complexity --password "$2" "$1" >/dev/null
+    --ignore-password-complexity --password "$2" "$1" >/dev/null 2>&1 || true
 }
 login() { # user password -> access token
   curl -fsS -X POST "$HS/_matrix/client/v3/login" -H 'Content-Type: application/json' \

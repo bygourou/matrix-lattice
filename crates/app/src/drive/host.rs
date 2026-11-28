@@ -14,6 +14,7 @@ use platform::open::SystemOpener;
 use tokio::sync::mpsc;
 use ui::host::{AccountSlotReq, AccountsPort, Host, HostEvent, WindowInit};
 
+use super::pattern;
 use crate::glue::CoreRegistry;
 
 /// What the fakes record and what they answer from; the commands read and fill it.
@@ -58,6 +59,8 @@ pub fn build(
                 account: slot,
                 ..config.clone()
             });
+            core.set_camera_source(Arc::new(pattern::Camera));
+            core.set_screen_source(Arc::new(pattern::Screen));
             registry.register(core.clone(), shutdown);
             core
         }

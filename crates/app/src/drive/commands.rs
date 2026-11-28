@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
 use iced::{Point, Rectangle, Size, Theme};
@@ -17,6 +18,7 @@ use ui::drive::iced_test::futures::futures::StreamExt as _;
 use ui::drive::iced_test::futures::futures::channel::mpsc;
 use ui::drive::iced_test::program::Program;
 use ui::drive::iced_test::simulator;
+use ui::widgets::toast::ACCESSIBLE_PREFIX;
 
 use super::host::Fakes;
 
@@ -39,7 +41,16 @@ struct Seen {
 impl Seen {
     fn is_text(&self) -> bool {
         matches!(self.kind, Kind::Text | Kind::Label | Kind::TextInput)
+            && self.toast().is_none()
             && self.label.as_ref().is_some_and(|label| !label.is_empty())
+    }
+
+    /// The text of a toast card, from its accessible name ([`ACCESSIBLE_PREFIX`]).
+    fn toast(&self) -> Option<&str> {
+        if self.kind != Kind::Label {
+            return None;
+        }
+        self.label.as_deref()?.strip_prefix(ACCESSIBLE_PREFIX)
     }
 
     fn text(&self) -> &str {
@@ -98,6 +109,8 @@ pub struct Driver<P: Program> {
     shots: PathBuf,
     shot_count: usize,
     notified: usize,
+    /// The toasts of the last reply: a reply names only the ones that are new.
+    toasts_shown: Vec<String>,
     quit: bool,
 }
 
@@ -120,6 +133,7 @@ where
             shots,
             shot_count: 0,
             notified: 0,
+            toasts_shown: Vec::new(),
             quit: false,
         }
     }
@@ -150,7 +164,20 @@ where
         self.exited()
     }
 
+    /// Runs one command line and returns its reply, with the toasts that appeared since the last one.
     async fn run(&mut self, line: &str) -> String {
+        let mut reply = self.command(line).await;
+        if !reply.ends_with('\n') {
+            reply.push('\n');
+        }
+        let seen = self.seen();
+        for text in fresh_toasts(&mut self.toasts_shown, toasts_on(&seen)) {
+            let _ = writeln!(reply, "toast: {:?}", clip(&text));
+        }
+        cap_lines(reply)
+    }
+
+    async fn command(&mut self, line: &str) -> String {
         let args = tokenize(line);
         let Some(command) = args.first() else {
             return "ERR empty command".to_owned();
@@ -168,13 +195,24 @@ where
                 None => "ERR usage: type \"text\"".to_owned(),
             },
             "key" => self.key(rest).await,
-            "wait" => self.wait(rest).await,
+            "wait" => self.wait_for(rest, true).await,
+            "gone" => self.wait_for(rest, false).await,
+            "find" => self.find(rest),
+            "scroll" => self.scroll(rest).await,
+            "pick" => self.pick(rest),
+            "drop" => self.drop_file(rest).await,
+            "notifications" => self.notifications(),
+            "clipboard" => self.clipboard(rest),
+            "resize" => self.resize(rest).await,
+            "sleep" => self.sleep(rest).await,
             "shot" => self.shot(rest.first().map(String::as_str)),
             "quit" => {
                 self.quit = true;
                 "OK bye".to_owned()
             }
-            other => format!("ERR unknown command {other:?} (tree click type key wait shot quit)"),
+            other => format!(
+                "ERR unknown command {other:?} (tree find click type key wait gone scroll shot pick drop notifications clipboard resize sleep quit)"
+            ),
         }
     }
 
@@ -302,18 +340,7 @@ where
         let found: Vec<&Seen> = if query == "#input" {
             seen.iter().filter(|s| s.kind == Kind::TextInput).collect()
         } else {
-            let exact: Vec<&Seen> = seen
-                .iter()
-                .filter(|s| s.is_text() && s.text() == query)
-                .collect();
-            if exact.is_empty() {
-                let needle = query.to_lowercase();
-                seen.iter()
-                    .filter(|s| s.is_text() && s.text().to_lowercase().contains(&needle))
-                    .collect()
-            } else {
-                exact
-            }
+            matching(&seen, query)
         };
         let Some(target) = found.get(nth - 1) else {
             let mut out = if found.is_empty() {
@@ -384,30 +411,195 @@ where
         .await
     }
 
-    async fn wait(&mut self, args: &[String]) -> String {
-        let Some(query) = args.first() else {
-            return "ERR usage: wait \"text\" [secs]".to_owned();
+    /// `wait "text" [secs]` (`present`) or `gone "text" [secs]` (not `present`): polls the screen.
+    async fn wait_for(&mut self, args: &[String], present: bool) -> String {
+        let (query, secs) = match parse_wait(args) {
+            Ok(parsed) => parsed,
+            Err(err) => return format!("ERR {err}"),
         };
-        let secs: f64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10.0);
         let start = Instant::now();
         loop {
             let seen = self.seen();
-            if seen
+            let on_screen = seen
                 .iter()
-                .any(|s| s.is_text() && s.text().contains(query.as_str()))
-            {
+                .any(|s| s.is_text() && s.text().contains(query.as_str()));
+            if on_screen == present {
+                let word = if present { "on screen" } else { "gone" };
                 return format!(
-                    "OK {query:?} on screen after {} ms",
+                    "OK {query:?} {word} after {} ms",
                     start.elapsed().as_millis()
                 );
             }
             if start.elapsed().as_secs_f64() >= secs {
-                let mut out = format!("ERR {query:?} not on screen after {secs} s\n");
-                out.push_str(&closest(&seen, query));
+                let state = if present {
+                    "not on screen"
+                } else {
+                    "still on screen"
+                };
+                let mut out = format!("ERR {query:?} {state} after {secs} s\n");
+                out.push_str(&closest(&seen, &query));
                 return cap_lines(out);
             }
             self.pump(Duration::from_millis(100), Duration::from_millis(250))
                 .await;
+        }
+    }
+
+    fn find(&mut self, args: &[String]) -> String {
+        let Some(query) = args.first() else {
+            return "ERR usage: find \"text\"".to_owned();
+        };
+        let seen = self.seen();
+        let found = matching(&seen, query);
+        let mut out = format!("OK find {query:?}: {} match(es)\n", found.len());
+        for s in found.iter().take(8) {
+            let _ = writeln!(out, "  {} {:?}", s.at(), clip(s.text()));
+        }
+        if found.is_empty() {
+            out.push_str(&closest(&seen, query));
+        }
+        cap_lines(out)
+    }
+
+    /// `scroll DY [X Y]`: a wheel turn of DY lines (positive up, negative down) at X Y, or over
+    /// the largest scrollable on screen.
+    async fn scroll(&mut self, args: &[String]) -> String {
+        let (dy, at) = match parse_scroll(args) {
+            Ok(parsed) => parsed,
+            Err(err) => return format!("ERR {err}"),
+        };
+        let at = at.unwrap_or_else(|| self.scroll_target());
+        let events = vec![
+            core::Event::Mouse(mouse::Event::CursorMoved { position: at }),
+            core::Event::Window(core::window::Event::RedrawRequested(
+                core::time::Instant::now(),
+            )),
+            core::Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Lines { x: 0.0, y: dy },
+            }),
+        ];
+        let head = format!("OK scroll {dy} at {},{}", at.x.round(), at.y.round());
+        self.act(head, events).await
+    }
+
+    /// The middle of the largest scrollable on screen, or of the window when there is none.
+    fn scroll_target(&mut self) -> Point {
+        let size = self.emu.size();
+        let seen = self.seen();
+        seen.iter()
+            .filter(|s| s.kind == Kind::Scrollable)
+            .max_by(|a, b| {
+                (a.rect.width * a.rect.height).total_cmp(&(b.rect.width * b.rect.height))
+            })
+            .map_or_else(
+                || Rectangle::new(Point::ORIGIN, size).center(),
+                |s| s.rect.center(),
+            )
+    }
+
+    /// `pick <path>...`: the next file dialog answers with these files.
+    fn pick(&mut self, args: &[String]) -> String {
+        let paths = match parse_paths(args) {
+            Ok(paths) => paths,
+            Err(err) => return format!("ERR {err}"),
+        };
+        if let Some(missing) = paths.iter().find(|p| !p.is_file()) {
+            return format!("ERR no such file {}", missing.display());
+        }
+        let count = paths.len();
+        self.fakes
+            .picks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back(paths);
+        format!("OK the next file dialog answers with {count} file(s)")
+    }
+
+    /// `drop <path>`: the file is dropped on the window.
+    async fn drop_file(&mut self, args: &[String]) -> String {
+        let path = match parse_drop(args) {
+            Ok(path) => path,
+            Err(err) => return format!("ERR {err}"),
+        };
+        if !path.is_file() {
+            return format!("ERR no such file {}", path.display());
+        }
+        let head = format!("OK dropped {}", path.display());
+        let event = core::Event::Window(core::window::Event::FileDropped(path));
+        self.act(head, vec![event]).await
+    }
+
+    /// `notifications`: the notifications recorded since the last call, then cleared.
+    fn notifications(&mut self) -> String {
+        let notes = std::mem::take(
+            &mut *self
+                .fakes
+                .notifications
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        self.notified = 0;
+        if notes.is_empty() {
+            return "OK no notifications".to_owned();
+        }
+        let mut out = format!("OK {} notification(s), now cleared\n", notes.len());
+        for note in &notes {
+            let _ = writeln!(out, "notification: {}", clip(note));
+        }
+        cap_lines(out)
+    }
+
+    /// `clipboard [text]`: reads the clipboard, or sets it to `text`.
+    fn clipboard(&mut self, args: &[String]) -> String {
+        match parse_clipboard(args) {
+            Err(err) => format!("ERR {err}"),
+            Ok(None) => match self.emu.clipboard() {
+                Some(text) => format!("OK clipboard: {:?}", clip_to(text, 200)),
+                None => "OK clipboard is empty".to_owned(),
+            },
+            Ok(Some(text)) => {
+                let chars = text.chars().count();
+                self.emu.set_clipboard(text);
+                format!("OK clipboard set ({chars} chars)")
+            }
+        }
+    }
+
+    /// `resize W H`: the window takes the new size, then the UI settles.
+    async fn resize(&mut self, args: &[String]) -> String {
+        let size = match parse_size(args) {
+            Ok(size) => size,
+            Err(err) => return format!("ERR {err}"),
+        };
+        let before = self.texts();
+        self.emu.resize(&self.program, size);
+        self.pump(IDLE, SETTLE_CAP).await;
+        self.report(format!("OK resize {}x{}", size.width, size.height), &before)
+    }
+
+    /// `sleep MS`: lets the app run for MS milliseconds, then describes what changed.
+    async fn sleep(&mut self, args: &[String]) -> String {
+        let span = match parse_sleep(args) {
+            Ok(span) => span,
+            Err(err) => return format!("ERR {err}"),
+        };
+        let before = self.texts();
+        self.listen(span).await;
+        self.report(format!("OK slept {} ms", span.as_millis()), &before)
+    }
+
+    /// Handles the events of the app for `span`.
+    async fn listen(&mut self, span: Duration) {
+        let end = Instant::now() + span;
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            match tokio::time::timeout(left, self.events.next()).await {
+                Ok(Some(event)) => self.emu.perform(&self.program, event),
+                _ => return,
+            }
         }
     }
 
@@ -476,6 +668,44 @@ fn parse_key(name: &str) -> Option<keyboard::Key> {
     Some(keyboard::Key::Named(named))
 }
 
+/// The on-screen texts `query` names: the exact matches, else the ones that contain it (ignoring case).
+fn matching<'a>(seen: &'a [Seen], query: &str) -> Vec<&'a Seen> {
+    let exact: Vec<&Seen> = seen
+        .iter()
+        .filter(|s| s.is_text() && s.text() == query)
+        .collect();
+    if !exact.is_empty() {
+        return exact;
+    }
+    let needle = query.to_lowercase();
+    seen.iter()
+        .filter(|s| s.is_text() && s.text().to_lowercase().contains(&needle))
+        .collect()
+}
+
+/// The toasts on screen, by their text.
+fn toasts_on(seen: &[Seen]) -> Vec<String> {
+    seen.iter()
+        .filter_map(|s| s.toast().map(str::to_owned))
+        .collect()
+}
+
+/// The toasts of `now` that are not in `shown` (the last reply's), and `now` becomes `shown`.
+fn fresh_toasts(shown: &mut Vec<String>, now: Vec<String>) -> Vec<String> {
+    let mut before = std::mem::take(shown);
+    let mut fresh = Vec::new();
+    for text in &now {
+        match before.iter().position(|old| old == text) {
+            Some(at) => {
+                before.swap_remove(at);
+            }
+            None => fresh.push(text.clone()),
+        }
+    }
+    *shown = now;
+    fresh
+}
+
 /// Up to five on-screen texts that look like `query`, as a reply line.
 fn closest(seen: &[Seen], query: &str) -> String {
     let words: Vec<String> = query
@@ -529,9 +759,14 @@ fn list(out: &mut String, sign: &str, texts: &[&String]) {
 
 /// A text cut to 60 characters.
 fn clip(text: &str) -> String {
+    clip_to(text, 60)
+}
+
+/// A text on one line, cut to `max` characters (the last one is `…`).
+fn clip_to(text: &str, max: usize) -> String {
     let one_line = text.replace('\n', " ");
-    if one_line.chars().count() > 60 {
-        let cut: String = one_line.chars().take(59).collect();
+    if one_line.chars().count() > max {
+        let cut: String = one_line.chars().take(max.saturating_sub(1)).collect();
         format!("{cut}…")
     } else {
         one_line
@@ -584,9 +819,99 @@ fn tokenize(line: &str) -> Vec<String> {
     words
 }
 
+/// `wait`/`gone` arguments: the text, and the seconds to wait (10 when none is given).
+fn parse_wait(args: &[String]) -> Result<(String, f64), String> {
+    const USAGE: &str = "usage: wait \"text\" [secs]";
+    let (query, secs) = match args {
+        [query] => (query, None),
+        [query, secs] => (query, Some(secs)),
+        _ => return Err(USAGE.to_owned()),
+    };
+    let secs = match secs {
+        None => 10.0,
+        Some(text) => text
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite() && *n >= 0.0)
+            .ok_or_else(|| format!("not a number of seconds: {text:?}"))?,
+    };
+    Ok((query.clone(), secs))
+}
+
+/// `scroll DY [X Y]` arguments: the lines (positive up, negative down) and the point, if given.
+fn parse_scroll(args: &[String]) -> Result<(f32, Option<Point>), String> {
+    const USAGE: &str = "usage: scroll DY [X Y]";
+    let number = |text: &String| {
+        text.parse::<f32>()
+            .ok()
+            .filter(|n| n.is_finite())
+            .ok_or_else(|| format!("not a number: {text:?}"))
+    };
+    match args {
+        [dy] => Ok((number(dy)?, None)),
+        [dy, x, y] => Ok((number(dy)?, Some(Point::new(number(x)?, number(y)?)))),
+        _ => Err(USAGE.to_owned()),
+    }
+}
+
+/// `pick` arguments: one or more files.
+fn parse_paths(args: &[String]) -> Result<Vec<PathBuf>, String> {
+    if args.is_empty() {
+        return Err("usage: pick <path>...".to_owned());
+    }
+    Ok(args.iter().map(PathBuf::from).collect())
+}
+
+/// `drop` arguments: exactly one file.
+fn parse_drop(args: &[String]) -> Result<PathBuf, String> {
+    match args {
+        [path] => Ok(PathBuf::from(path)),
+        _ => Err("usage: drop <path>".to_owned()),
+    }
+}
+
+/// `clipboard` arguments: nothing (read) or the text to set.
+fn parse_clipboard(args: &[String]) -> Result<Option<String>, String> {
+    match args {
+        [] => Ok(None),
+        [text] => Ok(Some(text.clone())),
+        _ => Err("usage: clipboard [text]".to_owned()),
+    }
+}
+
+/// `resize` arguments: the width and the height, in logical pixels.
+fn parse_size(args: &[String]) -> Result<Size, String> {
+    const USAGE: &str = "usage: resize W H";
+    let [w, h] = args else {
+        return Err(USAGE.to_owned());
+    };
+    let dimension = |text: &String| {
+        text.parse::<f32>()
+            .ok()
+            .filter(|n| (1.0..=8192.0).contains(n))
+            .ok_or_else(|| format!("not a size: {text:?}"))
+    };
+    Ok(Size::new(dimension(w)?, dimension(h)?))
+}
+
+/// `sleep` arguments: milliseconds, at most 30 000.
+fn parse_sleep(args: &[String]) -> Result<Duration, String> {
+    const USAGE: &str = "usage: sleep MS (at most 30000)";
+    let [text] = args else {
+        return Err(USAGE.to_owned());
+    };
+    let ms: u64 = text
+        .parse()
+        .map_err(|_| format!("not a number of milliseconds: {text:?}"))?;
+    if ms > 30_000 {
+        return Err(USAGE.to_owned());
+    }
+    Ok(Duration::from_millis(ms))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::tokenize;
+    use super::*;
 
     #[test]
     fn words_quotes_and_escapes() {
@@ -596,5 +921,110 @@ mod tests {
         );
         assert_eq!(tokenize("type \"\""), ["type", ""]);
         assert_eq!(tokenize("  tree   5 "), ["tree", "5"]);
+    }
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|w| (*w).to_owned()).collect()
+    }
+
+    #[test]
+    fn wait_and_gone_take_a_text_and_seconds() {
+        assert_eq!(
+            parse_wait(&words(&["Welcome"])),
+            Ok(("Welcome".to_owned(), 10.0))
+        );
+        assert_eq!(parse_wait(&words(&["x", "2.5"])), Ok(("x".to_owned(), 2.5)));
+        assert!(parse_wait(&words(&["x", "soon"])).is_err());
+        assert!(parse_wait(&words(&["x", "-1"])).is_err());
+        assert!(parse_wait(&[]).is_err());
+        assert!(parse_wait(&words(&["x", "1", "2"])).is_err());
+    }
+
+    #[test]
+    fn scroll_takes_lines_and_an_optional_point() {
+        assert_eq!(parse_scroll(&words(&["-3"])), Ok((-3.0, None)));
+        assert_eq!(
+            parse_scroll(&words(&["2", "10", "20"])),
+            Ok((2.0, Some(Point::new(10.0, 20.0))))
+        );
+        assert!(parse_scroll(&words(&["up"])).is_err());
+        assert!(parse_scroll(&words(&["1", "2"])).is_err());
+    }
+
+    #[test]
+    fn pick_takes_one_or_more_paths() {
+        assert!(parse_paths(&[]).is_err());
+        assert_eq!(
+            parse_paths(&words(&["a.png", "b b.png"])),
+            Ok(vec![PathBuf::from("a.png"), PathBuf::from("b b.png")])
+        );
+    }
+
+    #[test]
+    fn drop_takes_exactly_one_path() {
+        assert_eq!(parse_drop(&words(&["a.png"])), Ok(PathBuf::from("a.png")));
+        assert!(parse_drop(&words(&["a", "b"])).is_err());
+        assert!(parse_drop(&[]).is_err());
+    }
+
+    #[test]
+    fn clipboard_reads_without_text_and_sets_with_it() {
+        assert_eq!(parse_clipboard(&[]), Ok(None));
+        assert_eq!(parse_clipboard(&words(&[""])), Ok(Some(String::new())));
+        assert_eq!(parse_clipboard(&words(&["hi"])), Ok(Some("hi".to_owned())));
+        assert!(parse_clipboard(&words(&["a", "b"])).is_err());
+    }
+
+    #[test]
+    fn resize_takes_two_sizes() {
+        assert_eq!(
+            parse_size(&words(&["800", "600"])),
+            Ok(Size::new(800.0, 600.0))
+        );
+        assert!(parse_size(&words(&["0", "600"])).is_err());
+        assert!(parse_size(&words(&["800"])).is_err());
+        assert!(parse_size(&words(&["wide", "600"])).is_err());
+    }
+
+    #[test]
+    fn sleep_takes_milliseconds_up_to_thirty_seconds() {
+        assert_eq!(
+            parse_sleep(&words(&["500"])),
+            Ok(Duration::from_millis(500))
+        );
+        assert!(parse_sleep(&words(&["30001"])).is_err());
+        assert!(parse_sleep(&words(&["x"])).is_err());
+        assert!(parse_sleep(&[]).is_err());
+    }
+
+    #[test]
+    fn only_new_toasts_are_reported() {
+        let mut shown = words(&["a"]);
+        assert_eq!(fresh_toasts(&mut shown, words(&["a", "b"])), words(&["b"]));
+        assert_eq!(shown, words(&["a", "b"]));
+        assert!(fresh_toasts(&mut shown, words(&["b"])).is_empty());
+        let mut twice = words(&["a", "a"]);
+        assert!(fresh_toasts(&mut twice, words(&["a"])).is_empty());
+        assert_eq!(twice, words(&["a"]));
+    }
+
+    #[test]
+    fn a_toast_is_a_labelled_node_with_the_prefix() {
+        let seen = |kind, label: &str| Seen {
+            kind,
+            label: Some(label.to_owned()),
+            rect: Rectangle::new(Point::ORIGIN, Size::new(1.0, 1.0)),
+            focused: false,
+            offset_y: None,
+        };
+        let toast = seen(Kind::Label, &format!("{ACCESSIBLE_PREFIX}Saved"));
+        assert_eq!(toast.toast(), Some("Saved"));
+        assert!(
+            !toast.is_text(),
+            "a toast is listed as a toast, not as text"
+        );
+        assert_eq!(seen(Kind::Label, "Close").toast(), None);
+        assert!(seen(Kind::Label, "Close").is_text());
+        assert_eq!(seen(Kind::Text, "toast: x").toast(), None);
     }
 }

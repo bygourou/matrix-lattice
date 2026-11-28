@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use iced::widget::{Space, column, container, row, stack, text};
 use iced::{Background, Border, Element, Length, Subscription};
 
+use super::accessible;
 use super::button;
 use super::icon::{Icon, icon, icon_button_labelled};
 use super::motion;
@@ -40,6 +41,10 @@ const ICON_SIZE: f32 = 20.0;
 
 /// Gap from the window edges (px).
 const MARGIN: f32 = 16.0;
+
+/// The accessible name of a toast card starts with this, then the toast's text. Not drawn: the
+/// drive harness (W15) finds the toasts on screen by it.
+pub const ACCESSIBLE_PREFIX: &str = "toast: ";
 
 /// Most actions a toast takes. [`Toast::action`] ignores the ones past it.
 pub const MAX_ACTIONS: usize = 2;
@@ -273,7 +278,7 @@ fn card<'a, M: Clone + 'a>(
     let surface = colours.bg_canvas_default;
     let outline = colours.separator_primary;
     let radius = tokens.radius.md;
-    container(line)
+    let card: Element<'a, M> = container(line)
         .width(WIDTH)
         .padding([tokens.space.x3, tokens.space.x4])
         .style(move |_| container::Style {
@@ -285,7 +290,8 @@ fn card<'a, M: Clone + 'a>(
             },
             ..container::Style::default()
         })
-        .into()
+        .into();
+    accessible::labelled(card, &format!("{ACCESSIBLE_PREFIX}{}", toast.text))
 }
 
 #[cfg(test)]

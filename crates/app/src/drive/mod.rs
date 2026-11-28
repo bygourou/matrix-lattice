@@ -4,10 +4,12 @@
 //! The UI runs in a headless emulator (`ui::drive::emulator`) with real cores, tasks and
 //! subscriptions. Everything under `<dir>`: profile data, logs, shots. Secrets are in memory (no
 //! keyring), so a restarted instance is signed out. The host is faked: notifications are
-//! recorded, there is no tray, file dialogs are answered from a queue, there is no camera.
+//! recorded, there is no tray, file dialogs are answered from a queue, and the camera and the
+//! screen are test patterns (`pattern`).
 
 mod commands;
 mod host;
+mod pattern;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -73,16 +75,18 @@ pub fn run(options: Options) -> anyhow::Result<()> {
         UnixListener::bind(&socket).context("binding the socket")?
     };
     tracing::info!(socket = %socket.display(), "drive ready");
-    let driver = commands::Driver::new(emulator, program, events, fakes, dir.join("shots"));
-    runtime.block_on(serve(driver, listener));
+    let mut driver = commands::Driver::new(emulator, program, events, fakes, dir.join("shots"));
+    runtime.block_on(serve(&mut driver, listener));
     drop(host_tx);
     runtime.block_on(registry.drain_all());
+    // The emulator's executor owns a runtime: it is dropped here, outside any async context.
+    drop(driver);
     let _ = std::fs::remove_file(&socket);
     Ok(())
 }
 
 /// Pumps the emulator and answers the socket until a command asks to quit.
-async fn serve<P>(mut driver: commands::Driver<P>, listener: UnixListener)
+async fn serve<P>(driver: &mut commands::Driver<P>, listener: UnixListener)
 where
     P: Program<Theme = Theme> + 'static,
 {

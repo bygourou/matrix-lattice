@@ -215,7 +215,7 @@ impl<P: Program + 'static> Emulator<P> {
             &mut self.renderer,
         );
         let mut messages = Vec::new();
-        let _ = ui.update(
+        let (_, statuses) = ui.update(
             events,
             self.cursor,
             &mut self.renderer,
@@ -223,6 +223,15 @@ impl<P: Program + 'static> Emulator<P> {
             &mut messages,
         );
         self.cache = ui.into_cache();
+        // The subscriptions of the program (a window's `listen_with`: file drops, shortcuts) see the
+        // events as a window delivers them, with the status the widgets gave each one.
+        for (event, status) in events.iter().zip(statuses) {
+            self.runtime.broadcast(subscription::Event::Interaction {
+                window: self.window,
+                event: event.clone(),
+                status,
+            });
+        }
         let task = self.runtime.enter(|| {
             Task::batch(
                 messages
@@ -235,7 +244,8 @@ impl<P: Program + 'static> Emulator<P> {
     }
 
     /// Lays the view out with the widget state of the live UI and calls `f` on it, with the
-    /// renderer. The UI is not updated or drawn.
+    /// renderer. Like a window, it first gives the UI a frame (a redraw request): widgets that
+    /// lay out their content while drawing (the timelines) have it then. The UI is not drawn.
     pub fn inspect<R>(
         &mut self,
         program: &P,
@@ -247,6 +257,15 @@ impl<P: Program + 'static> Emulator<P> {
             self.size,
             cache,
             &mut self.renderer,
+        );
+        let _ = ui.update(
+            &[core::Event::Window(window::Event::RedrawRequested(
+                core::time::Instant::now(),
+            ))],
+            mouse::Cursor::Unavailable,
+            &mut self.renderer,
+            &mut self.clipboard,
+            &mut Vec::new(),
         );
         let out = f(&mut ui, &self.renderer);
         self.cache = ui.into_cache();

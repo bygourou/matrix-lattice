@@ -2,7 +2,7 @@
 //! ports, then the UI with the OS services of the host.
 
 mod audio;
-#[cfg(feature = "drive")]
+#[cfg(all(feature = "drive", unix))]
 mod drive;
 mod glue;
 
@@ -26,7 +26,7 @@ use ui::host::{Host, HostEvent};
 use ui::screens::user_settings::desktop;
 
 fn main() -> anyhow::Result<()> {
-    #[cfg(feature = "drive")]
+    #[cfg(all(feature = "drive", unix))]
     if let Some(options) = drive::options(&std::env::args().skip(1).collect::<Vec<_>>()) {
         return drive::run(options);
     }

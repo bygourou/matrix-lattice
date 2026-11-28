@@ -1,14 +1,43 @@
 #!/usr/bin/env bash
 # Live QA (W15): drive the real app headless, from bash. See plan/W15-live-qa.md.
+#
+# Usage:
 #   tools/drive build                          build the app with the drive feature (once)
-#   tools/drive start <name> [--user alice|bob] [--size WxH]
-#                                              start testing/ if needed, launch an instance
+#   tools/drive start <name> [--user alice|bob|<new>] [--size WxH] [--no-login]
+#                                              start testing/ if needed (seeds it once if
+#                                              #general:localhost is missing), launch an instance;
+#                                              with --user, sign in as that user (see below)
 #   tools/drive stop <name>|--all              stop instances
 #   tools/drive ls                             running instances
-#   tools/drive <name> <cmd> [args]            tree click type key wait shot quit, and `login [user [password]]`
-#                                              (plays the browser of the OIDC sign-in)
-# An instance lives in target/drive/<name>/ (log, shots/, sock, data). --user only records
-# the account `login` uses: sign in through the UI (Edit server, Continue), then `login`.
+#   tools/drive <name> <cmd> [args]            one command, below; the reply is at most 20 lines
+#
+# Commands (quote text with spaces; X Y are window pixels, as in `tree` bounds):
+#   tree [N]                    the on-screen texts, inputs, scrollables (first N)
+#   find "text"                 how many on-screen matches, with bounds
+#   click "text" [nth]          click a text (exact, else containing); nth picks one
+#   click X Y                   click a point (icon buttons: take X Y from the tree)
+#   click "#input" [nth]        focus a text input
+#   type "text"                 type into the focused input
+#   key <name> [ctrl|shift|alt|cmd]...   enter escape tab backspace delete up down left right
+#                               home end pageup pagedown space, or one character
+#   wait "text" [secs]          until the text is on screen (default 10 s)
+#   gone "text" [secs]          until the text is no longer on screen (default 10 s)
+#   scroll DY [X Y]             wheel DY lines (positive up, negative down) over X Y, else over
+#                               the largest scrollable
+#   shot [label]                a PNG of the window, prints its path
+#   pick <path>...              answer the next file dialog with these files
+#   drop <path>                 drop a file on the window
+#   notifications               the desktop notifications since the last call, then cleared
+#   clipboard [text]            read the clipboard, or set it to text
+#   resize W H                  resize the window
+#   sleep MS                    let the app run for MS milliseconds (at most 30000)
+#   login [user [password]]     play the browser of the OIDC sign-in (after Continue)
+#   quit                        stop the instance from inside (or use `stop`)
+#
+# Every reply also lists the toasts that appeared since the previous reply (`toast: "..."`).
+# Sign-in with --user: Edit, focus the field and replace it with http://localhost:8008, Continue,
+# Continue, login, wait "Welcome". The accounts are alice and bob (password <user>-password).
+# An instance lives in target/drive/<name>/ (log, shots/, sock, data, the pid).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -45,13 +74,14 @@ case "${1:-}" in
     done
     exit 0 ;;
   start)
-    [ $# -ge 2 ] || die "usage: tools/drive start <name> [--user alice|bob] [--size WxH]"
+    [ $# -ge 2 ] || die "usage: tools/drive start <name> [--user alice|bob|<new>] [--size WxH] [--no-login]"
     name=$2; shift 2
-    user=; size=1280x800
+    user=; size=1280x800; no_login=0
     while [ $# -gt 0 ]; do
       case "$1" in
         --user) user=${2:-}; shift 2 ;;
         --size) size=${2:-}; shift 2 ;;
+        --no-login) no_login=1; shift ;;
         *) die "unknown option $1" ;;
       esac
     done
@@ -59,9 +89,14 @@ case "${1:-}" in
     d=$base/$name
     alive "$d" && die "$name is already running"
     if ! curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1; then
-      (cd testing && ./setup.sh >/dev/null 2>&1 && docker compose up -d >/dev/null 2>&1 && ./seed.sh >/dev/null 2>&1)
+      (cd testing && ./setup.sh >/dev/null 2>&1 && docker compose up -d >/dev/null 2>&1)
       for _ in $(seq 1 90); do curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1 && break; sleep 1; done
       curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1 || die "homeserver not up at $hs"
+    fi
+    # The seed (alice, bob, #general shared by both, "Random", an encrypted DM) runs once: when the
+    # room is missing. Its alias lookup needs no login.
+    if ! curl -fsS "$hs/_matrix/client/v3/directory/room/%23general%3Alocalhost" >/dev/null 2>&1; then
+      (cd testing && ./seed.sh) >/dev/null 2>&1 || die "seeding the test homeserver failed (testing/seed.sh)"
     fi
     if [ -n "$user" ]; then
       # Make sure the account exists and is known to Synapse (a login through MAS's
@@ -91,8 +126,30 @@ case "${1:-}" in
     done
     [ -S "$d/sock" ] || die "no socket after 30 s (see $d/log)"
     echo "started $name${user:+ (user $user: password ${user}-password)} dir $d"
+    if [ -n "$user" ] && [ "$no_login" = 0 ]; then
+      # The sign-in of the transcript: each step must answer OK, else stop here (the instance
+      # keeps running: look at it, then `tools/drive stop $name`).
+      step() {
+        local out
+        out=$(python3 -I tools/drive_client.py "$d/sock" "$@") || {
+          echo "$out"
+          die "sign-in of $user failed at: $* (instance $name still runs)"
+        }
+      }
+      step wait "Create account" 30
+      step click "Edit"
+      step click "#input"
+      step key a ctrl
+      step type "$hs"
+      step click "Continue"
+      step wait "Homeserver" 30
+      step click "Continue"
+      step login "$user"
+      step wait "Welcome" 60
+      echo "signed in as $user"
+    fi
     exit 0 ;;
-  "" | -h | --help) sed -n 2,9p "$0"; exit 0 ;;
+  "" | -h | --help) sed -n '2,/^set /{/^set /!p}' "$0"; exit 0 ;;
 esac
 
 name=$1; shift
