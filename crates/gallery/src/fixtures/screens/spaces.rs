@@ -162,6 +162,7 @@ fn room(id: &str, name: &str, is_space: bool) -> RoomSummary {
         is_favourite: false,
         is_low_priority: false,
         is_space,
+        member_count: 2,
         membership: Membership::Joined,
         topic: None,
     }

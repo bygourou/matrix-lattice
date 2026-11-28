@@ -50,6 +50,9 @@ w6-room-invited-by = Invité par
 w6-room-loading-invite = Chargement de l’invitation…
 w6-room-requested = Vous avez demandé à rejoindre ce salon
 w6-room-banned = Vous avez été banni de ce salon
+w6-room-banned-by = Vous avez été banni de { $room } par { $actor }
+w6-room-removed-by = Vous avez été expulsé de { $room } par { $actor }
+w6-room-removal-reason = Motif : { $reason }
 w6-room-error-invite = Impossible de charger cette invitation.
 w6-room-error-action = La demande a échoué. Réessayez.
 

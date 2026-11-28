@@ -116,6 +116,9 @@ struct Inner {
     claim: Mutex<Option<AccountClaim>>,
     /// Rooms hidden by the user (W10 hide room).
     hidden_rooms: watch::Sender<Arc<BTreeSet<RoomId>>>,
+    /// Rooms whose live timeline list runs (the rooms on screen). The rooms area subscribes them
+    /// in sliding sync: the server sends the receipts of a room only once it is subscribed.
+    timeline_rooms: watch::Sender<Arc<BTreeSet<RoomId>>>,
     /// The tap handlers attached to the current client, with the late-decryption task (see
     /// `set_client`). Dropping it detaches both. A std `Mutex`: it is only held for a few sync calls.
     tap_guards: Mutex<Option<Attachment>>,
@@ -175,6 +178,7 @@ impl CoreCtx {
                 tasks: Mutex::default(),
                 claim: Mutex::default(),
                 hidden_rooms: watch::Sender::new(Arc::default()),
+                timeline_rooms: watch::Sender::new(Arc::default()),
                 tap_guards: Mutex::default(),
             }),
         }
@@ -268,6 +272,23 @@ impl CoreCtx {
     /// and filter again when it changes. Empty unless the feature is on.
     pub fn hidden_rooms(&self) -> watch::Receiver<Arc<BTreeSet<RoomId>>> {
         self.inner.hidden_rooms.subscribe()
+    }
+
+    /// Rooms whose live timeline list runs. Watchers are woken only on a change.
+    pub fn timeline_rooms(&self) -> watch::Receiver<Arc<BTreeSet<RoomId>>> {
+        self.inner.timeline_rooms.subscribe()
+    }
+
+    /// Replaces the rooms whose live timeline list runs (timeline area only). Watchers are woken
+    /// only on a change.
+    pub(crate) fn set_timeline_rooms(&self, rooms: BTreeSet<RoomId>) {
+        self.inner.timeline_rooms.send_if_modified(|current| {
+            if **current == rooms {
+                return false;
+            }
+            *current = Arc::new(rooms);
+            true
+        });
     }
 
     /// Replaces the hidden rooms (extras area only). Watchers are woken only on a change.

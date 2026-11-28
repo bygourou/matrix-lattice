@@ -3,7 +3,7 @@
 //! The registry is shared: the producer task of a list holds a clone, so every clone
 //! reads and writes the same state.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -194,12 +194,19 @@ struct Running {
     reg: Registry,
     key: ListKey,
     id: u64,
+    ctx: CoreCtx,
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
         self.reg.stop(&self.key, self.id);
+        publish_watched(&self.reg, &self.ctx);
     }
+}
+
+/// Publishes the rooms whose live timeline list runs, for the rooms area's subscriptions.
+fn publish_watched(reg: &Registry, ctx: &CoreCtx) {
+    ctx.set_timeline_rooms(reg.watched_rooms());
 }
 
 /// Asks the running list `key`, if any, to re-subscribe. The ack tells when it has sent its
@@ -504,6 +511,18 @@ impl Registry {
         }
     }
 
+    /// The rooms whose live timeline list runs: the rooms on screen.
+    fn watched_rooms(&self) -> BTreeSet<RoomId> {
+        lock(&self.state)
+            .producers
+            .keys()
+            .filter_map(|key| match key {
+                ListKey::Timeline(room) => Some(room.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Asks the running list `key`, if any, to open its timeline again: its snapshot is read
     /// anew, with the poll ends checked since. Does not wait for the new `Reset`.
     pub(super) fn restart(&self, key: &ListKey) {
@@ -680,6 +699,7 @@ impl Registry {
         for key in keys {
             ctx.lists().cancel(&key);
         }
+        ctx.set_timeline_rooms(BTreeSet::new());
         // Registered by receipts::watch_typing under this key.
         ctx.abort_task("timeline.typing");
     }
@@ -1066,10 +1086,12 @@ pub(super) async fn subscribe(reg: &Registry, sub: ListSubscription, ctx: &CoreC
 async fn produce(reg: Registry, ctx: CoreCtx, source: Source, mut sink: ListSink<TimelineItem>) {
     let key = source.key();
     let mut run = reg.start(&key);
+    publish_watched(&reg, &ctx);
     let _running = Running {
         reg: reg.clone(),
         key: key.clone(),
         id: run.id,
+        ctx: ctx.clone(),
     };
     // The checks of the poll ends run as this producer's tasks: they outlive the re-subscribes
     // and end with the list.

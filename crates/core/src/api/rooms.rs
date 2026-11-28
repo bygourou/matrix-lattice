@@ -646,6 +646,14 @@ pub enum RoomsCmd {
         /// The room.
         room: RoomId,
     },
+    /// Reads who removed us from the room and why, from our own member event. Answered by
+    /// [`RoomsEvt::Removal`].
+    GetRemoval {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+    },
     /// Sets our display name in this room only (`None` goes back to the global name),
     /// answered by [`RoomsEvt::ActionDone`] or `Event::Error`.
     SetRoomNick {
@@ -1004,6 +1012,16 @@ pub enum RoomsEvt {
         /// Whether our own level lets us unban (ban level or above).
         can_unban: bool,
     },
+    /// Answer to [`RoomsCmd::GetRemoval`]: `removal` is `None` when we left the room ourselves, or
+    /// it is not in the local state.
+    Removal {
+        /// The request being answered.
+        request: RequestId,
+        /// The room asked about.
+        room: RoomId,
+        /// Who removed us, and why. `None` when we left by ourselves.
+        removal: Option<Removal>,
+    },
     /// Answer to [`RoomsCmd::GetModeration`].
     Moderation {
         /// The request being answered.
@@ -1229,6 +1247,8 @@ pub struct RoomSummary {
     pub is_space: bool,
     /// Our membership.
     pub membership: Membership,
+    /// Joined members, as the local state knows them.
+    pub member_count: u64,
     /// Plain-text topic (`m.room.topic`), `None` when unset or empty.
     pub topic: Option<String>,
 }
@@ -1734,6 +1754,19 @@ pub struct RoomSuccessor {
     /// The replacing room.
     pub room: RoomId,
     /// The reason given for the upgrade, if any.
+    pub reason: Option<String>,
+}
+
+/// How we were removed from a room: kicked, or banned, by someone else.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Removal {
+    /// Whether we were banned (`true`) or kicked (`false`, the membership is `leave`).
+    pub banned: bool,
+    /// Who removed us (the sender of our member event).
+    pub actor: UserId,
+    /// Their display name in the room, or their ID when they have none.
+    pub actor_name: String,
+    /// The reason given, if any.
     pub reason: Option<String>,
 }
 

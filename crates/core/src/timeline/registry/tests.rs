@@ -1591,3 +1591,32 @@ fn legacy_call_signalling_is_hidden_and_the_invite_is_not() {
     assert!(!hides_call_signalling("m.call.hangup"));
     assert!(!hides_call_signalling("m.room.message"));
 }
+
+#[test]
+fn watched_rooms_are_the_rooms_with_a_running_timeline_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let (events, _rx) = broadcast::channel(4);
+    let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+    let reg = Registry::default();
+    let alpha = RoomId::from("!alpha:localhost");
+    let beta = RoomId::from("!beta:localhost");
+    let root = EventId::from("$root:localhost");
+    let _alpha = reg.start(&ListKey::Timeline(alpha.clone()));
+    let _thread = reg.start(&ListKey::Thread {
+        room: alpha.clone(),
+        root,
+    });
+    let beta_run = reg.start(&ListKey::Timeline(beta.clone()));
+    publish_watched(&reg, &ctx);
+    assert_eq!(
+        *ctx.timeline_rooms().borrow(),
+        Arc::new(BTreeSet::from([alpha.clone(), beta.clone()]))
+    );
+
+    reg.stop(&ListKey::Timeline(beta.clone()), beta_run.id);
+    publish_watched(&reg, &ctx);
+    assert_eq!(
+        *ctx.timeline_rooms().borrow(),
+        Arc::new(BTreeSet::from([alpha]))
+    );
+}

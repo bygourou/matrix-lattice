@@ -136,6 +136,13 @@ pub fn modal<'a, M: Clone + 'a>(
     dialog: Dialog<'a, M>,
     on_dismiss: Option<M>,
 ) -> Element<'a, M> {
+    stack([base, layer(dialog, on_dismiss)]).into()
+}
+
+/// The layer of `dialog` alone (scrim and box), for a caller that stacks it with its content
+/// itself. A view must keep the same stack at its root whether or not a dialog is open: a
+/// different root rebuilds the widget tree below it, and the scroll offsets in it reset.
+pub fn layer<'a, M: Clone + 'a>(dialog: Dialog<'a, M>, on_dismiss: Option<M>) -> Element<'a, M> {
     let boxed = opaque(motion::appear(dialog_box(dialog, on_dismiss.clone())));
     let centred = container(boxed)
         .width(Length::Fill)
@@ -143,11 +150,10 @@ pub fn modal<'a, M: Clone + 'a>(
         .align_x(Horizontal::Center)
         .align_y(Vertical::Center);
     // Tagged as an overlay layer for the drive (no drawing, no layout change).
-    let layer = accessible::tagged(
+    accessible::tagged(
         stack([scrim(on_dismiss), centred.into()]),
         accessible::OverlayLayer,
-    );
-    stack([base, layer]).into()
+    )
 }
 
 /// What a click on the scrim does.

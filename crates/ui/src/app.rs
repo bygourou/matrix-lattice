@@ -414,6 +414,10 @@ pub enum Message {
     /// The user gave input: a key press, a mouse button press, a wheel scroll, or the window
     /// gained focus. Sets the presence back to Online (see [`crate::presence`]).
     UserActivity,
+    /// A key or a mouse button was pressed. Only the focused window gets those, so the window has
+    /// the focus even when its `Focused` event was missed (see [`App::reading`]). Then as
+    /// `UserActivity`.
+    WindowInput,
     /// The presence timer ticked: sends the automatic presence, and restarts the sync after the
     /// machine slept.
     PresenceTick,
@@ -1337,12 +1341,10 @@ impl App {
                 }
             }
             Message::UnreadRoom(_) => Task::none(),
-            Message::UserActivity => {
-                if self.screen == Screen::Shell {
-                    let state = self.presence.on_activity(Instant::now());
-                    self.send_presence(state);
-                }
-                Task::none()
+            Message::UserActivity => self.user_activity(),
+            Message::WindowInput => {
+                self.window_focused = true;
+                self.user_activity()
             }
             Message::UpdateTick => self.check_for_update(false),
             Message::UpdateChecked { manual, result } => {

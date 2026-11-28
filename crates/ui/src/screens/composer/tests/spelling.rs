@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::*;
 
 /// A checker that marks the words `teh` and `wrold` of any text.
@@ -41,6 +43,82 @@ fn spelling_cleared_without_checker() {
     assert_eq!(state.spelled_ranges(), vec![0..3]);
     state.set_spell_checker(None);
     assert!(state.spelled_ranges().is_empty());
+}
+
+/// The ranges a checker marking every "teh" of `text` returns: what a full check gives.
+fn every_teh(text: &str) -> Vec<Range<usize>> {
+    text.match_indices("teh")
+        .map(|(at, word)| at..at + word.len())
+        .collect()
+}
+
+/// A checker marking every "teh" of its text, that adds the number of words it was given to `words`.
+fn counting_checker(words: Arc<AtomicUsize>) -> Arc<SpellChecker> {
+    Arc::new(move |text: &str| {
+        words.fetch_add(text.split_whitespace().count(), Ordering::SeqCst);
+        every_teh(text)
+    })
+}
+
+#[test]
+fn recheck_checks_only_the_words_that_changed() {
+    let mut state = open();
+    let words = Arc::new(AtomicUsize::new(0));
+    state.set_spell_checker(Some(counting_checker(Arc::clone(&words))));
+    let long = (0..200)
+        .map(|i| {
+            if i % 50 == 0 {
+                "teh".to_owned()
+            } else {
+                format!("w{i}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    state.editor.set_text(&long);
+    state.recheck_spelling();
+    assert_eq!(
+        words.swap(0, Ordering::SeqCst),
+        200,
+        "the first check reads all"
+    );
+
+    let typed = format!("{long}x");
+    state.editor.set_text(&typed);
+    state.recheck_spelling();
+    assert!(words.load(Ordering::SeqCst) <= 2, "one word read for a key");
+    assert_eq!(state.spelled_ranges(), every_teh(&typed));
+
+    let inserted = typed.replacen("w100", "w100 teh", 1);
+    state.editor.set_text(&inserted);
+    state.recheck_spelling();
+    assert!(
+        words.load(Ordering::SeqCst) <= 6,
+        "a few words read for an insert"
+    );
+    assert_eq!(state.spelled_ranges(), every_teh(&inserted));
+}
+
+#[test]
+fn recheck_gives_the_full_check_result_after_each_edit() {
+    let mut state = open();
+    state.set_spell_checker(Some(Arc::new(|text: &str| every_teh(text))));
+    let texts = [
+        "teh",
+        "teh teh",
+        "中文 teh é teh",
+        "ab teh🙂cd",
+        "teh cat wrold teh",
+        "",
+        "x teh",
+        "teh\nteh teh",
+        "é teh é",
+    ];
+    for text in texts {
+        state.editor.set_text(text);
+        state.recheck_spelling();
+        assert_eq!(state.spelled_ranges(), every_teh(text), "text {text:?}");
+    }
 }
 
 /// A composer open on "teh cat", with `checker` underlining "teh" (id 0 in [`SPELLING`]) and

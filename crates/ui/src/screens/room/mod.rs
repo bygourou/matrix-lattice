@@ -48,7 +48,6 @@ use crate::widgets::emoji_picker;
 use crate::widgets::media::lightbox::Picture;
 use crate::widgets::media::video_player::VideoClip;
 use crate::widgets::media::voice_tile::VoiceProgress;
-use crate::widgets::modal::modal;
 use crate::widgets::motion;
 use crate::widgets::time::{format_day, local_zone, now_ms};
 use crate::widgets::virtual_list::{self, Anchor, Edge};
@@ -400,7 +399,11 @@ impl State {
                 let command = self.invite.request_preview(room.id.clone());
                 self.outbox.push(command);
             }
-            Membership::Left | Membership::Knocked | Membership::Banned => {}
+            Membership::Left | Membership::Banned => {
+                let command = self.invite.request_removal(room.id.clone());
+                self.outbox.push(command);
+            }
+            Membership::Knocked => {}
         }
         if let Some(jump) = pending.filter(|_| joined) {
             self.request_focus(jump.room.clone(), Target::Event(jump.event.clone()));
@@ -628,6 +631,14 @@ impl State {
         self.room.as_ref().is_some_and(|room| room.is_dm)
     }
 
+    /// Whether the open room is a direct message of two joined members: the only rooms a 1:1 call
+    /// runs in. False when no room is open.
+    pub fn is_pair(&self) -> bool {
+        self.room
+            .as_ref()
+            .is_some_and(|room| room.is_dm && room.member_count == 2)
+    }
+
     /// The room whose timeline stream the app must subscribe to: the open room once joined.
     pub fn timeline_room(&self) -> Option<&RoomId> {
         self.room
@@ -647,9 +658,16 @@ impl State {
         }
         let was_joined = open.membership == Membership::Joined;
         let is_joined = room.membership == Membership::Joined;
+        // Removed while the room was open (a kick or a ban arrived): ask who did it.
+        let removed = open.membership != room.membership
+            && matches!(room.membership, Membership::Left | Membership::Banned);
         let id = room.id.clone();
         self.tiles.set_encrypted(room.is_encrypted);
         self.room = Some(room);
+        if removed {
+            let command = self.invite.request_removal(id.clone());
+            self.outbox.push(command);
+        }
         match (was_joined, is_joined) {
             (true, false) => self.leave_timeline(id),
             (false, true) => self
