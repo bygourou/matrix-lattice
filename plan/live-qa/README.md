@@ -45,6 +45,13 @@ Every reply also lists new toasts as `toast: "..."` (the bottom-right notices).
 - A banner ("Verify this device") can cover rows: click its `Later` first.
 - Text in `find` may come from the room list, not the timeline: check the pane you mean.
 
+## Isolation (wave 2+)
+- Other testers run at the same time. Do not use General unless a check needs a public room: alice creates
+  `<area>-qa` (private), invites bob, bob accepts. Prefix every message with `<area>-<n>`.
+- The room list preview also matches `find`/`wait`: check the x of the match (room list x < 390, timeline > 390).
+- Dismiss the "Verify this device" banner with `click "Later"` right after start.
+- The DM alice↔bob is a real DM (People filter) since `m.direct` is seeded.
+
 ## Rules
 - One area per tester. At most two sessions, named `<area>-alice` and `<area>-bob`.
 - Never edit code, plan files or config. Only write your report file.
