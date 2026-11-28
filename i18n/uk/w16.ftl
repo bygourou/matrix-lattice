@@ -19,3 +19,5 @@ w16-call-started = { $name } розпочинає виклик
 w16-call-missed = Пропущений виклик
 w16-call-ended = Виклик завершено
 w16-voip-ended-answered-elsewhere = На виклик відповіли на іншому пристрої.
+w16-spaces-invite = Запросити
+w16-spaces-create-room = Створити нову кімнату

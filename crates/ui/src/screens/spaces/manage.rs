@@ -9,6 +9,13 @@ impl State {
             .is_some_and(|explored| explored.can_manage)
     }
 
+    /// Whether the explored space can be invited to: our level reaches the invite level.
+    pub(super) fn can_invite(&self) -> bool {
+        self.explored
+            .as_ref()
+            .is_some_and(|explored| explored.can_invite)
+    }
+
     /// Closes the explore page, if one is open. The picker goes with it.
     pub(super) fn close_explore(&mut self) {
         self.adding = None;

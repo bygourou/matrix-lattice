@@ -829,10 +829,6 @@ impl App {
             screens::spaces::Intent::Explore(_) | screens::spaces::Intent::CloseExplore => {
                 Task::none()
             }
-            screens::spaces::Intent::AddExisting(_) => {
-                self.spaces.open_add_existing(self.room_list.rooms());
-                Task::none()
-            }
             screens::spaces::Intent::Error(text) => {
                 self.error_toast(text);
                 Task::none()
@@ -845,6 +841,8 @@ impl App {
                 self.open_room_settings(space, true);
                 Task::none()
             }
+            screens::spaces::Intent::Invite(space) => self.open_invite(space),
+            screens::spaces::Intent::NewRoom(space) => self.open_create_room_in(Some(space)),
             screens::spaces::Intent::OpenThread(room) => {
                 // The threads panel opens in `flush`, once the room is the open one.
                 self.pending_threads = Some(room.clone());

@@ -19,3 +19,5 @@ w16-call-started = { $name } 已开始通话
 w16-call-missed = 未接来电
 w16-call-ended = 通话已结束
 w16-voip-ended-answered-elsewhere = 通话已在其他设备上接听。
+w16-spaces-invite = 邀请
+w16-spaces-create-room = 创建新房间

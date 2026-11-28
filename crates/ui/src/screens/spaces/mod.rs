@@ -87,6 +87,8 @@ pub struct State {
     remove_failed: HashSet<RoomId>,
     /// The picker of the rooms to add to the explored space, while it is open.
     adding: Option<AddExisting>,
+    /// The request for the rooms the picker offers, while the core answers it.
+    candidates: Option<RequestId>,
     /// The form to create a space, while it is open. It shares the main pane with the explore
     /// page: opening one closes the other.
     create: Option<CreateSpace>,
@@ -137,6 +139,7 @@ impl Default for State {
             generation: 0,
             remove_failed: HashSet::new(),
             adding: None,
+            candidates: None,
             create: None,
             creating: None,
             failed_rooms: Vec::new(),
@@ -254,6 +257,9 @@ pub(super) struct Explored {
     /// Whether our power level reaches the one that adds children to the space. `false` until
     /// the levels are read, so the page offers no change it cannot make.
     can_manage: bool,
+    /// Whether our power level reaches the one that invites users to the space. `false` until the
+    /// levels are read.
+    can_invite: bool,
 }
 
 /// A room of the picker: a joined room or space that is not in the explored space yet.
@@ -386,12 +392,16 @@ pub enum Message {
     CancelLeave,
     /// Opens the settings of a space.
     Settings(RoomId),
+    /// Opens the invite dialog for the space (the room invite dialog, for the space).
+    Invite(RoomId),
     /// Asks the core for the next page of the explored hierarchy.
     LoadMore,
     /// Removes a room from the explored space.
     RemoveChild(RoomId),
     /// Opens the picker of the rooms to add to the explored space.
     AddExisting,
+    /// Opens the create-room dialog, with the explored space as the room's space.
+    NewRoom(RoomId),
     /// Filters the picker by name.
     AddFilter(String),
     /// Ticks or unticks a room of the picker.
@@ -440,9 +450,10 @@ pub enum Intent {
     OpenRoom(RoomId),
     /// Opens the settings of a space.
     OpenSettings(RoomId),
-    /// Opens the picker of the rooms to add to the space: the app gives it the joined rooms
-    /// (see [`State::open_add_existing`]).
-    AddExisting(RoomId),
+    /// Opens the invite dialog of a space.
+    Invite(RoomId),
+    /// Opens the create-room dialog for a room that joins the space.
+    NewRoom(RoomId),
     /// Opens a room with unread threads, with its threads panel shown once the room is open.
     OpenThread(RoomId),
     /// An action failed and the user should know: the app shows this text as an error toast.
@@ -535,10 +546,37 @@ impl State {
         }
     }
 
+    /// Reads our power levels again when the last read failed. The read fails while the space's
+    /// state is not synced yet, and an empty hierarchy sends no diff to retry on, so the retry runs
+    /// on the next core event instead. The answers to the read itself are left alone: a failed read
+    /// would otherwise retry forever.
+    fn retry_permissions(&mut self, event: &Event) {
+        if matches!(
+            event,
+            Event::Error { .. } | Event::Rooms(RoomsEvt::Permissions { .. })
+        ) {
+            return;
+        }
+        let Some(explored) = self.explored.as_mut() else {
+            return;
+        };
+        if !explored.permissions_failed {
+            return;
+        }
+        let request = RequestId::next();
+        explored.permissions_failed = false;
+        explored.permissions = Some(request);
+        self.outbox.push(Command::Rooms(RoomsCmd::GetPermissions {
+            request,
+            room: explored.space.clone(),
+        }));
+    }
+
     /// Applies a core event: the pagination of the explored hierarchy, and the answers of the
     /// join, leave, remove and add requests. A failed join is shown on its row, a failed leave
     /// under the bar, a failed remove on its row, a failed add in the picker.
     pub fn on_event(&mut self, event: &Event) {
+        self.retry_permissions(event);
         match event {
             // Page events carry no generation, so one sent by the subscription of an older
             // generation can land here after a refresh. The next page event of the new
@@ -614,6 +652,16 @@ impl State {
                     self.select_created();
                 }
             }
+            Event::Rooms(RoomsEvt::SpaceCandidates {
+                request,
+                space,
+                rooms,
+            }) => {
+                if self.candidates == Some(*request) && self.explored() == Some(space) {
+                    self.candidates = None;
+                    self.open_add_existing(rooms);
+                }
+            }
             Event::Rooms(RoomsEvt::Permissions {
                 request,
                 permissions,
@@ -626,6 +674,7 @@ impl State {
                 {
                     explored.permissions = None;
                     explored.can_manage = reaches_child_level(permissions);
+                    explored.can_invite = permissions.own_level >= permissions.defaults.invite;
                 }
             }
             Event::Error {
@@ -633,6 +682,12 @@ impl State {
                 kind,
                 ..
             } => {
+                if self.candidates == Some(*request) {
+                    self.candidates = None;
+                    self.intents
+                        .push(Intent::Error(t!("w16-spaces-candidates-failed")));
+                    return;
+                }
                 if let Some(explored) = self
                     .explored
                     .as_mut()
@@ -754,11 +809,13 @@ impl State {
             }
             Message::CancelLeave => self.confirm_leave = None,
             Message::Settings(space) => self.intents.push(Intent::OpenSettings(space)),
+            Message::Invite(space) => self.intents.push(Intent::Invite(space)),
             Message::LoadMore => self.load_more(),
             Message::RemoveChild(room) => self.remove_child(room),
+            Message::NewRoom(space) => self.intents.push(Intent::NewRoom(space)),
             Message::AddExisting => {
                 if let Some(space) = self.explored().cloned().filter(|_| self.can_manage()) {
-                    self.intents.push(Intent::AddExisting(space));
+                    self.ask_candidates(space);
                 }
             }
             Message::AddFilter(filter) => {
@@ -846,12 +903,19 @@ impl State {
             .map(|explored| (&explored.space, self.generation))
     }
 
+    /// Asks the core for the rooms the picker of `space` offers; the picker opens when the answer
+    /// comes (see [`State::on_event`]).
+    fn ask_candidates(&mut self, space: RoomId) {
+        let request = RequestId::next();
+        self.candidates = Some(request);
+        self.outbox
+            .push(Command::Rooms(RoomsCmd::SpaceCandidates { request, space }));
+    }
+
     /// Opens the picker of the rooms to add to the explored space, with the rooms of `rooms`
-    /// that are not in the space yet (the space itself and its current children left out).
-    /// Nothing happens when no explore page is open.
-    ///
-    /// The children of the pages not loaded yet are not known here, so their rooms are still
-    /// offered: adding one of them again only rewrites its `m.space.child` event.
+    /// (the core's candidates: the joined rooms that are not children of the space). The space
+    /// itself and the children loaded are left out again. Nothing happens when no explore page is
+    /// open.
     pub fn open_add_existing(&mut self, rooms: &[RoomSummary]) {
         let Some(explored) = self.explored.as_ref() else {
             return;
@@ -1026,6 +1090,7 @@ impl State {
             permissions: Some(request),
             permissions_failed: false,
             can_manage: false,
+            can_invite: false,
         });
         self.adding = None;
         self.create = None;

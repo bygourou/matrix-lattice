@@ -18,3 +18,5 @@ w16-call-started = Dechreuodd { $name } alwad
 w16-call-missed = Galwad coll
 w16-call-ended = Galwad i ben
 w16-voip-ended-answered-elsewhere = Atebwyd yr alwad ar ddyfais arall.
+w16-spaces-invite = Gwahodd
+w16-spaces-create-room = Creu ystafell newydd

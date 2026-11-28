@@ -18,3 +18,5 @@ w16-call-started = { $name } memulai sebuah panggilan
 w16-call-missed = Panggilan terlewat
 w16-call-ended = Panggilan berakhir
 w16-voip-ended-answered-elsewhere = Panggilan dijawab di perangkat lainnya.
+w16-spaces-invite = Undang
+w16-spaces-create-room = Buat ruangan baru

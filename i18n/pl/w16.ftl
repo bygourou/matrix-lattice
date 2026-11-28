@@ -19,3 +19,5 @@ w16-call-started = { $name } rozpoczął połączenie
 w16-call-missed = Nieodebrane połączenie
 w16-call-ended = Połączenie zakończone
 w16-voip-ended-answered-elsewhere = Połączenie zostało odebrane na innym urządzeniu.
+w16-spaces-invite = Zaproś
+w16-spaces-create-room = Utwórz nowy pokój

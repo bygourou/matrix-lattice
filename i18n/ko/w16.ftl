@@ -18,3 +18,5 @@ w16-call-started = { $name }님과의  통화를 시작했습니다
 w16-call-missed = 부재중 전화
 w16-call-ended = 통화 종료
 w16-voip-ended-answered-elsewhere = 이 전화는 다른 기기에서 응답했습니다.
+w16-spaces-invite = 초대
+w16-spaces-create-room = 새 방 만들기

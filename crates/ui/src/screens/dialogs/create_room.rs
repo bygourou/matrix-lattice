@@ -85,6 +85,8 @@ pub struct State {
     encryption_on: bool,
     /// The address typed (its local part is sent; required for a public room).
     alias: String,
+    /// The space the room joins, when the dialog opened from one.
+    space: Option<RoomId>,
     /// The creation in flight: its request, and the spinner's clock.
     creating: Option<Creating>,
     /// The last creation failed; the dialog shows an error line.
@@ -105,6 +107,7 @@ impl Default for State {
             rule: Rule::default(),
             encryption_on: true,
             alias: String::new(),
+            space: None,
             creating: None,
             failed: false,
             outbox: Vec::new(),
@@ -157,9 +160,16 @@ pub enum Outcome {
 impl State {
     /// Opens the dialog with empty fields.
     pub fn open(&mut self) {
+        self.open_in(None);
+    }
+
+    /// Opens the dialog for a room that joins `space` (the space of the room list, when one is
+    /// shown), or for a room of no space.
+    pub fn open_in(&mut self, space: Option<RoomId>) {
         self.reset();
         self.open = true;
         self.outcome = None;
+        self.space = space;
     }
 
     /// Closes the dialog without an outcome (the app's session ended).
@@ -347,12 +357,14 @@ impl State {
             encrypted: self.encrypted(),
             alias: (access == RoomAccess::Public).then(|| address_local(&self.alias).to_owned()),
             invite: Vec::new(),
+            space: self.space.clone(),
         }
     }
 
     /// Clears the fields and closes the dialog. The outcome is left alone.
     fn reset(&mut self) {
         self.open = false;
+        self.space = None;
         self.name.clear();
         self.topic.clear();
         self.rule = Rule::default();
@@ -495,6 +507,21 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn room_opened_from_a_space_joins_it() {
+        let mut state = State::default();
+        state.open_in(Some(RoomId::from("!s:lattice.test")));
+        state.update(Message::NameChanged("Team".to_owned()));
+        state.update(Message::Create);
+        let requests = sent(&mut state);
+        assert_eq!(requests[0].1.space, Some(RoomId::from("!s:lattice.test")));
+
+        state.open();
+        state.update(Message::NameChanged("Other".to_owned()));
+        state.update(Message::Create);
+        assert_eq!(sent(&mut state)[0].1.space, None);
     }
 
     #[test]

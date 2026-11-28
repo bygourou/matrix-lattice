@@ -18,3 +18,5 @@ w16-call-started = { $name } začal/a hovor
 w16-call-missed = Zmeškaný hovor
 w16-call-ended = Hovor skončil
 w16-voip-ended-answered-elsewhere = Hovor bol prijatý na inom zariadení.
+w16-spaces-invite = Pozvať
+w16-spaces-create-room = Vytvoriť novú miestnosť

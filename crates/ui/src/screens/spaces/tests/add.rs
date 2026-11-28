@@ -128,13 +128,54 @@ fn refresh_bumps_generation() {
 }
 
 #[test]
-fn add_existing_intent_names_the_explored_space() {
+fn add_existing_asks_the_core_then_opens_the_picker() {
     let mut state = exploring();
     let _ = state.update(Message::AddExisting);
-    assert_eq!(
-        state.take_intents(),
-        vec![Intent::AddExisting(RoomId::from("!a:x"))]
-    );
+    let request = match state.take_outbox().as_slice() {
+        [Command::Rooms(RoomsCmd::SpaceCandidates { request, space })]
+            if space == &RoomId::from("!a:x") =>
+        {
+            *request
+        }
+        other => panic!("expected one SpaceCandidates, got {other:?}"),
+    };
+    assert!(state.adding.is_none());
+
+    // An answer to another request does not open the picker.
+    state.on_event(&Event::Rooms(RoomsEvt::SpaceCandidates {
+        request: RequestId::next(),
+        space: RoomId::from("!a:x"),
+        rooms: vec![room("!d:x", "D", false)],
+    }));
+    assert!(state.adding.is_none());
+
+    state.on_event(&Event::Rooms(RoomsEvt::SpaceCandidates {
+        request,
+        space: RoomId::from("!a:x"),
+        rooms: vec![room("!d:x", "D", false)],
+    }));
+    let adding = state.adding.as_ref().expect("the picker is open");
+    assert_eq!(adding.candidates.len(), 1);
+}
+
+#[test]
+fn add_existing_failure_says_so_and_keeps_the_page() {
+    let mut state = exploring();
+    let _ = state.update(Message::AddExisting);
+    let request = match state.take_outbox().as_slice() {
+        [Command::Rooms(RoomsCmd::SpaceCandidates { request, .. })] => *request,
+        other => panic!("expected one SpaceCandidates, got {other:?}"),
+    };
+    state.on_event(&Event::Error {
+        area: Area::Rooms,
+        request: Some(request),
+        kind: ErrorKind::Network,
+    });
+    assert!(state.adding.is_none());
+    assert!(matches!(
+        state.take_intents().as_slice(),
+        [Intent::Error(_)]
+    ));
 }
 
 #[test]

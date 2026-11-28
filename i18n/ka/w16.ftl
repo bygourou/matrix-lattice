@@ -12,3 +12,4 @@ w16-call-started = { $name }დაიწყო ზარი
 w16-call-missed = გამოტოვებული ზარი
 w16-call-ended = ზარი დასრულდა
 w16-voip-ended-answered-elsewhere = ზარს სხვა მოწყობილობაზე უპასუხეს.
+w16-spaces-invite = მოწვევა

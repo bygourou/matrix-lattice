@@ -72,3 +72,6 @@ w16-voip-ended-no-answer = L’appel n’a pas reçu de réponse.
 w16-voip-ended-answered-elsewhere = L’appel a reçu une réponse sur un autre appareil.
 w16-voip-ended-failed = L’appel a échoué.
 w16-voip-camera-failed = La caméra ne peut pas être activée dans cet appel.
+w16-spaces-invite = Inviter
+w16-spaces-candidates-failed = Impossible de charger les salons à ajouter. Réessayez.
+w16-spaces-create-room = Créer un nouveau salon

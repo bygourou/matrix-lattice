@@ -22,6 +22,7 @@ use crate::theme::{self, fonts};
 use crate::widgets::avatar::{self, Avatar};
 use crate::widgets::button::{self, Kind, Size};
 use crate::widgets::checkbox::checkbox;
+use crate::widgets::ellipsis::ellipsis;
 use crate::widgets::error_text::error_text;
 use crate::widgets::radio::radio_group;
 use crate::widgets::scroll;
@@ -51,15 +52,22 @@ pub fn view(state: &State) -> Element<'_, Message> {
         text(t!("w6-spaces-explore-rooms"))
             .size(tokens.font.size_body_sm)
             .color(colors.text_secondary),
-        text(shown_name(&name))
+        ellipsis(shown_name(&name))
             .size(tokens.font.size_heading_md)
             .font(fonts::weight(tokens.font.weight_semibold))
             .color(colors.text_primary),
     ]
-    .spacing(tokens.space.x1);
-    let mut header = row![title, Space::new().width(Length::Fill)]
+    .spacing(tokens.space.x1)
+    .width(Length::Fill);
+    let mut header = row![title]
         .spacing(tokens.space.x2)
         .align_y(Vertical::Center);
+    if state.adding.is_none() && state.can_invite() {
+        header = header.push(button::secondary(
+            &t!("w16-spaces-invite"),
+            Some(Message::Invite(explored.space.clone())),
+        ));
+    }
     if state.adding.is_none() && state.can_manage() {
         header = header.push(button::secondary(
             &t!("w11-spaces-add-existing"),
@@ -105,6 +113,18 @@ fn list<'a>(state: &'a State, explored: &'a Explored) -> Element<'a, Message> {
         list = list.push(notice(t!("w6-spaces-loading")));
     } else if state.visible_children().is_empty() && !failed {
         list = list.push(notice(t!("w6-spaces-empty")));
+        if state.can_manage() && state.adding.is_none() {
+            list = list.push(
+                row![
+                    button::secondary(&t!("w11-spaces-add-existing"), Some(Message::AddExisting),),
+                    button::secondary(
+                        &t!("w16-spaces-create-room"),
+                        Some(Message::NewRoom(explored.space.clone())),
+                    ),
+                ]
+                .spacing(tokens.space.x2),
+            );
+        }
     }
     let rows = virtual_list::virtual_list(
         &explored.list,

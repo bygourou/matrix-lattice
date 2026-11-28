@@ -495,7 +495,7 @@ fn map_diff<T: Clone, U>(diff: VectorDiff<T>, mut to_item: impl FnMut(T) -> U) -
 }
 
 /// Converts one room of the list into its row.
-fn to_vm(room: &Room) -> RoomSummary {
+pub(super) fn to_vm(room: &Room) -> RoomSummary {
     let name = room
         .cached_display_name()
         .map(|name| name.to_string())

@@ -16,3 +16,5 @@ w16-call-started = { $name }nanomboka antso
 w16-call-missed = Antso tsy hita
 w16-call-ended = Nitsahatra ny antso
 w16-voip-ended-answered-elsewhere = Voaray tamin'ny fitaovana hafa ny antso.
+w16-spaces-invite = Asao
+w16-spaces-create-room = Mamorona efitrano vaovao

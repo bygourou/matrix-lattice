@@ -19,3 +19,5 @@ w16-call-started = { $name } hívást indított
 w16-call-missed = Nem fogadott hívás
 w16-call-ended = A hívás befejeződött
 w16-voip-ended-answered-elsewhere = A hívás másik eszközön lett fogadva.
+w16-spaces-invite = Meghívás
+w16-spaces-create-room = Új szoba létrehozása

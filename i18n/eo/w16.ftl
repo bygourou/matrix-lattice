@@ -11,3 +11,5 @@ w16-call-started = { $name } komencis vokon
 w16-call-missed = Nerespondita voko
 w16-call-ended = Voko finiĝis
 w16-voip-ended-answered-elsewhere = La voko estis respondita per alia aparato.
+w16-spaces-invite = Inviti
+w16-spaces-create-room = Krei novan ĉambron

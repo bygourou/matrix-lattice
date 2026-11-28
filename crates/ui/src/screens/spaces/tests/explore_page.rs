@@ -205,12 +205,63 @@ fn explore_shows_add_remove_with_power() {
     assert!(state.can_manage());
 
     let _ = state.update(Message::AddExisting);
-    assert_eq!(
-        state.take_intents(),
-        vec![Intent::AddExisting(RoomId::from("!a:x"))]
-    );
+    assert!(matches!(
+        state.take_outbox().as_slice(),
+        [Command::Rooms(RoomsCmd::SpaceCandidates { .. })]
+    ));
     let _ = state.update(Message::RemoveChild(RoomId::from("!c:x")));
     assert_eq!(remove_requests(&state.take_outbox()).len(), 1);
+}
+
+#[test]
+fn explore_invite_is_offered_once_levels_are_read() {
+    let mut state = joined_state();
+    let _ = state.update(Message::Explore(RoomId::from("!a:x")));
+    assert!(!state.can_invite());
+    let request = permissions_request(&state.take_outbox());
+    state.on_event(&permissions_event(request, "!a:x", 0, None));
+    assert!(state.can_invite());
+}
+
+#[test]
+fn invite_message_asks_for_the_space_invite() {
+    let mut state = exploring();
+    let _ = state.update(Message::Invite(RoomId::from("!a:x")));
+    assert_eq!(
+        state.take_intents(),
+        vec![Intent::Invite(RoomId::from("!a:x"))]
+    );
+}
+
+#[test]
+fn explore_permissions_retried_on_next_core_event_when_hierarchy_is_empty() {
+    let mut state = joined_state();
+    let _ = state.update(Message::Explore(RoomId::from("!a:x")));
+    let request = permissions_request(&state.take_outbox());
+    state.on_event(&Event::Error {
+        area: Area::Rooms,
+        request: Some(request),
+        kind: ErrorKind::Network,
+    });
+    // The failure is not retried at once.
+    assert!(state.take_outbox().is_empty());
+
+    // An empty hierarchy sends no diff: the next core event reads the levels again.
+    state.on_event(&Event::Rooms(RoomsEvt::RoomListLoaded));
+    let retry = permissions_request(&state.take_outbox());
+    assert_ne!(retry, request);
+    state.on_event(&permissions_event(retry, "!a:x", 100, None));
+    assert!(state.can_manage());
+}
+
+#[test]
+fn create_room_button_asks_for_a_room_in_the_space() {
+    let mut state = exploring();
+    let _ = state.update(Message::NewRoom(RoomId::from("!a:x")));
+    assert_eq!(
+        state.take_intents(),
+        vec![Intent::NewRoom(RoomId::from("!a:x"))]
+    );
 }
 
 #[test]

@@ -824,6 +824,12 @@ fn space_menu(space: &RoomId, place: Option<Place>) -> Menu<Message> {
             destructive: false,
         },
         Item::Action {
+            label: t!("w16-spaces-invite"),
+            icon: Some(Icon::UserAdd),
+            on_select: Some(Message::Invite(space.clone())),
+            destructive: false,
+        },
+        Item::Action {
             label: t!("w6-spaces-settings"),
             icon: Some(Icon::Settings),
             on_select: Some(Message::Settings(space.clone())),
@@ -987,6 +993,16 @@ mod tests {
         assert!(matches!(
             action(&menu, &label),
             Some(Some(Message::MarkAllRead(Some(space)))) if *space == id
+        ));
+    }
+
+    #[test]
+    fn space_menu_has_invite() {
+        let id = RoomId::from("!b:x");
+        let menu = space_menu(&id, None);
+        assert!(matches!(
+            action(&menu, &t!("w16-spaces-invite")),
+            Some(Some(Message::Invite(space))) if *space == id
         ));
     }
 

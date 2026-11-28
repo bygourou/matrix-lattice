@@ -2,18 +2,24 @@
 //! a room can go to is decided by our power level for `m.space.child` in each space; a move also
 //! needs it in the space it leaves. The writes are the ones of `space_manage`.
 
+use std::collections::HashSet;
+
 use matrix_sdk::Client;
 use matrix_sdk::Room;
-use matrix_sdk::ruma::events::StateEventType;
+use matrix_sdk::deserialized_responses::SyncOrStrippedState;
+use matrix_sdk::ruma::OwnedRoomId;
+use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
 use matrix_sdk::ruma::events::space::parent::SpaceParentEventContent;
+use matrix_sdk::ruma::events::{StateEventType, SyncStateEvent};
 use serde_json::json;
 
 use super::general::{answer, find};
+use super::room_list::to_vm;
 use super::space_list::read_summaries;
 use super::space_manage::{clear_child, parse_room, route_of, write_child};
 use super::space_order::OrderEcho;
 use super::{RoomsError, report};
-use crate::api::rooms::{SpaceScope, SpaceSummary};
+use crate::api::rooms::{RoomSummary, SpaceScope, SpaceSummary};
 use crate::api::{Event, RequestId, RoomId, RoomsEvt};
 use crate::ctx::CoreCtx;
 
@@ -79,6 +85,56 @@ async fn editable_spaces(client: &Client, room: &RoomId, echo: &OrderEcho) -> Ve
     editable
 }
 
+/// Answers `RoomsEvt::SpaceCandidates`: the joined rooms that are not children of `space` yet.
+/// Only a space we may edit has candidates; a failure is reported as usual.
+pub(super) async fn candidates(request: RequestId, space: RoomId, ctx: &CoreCtx) {
+    match candidates_of(&space, ctx).await {
+        Ok(rooms) => ctx.emit(Event::Rooms(RoomsEvt::SpaceCandidates {
+            request,
+            space,
+            rooms,
+        })),
+        Err(err) => {
+            tracing::warn!(error = %err, "reading the rooms to add to a space failed");
+            report(request, &err, ctx);
+        }
+    }
+}
+
+/// The joined rooms of the client, the space itself and its children left out.
+async fn candidates_of(space: &RoomId, ctx: &CoreCtx) -> Result<Vec<RoomSummary>, RoomsError> {
+    let space_room = find(space, ctx)?;
+    if !can_send(&space_room, StateEventType::SpaceChild).await {
+        return Err(RoomsError::NotEditable);
+    }
+    let children = children_of(&space_room).await?;
+    Ok(space_room
+        .client()
+        .joined_rooms()
+        .iter()
+        .filter(|room| room.room_id() != space_room.room_id())
+        .filter(|room| !children.contains(room.room_id()))
+        .map(to_vm)
+        .collect())
+}
+
+/// The rooms that are children of `space`. A removed child has empty content, which does not
+/// deserialize, so it is not one.
+async fn children_of(space: &Room) -> Result<HashSet<OwnedRoomId>, RoomsError> {
+    let events = space
+        .get_state_events_static::<SpaceChildEventContent>()
+        .await
+        .map_err(RoomsError::from_sdk)?;
+    Ok(events
+        .iter()
+        .filter_map(|event| match event.deserialize() {
+            Ok(SyncOrStrippedState::Sync(SyncStateEvent::Original(e))) => Some(e.state_key),
+            Ok(SyncOrStrippedState::Stripped(e)) => Some(e.state_key),
+            Ok(SyncOrStrippedState::Sync(SyncStateEvent::Redacted(_))) | Err(_) => None,
+        })
+        .collect())
+}
+
 /// Adds `room` to `to`, and removes it from `from` when given; answered by `ActionDone`.
 pub(super) async fn move_to(
     request: RequestId,
@@ -141,7 +197,7 @@ async fn move_room(
 }
 
 /// Whether we may send the state event `event` in `room`: our level reaches its required level.
-async fn can_send(room: &Room, event: StateEventType) -> bool {
+pub(super) async fn can_send(room: &Room, event: StateEventType) -> bool {
     room.power_levels()
         .await
         .is_ok_and(|levels| levels.user_can_send_state(room.own_user_id(), event))

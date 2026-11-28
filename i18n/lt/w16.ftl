@@ -13,3 +13,5 @@ w16-threads-title = Temos
 w16-call-started = { $name } pradėjo skambutį
 w16-call-ended = Skambutis baigtas
 w16-voip-ended-answered-elsewhere = Į skambutį buvo atsiliepta kitame įrenginyje.
+w16-spaces-invite = Pakviesti
+w16-spaces-create-room = Sukurti naują kambarį

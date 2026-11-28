@@ -12,3 +12,5 @@ w16-call-started = { $name } iniciou unha chamada
 w16-call-missed = Chamada perdida
 w16-call-ended = Chamada rematada
 w16-voip-ended-answered-elsewhere = A chamada foi respondida noutro dispositivo.
+w16-spaces-invite = Convidar
+w16-spaces-create-room = Crear unha nova sala

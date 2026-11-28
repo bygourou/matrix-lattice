@@ -553,6 +553,15 @@ pub enum RoomsCmd {
         /// The room to add.
         room: RoomId,
     },
+    /// Asks for the rooms that can be added to `space` (the picker of its "Add existing room"):
+    /// the joined rooms, spaces included, that are not children of it yet. Needs the power to send
+    /// `m.space.child` in `space`. Answered by [`RoomsEvt::SpaceCandidates`].
+    SpaceCandidates {
+        /// Request answered by [`RoomsEvt::SpaceCandidates`].
+        request: RequestId,
+        /// The space.
+        space: RoomId,
+    },
     /// Adds `room` to the space `to`, and removes it from the space `from` when given (a move).
     /// `from` must be a space we may edit too. The add happens first: when the removal then fails,
     /// the room stays in `to` and the failure is reported. Answered by [`RoomsEvt::ActionDone`].
@@ -816,6 +825,15 @@ pub enum RoomsEvt {
         current: Option<RoomId>,
         /// The joined spaces the room can be added to, in the `Spaces` list order.
         spaces: Vec<SpaceSummary>,
+    },
+    /// Answer to [`RoomsCmd::SpaceCandidates`].
+    SpaceCandidates {
+        /// The request being answered.
+        request: RequestId,
+        /// The space the rooms can be added to.
+        space: RoomId,
+        /// The rooms, in no particular order.
+        rooms: Vec<RoomSummary>,
     },
     /// Answer to [`RoomsCmd::CreateDm`].
     DmReady {
@@ -1319,6 +1337,9 @@ pub struct CreateRoomOptions {
     pub alias: Option<String>,
     /// Users to invite at creation.
     pub invite: Vec<UserId>,
+    /// The space the room joins: the room gets `m.space.parent`, and the space `m.space.child`
+    /// for it. We must be allowed to send `m.space.child` in the space, else nothing is created.
+    pub space: Option<RoomId>,
 }
 
 /// What can be seen of a room we are not in.

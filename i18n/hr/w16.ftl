@@ -19,3 +19,5 @@ w16-call-started = { $name } započeo/la je poziv
 w16-call-missed = Propušteni poziv
 w16-call-ended = Poziv je završio
 w16-voip-ended-answered-elsewhere = Na poziv je odgovoreno sa drugog uređaja.
+w16-spaces-invite = Pozovi
+w16-spaces-create-room = Napravi novu sobu
