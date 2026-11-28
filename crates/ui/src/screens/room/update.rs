@@ -262,18 +262,19 @@ impl State {
             content = content.push(composer);
         }
         let content: Element<'a, app::Message> = content.into();
-        let content = match self.actions.overlay() {
-            Some(overlay) => stack(vec![content, overlay]).into(),
-            None => content,
-        };
-        match self.date_entry.as_ref() {
-            Some(entry) => modal(
-                content,
+        // The same root stack whether or not a dialog is open: a changed root rebuilds the
+        // content's widget tree, and the timeline's scroll offset would reset to the top.
+        let mut layers = vec![content];
+        if let Some(overlay) = self.actions.overlay() {
+            layers.push(overlay);
+        }
+        if let Some(entry) = self.date_entry.as_ref() {
+            layers.push(crate::widgets::modal::layer(
                 jump::dialog(entry),
                 Some(app::Message::Room(Message::Date(jump::Message::Dismiss))),
-            ),
-            None => content,
+            ));
         }
+        stack(layers).into()
     }
 
     /// Forgets the open room: leaves its timeline if it was joined, and resets the screen.
