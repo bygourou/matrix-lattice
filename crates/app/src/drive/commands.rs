@@ -174,6 +174,10 @@ where
         for text in fresh_toasts(&mut self.toasts_shown, toasts_on(&seen)) {
             let _ = writeln!(reply, "toast: {:?}", clip(&text));
         }
+        // `tree N` asks for N nodes: its own limit applies, not the reply cap.
+        if line.trim_start().starts_with("tree") {
+            return reply;
+        }
         cap_lines(reply)
     }
 
