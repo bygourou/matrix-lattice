@@ -59,14 +59,19 @@ pub struct CallsHandler {
     incoming: Arc<Mutex<Option<Incoming>>>,
     /// Numbers the joins, so a disconnect only ends the call it was started for.
     generation: AtomicU64,
-    /// The audio settings: used by the later joins, and applied to the calls in progress.
-    audio: Mutex<AudioSettings>,
-    /// The camera device for the later starts (memory only); `None` is the default camera.
-    camera_device: Mutex<Option<String>>,
+    /// The audio settings: used by the later joins, and applied to the calls in progress. Shared with
+    /// the media source of the legacy calls.
+    audio: Arc<Mutex<AudioSettings>>,
+    /// The camera device for the later starts (memory only); `None` is the default camera. Shared with
+    /// the media source of the legacy calls.
+    camera_device: Arc<Mutex<Option<String>>>,
     /// The local preview: the room it is for, and its capture. One preview at most. Held across a
     /// camera start, and always taken before a call slot: no preview and no call camera start run
     /// at once.
     preview: tokio::sync::Mutex<PreviewSlot>,
+    /// The legacy 1:1 call of this device (16.9): its signalling, media and sync handler.
+    #[cfg(feature = "calls")]
+    legacy: Arc<legacy::driver::LegacyCalls>,
 }
 
 /// The local preview: the room it is for, and its capture.
@@ -86,6 +91,10 @@ impl AreaHandler for CallsHandler {
         let slots = Arc::clone(&self.slots);
         let incoming = Arc::clone(&self.incoming);
         register_incoming(ctx, &incoming, Arc::clone(&slots));
+        #[cfg(feature = "calls")]
+        let (legacy, media) = (Arc::clone(&self.legacy), self.media_source());
+        #[cfg(feature = "calls")]
+        legacy.register(ctx, Arc::clone(&media));
         let task_ctx = ctx.clone();
         let mut changes = ctx.client_changes();
         let task = tokio::spawn(async move {
@@ -94,6 +103,11 @@ impl AreaHandler for CallsHandler {
                 // calls of the old client end is not missed. The rings of the old client end
                 // silently: its handler is dropped when it is replaced.
                 register_incoming(&task_ctx, &incoming, Arc::clone(&slots));
+                #[cfg(feature = "calls")]
+                {
+                    legacy.end().await;
+                    legacy.register(&task_ctx, Arc::clone(&media));
+                }
                 // The watches belong to the client they were started with: a new client, or none
                 // after a logout, drops them.
                 watches
@@ -164,8 +178,39 @@ impl AreaHandler for CallsHandler {
                 room,
                 source,
             } => self.set_screen_share(ctx, request, room, source).await,
+            #[cfg(feature = "calls")]
+            CallsCmd::PlaceLegacyCall {
+                request,
+                room,
+                video,
+            } => self.legacy.place(ctx, request, room, video).await,
+            #[cfg(feature = "calls")]
+            CallsCmd::AnswerLegacyCall { request, room } => {
+                self.legacy.answer(ctx, request, room).await;
+            }
+            #[cfg(feature = "calls")]
+            CallsCmd::RejectLegacyCall { request, room } => {
+                self.legacy.reject(ctx, request, room).await;
+            }
+            #[cfg(feature = "calls")]
+            CallsCmd::HangupLegacyCall { request, room } => {
+                self.legacy.hangup(ctx, request, room).await;
+            }
+            #[cfg(not(feature = "calls"))]
+            CallsCmd::PlaceLegacyCall { request, .. }
+            | CallsCmd::AnswerLegacyCall { request, .. }
+            | CallsCmd::RejectLegacyCall { request, .. }
+            | CallsCmd::HangupLegacyCall { request, .. } => {
+                ctx.error(Area::Calls, Some(request), no_legacy_calls());
+            }
         }
     }
+}
+
+/// The error of a legacy call command in a build without the calls feature.
+#[cfg(not(feature = "calls"))]
+fn no_legacy_calls() -> crate::api::ErrorKind {
+    CallsError::Live("this build has no calls feature".to_owned()).kind()
 }
 
 impl CallsHandler {
@@ -256,6 +301,10 @@ impl CallsHandler {
     /// Mutes or unmutes the microphone of the call of `room`, answered with the local media. A room
     /// this device is not in gets a `NotJoined` error.
     async fn set_mic_muted(&self, ctx: &CoreCtx, request: RequestId, room_id: RoomId, muted: bool) {
+        #[cfg(feature = "calls")]
+        if self.legacy.set_mic_muted(ctx, &room_id, muted).await {
+            return;
+        }
         let slot = self.slot(&room_id);
         let guard = slot.lock().await;
         let Some(call) = guard.as_ref() else {
@@ -271,6 +320,15 @@ impl CallsHandler {
     /// Turns the camera on or off: in the call of `room` when this device is in it (the camera is
     /// published or unpublished, answered with the local media), else the local preview of `room`.
     async fn set_camera_on(&self, ctx: &CoreCtx, request: RequestId, room_id: RoomId, on: bool) {
+        // A 1:1 call with video holds the camera; its camera is not switched from here yet.
+        #[cfg(feature = "calls")]
+        if self.legacy.camera_on().await {
+            return ctx.error(
+                Area::Calls,
+                Some(request),
+                CallsError::CameraUnavailable.kind(),
+            );
+        }
         // The preview lock comes first, as for every camera start.
         let mut preview = self.preview.lock().await;
         let slot = self.slot(&room_id);
@@ -588,6 +646,22 @@ impl CallsHandler {
         {
             f(incoming);
         }
+    }
+
+    /// The media of the legacy calls: the audio settings and the camera device, as they are now.
+    #[cfg(feature = "calls")]
+    fn media_source(&self) -> legacy::driver::MediaSource {
+        let audio = Arc::clone(&self.audio);
+        let camera = Arc::clone(&self.camera_device);
+        Arc::new(move |camera_on: bool| JoinMedia {
+            mic_muted: false,
+            settings: audio.lock().unwrap_or_else(PoisonError::into_inner).clone(),
+            camera_on,
+            camera_device: camera
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        })
     }
 
     /// The slot of `room_id`, created on first use.

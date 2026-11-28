@@ -3,6 +3,7 @@
 //! runs its effects on a peer connection ([`media`]) and in the room, with TURN credentials
 //! ([`turn`]).
 
+pub(crate) mod driver;
 pub mod event;
 pub mod glue;
 pub mod machine;

@@ -47,8 +47,22 @@ pub trait Peer: Send {
         &mut self,
         candidates: Vec<Candidate>,
     ) -> impl Future<Output = Result<(), LegacyError>> + Send;
+    /// Enables or disables the microphone track (a muted microphone sends silence).
+    fn set_microphone(&mut self, _enabled: bool) {}
     /// Closes the connection and its tracks. Nothing is called after it.
     fn close(&mut self);
+}
+
+/// What the driver of a call is told: a machine input, the local answer to the ringing call (the
+/// answer is created on the peer first, so it is not a plain [`Input`]), or a microphone change.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    /// Feed this input to the machine.
+    Input(Input),
+    /// Answer the ringing call: the local answer is created, set, and sent.
+    Answer,
+    /// Mute or unmute the microphone of the call.
+    SetMicrophone(bool),
 }
 
 /// Where the call events and the call state go.
@@ -175,15 +189,16 @@ impl<P: Peer, O: Outbox> Runner<P, O> {
     }
 }
 
-/// Runs `inputs` through the runner until the call ends or the inputs close. A timer the machine
-/// asked for fires as [`Input::Tick`] at its deadline. A failing media step is fed back as
-/// [`Input::MediaFailed`], which ends the call. `started` is the clock origin of the machine.
+/// Runs `commands` through the runner until the call ends or the commands close. `timers` are the
+/// deadlines the runner already asked for (from [`Runner::place`]). A timer fires as [`Input::Tick`]
+/// at its deadline. A failing media step is fed back as [`Input::MediaFailed`], which ends the call.
+/// `started` is the clock origin of the machine.
 pub async fn drive<P: Peer, O: Outbox>(
     mut runner: Runner<P, O>,
-    mut inputs: mpsc::UnboundedReceiver<Input>,
+    mut commands: mpsc::UnboundedReceiver<Command>,
     started: Instant,
+    mut timers: Vec<Schedule>,
 ) {
-    let mut timers: Vec<Schedule> = Vec::new();
     loop {
         let now = elapsed_ms(started);
         let next = timers.iter().map(|(at, _)| *at).min();
@@ -191,15 +206,15 @@ pub async fn drive<P: Peer, O: Outbox>(
             next.map_or(0, |at| at.saturating_sub(now)),
         ));
         tokio::select! {
-            input = inputs.recv() => {
-                let Some(input) = input else { break };
+            command = commands.recv() => {
+                let Some(command) = command else { break };
                 let now = elapsed_ms(started);
-                timers.extend(step(&mut runner, now, input).await);
+                timers.extend(step(&mut runner, now, command).await);
             }
             () = wait, if next.is_some() => {
                 let now = elapsed_ms(started);
                 timers.retain(|(at, _)| *at > now);
-                timers.extend(step(&mut runner, now, Input::Tick).await);
+                timers.extend(step(&mut runner, now, Command::Input(Input::Tick)).await);
             }
         }
         if matches!(runner.state(), State::Ended(_)) {
@@ -209,13 +224,21 @@ pub async fn drive<P: Peer, O: Outbox>(
     runner.close();
 }
 
-/// One input through the runner. A failing media step ends the call through the machine.
+/// One command through the runner. A failing media step ends the call through the machine.
 async fn step<P: Peer, O: Outbox>(
     runner: &mut Runner<P, O>,
     now: u64,
-    input: Input,
+    command: Command,
 ) -> Vec<Schedule> {
-    match runner.input(now, input).await {
+    let result = match command {
+        Command::Input(input) => runner.input(now, input).await,
+        Command::Answer => runner.answer(now).await,
+        Command::SetMicrophone(enabled) => {
+            runner.peer.set_microphone(enabled);
+            Ok(Vec::new())
+        }
+    };
+    match result {
         Ok(schedules) => schedules,
         Err(err) => {
             warn!("legacy call media failed: {err}");
@@ -228,7 +251,7 @@ async fn step<P: Peer, O: Outbox>(
 }
 
 /// Milliseconds since `started`, saturating.
-fn elapsed_ms(started: Instant) -> u64 {
+pub(crate) fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 

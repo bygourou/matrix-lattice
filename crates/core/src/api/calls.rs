@@ -125,6 +125,40 @@ pub enum CallsCmd {
         /// The screen or window to share; `None` stops the share.
         source: Option<String>,
     },
+    /// Places a legacy 1:1 call (`m.call.*`) from this device to the other member of the direct message
+    /// `room`, with audio, and video when `video`. Answered by [`CallsEvt::LegacyCall`] with the call as
+    /// it starts, or an error (a call already running, or no room).
+    PlaceLegacyCall {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The direct message of the call.
+        room: RoomId,
+        /// Whether the call starts with the camera.
+        video: bool,
+    },
+    /// Answers the ringing legacy call of `room`: answered by [`CallsEvt::LegacyCall`] (`call` is `None`
+    /// when no legacy call rings there).
+    AnswerLegacyCall {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room of the call.
+        room: RoomId,
+    },
+    /// Declines the ringing legacy call of `room`: answered by [`CallsEvt::LegacyCall`].
+    RejectLegacyCall {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room of the call.
+        room: RoomId,
+    },
+    /// Ends the legacy call of `room`: answered by [`CallsEvt::LegacyCall`] (`call` is `None` when there
+    /// is none).
+    HangupLegacyCall {
+        /// Echoed back in the answer.
+        request: RequestId,
+        /// The room of the call.
+        room: RoomId,
+    },
 }
 
 /// Events from the calls area.
@@ -257,6 +291,18 @@ pub enum CallsEvt {
         request: RequestId,
         /// The screens and windows, ids for [`CallsCmd::SetScreenShare`]; empty without a screen source.
         sources: Vec<ScreenSourceInfo>,
+    },
+    /// A legacy 1:1 call of `room` rang, connected or ended. `request` is set on the answer to a legacy
+    /// command, and carries the call as the command found it; the changes that follow have no request.
+    /// `call` is `None` when a command found no legacy call. The call that ends comes with an `Ended`
+    /// state, once.
+    LegacyCall {
+        /// The request being answered, if a command asked for it.
+        request: Option<RequestId>,
+        /// The room of the call.
+        room: RoomId,
+        /// The call, or `None` when there is none.
+        call: Option<LegacyCallVm>,
     },
 }
 
@@ -407,3 +453,50 @@ impl fmt::Debug for VideoFrameVm {
 
 /// The newest frame of every video track of the current calls and previews, by key.
 pub type VideoFrames = Arc<BTreeMap<VideoKey, VideoFrameVm>>;
+
+/// A legacy 1:1 call of this device, as the UI shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegacyCallVm {
+    /// The call ID the two sides share.
+    pub call_id: String,
+    /// The other user of the call.
+    pub peer: UserId,
+    /// Whether the call has video (the camera of the caller, or the offer of the peer).
+    pub video: bool,
+    /// Whether this device placed the call.
+    pub outgoing: bool,
+    /// Where the call is.
+    pub state: LegacyCallState,
+}
+
+/// Where a legacy 1:1 call is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LegacyCallState {
+    /// The other user is calling this device: waiting for an answer or a decline.
+    Ringing,
+    /// This device called and waits for an answer.
+    Inviting,
+    /// Answered on both sides: the media is being connected.
+    Connecting,
+    /// Media flows.
+    Connected,
+    /// The call is over, and why.
+    Ended(LegacyEndReason),
+}
+
+/// Why a legacy 1:1 call ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LegacyEndReason {
+    /// A user hung up.
+    Hangup,
+    /// The other user declined.
+    Rejected,
+    /// The other user is in another call.
+    Busy,
+    /// Nobody answered in time (the invite expired).
+    NoAnswer,
+    /// Another session answered the ring.
+    AnsweredElsewhere,
+    /// The media could not be set up or kept up.
+    Failed,
+}

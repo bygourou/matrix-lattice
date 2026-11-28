@@ -127,7 +127,8 @@ fn calls_room(evt: &CallsEvt) -> Option<&RoomId> {
         | CallsEvt::ParticipantChanged { room, .. }
         | CallsEvt::ParticipantLeft { room, .. }
         | CallsEvt::Speakers { room, .. }
-        | CallsEvt::CameraPreview { room, .. } => Some(room),
+        | CallsEvt::CameraPreview { room, .. }
+        | CallsEvt::LegacyCall { room, .. } => Some(room),
         CallsEvt::Pong { .. }
         | CallsEvt::AudioDevices { .. }
         | CallsEvt::AudioSettingsSet { .. }
