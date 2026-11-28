@@ -4,7 +4,7 @@ Format: `plan/FORMAT.md`. One brief per item (explorer outline → haiku impleme
 `docs/reference-map.md`. Run after W15.1 so each item can also be checked with `tools/drive`.
 
 - [ ] 16.1 Scheduled send (composer menu, list/cancel pending, MSC4140 delayed events if the server supports it)
-- [ ] 16.2 Invite rules (Settings › Security: who can invite me; account data `m.invite_permission_config`)
+- [x] 16.2 Invite rules (Settings › Security: who can invite me; account data `m.invite_permission_config`) — gap: no client-side hiding of blocked invites and no per-user/server lists; Element has neither (server enforces the block, UI is one switch)
 - [ ] 16.3 Threads activity centre (space bar entry, unread threads across rooms)
 - [ ] 16.4 Room list: pin (favourite order) and move to space (context menu)
 - [ ] 16.5 Rich-text toolbar: lists, code blocks, mention pills (finish 5.7)

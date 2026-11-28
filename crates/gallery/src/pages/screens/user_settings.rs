@@ -67,7 +67,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `security_search_load_failed`: the search setting cannot be read;
 /// `security_search_save_failed`: the search switch is refused and shown back as it was stored;
 /// `security_search_reset_failed`: the index cannot be reset; `security_invites`: two invites to
-/// answer in bulk; `security_invites_busy`: that bulk answer is in flight), the Encryption tab
+/// answer in bulk; `security_invites_busy`: that bulk answer is in flight; `security_invite_rules`:
+/// the invite rules switch with invites allowed, `security_invite_rules_blocked`: blocked,
+/// `security_invite_rules_unsupported`: the server has no such rule, `security_invite_rules_failed`:
+/// the read fails), the Encryption tab
 /// (`encryption`: this device verified, recovery on, key backup on; `encryption_loading`: no
 /// status yet; `encryption_unverified`: this device not verified; `encryption_recovery_disabled`:
 /// recovery off; `encryption_recovery_incomplete`: recovery on, keys missing;
@@ -165,6 +168,10 @@ pub fn page() -> Page {
             "security_search_reset_failed",
             "security_invites",
             "security_invites_busy",
+            "security_invite_rules",
+            "security_invite_rules_blocked",
+            "security_invite_rules_unsupported",
+            "security_invite_rules_failed",
             "encryption",
             "encryption_loading",
             "encryption_unverified",
@@ -276,7 +283,11 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "security_search_save_failed"
         | "security_search_reset_failed"
         | "security_invites"
-        | "security_invites_busy" => Some(Section::Security),
+        | "security_invites_busy"
+        | "security_invite_rules"
+        | "security_invite_rules_blocked"
+        | "security_invite_rules_unsupported"
+        | "security_invite_rules_failed" => Some(Section::Security),
         "encryption"
         | "encryption_loading"
         | "encryption_unverified"
@@ -746,7 +757,13 @@ fn answer_loads(state: &mut State, fixture: &str) {
             | "security_search_reset_failed"
             | "security_invites"
             | "security_invites_busy"
+            | "security_invite_rules"
+            | "security_invite_rules_blocked"
+            | "security_invite_rules_unsupported"
+            | "security_invite_rules_failed"
     );
+    // Every Security fixture shows the invite switch: answered as allowed unless the fixture says otherwise.
+    let invite_rules = security;
     let appearance = matches!(fixture, "appearance" | "appearance_dark");
     let desktop = matches!(fixture, "desktop" | "desktop_minimal" | "desktop_failed");
     let voice = matches!(fixture, "voice" | "voice_unsupported" | "voice_failed");
@@ -822,6 +839,28 @@ fn answer_loads(state: &mut State, fixture: &str) {
                     _ => Event::Rooms(RoomsEvt::NotificationSettings {
                         request,
                         settings: fixtures::notification_settings(),
+                    }),
+                }
+            }
+            Command::Settings(SettingsCmd::GetInviteRules { request }) if invite_rules => {
+                match fixture {
+                    "security_invite_rules_failed" => failure(Area::Settings, request),
+                    "security_invite_rules_unsupported" => {
+                        Event::Settings(SettingsEvt::InviteRules {
+                            request,
+                            supported: false,
+                            block_all: false,
+                        })
+                    }
+                    "security_invite_rules_blocked" => Event::Settings(SettingsEvt::InviteRules {
+                        request,
+                        supported: true,
+                        block_all: true,
+                    }),
+                    _ => Event::Settings(SettingsEvt::InviteRules {
+                        request,
+                        supported: true,
+                        block_all: false,
                     }),
                 }
             }
@@ -2038,6 +2077,24 @@ mod tests {
         );
         assert!(out.contains("@bob:example.org"), "{out}");
         assert!(!out.contains("Unignoring…"), "{out}");
+    }
+
+    #[test]
+    fn security_invite_rules_shows_the_switch() {
+        let out = dump("security_invite_rules");
+        assert!(out.contains("Allow users to invite you to rooms"), "{out}");
+    }
+
+    #[test]
+    fn security_invite_rules_unsupported_says_so() {
+        let out = dump("security_invite_rules_unsupported");
+        assert!(out.contains("does not offer this feature"), "{out}");
+    }
+
+    #[test]
+    fn security_invite_rules_failed_says_so() {
+        let out = dump("security_invite_rules_failed");
+        assert!(out.contains("could not be loaded"), "{out}");
     }
 
     #[test]

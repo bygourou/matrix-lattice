@@ -238,6 +238,21 @@ pub enum SettingsCmd {
         /// Level to read from.
         level: SettingLevel,
     },
+    /// Reads Element's invite rules ("who can invite me"): answers [`SettingsEvt::InviteRules`].
+    GetInviteRules {
+        /// Echoed back in the answer.
+        request: RequestId,
+    },
+    /// Blocks every invite (`block: true`) or allows them again. Emits
+    /// [`SettingsEvt::InviteRulesChanged`] when the state changes, then [`SettingsEvt::Done`]
+    /// with the same request, even when nothing changed. Fails with `Event::Error` when the
+    /// server supports no invite rule.
+    SetInviteRulesBlockAll {
+        /// Correlates the command with its errors.
+        request: RequestId,
+        /// Whether every invite is blocked.
+        block: bool,
+    },
 }
 
 /// Events from the settings area.
@@ -278,11 +293,27 @@ pub enum SettingsEvt {
         /// The new value, or `None` when the setting was removed.
         value: Option<serde_json::Value>,
     },
-    /// Answer to [`SettingsCmd::Set`] and [`SettingsCmd::Unset`], sent after any `Changed`.
+    /// Answer to [`SettingsCmd::Set`], [`SettingsCmd::Unset`] and
+    /// [`SettingsCmd::SetInviteRulesBlockAll`], sent after any `Changed`.
     /// Sent also when nothing changed.
     Done {
         /// The request being answered.
         request: RequestId,
+    },
+    /// Answer to [`SettingsCmd::GetInviteRules`].
+    InviteRules {
+        /// The request being answered.
+        request: RequestId,
+        /// Whether the server supports an invite rule. When `false`, the switch is disabled.
+        supported: bool,
+        /// Whether every invite is blocked.
+        block_all: bool,
+    },
+    /// Every invite was blocked or allowed: by a write, or by another device (sync). Never sent
+    /// for a value the UI already has.
+    InviteRulesChanged {
+        /// Whether every invite is blocked now.
+        block_all: bool,
     },
 }
 
