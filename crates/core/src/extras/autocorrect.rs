@@ -325,6 +325,8 @@ fn matches_of(
 }
 
 /// The form of a check: the text, the language, and the user name and the key when they are set.
+/// languagetool.org's premium API takes the key as `apiKey` next to `username`; a self-hosted
+/// server (no user name) gets it as `token`, which compatible servers such as grammalocald read.
 fn check_body(text: &str, language: &str, username: &str, key: Option<&str>) -> String {
     let mut form = url::form_urlencoded::Serializer::new(String::new());
     form.append_pair("text", text)
@@ -333,7 +335,12 @@ fn check_body(text: &str, language: &str, username: &str, key: Option<&str>) -> 
         form.append_pair("username", username);
     }
     if let Some(key) = key {
-        form.append_pair("apiKey", key);
+        let field = if username.is_empty() {
+            "token"
+        } else {
+            "apiKey"
+        };
+        form.append_pair(field, key);
     }
     form.finish()
 }
@@ -1001,6 +1008,11 @@ mod tests {
         let full = check_body("helo", "fr", "alice", Some("secret-key"));
         assert!(full.contains("username=alice"), "{full}");
         assert!(full.contains("apiKey=secret-key"), "{full}");
+
+        // A self-hosted server (no user name) gets the key as `token`.
+        let hosted = check_body("helo", "fr", "", Some("secret-key"));
+        assert!(hosted.contains("token=secret-key"), "{hosted}");
+        assert!(!hosted.contains("apiKey"), "{hosted}");
     }
 
     #[test]
@@ -1037,7 +1049,7 @@ mod tests {
         // Only a request with the key is answered: without it the server would answer 404.
         Mock::given(method("POST"))
             .and(path("/v2/check"))
-            .and(body_string_contains("apiKey=secret-key"))
+            .and(body_string_contains("token=secret-key"))
             .respond_with(ResponseTemplate::new(200).set_body_json(one_match()))
             .mount(&server)
             .await;
