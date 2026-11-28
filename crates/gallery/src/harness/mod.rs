@@ -4,11 +4,13 @@
 //! `iced_test::Simulator` is not used: it hard-wires `clipboard::Null` and builds its UI
 //! once. The modes keep their own `UserInterface`, widget cache and memory clipboard.
 
-mod dump;
+#[cfg(test)]
+mod dump_tests;
 mod render;
 mod script;
 
-pub use dump::DEFAULT_MAX_LINES;
+use ui::drive::dump;
+pub use ui::drive::dump::DEFAULT_MAX_LINES;
 
 use std::path::Path;
 

@@ -1,10 +1,11 @@
-//! `--dump`: the widget tree of a laid-out page, one line per widget, in traversal order.
+//! The widget tree of a laid-out UI, one line per widget, in traversal order: the dump of
+//! `tools/ui-dump` (gallery) and of `tools/drive` (the live app, W15).
 //!
 //! Widgets come from iced's `Operation` visitor. It reports containers, texts, text inputs
 //! (value and focus), scrollables (offset) and the accessible labels of labelled widgets
 //! (D27: a `label "…"` line, printed just before the widget it names). A button is a
 //! `container` holding its label as a `text`: iced does not report buttons, so `button` and
-//! `[disabled]` never appear.
+//! `[disabled]` never appear. Its bounds do, so an agent can `click X Y` a button without text.
 
 use std::any::Any;
 use std::fmt::Write as _;
@@ -13,9 +14,8 @@ use iced::advanced::widget::operation::{Focusable, Scrollable, TextInput};
 use iced::advanced::widget::{Id, Operation};
 use iced::{Rectangle, Theme, Vector};
 use iced_test::runtime::user_interface::UserInterface;
-use ui::widgets::accessible::AccessibleLabel;
 
-use super::Renderer;
+use crate::widgets::accessible::AccessibleLabel;
 
 /// Node lines printed before the `… N more` line, unless the caller asks for another cap.
 pub const DEFAULT_MAX_LINES: usize = 400;
@@ -142,9 +142,9 @@ impl Operation for Collect {
 }
 
 /// The nodes of the UI, in traversal order.
-pub(super) fn collect<M>(
-    ui: &mut UserInterface<'_, M, Theme, Renderer>,
-    renderer: &Renderer,
+pub fn collect<M, R: iced::advanced::Renderer>(
+    ui: &mut UserInterface<'_, M, Theme, R>,
+    renderer: &R,
 ) -> Vec<Node> {
     let mut collect = Collect::default();
     ui.operate(renderer, &mut collect);
@@ -153,7 +153,7 @@ pub(super) fn collect<M>(
 
 /// The printed tree: one line per node, indented two spaces per depth, then a `… N more` line
 /// when the tree is longer than `max_lines` nodes. `max_lines == 0` prints every node.
-pub(super) fn text(nodes: &[Node], max_lines: usize) -> String {
+pub fn text(nodes: &[Node], max_lines: usize) -> String {
     let shown = if max_lines == 0 {
         nodes.len()
     } else {
@@ -207,48 +207,7 @@ fn px(value: f32) -> i64 {
 mod tests {
     use iced::{Rectangle, Size};
 
-    use iced::Element;
-    use ui::widgets::accessible::labelled;
-
-    use super::super::fake::Fake;
-    use super::super::{transcript, transcript_capped};
     use super::{DEFAULT_MAX_LINES, Kind, Node, text};
-    use crate::registry::{PageMsg, PageView};
-
-    #[test]
-    fn dump_shows_button_and_text_labels() {
-        let out = transcript(&mut Fake { rows: 0 }, None).expect("dump");
-        assert!(out.starts_with("container "), "{out}");
-        assert!(out.contains("text \"Save\" ["), "{out}");
-        assert!(out.contains("text \"Hello\" ["), "{out}");
-    }
-
-    /// A page whose only widget is a text with the accessible label `Send`.
-    struct Labelled;
-
-    impl PageView for Labelled {
-        fn view(&self) -> Element<'_, PageMsg> {
-            labelled(iced::widget::text("x"), "Send")
-        }
-    }
-
-    #[test]
-    fn dump_shows_accessible_label() {
-        let out = transcript(&mut Labelled, None).expect("dump");
-        let lines: Vec<&str> = out.lines().map(str::trim_start).collect();
-        let at = lines
-            .iter()
-            .position(|line| line.starts_with("label \"Send\" ["))
-            .unwrap_or_else(|| panic!("no label line in:\n{out}"));
-        assert!(lines[at + 1].starts_with("text \"x\" ["), "{out}");
-    }
-
-    #[test]
-    fn dump_is_stable_between_runs() {
-        let first = transcript(&mut Fake { rows: 3 }, None).expect("dump");
-        let second = transcript(&mut Fake { rows: 3 }, None).expect("dump");
-        assert_eq!(first, second);
-    }
 
     /// `count` text nodes, `line 0` to `line <count - 1>`, for the cap tests.
     fn line_nodes(count: usize) -> Vec<Node> {
@@ -265,29 +224,8 @@ mod tests {
     }
 
     #[test]
-    fn default_cap_truncates_a_longer_tree_to_400_lines() {
-        let out = transcript(&mut Fake { rows: 300 }, None).expect("dump");
-        assert!(
-            !out.contains("more ("),
-            "300 rows fit in the default cap:\n{out}"
-        );
-
-        let total = transcript_capped(&mut Fake { rows: 500 }, None, 0)
-            .expect("dump")
-            .lines()
-            .count();
-        assert!(
-            total > DEFAULT_MAX_LINES,
-            "{total} nodes is not over the cap"
-        );
-        let out = transcript(&mut Fake { rows: 500 }, None).expect("dump");
-        let lines: Vec<&str> = out.lines().collect();
-        assert_eq!(lines.len(), DEFAULT_MAX_LINES + 1, "{out}");
-        let notice = format!(
-            "… {} more (raise the cap with --max-lines N, 0 for all)",
-            total - DEFAULT_MAX_LINES
-        );
-        assert_eq!(lines[DEFAULT_MAX_LINES], notice);
+    fn default_cap_is_400_nodes() {
+        assert_eq!(DEFAULT_MAX_LINES, 400);
     }
 
     #[test]

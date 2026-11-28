@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 brand.workspace = true
 core.workspace = true
-ui.workspace = true
+ui = { workspace = true, features = ["drive"] }
 iced.workspace = true
 iced_test.workspace = true
 png.workspace = true

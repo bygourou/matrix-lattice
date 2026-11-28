@@ -25,6 +25,8 @@ calls = ["core/calls", "camera", "screen-capture"]
 updater = ["platform/updater"]
 search-index = ["core/search-index"]
 video = ["ui/video"]
+# Live QA harness (W15): `lattice --drive <dir>` runs headless behind a Unix socket. Never in release.
+drive = ["ui/drive"]
 
 [dependencies]
 brand.workspace = true

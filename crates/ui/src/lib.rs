@@ -3,6 +3,8 @@
 
 pub mod app;
 pub mod display_prefs;
+#[cfg(feature = "drive")]
+pub mod drive;
 pub mod extensions;
 pub mod host;
 pub mod i18n;
