@@ -348,6 +348,7 @@ w11-poll-missing-question = Rédigez une question.
 w11-poll-option = Réponse { $number }
 w11-poll-missing-option = Rédigez une réponse.
 w11-poll-add-option = Ajouter une réponse
+w11-poll-max-answers = Un sondage compte au plus { $count } réponses.
 w11-poll-type-help = Un sondage ouvert affiche les résultats au fil des votes. Un sondage fermé ne les affiche qu’à la fin.
 w11-poll-create-failed = Le sondage n’a pas pu être créé. Réessayez.
 w11-poll-end-title = Terminer le sondage

@@ -676,6 +676,7 @@ w11-poll-missing-question = Write a question.
 w11-poll-option = Answer { $number }
 w11-poll-missing-option = Write an answer.
 w11-poll-add-option = Add an answer
+w11-poll-max-answers = A poll has at most { $count } answers.
 w11-poll-remove-option = Remove
 w11-poll-type-label = Poll type
 w11-poll-type-open = Open poll
