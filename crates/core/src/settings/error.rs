@@ -19,6 +19,12 @@ pub enum SettingsError {
     /// The account settings on the server, or the value to send, is not a JSON object.
     #[error("account settings are malformed: {0}")]
     Malformed(String),
+    /// No account is logged in, so there is no account data to read or write.
+    #[error("not logged in")]
+    NoSession,
+    /// The server supports none of the invite rules this client writes.
+    #[error("the server supports no invite rule")]
+    Unsupported,
 }
 
 impl SettingsError {
@@ -26,6 +32,7 @@ impl SettingsError {
     pub fn kind(&self) -> ErrorKind {
         match self {
             Self::Server(matrix_sdk::Error::Http(err)) => http_kind(err),
+            Self::NoSession => ErrorKind::Auth,
             _ => ErrorKind::Other(self.to_string()),
         }
     }

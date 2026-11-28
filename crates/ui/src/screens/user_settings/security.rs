@@ -50,6 +50,8 @@ pub struct State {
     bulk_failed: usize,
     /// The decline of every invite waits for its confirmation.
     decline_confirming: bool,
+    /// Who can invite the user: the switch of the invite rules (W16.2).
+    invite_rules: super::invite_rules::State,
 }
 
 /// The state of the read of the list.
@@ -163,6 +165,8 @@ pub fn indexing_enabled(value: Option<&Value>) -> bool {
 pub enum Message {
     /// Reads the list again (after a failed read).
     Retry,
+    /// The invite rules switch (W16.2).
+    Invites(super::invite_rules::Message),
     /// Stops ignoring a user.
     Unignore(UserId),
     /// Turns the message search of this device on or off.
@@ -219,6 +223,11 @@ impl State {
         outbox.push(Command::Search(SearchCmd::GetIndexStats { request: stats }));
     }
 
+    /// Queues the read of the invite rules switch.
+    pub fn load_invites(&mut self, outbox: &mut Vec<Command>) {
+        self.invite_rules.load(outbox);
+    }
+
     /// Gives the bulk options the invites to answer. Ignored while an answer is in flight.
     pub fn set_invites(&mut self, invites: Vec<RoomId>) {
         if self.bulk_waiting.is_empty() {
@@ -229,6 +238,7 @@ impl State {
     /// Applies a core event: the list, the message search, the answers to the unignores and to
     /// the bulk answers, and their errors.
     pub fn on_event(&mut self, event: &Event, outbox: &mut Vec<Command>) {
+        self.invite_rules.on_event(event);
         match event {
             Event::Rooms(RoomsEvt::IgnoredUsers { request, users })
                 if self.is_loading(*request) || self.reload == Some(*request) =>
@@ -315,6 +325,7 @@ impl State {
             Message::AskDecline => self.ask_decline(),
             Message::CancelDecline => self.decline_confirming = false,
             Message::Bulk(action) => self.bulk(action, outbox),
+            Message::Invites(message) => self.invite_rules.update(message, outbox),
         }
     }
 
@@ -330,6 +341,7 @@ impl State {
             ),
         ];
         items.extend(self.search_items(&tokens));
+        items.push(self.invite_rules.view(&tokens).map(Message::Invites));
         let bulk = self.bulk_items(&tokens);
         if !bulk.is_empty() {
             items.push(heading(&tokens, t!("w11-security-advanced")));

@@ -9,6 +9,7 @@ pub mod appearance;
 pub mod desktop;
 pub mod encryption;
 pub mod help;
+pub mod invite_rules;
 mod keyboard;
 pub mod labs;
 pub mod notifications;
@@ -362,6 +363,7 @@ impl State {
                 if section == Section::Security {
                     session.security.load(&mut self.outbox);
                     session.security.load_search(&mut self.outbox);
+                    session.security.load_invites(&mut self.outbox);
                 }
                 if section == Section::Encryption {
                     session.encryption.load(&mut self.outbox);

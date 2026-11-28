@@ -2,6 +2,7 @@
 
 mod account_sync;
 mod error;
+mod invite_rules;
 mod store;
 
 pub use error::SettingsError;
@@ -14,6 +15,7 @@ use crate::api::{Area, Event, RequestId, SettingsCmd, SettingsEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
 
 use account_sync::AccountSync;
+use invite_rules::InviteSync;
 
 /// Name of the device settings file, in the data directory.
 pub(crate) const FILE_NAME: &str = "settings.json";
@@ -24,6 +26,8 @@ pub(crate) const FILE_NAME: &str = "settings.json";
 pub struct SettingsHandler {
     /// Account settings sync with the server (started with the store).
     account: Arc<AccountSync>,
+    /// The invite rules sync ("who can invite me"), started with the handler.
+    invites: Arc<InviteSync>,
 }
 
 impl SettingsHandler {
@@ -32,6 +36,29 @@ impl SettingsHandler {
         let store = ctx.settings().await?;
         self.account.ensure_started(ctx, Arc::clone(&store));
         Ok(store)
+    }
+
+    /// Reads the invite rules from the server and records the state the UI is given.
+    async fn invite_read(&self, ctx: &CoreCtx) -> Result<invite_rules::Rules, SettingsError> {
+        let client = ctx.client().ok_or(SettingsError::NoSession)?;
+        self.invites.ensure_started(ctx);
+        let rules = invite_rules::read(&client).await?;
+        self.invites.record(rules.block_all);
+        Ok(rules)
+    }
+
+    /// Blocks or allows every invite. The change is announced only if the server content
+    /// changed and the UI does not have it yet (the sync echo may have announced it).
+    async fn invite_write(
+        &self,
+        ctx: &CoreCtx,
+        block: bool,
+    ) -> Result<Option<SettingsEvt>, SettingsError> {
+        let client = ctx.client().ok_or(SettingsError::NoSession)?;
+        self.invites.ensure_started(ctx);
+        let changed = invite_rules::write(&client, block).await?;
+        let fresh = self.invites.record(block);
+        Ok((changed && fresh).then_some(SettingsEvt::InviteRulesChanged { block_all: block }))
     }
 
     /// Runs `op` on the store in a blocking task. The store's lock and the file IO never run
@@ -219,6 +246,7 @@ impl AreaHandler for SettingsHandler {
     /// Opens the store and starts the account sync without waiting for a command, so it
     /// runs from login on.
     fn start(&self, ctx: &CoreCtx) {
+        self.invites.ensure_started(ctx);
         let account = Arc::clone(&self.account);
         let task_ctx = ctx.clone();
         let task = tokio::spawn(async move {
@@ -280,6 +308,21 @@ impl AreaHandler for SettingsHandler {
                         values,
                     });
                 answer(ctx, request, result);
+            }
+            SettingsCmd::GetInviteRules { request } => {
+                let result = self
+                    .invite_read(ctx)
+                    .await
+                    .map(|rules| SettingsEvt::InviteRules {
+                        request,
+                        supported: rules.supported,
+                        block_all: rules.block_all,
+                    });
+                answer(ctx, request, result);
+            }
+            SettingsCmd::SetInviteRulesBlockAll { request, block } => {
+                let result = self.invite_write(ctx, block).await;
+                answer_write(ctx, request, result);
             }
         }
     }
