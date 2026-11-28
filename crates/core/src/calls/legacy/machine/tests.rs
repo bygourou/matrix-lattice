@@ -993,3 +993,65 @@ fn version_zero_invite_is_answered_without_party() {
     );
     assert_eq!(added(&effects), vec![vec![cand("v0")]]);
 }
+
+#[test]
+fn own_echo_of_our_session_does_not_end_the_ring() {
+    let mut m = ringing();
+    let effects = m.handle(0, Input::Own(answer("call-b", Some("ours"), Version::V1)));
+    assert!(effects.is_empty());
+    assert_eq!(kind(m.state()), "ringing");
+}
+
+#[test]
+fn answer_from_another_own_session_ends_the_ring_as_answered_elsewhere() {
+    let mut m = ringing();
+    let effects = m.handle(0, Input::Own(answer("call-b", Some("laptop"), Version::V1)));
+    assert_eq!(m.state(), &State::Ended(EndReason::AnsweredElsewhere));
+    assert_eq!(effects, vec![Effect::State(m.state().clone())]);
+}
+
+#[test]
+fn select_answer_from_another_own_session_ends_the_ring() {
+    let mut m = ringing();
+    m.handle(0, Input::Own(select_answer("call-b", "laptop", "phone")));
+    assert_eq!(m.state(), &State::Ended(EndReason::AnsweredElsewhere));
+}
+
+#[test]
+fn decline_from_another_own_session_ends_the_ring_as_rejected() {
+    let mut m = ringing();
+    m.handle(
+        0,
+        Input::Own(CallEvent::Reject {
+            call_id: vid("call-b"),
+            party_id: vid("laptop"),
+            version: Version::V1,
+        }),
+    );
+    assert_eq!(m.state(), &State::Ended(EndReason::Rejected));
+}
+
+#[test]
+fn own_event_of_another_call_does_not_end_the_ring() {
+    let mut m = ringing();
+    m.handle(0, Input::Own(answer("call-z", Some("laptop"), Version::V1)));
+    assert_eq!(kind(m.state()), "ringing");
+}
+
+#[test]
+fn own_events_are_ignored_outside_a_ring() {
+    let mut m = connecting();
+    let effects = m.handle(0, Input::Own(answer("call-a", Some("laptop"), Version::V1)));
+    assert!(effects.is_empty());
+    assert_eq!(kind(m.state()), "connecting");
+}
+
+#[test]
+fn own_invite_never_rings_or_ends_a_ring() {
+    let mut m = ringing();
+    m.handle(
+        0,
+        Input::Own(invite("call-b", Some("laptop"), Version::V1, None)),
+    );
+    assert_eq!(kind(m.state()), "ringing");
+}

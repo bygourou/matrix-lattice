@@ -11,3 +11,4 @@ w16-threads-title = ກະທູ້
 w16-call-started = { $name } ເລີ່ມໂທ
 w16-call-missed = ສາຍບໍ່ໄດ້ຮັບ
 w16-call-ended = ສິ້ນສຸດການໂທ
+w16-voip-ended-answered-elsewhere = ການຮັບສາຍຢູ່ໃນອຸປະກອນອື່ນ.

@@ -18,3 +18,4 @@ w16-threads-title = Обсуждения
 w16-call-started = { $name } начал(а) звонок
 w16-call-missed = Пропущенный вызов
 w16-call-ended = Звонок завершён
+w16-voip-ended-answered-elsewhere = На звонок ответили на другом устройстве.

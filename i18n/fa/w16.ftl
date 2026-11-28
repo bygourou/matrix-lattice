@@ -9,3 +9,4 @@ w16-scheduled-list-cancel = لغو
 w16-threads-title = موضوعات
 w16-call-started = { $name } تماس را شروع کرد
 w16-call-ended = تماس پایان یافت
+w16-voip-ended-answered-elsewhere = تماس بر روی دستگاه دیگری پاسخ داده شد.

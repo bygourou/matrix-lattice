@@ -58,3 +58,15 @@ w16-threads-count = { $count ->
     [one] 1 fil non lu
    *[other] { $count } fils non lus
 }
+w16-voip-incoming-voice = Appel vocal entrant de { $room }
+w16-voip-incoming-video = Appel vidéo entrant de { $room }
+w16-voip-answer = Répondre
+w16-voip-reject = Refuser
+w16-voip-ringing = Ça sonne…
+w16-voip-connecting = Connexion…
+w16-voip-connected-for = Connecté · { $duration }
+w16-voip-ended-busy = L’autre personne est déjà en appel.
+w16-voip-ended-no-answer = L’appel n’a pas reçu de réponse.
+w16-voip-ended-answered-elsewhere = L’appel a reçu une réponse sur un autre appareil.
+w16-voip-ended-failed = L’appel a échoué.
+w16-voip-camera-failed = La caméra ne peut pas être activée dans cet appel.

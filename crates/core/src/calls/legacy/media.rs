@@ -5,14 +5,12 @@
 //! Remote audio needs no code here: the peer connection plays it through the platform audio
 //! device module, which the call already holds (`PlatformAudio`), as it does for group calls.
 
-// Wired by the call driver (W16.9e): until then only the tests run these.
-#![allow(dead_code)]
-
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use livekit::PlatformAudio;
 use livekit::prelude::LocalAudioTrack;
 use livekit::webrtc::RtcError;
+use livekit::webrtc::audio_track::RtcAudioTrack;
 use livekit::webrtc::ice_candidate::IceCandidate;
 use livekit::webrtc::media_stream_track::MediaStreamTrack;
 use livekit::webrtc::peer_connection::{
@@ -22,13 +20,14 @@ use livekit::webrtc::peer_connection_factory::{
     IceServer, PeerConnectionFactory, RtcConfiguration,
 };
 use livekit::webrtc::session_description::{SdpType, SessionDescription};
+use livekit::webrtc::video_track::RtcVideoTrack;
 use matrix_sdk::ruma::UInt;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::warn;
 
 use super::event::{Candidate, Sdp};
-use super::glue::{LegacyError, Peer};
+use super::glue::{Command, LegacyError, Peer};
 use super::machine::Input;
 use crate::api::calls::VideoKey;
 use crate::calls::video::{LegacyVideo, LocalCamera, VideoChannel, start_legacy_camera};
@@ -77,6 +76,11 @@ pub(crate) struct LegacyPeer {
     _camera: Option<LocalCamera>,
     /// The remote cameras, decoded until the peer is dropped.
     remote: Arc<Mutex<Vec<LegacyVideo>>>,
+    /// The local microphone track, to mute it.
+    mic: Option<RtcAudioTrack>,
+    /// The local camera track, to mute it. `None` when the call has no camera: the camera is chosen
+    /// when the call starts (renegotiating a video track in is not done yet).
+    video: Option<RtcVideoTrack>,
 }
 
 impl LegacyPeer {
@@ -85,7 +89,7 @@ impl LegacyPeer {
     /// not fail: the call goes on without it. Fails only when the connection cannot be created.
     pub(crate) async fn connect(
         plan: MediaPlan,
-        inputs: UnboundedSender<Input>,
+        inputs: UnboundedSender<Command>,
     ) -> Result<Self, LegacyError> {
         // Non-exhaustive: the fields are set on the default, one by one.
         let mut config = RtcConfiguration::default();
@@ -110,50 +114,71 @@ impl LegacyPeer {
             }
         })));
         pc.on_ice_candidate(Some(Box::new(move |candidate: IceCandidate| {
-            let _ = tx.send(Input::LocalCandidate(candidate_of(&candidate)));
+            let _ = tx.send(Command::Input(Input::LocalCandidate(candidate_of(
+                &candidate,
+            ))));
         })));
         let tx = inputs.clone();
         pc.on_ice_gathering_state_change(Some(Box::new(move |state| {
             if state == IceGatheringState::Complete {
-                let _ = tx.send(Input::LocalCandidatesDone);
+                let _ = tx.send(Command::Input(Input::LocalCandidatesDone));
             }
         })));
         let tx = inputs;
         pc.on_ice_connection_state_change(Some(Box::new(move |state| match state {
             IceConnectionState::Connected | IceConnectionState::Completed => {
-                let _ = tx.send(Input::Connected);
+                let _ = tx.send(Command::Input(Input::Connected));
             }
             IceConnectionState::Failed => {
-                let _ = tx.send(Input::IceFailed);
+                let _ = tx.send(Command::Input(Input::IceFailed));
             }
             _ => {}
         })));
 
-        if let Some((audio, muted)) = plan.mic {
-            add_microphone(&pc, &audio, muted);
-        }
-        let camera = match plan.camera {
-            Some(camera) => start_camera(&pc, camera, plan.channel.clone()).await,
+        let mic = match plan.mic {
+            Some((audio, muted)) => add_microphone(&pc, &audio, muted),
             None => None,
+        };
+        let (camera, video) = match plan.camera {
+            Some(camera) => match start_camera(&pc, camera, plan.channel.clone()).await {
+                Some((camera, track)) => (Some(camera), Some(track)),
+                None => (None, None),
+            },
+            None => (None, None),
         };
         Ok(Self {
             pc,
             _camera: camera,
             remote,
+            mic,
+            video,
         })
+    }
+
+    /// Whether the call has a camera track (it started with the camera).
+    pub(crate) fn has_camera(&self) -> bool {
+        self.video.is_some()
     }
 }
 
 /// Adds the device microphone as an audio track, muted when `muted`. Without it the call goes on
 /// without audio to send: the failure is logged.
-fn add_microphone(pc: &PeerConnection, audio: &PlatformAudio, muted: bool) {
+fn add_microphone(
+    pc: &PeerConnection,
+    audio: &PlatformAudio,
+    muted: bool,
+) -> Option<RtcAudioTrack> {
     let track = LocalAudioTrack::create_audio_track("mic", audio.rtc_source());
     let rtc = track.rtc_track();
     if muted {
         rtc.set_enabled(false);
     }
-    if let Err(err) = pc.add_track(MediaStreamTrack::Audio(rtc), &[STREAM_ID]) {
-        warn!("cannot add the microphone to the call: {}", err.message);
+    match pc.add_track(MediaStreamTrack::Audio(rtc.clone()), &[STREAM_ID]) {
+        Ok(_) => Some(rtc),
+        Err(err) => {
+            warn!("cannot add the microphone to the call: {}", err.message);
+            None
+        }
     }
 }
 
@@ -163,7 +188,7 @@ async fn start_camera(
     pc: &PeerConnection,
     plan: CameraPlan,
     channel: VideoChannel,
-) -> Option<LocalCamera> {
+) -> Option<(LocalCamera, RtcVideoTrack)> {
     match start_legacy_camera(
         &plan.port,
         plan.device.as_deref(),
@@ -174,11 +199,11 @@ async fn start_camera(
     .await
     {
         Ok((camera, track)) => {
-            if let Err(err) = pc.add_track(MediaStreamTrack::Video(track), &[STREAM_ID]) {
+            if let Err(err) = pc.add_track(MediaStreamTrack::Video(track.clone()), &[STREAM_ID]) {
                 warn!("cannot add the camera to the call: {}", err.message);
                 return None;
             }
-            Some(camera)
+            Some((camera, track))
         }
         Err(err) => {
             warn!("the camera is not in the call: {err}");
@@ -244,6 +269,18 @@ impl Peer for LegacyPeer {
             self.pc.add_ice_candidate(ice).await.map_err(media_error)?;
         }
         Ok(())
+    }
+
+    fn set_microphone(&mut self, enabled: bool) {
+        if let Some(mic) = &self.mic {
+            mic.set_enabled(enabled);
+        }
+    }
+
+    fn set_camera(&mut self, enabled: bool) {
+        if let Some(video) = &self.video {
+            video.set_enabled(enabled);
+        }
     }
 
     fn close(&mut self) {

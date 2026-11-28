@@ -9,6 +9,7 @@ use iced::widget::{Space, column, container, row, text};
 use iced::{Border, Color, Element, Length};
 use lattice_core::api::calls::{CallIntent, ScreenSourceInfo, ScreenSourceKind};
 
+use super::legacy;
 use super::lobby;
 use super::tiles;
 use super::{CallLayout, CallMessage, CallScreen};
@@ -22,15 +23,18 @@ use crate::widgets::tooltip::{Position, tooltip};
 /// Renders the screen.
 pub fn view(state: &CallScreen) -> Element<'_, CallMessage> {
     let tokens: Arc<Tokens> = theme::active();
-    let content: Element<'_, CallMessage> = if state.in_call() {
-        in_call(state, &tokens)
-    } else if let Some(lobby) = state.lobby.as_ref() {
-        lobby::view(state, lobby, &tokens)
-    } else if state.has_call() || state.joining.is_some() {
-        banner(state, &tokens)
-    } else {
-        Space::new().height(Length::Fixed(0.0)).into()
-    };
+    let content: Element<'_, CallMessage> =
+        if let Some(call) = state.legacy().filter(|_| state.legacy_live()) {
+            legacy::view(state, call, &tokens)
+        } else if state.in_call() {
+            in_call(state, &tokens)
+        } else if let Some(lobby) = state.lobby.as_ref() {
+            lobby::view(state, lobby, &tokens)
+        } else if state.has_call() || state.joining.is_some() {
+            banner(state, &tokens)
+        } else {
+            Space::new().height(Length::Fixed(0.0)).into()
+        };
     match &state.error {
         Some(error) => column![error_row(error), content]
             .spacing(tokens.space.x2)

@@ -9,3 +9,4 @@ w16-scheduled-list-cancel = ביטול
 w16-threads-title = שרשורים
 w16-call-started = { $name } התחיל שיחה
 w16-call-ended = השיחה הסתיימה
+w16-voip-ended-answered-elsewhere = השיחה נענתה במכשיר אחר.

@@ -18,3 +18,4 @@ w16-threads-title = Trådar
 w16-call-started = { $name } startade ett samtal
 w16-call-missed = Missat samtal
 w16-call-ended = Samtalet avslutades
+w16-voip-ended-answered-elsewhere = Samtalet mottogs på en annan enhet.

@@ -25,7 +25,10 @@ const HEIGHT: f32 = 135.0;
 pub fn pip<'a>(state: &'a CallScreen, room_name: &str) -> Element<'a, CallMessage> {
     let tokens = theme::active();
     let colors = &tokens.colors;
-    let focus = tiles::spotlight_focus(state);
+    // A 1:1 call shows the other side; a group call its spotlight.
+    let focus = state
+        .legacy_peer_key()
+        .or_else(|| tiles::spotlight_focus(state));
     let picture = container(tiles::plain_tile(state, focus.as_deref(), &tokens, true))
         .width(Length::Fixed(WIDTH))
         .height(Length::Fixed(HEIGHT));

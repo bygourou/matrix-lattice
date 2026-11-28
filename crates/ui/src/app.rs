@@ -580,6 +580,8 @@ pub struct App {
     call_room: Option<RoomId>,
     /// The incoming calls shown as toasts, by the notification that started each.
     incoming: BTreeMap<EventId, IncomingRing>,
+    /// The 1:1 call that rings, if one does (its toast and ringtone).
+    legacy_ring: Option<LegacyRing>,
     /// The declines sent and not answered yet: an error of one of them is shown.
     pending_declines: HashSet<RequestId>,
     /// The lobby a join of an incoming call opens once its room has a call screen: the room and
@@ -765,6 +767,7 @@ impl App {
             call_screens: BTreeMap::new(),
             call_room: None,
             incoming: BTreeMap::new(),
+            legacy_ring: None,
             pending_declines: HashSet::new(),
             pending_lobby: None,
             pending_join: None,

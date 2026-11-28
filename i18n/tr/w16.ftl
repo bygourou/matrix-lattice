@@ -15,3 +15,4 @@ w16-threads-title = Konular
 w16-call-started = { $name } bir çağrı başlattı
 w16-call-missed = Cevapsız çağrı
 w16-call-ended = Çağrı sonlandı
+w16-voip-ended-answered-elsewhere = Arama başka bir cihazda cevaplandı.

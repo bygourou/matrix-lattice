@@ -12,3 +12,4 @@ w16-scheduled-list-cancel = Atšaukti
 w16-threads-title = Temos
 w16-call-started = { $name } pradėjo skambutį
 w16-call-ended = Skambutis baigtas
+w16-voip-ended-answered-elsewhere = Į skambutį buvo atsiliepta kitame įrenginyje.

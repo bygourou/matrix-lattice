@@ -303,7 +303,7 @@ pub(super) fn frame_for<'a>(
 
 /// One tile: the picture (camera frame, or the avatar of `id` named `name`), the name, a muted
 /// marker, and an accent border while the device speaks.
-fn tile<'a>(
+pub(super) fn tile<'a>(
     tokens: &Tokens,
     frame: Option<&'a Handle>,
     id: &str,
