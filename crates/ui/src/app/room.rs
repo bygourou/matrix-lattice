@@ -95,8 +95,11 @@ impl App {
         for cmd in self.server_info.take_outbox() {
             self.send(cmd);
         }
+        // The auth screen's commands go to the account it signs in: the one being added, else the
+        // shown one.
+        let auth_key = self.serving_key();
         for cmd in self.auth.take_outbox() {
-            self.send(cmd);
+            self.send_to(auth_key, cmd);
         }
         for cmd in self.shell.take_outbox() {
             self.send(cmd);

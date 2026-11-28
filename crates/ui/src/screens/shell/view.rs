@@ -629,7 +629,7 @@ mod tests {
                 on_select: None,
                 hint: Some(hint),
                 ..
-            } if hint == "End the call first"
+            } if hint == "End the call or location sharing first"
         ));
     }
 

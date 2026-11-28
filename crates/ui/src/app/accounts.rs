@@ -19,6 +19,7 @@ use super::{App, EarlyEvents, Message, Screen};
 use crate::host::{AccountSlotReq, HostNotification};
 use crate::screens;
 use crate::screens::extras::streamer;
+use crate::t;
 
 /// The local id of an account's slot. A fresh core has no user id yet, so slots are keyed by
 /// this, not by the user.
@@ -178,18 +179,31 @@ impl Accounts {
         self.slots.remove(&key)
     }
 
-    /// The account after `key` in the order of the slots (the first one when `key` is the last).
-    /// The account being added is never picked.
+    /// The account to show after `key`: the first account after it in the order of the slots (wrapping
+    /// round), that is signed in or restoring; else the first one of those left. The account being
+    /// added is never picked.
     pub fn next_after(&self, key: AccountKey) -> Option<AccountKey> {
-        let accounts = || {
+        let others: Vec<AccountKey> = self
+            .slots
+            .keys()
+            .copied()
+            .filter(|other| Some(*other) != self.adding && *other != key)
+            .collect();
+        let ring: Vec<AccountKey> = others
+            .iter()
+            .copied()
+            .filter(|other| *other > key)
+            .chain(others.iter().copied().filter(|other| *other < key))
+            .collect();
+        let live = |other: &AccountKey| {
             self.slots
-                .keys()
-                .copied()
-                .filter(|other| Some(*other) != self.adding && *other != key)
+                .get(other)
+                .is_some_and(|slot| matches!(slot.state, SlotState::Ready | SlotState::Restoring))
         };
-        accounts()
-            .find(|other| *other > key)
-            .or_else(|| accounts().next())
+        ring.iter()
+            .copied()
+            .find(live)
+            .or_else(|| ring.first().copied())
     }
 }
 
@@ -376,6 +390,8 @@ impl App {
                     slot.device = None;
                     slot.name = None;
                     slot.avatar = None;
+                    slot.rooms.clear();
+                    slot.unread = (0, false);
                     unbound = true;
                 }
                 Event::Session(SessionEvt::OwnProfile {
@@ -420,6 +436,7 @@ impl App {
         let next = self.accounts.slots.iter().find_map(|(key, slot)| {
             (Some(*key) != self.accounts.active
                 && slot.core.is_some()
+                && !slot.core_stopped
                 && slot.state == SlotState::Restoring)
                 .then_some(*key)
         });
@@ -442,6 +459,16 @@ impl App {
     /// names the account, and answering it switches first). Everything else is dropped.
     pub(super) fn background_event(&mut self, key: AccountKey, event: Event) -> Task<Message> {
         self.settle_session(key, &event);
+        // A background account that signed out, or whose saved session was refused, leaves the app:
+        // it has no session to show, and the next account is restored by the staggered restore.
+        if self
+            .accounts
+            .slots
+            .get(&key)
+            .is_some_and(|slot| slot.state == SlotState::SignedOut)
+        {
+            return self.drop_slot(key);
+        }
         match &event {
             Event::Rooms(RoomsEvt::Notification(item)) => self.send_notification(key, item),
             Event::Calls(CallsEvt::Ringing {
@@ -545,6 +572,17 @@ impl App {
         self.search = screens::search::State::default();
         self.overlay = None;
         self.extras.overlay_closed();
+        self.pending_join = None;
+        // The dialogs of the account: the ones without a `close` end with their cancel, whose outcome
+        // the flush drains in this same update (it only clears an overlay already gone).
+        self.message_dialogs.close();
+        self.verification.dismiss();
+        self.dialogs.share_room.close();
+        self.dialogs.devtools.close();
+        self.dialogs.export_chat.cancel();
+        self.dialogs.invite_unknown.cancel();
+        self.dialogs.feedback.cancel();
+        self.dialogs.rageshake.cancel();
         // The screens the sign-out of the auth flow closes too (see `App::auth_outcome`).
         self.room.close();
         self.thread.close();
@@ -619,23 +657,60 @@ impl App {
         {
             return Task::none();
         }
-        if self.accounts.adding.is_some() || self.switch_blocked() {
+        if self.accounts.adding.is_some() {
+            return Task::none();
+        }
+        if self.switch_blocked() {
             tracing::info!("the account switch is refused while a call or a live share runs");
+            self.info_toast(t!("w14-switch-blocked"));
             return Task::none();
         }
         self.activate(key)
+    }
+
+    /// Removes the slot of `key`: its core is stopped (through the host, unless it has stopped
+    /// already), its incoming calls go, and a join waiting for it is forgotten. The caller picks the
+    /// account shown in its place.
+    pub(super) fn drop_slot(&mut self, key: AccountKey) -> Task<Message> {
+        let dropped = self.drop_incoming_of(key);
+        if let Some(slot) = self.accounts.remove(key)
+            && let (Some(core), false, Some(port)) =
+                (slot.core, slot.core_stopped, self.host.accounts.as_ref())
+        {
+            (port.stop)(core);
+        }
+        if self
+            .pending_join
+            .as_ref()
+            .is_some_and(|(owner, _)| *owner == key)
+        {
+            self.pending_join = None;
+        }
+        dropped
+    }
+
+    /// The core of account `key` has stopped: nothing it answers comes any more. Its restore is
+    /// given up (so the others can restore), and it is marked signed out. A background account is
+    /// dropped; the shown one keeps its slot, signed out, and so does the one being added (Cancel
+    /// removes it).
+    pub(super) fn core_stopped(&mut self, key: AccountKey) -> Task<Message> {
+        let Some(slot) = self.accounts.slots.get_mut(&key) else {
+            return Task::none();
+        };
+        slot.core_stopped = true;
+        slot.restore = None;
+        slot.state = SlotState::SignedOut;
+        if self.accounts.active == Some(key) || self.accounts.adding == Some(key) {
+            return Task::none();
+        }
+        self.drop_slot(key)
     }
 
     /// Signs out the shown account, which is not the last one: its slot goes, its core is stopped,
     /// and the next account is shown. Its incoming calls go with it.
     pub(super) fn sign_out_active(&mut self, key: AccountKey) -> Task<Message> {
         let next = self.accounts.next_after(key);
-        if let Some(slot) = self.accounts.remove(key)
-            && let (Some(core), Some(port)) = (slot.core, self.host.accounts.as_ref())
-        {
-            (port.stop)(core);
-        }
-        let dropped = self.drop_incoming_of(key);
+        let dropped = self.drop_slot(key);
         let shown = match next {
             Some(next) => self.activate(next),
             None => Task::none(),
@@ -695,7 +770,9 @@ impl App {
         self.accounts
             .slots
             .iter()
-            .filter(|(key, _)| Some(**key) != self.accounts.adding)
+            .filter(|(key, slot)| {
+                Some(**key) != self.accounts.adding && slot.state != SlotState::SignedOut
+            })
             .map(|(&key, slot)| {
                 let (unread, highlight) = self.unread_of(key);
                 let active = Some(key) == self.accounts.active;

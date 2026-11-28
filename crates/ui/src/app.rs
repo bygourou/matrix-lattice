@@ -574,6 +574,9 @@ pub struct App {
     /// The lobby a join of an incoming call opens once its room has a call screen: the room and
     /// the intent of the call. A room left for another open room drops it.
     pending_lobby: Option<(RoomId, CallIntent)>,
+    /// The join of a ring of another account, which waits for that account's restore: it is done
+    /// once the account is shown (see `App::open_pending_join`).
+    pending_join: Option<(AccountKey, crate::screens::call::IncomingCall)>,
     /// State of the extras screen.
     pub extras: screens::extras::State,
     /// The appearance settings (theme, high contrast, text size), as applied to the views.
@@ -750,6 +753,7 @@ impl App {
             incoming: BTreeMap::new(),
             pending_declines: HashSet::new(),
             pending_lobby: None,
+            pending_join: None,
             extras: Default::default(),
             appearance: Prefs::default(),
             system_variant,
@@ -790,27 +794,23 @@ impl App {
         app
     }
 
-    /// Sends a command to the core. Returns `false` (with a warning) when there is no core or
-    /// the core has stopped: the command is dropped.
+    /// Sends a command to the core of the account shown. While an account is being added, that is
+    /// still the shown one: only the auth screen's commands go to the adding core (see
+    /// `App::serving_key`). Returns `false` (with a warning) when there is no core: the command is
+    /// dropped.
     pub fn send(&self, cmd: Command) -> bool {
-        Self::send_on(
-            self.accounts
-                .slots
-                .get(&self.serving_key())
-                .and_then(|slot| slot.core.as_ref()),
-            cmd,
-        )
+        self.send_to(self.shown_key(), cmd)
     }
 
     /// Sends a command to the core of account `key`. As [`App::send`], a missing core drops it.
     pub fn send_to(&self, key: AccountKey, cmd: Command) -> bool {
-        Self::send_on(
-            self.accounts
-                .slots
-                .get(&key)
-                .and_then(|slot| slot.core.as_ref()),
-            cmd,
-        )
+        let core = self
+            .accounts
+            .slots
+            .get(&key)
+            .filter(|slot| !slot.core_stopped)
+            .and_then(|slot| slot.core.as_ref());
+        Self::send_on(core, cmd)
     }
 
     /// Sends a command to `core`, or drops it with a warning when there is none.
@@ -902,7 +902,7 @@ impl App {
         let outcome = self.auth_outcome();
         // A room a switch waits for opens once its shell is shown (see `App::open_room_of`).
         let opening = if self.screen == Screen::Shell {
-            self.open_pending()
+            Task::batch([self.open_pending(), self.open_pending_join()])
         } else {
             Task::none()
         };
@@ -1073,15 +1073,12 @@ impl App {
                 Task::batch([dismissed, self.route(*message)])
             }
             Message::CoreStopped(key) => {
-                if let Some(slot) = self.accounts.slots.get_mut(&key) {
-                    slot.core_stopped = true;
-                }
                 tracing::error!(?key, "the core has stopped");
                 // A logout in flight will not be answered: the sign-out dialog stops waiting.
                 if self.accounts.routes(key) {
                     self.dialogs.sign_out.core_stopped();
                 }
-                Task::none()
+                self.core_stopped(key)
             }
             Message::SystemTheme(variant) => {
                 self.system_variant = variant;

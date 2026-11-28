@@ -127,6 +127,7 @@ pub(super) struct MembersSource(pub(super) TimelineSource);
 impl Hash for MembersSource {
     fn hash<H: Hasher>(&self, state: &mut H) {
         "lattice-members".hash(state);
+        self.0.key.hash(state);
         self.0.room.hash(state);
     }
 }

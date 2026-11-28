@@ -410,7 +410,10 @@ impl App {
                 if self.accounts.active != Some(key) {
                     return Task::none();
                 }
-                Task::batch([switched, self.join_incoming(call)])
+                // The join waits for the account's restore: its core has not answered yet, and the
+                // join sends commands to it (see `App::open_pending_join`).
+                self.pending_join = Some((key, call));
+                switched
             }
             IncomingAction::Decline(call) => self.decline_incoming(key, call),
             other => self.incoming_action(other),
@@ -455,6 +458,21 @@ impl App {
             }
         };
         Task::batch([open, lobby])
+    }
+
+    /// Does the join of another account's ring once that account is shown (its restore answered and
+    /// the shell is up). A switch away from it in the meantime drops the join (see `App::activate`).
+    pub(super) fn open_pending_join(&mut self) -> Task<Message> {
+        let Some((key, _)) = self.pending_join.as_ref() else {
+            return Task::none();
+        };
+        if self.accounts.active != Some(*key) || !self.accounts.routes(*key) {
+            return Task::none();
+        }
+        match self.pending_join.take() {
+            Some((_, call)) => self.join_incoming(call),
+            None => Task::none(),
+        }
     }
 
     /// Opens the lobby that a join waited for, once the screen of its room exists and the room is

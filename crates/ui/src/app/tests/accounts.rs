@@ -5,6 +5,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lattice_core::api::CoreEndpoint;
+use lattice_core::api::calls::{CallIntent, CallsEvt};
 use lattice_core::api::rooms::{Membership, NotificationItem, RoomsEvt};
 use lattice_core::api::session::Account;
 use lattice_core::api::{DeviceId, EventId};
@@ -13,7 +14,12 @@ use super::dialogs::{account, restore_request};
 use super::rooms::room_summary;
 use super::session::live_start;
 use super::*;
+use crate::app::accounts::SlotState;
+use crate::app::calls::IncomingAction;
+use crate::app::subscriptions;
 use crate::host::{AccountSlotReq, AccountsPort, HostNotification};
+use crate::screens::call::IncomingCall;
+use crate::screens::dialogs::invite_unknown;
 
 /// A second account, as its core restores it.
 fn bob() -> Account {
@@ -416,5 +422,393 @@ fn switch_leaves_no_field_of_previous_account() {
     assert!(app.video.is_none());
     assert!(app.saves.is_empty());
     assert!(app.invite_checks.is_empty());
+    assert!(!app.message_dialogs.is_open(), "the message dialogs close");
+    assert!(!app.dialogs.share_room.is_open());
+    assert!(!app.dialogs.devtools.is_open());
+    assert!(!app.dialogs.export_chat.is_open());
+    assert!(!app.dialogs.invite_unknown.is_open());
+    assert!(!app.dialogs.feedback.is_open());
+    assert!(!app.dialogs.rageshake.is_open());
     let _ = restore_request(&mut endpoint_b);
+}
+
+/// Opens the dialogs the switch must close, on the first account.
+fn open_every_dialog(app: &mut App) {
+    let room = RoomId::from("!a:x");
+    app.message_dialogs.open_help();
+    app.dialogs.share_room.open(room.clone(), Vec::new());
+    app.dialogs.devtools.open(room.clone(), "Design".to_owned());
+    app.dialogs
+        .export_chat
+        .open(room.clone(), "Design".to_owned(), "2026-11-28".to_owned());
+    app.dialogs.invite_unknown.open(invite_unknown::Invite {
+        room,
+        user: UserId::from("@carol:example.org"),
+        reason: None,
+    });
+    app.dialogs.feedback.open(false);
+    app.dialogs.rageshake.open();
+    assert!(app.message_dialogs.is_open());
+    assert!(app.dialogs.share_room.is_open());
+    assert!(app.dialogs.devtools.is_open());
+    assert!(app.dialogs.export_chat.is_open());
+    assert!(app.dialogs.invite_unknown.is_open());
+    assert!(app.dialogs.feedback.is_open());
+    assert!(app.dialogs.rageshake.is_open());
+}
+
+#[test]
+fn switch_closes_every_dialog_of_the_previous_account() {
+    let (mut app, _a, mut endpoint_b, _key_a, key_b) = two_accounts(Host::default());
+    app.screen = Screen::Shell;
+    open_every_dialog(&mut app);
+
+    let _ = app.update(Message::SwitchAccount(key_b));
+
+    assert_eq!(app.accounts.active, Some(key_b));
+    assert!(!app.message_dialogs.is_open());
+    assert!(!app.dialogs.share_room.is_open());
+    assert!(!app.dialogs.devtools.is_open());
+    assert!(!app.dialogs.export_chat.is_open());
+    assert!(!app.dialogs.invite_unknown.is_open());
+    assert!(!app.dialogs.feedback.is_open());
+    assert!(!app.dialogs.rageshake.is_open());
+    let _ = restore_request(&mut endpoint_b);
+}
+
+#[test]
+fn logged_out_clears_the_parked_rooms_and_unread() {
+    let (mut app, _a, _b, _key_a, key_b) = two_accounts(Host::default());
+    let _ = app.background_rooms(
+        key_b,
+        ListDiff::Reset(vec![room_with_unread("!b:x", Membership::Joined, 2, 1)]),
+    );
+    assert_eq!(app.accounts.slots[&key_b].unread, (2, true));
+
+    app.settle_session(
+        key_b,
+        &Event::Session(SessionEvt::LoggedOut { request: None }),
+    );
+
+    let slot = &app.accounts.slots[&key_b];
+    assert!(
+        slot.rooms.is_empty(),
+        "no room of the signed-out account stays"
+    );
+    assert_eq!(slot.unread, (0, false));
+    assert_eq!(slot.state, SlotState::SignedOut);
+}
+
+#[test]
+fn stopped_background_core_does_not_block_the_next_restore() {
+    let (handle_a, mut endpoint_a) = CoreHandle::channel();
+    let (handle_b, mut endpoint_b) = CoreHandle::channel();
+    let (handle_c, mut endpoint_c) = CoreHandle::channel();
+    let mut app = App::with_cores(vec![handle_a, handle_b, handle_c], Host::default());
+    let keys: Vec<AccountKey> = app.accounts.slots.keys().copied().collect();
+    let (key_a, key_b) = (keys[0], keys[1]);
+    let request = restore_request(&mut endpoint_a);
+    let _ = app.update(Message::Core(
+        key_a,
+        Event::Session(SessionEvt::Restored {
+            request,
+            account: account(),
+        }),
+    ));
+    // The second account is asked to restore, and its core stops before it answers.
+    let _ = restore_request(&mut endpoint_b);
+
+    let _ = app.update(Message::CoreStopped(key_b));
+
+    assert!(
+        !app.accounts.slots.contains_key(&key_b),
+        "the dead account goes"
+    );
+    let _ = restore_request(&mut endpoint_c);
+}
+
+#[test]
+fn stopped_shown_restoring_account_does_not_block_the_others() {
+    let (mut app, mut endpoint_a, mut endpoint_b, key_a, _key_b) = {
+        let (handle_a, mut endpoint_a) = CoreHandle::channel();
+        let (handle_b, endpoint_b) = CoreHandle::channel();
+        let app = App::with_cores(vec![handle_a, handle_b], Host::default());
+        let keys: Vec<AccountKey> = app.accounts.slots.keys().copied().collect();
+        let _ = restore_request(&mut endpoint_a);
+        (app, endpoint_a, endpoint_b, keys[0], keys[1])
+    };
+    // The shown account is stuck restoring: nothing else restores while it does.
+    assert!(sent(&mut endpoint_b).is_empty());
+
+    let _ = app.update(Message::CoreStopped(key_a));
+
+    assert_eq!(app.accounts.slots[&key_a].state, SlotState::SignedOut);
+    let _ = restore_request(&mut endpoint_b);
+    let _ = sent(&mut endpoint_a);
+}
+
+#[test]
+fn background_sign_out_leaves_no_row_and_stops_its_core() {
+    let stopped = Arc::new(AtomicUsize::new(0));
+    let counter = stopped.clone();
+    let host = Host {
+        accounts: Some(AccountsPort {
+            start: Arc::new(|_: AccountSlotReq| CoreHandle::channel().0),
+            stop: Arc::new(move |_core| {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }),
+        }),
+        ..Host::default()
+    };
+    let (mut app, _a, _b, key_a, key_b) = two_accounts(host);
+
+    let _ = app.update(Message::Core(
+        key_b,
+        Event::Session(SessionEvt::LoggedOut { request: None }),
+    ));
+
+    assert!(!app.accounts.slots.contains_key(&key_b));
+    assert!(!app.accounts.by_user.values().any(|key| *key == key_b));
+    assert_eq!(stopped.load(Ordering::SeqCst), 1, "its core stops");
+    let rows = app.accounts_summary();
+    assert_eq!(rows.len(), 1, "no zombie row");
+    assert_eq!(rows[0].key, key_a);
+}
+
+#[test]
+fn sign_out_shows_a_live_account_before_a_soft_logged_out_one() {
+    let (handle_a, mut endpoint_a) = CoreHandle::channel();
+    let (handle_b, _endpoint_b) = CoreHandle::channel();
+    let (handle_c, mut endpoint_c) = CoreHandle::channel();
+    let mut app = App::with_cores(vec![handle_a, handle_b, handle_c], Host::default());
+    let keys: Vec<AccountKey> = app.accounts.slots.keys().copied().collect();
+    let (key_a, key_b, key_c) = (keys[0], keys[1], keys[2]);
+    app.accounts.slots.get_mut(&key_b).expect("b").state = SlotState::SoftLogout;
+    let request = restore_request(&mut endpoint_a);
+    let _ = app.update(Message::Core(
+        key_a,
+        Event::Session(SessionEvt::Restored {
+            request,
+            account: account(),
+        }),
+    ));
+    let request = restore_request(&mut endpoint_c);
+    let _ = app.update(Message::Core(
+        key_c,
+        Event::Session(SessionEvt::Restored {
+            request,
+            account: bob(),
+        }),
+    ));
+    let _ = sent(&mut endpoint_a);
+
+    let _ = app.update(Message::Core(
+        key_a,
+        Event::Session(SessionEvt::LoggedOut { request: None }),
+    ));
+
+    assert_eq!(
+        app.accounts.active,
+        Some(key_c),
+        "the signed-in account is shown"
+    );
+}
+
+#[test]
+fn shell_commands_go_to_the_shown_account_during_an_add() {
+    let started = Arc::new(Mutex::new(Vec::<CoreEndpoint>::new()));
+    let starts = started.clone();
+    let host = Host {
+        accounts: Some(AccountsPort {
+            start: Arc::new(move |_: AccountSlotReq| {
+                let (handle, endpoint) = CoreHandle::channel();
+                starts.lock().unwrap().push(endpoint);
+                handle
+            }),
+            stop: Arc::new(|_core| {}),
+        }),
+        ..Host::default()
+    };
+    let (handle, mut endpoint) = CoreHandle::channel();
+    let mut app = App::with_host(Some(handle), host);
+    let request = restore_request(&mut endpoint);
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
+        request,
+        account: account(),
+    })));
+    let _ = sent(&mut endpoint);
+    let _ = app.update(Message::AddAccount);
+    let mut fresh = started.lock().unwrap().pop().expect("one fresh core");
+    let _ = restore_request(&mut fresh);
+
+    let _ = app.send(Command::Settings(SettingsCmd::Get {
+        request: RequestId::next(),
+        key: "w14.probe".to_owned(),
+        level: SettingLevel::Device,
+    }));
+
+    assert!(
+        sent(&mut endpoint)
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Settings(_))),
+        "the shown account gets the shell's command"
+    );
+    assert!(sent(&mut fresh).is_empty(), "the adding core gets none");
+}
+
+#[test]
+fn members_source_identity_includes_the_account() {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    fn hash_of(source: &subscriptions::MembersSource) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        source.hash(&mut hasher);
+        hasher.finish()
+    }
+    let room = RoomId::from("!a:x");
+    let (core_a, _ea) = CoreHandle::channel();
+    let (core_b, _eb) = CoreHandle::channel();
+    let source = |key: AccountKey, core: CoreHandle| {
+        subscriptions::MembersSource(subscriptions::TimelineSource {
+            key,
+            core,
+            room: room.clone(),
+        })
+    };
+    let first = source(AccountKey(0), core_a.clone());
+    let same_room_other_account = source(AccountKey(1), core_b);
+
+    assert_ne!(hash_of(&first), hash_of(&same_room_other_account));
+    assert_eq!(hash_of(&first), hash_of(&source(AccountKey(0), core_a)));
+}
+
+#[test]
+fn blocked_switch_shows_a_toast() {
+    let (mut app, _a, mut endpoint_b, _key_a, key_b) = two_accounts(Host::default());
+    app.live_shares.start(live_start("!a:x"), Instant::now());
+    let before = app.next_toast_id;
+
+    let _ = app.update(Message::SwitchAccount(key_b));
+
+    assert_eq!(app.next_toast_id, before + 1, "the refusal says why");
+    assert!(sent(&mut endpoint_b).is_empty(), "nothing is restored");
+}
+
+#[test]
+fn failed_add_then_cancel_clears_the_add_and_stops_fresh_core() {
+    let started = Arc::new(Mutex::new(Vec::<CoreEndpoint>::new()));
+    let stopped = Arc::new(AtomicUsize::new(0));
+    let starts = started.clone();
+    let stops = stopped.clone();
+    let host = Host {
+        accounts: Some(AccountsPort {
+            start: Arc::new(move |_: AccountSlotReq| {
+                let (handle, endpoint) = CoreHandle::channel();
+                starts.lock().unwrap().push(endpoint);
+                handle
+            }),
+            stop: Arc::new(move |_core| {
+                stops.fetch_add(1, Ordering::SeqCst);
+            }),
+        }),
+        ..Host::default()
+    };
+    let (handle, mut endpoint) = CoreHandle::channel();
+    let mut app = App::with_host(Some(handle), host);
+    let request = restore_request(&mut endpoint);
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
+        request,
+        account: account(),
+    })));
+    let shown = app.accounts.active;
+    let _ = app.update(Message::AddAccount);
+    let adding = app.accounts.adding.expect("the add runs");
+    let mut fresh = started.lock().unwrap().pop().expect("one fresh core");
+    let fresh_request = restore_request(&mut fresh);
+    let _ = app.update(Message::Core(
+        adding,
+        Event::Session(SessionEvt::LoginRequired {
+            request: fresh_request,
+        }),
+    ));
+    // A wrong password: the auth screen reports it, the add goes on.
+    let _ = app.update(Message::Core(
+        adding,
+        Event::Error {
+            area: lattice_core::api::Area::Session,
+            request: None,
+            kind: lattice_core::api::ErrorKind::Auth,
+        },
+    ));
+    assert!(
+        app.accounts.adding.is_some(),
+        "still adding after the error"
+    );
+
+    let _ = app.update(Message::CancelAddAccount);
+
+    assert_eq!(app.accounts.adding, None, "the add is cleared");
+    assert_eq!(stopped.load(Ordering::SeqCst), 1, "the fresh core stops");
+    assert!(!app.accounts.slots.contains_key(&adding));
+    assert_eq!(app.accounts.active, shown, "the shown account comes back");
+    let _ = restore_request(&mut endpoint);
+}
+
+#[test]
+fn join_of_a_ring_on_another_account_waits_for_its_restore() {
+    let (mut app, _a, mut endpoint_b, _key_a, key_b) = two_accounts(Host::default());
+    let room = RoomId::from("!b:x");
+    let notification = EventId::from("$ring:example.org");
+    let _ = app.update(Message::RoomListDiff(
+        key_b,
+        ListDiff::Reset(vec![room_summary("!b:x", Membership::Joined)]),
+    ));
+    let _ = app.update(Message::Core(
+        key_b,
+        Event::Calls(CallsEvt::Ringing {
+            room: room.clone(),
+            notification: notification.clone(),
+            sender: UserId::from("@carol:example.org"),
+            intent: CallIntent::Video,
+            ring: false,
+            expires_at_ms: u64::MAX,
+        }),
+    ));
+
+    let _ = app.update(Message::IncomingCall(IncomingAction::For(
+        key_b,
+        Box::new(IncomingAction::Join(IncomingCall {
+            room: room.clone(),
+            room_name: "Bob".to_owned(),
+            notification,
+            intent: CallIntent::Video,
+            ring: true,
+        })),
+    )));
+
+    assert_eq!(
+        app.accounts.active,
+        Some(key_b),
+        "the account is shown first"
+    );
+    assert_eq!(app.screen, Screen::Auth, "its restore is not answered yet");
+    let request = restore_request(&mut endpoint_b);
+    assert!(
+        sent(&mut endpoint_b)
+            .iter()
+            .all(|cmd| !matches!(cmd, Command::Calls(_))),
+        "no call command reaches the core before its restore answer"
+    );
+    assert_eq!(app.room_list.selected(), None, "the room is not opened yet");
+    let _ = app.update(Message::Core(
+        key_b,
+        Event::Session(SessionEvt::Restored {
+            request,
+            account: bob(),
+        }),
+    ));
+
+    assert_eq!(app.screen, Screen::Shell);
+    assert!(app.pending_join.is_none(), "the join is done");
+    assert_eq!(app.room_list.selected(), Some(&room), "the room opens");
 }
