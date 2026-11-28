@@ -178,6 +178,11 @@ impl App {
                 tracing::debug!(?intent, "not available in a thread");
                 Task::none()
             }
+            // Scheduling is for the main timeline: its menu is not offered in a thread.
+            Intent::Schedule { .. } | Intent::OpenScheduled(_) => {
+                tracing::debug!(?intent, "scheduled messages are for the main timeline");
+                Task::none()
+            }
             // Files cannot be sent in a thread: SendAttachment has no thread, so the clipboard
             // and the file picker are not offered there and their requests are dropped.
             Intent::ReadClipboard | Intent::PickFiles => {
@@ -424,6 +429,8 @@ impl App {
                 );
                 Task::none()
             }
+            Intent::Schedule { room, body, format } => self.open_schedule(room, body, format),
+            Intent::OpenScheduled(room) => self.open_scheduled(room),
             Intent::CreatePoll => {
                 self.create_poll(None);
                 Task::none()
@@ -626,6 +633,30 @@ impl App {
         let via = self.room_via(&room);
         self.open_dialog(Overlay::ShareRoom, |dialogs| {
             dialogs.share_room.open(room, via);
+            Task::none()
+        })
+    }
+
+    /// Opens the schedule dialog for the composer's text, `body` sent as `format` in `room`.
+    /// Ignored while another dialog is open.
+    pub(super) fn open_schedule(
+        &mut self,
+        room: RoomId,
+        body: String,
+        format: lattice_core::api::timeline::TextFormat,
+    ) -> Task<Message> {
+        let twelve_hour = self.display_prefs.twelve_hour_timestamps;
+        self.open_dialog(Overlay::Schedule, |dialogs| {
+            dialogs.schedule.open(room, body, format, twelve_hour);
+            Task::none()
+        })
+    }
+
+    /// Opens the scheduled messages of `room`. Ignored while another dialog is open.
+    pub(super) fn open_scheduled(&mut self, room: RoomId) -> Task<Message> {
+        let twelve_hour = self.display_prefs.twelve_hour_timestamps;
+        self.open_dialog(Overlay::ScheduledList, |dialogs| {
+            dialogs.scheduled_list.open(room, twelve_hour);
             Task::none()
         })
     }

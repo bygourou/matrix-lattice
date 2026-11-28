@@ -93,6 +93,25 @@ pub fn view(mode: &Mode, can_save: bool) -> Option<Element<'_, app::Message>> {
     )
 }
 
+/// The banner of a room with scheduled messages: "N scheduled", pressed to open the list. It sits
+/// over the composer, with the same inset as the reply banner.
+pub fn scheduled_view<'a>(count: usize) -> Element<'a, app::Message> {
+    let tokens = theme::active();
+    let line = button::link(
+        &t!("w16-scheduled-banner", count = count.to_string()),
+        Some(app::Message::Composer(Message::OpenScheduled)),
+    );
+    container(line)
+        .width(Length::Fill)
+        .padding(Padding {
+            top: tokens.space.x1,
+            right: tokens.space.x1,
+            bottom: tokens.space.x1,
+            left: tokens.space.x3 + BOX_BORDER,
+        })
+        .into()
+}
+
 #[cfg(test)]
 mod tests {
     use lattice_core::api::EventId;

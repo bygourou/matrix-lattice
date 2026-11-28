@@ -343,6 +343,18 @@ impl App {
             }
             Finished::RoomPreview(RoomPreviewOutcome::Closed) => (Overlay::RoomPreview, None),
             Finished::ShareRoom(ShareRoomOutcome::Closed) => (Overlay::ShareRoom, None),
+            Finished::Schedule(screens::dialogs::schedule::Outcome::Scheduled) => {
+                // The text is in the list now: it is no longer typed in the composer.
+                self.composer.text_scheduled();
+                self.success_toast(t!("w16-scheduled-toast"));
+                (Overlay::Schedule, None)
+            }
+            Finished::Schedule(screens::dialogs::schedule::Outcome::Closed) => {
+                (Overlay::Schedule, None)
+            }
+            Finished::ScheduledList(screens::dialogs::scheduled_list::Outcome::Closed) => {
+                (Overlay::ScheduledList, None)
+            }
             Finished::ExportChat(ExportChatOutcome::Closed) => (Overlay::ExportChat, None),
             Finished::ExportChat(ExportChatOutcome::Exported {
                 skipped_attachments,

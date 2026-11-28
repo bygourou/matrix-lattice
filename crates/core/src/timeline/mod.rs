@@ -2,7 +2,7 @@
 
 mod actions;
 mod attachment;
-mod compose;
+pub(crate) mod compose;
 mod draft;
 mod edit;
 mod error;

@@ -25,7 +25,7 @@ const MARKDOWN: Options = Options::ENABLE_STRIKETHROUGH
 ///
 /// `emoticons` are the custom emoji the text uses: a message with any gets an HTML body, where
 /// each `:shortcode:` is an image (see [`insert_emoticons`]). The body keeps the shortcodes.
-pub(super) fn build(
+pub(crate) fn build(
     text: &str,
     format: TextFormat,
     kind: TextKind,

@@ -1,6 +1,6 @@
 # Icon sources
 
-The 68 SVG files in this directory are copied unchanged from the Compound design tokens
+The 69 SVG files in this directory are copied unchanged from the Compound design tokens
 package, `reference/compound-tokens/package/icons/`:
 
 - Package: `@vector-im/compound-design-tokens`, version 11.3.1 (`package.json` of the
@@ -19,7 +19,7 @@ attachment, chat, check, check-circle, chevron-down, chevron-left, chevron-right
 chevron-up, close, copy, delete, devices, document, download, edit, error, favourite,
 history, home, image, info, key, leave, link, lock, lock-off, mention, mic-on, minus,
 notifications, notifications-off, overflow-horizontal, pause, pin, play, plus,
-reaction-add, reply, room, search, send, settings, share, sign-out, space, threads, user,
+reaction-add, reply, room, search, send, settings, share, sign-out, space, threads, time, user,
 user-add, video-call, visibility-off, visibility-on, warning
 
 Added for the message tiles, the composer and the room list (W6 requests, same licence):

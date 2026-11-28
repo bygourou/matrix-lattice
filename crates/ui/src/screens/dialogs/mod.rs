@@ -12,6 +12,8 @@ pub mod invite_unknown;
 pub mod quick_switcher;
 pub mod rageshake;
 pub mod room_preview;
+pub mod schedule;
+pub mod scheduled_list;
 pub mod share_room;
 pub mod sign_out;
 pub mod start_dm;
@@ -40,6 +42,10 @@ pub enum Kind {
     SignOut,
     /// The export chat dialog (W11).
     ExportChat,
+    /// The schedule message dialog (W16.1).
+    Schedule,
+    /// The scheduled messages dialog (W16.1).
+    ScheduledList,
 }
 
 /// How a dialog ended, for the app to act on.
@@ -67,6 +73,10 @@ pub enum Finished {
     InviteUnknown(invite_unknown::Outcome),
     /// The export chat dialog ended (W11).
     ExportChat(export_chat::Outcome),
+    /// The schedule message dialog ended (W16.1).
+    Schedule(schedule::Outcome),
+    /// The scheduled messages dialog ended (W16.1).
+    ScheduledList(scheduled_list::Outcome),
 }
 
 /// Screen state: one field per dialog.
@@ -96,6 +106,10 @@ pub struct State {
     pub invite_unknown: invite_unknown::State,
     /// The export chat dialog (W11).
     pub export_chat: export_chat::State,
+    /// The schedule message dialog (W16.1).
+    pub schedule: schedule::State,
+    /// The scheduled messages dialog of the open room (W16.1).
+    pub scheduled_list: scheduled_list::State,
 }
 
 /// Screen messages: one variant per dialog.
@@ -125,6 +139,10 @@ pub enum Message {
     InviteUnknown(invite_unknown::Message),
     /// A message of the export chat dialog.
     ExportChat(export_chat::Message),
+    /// A message of the schedule message dialog.
+    Schedule(schedule::Message),
+    /// A message of the scheduled messages dialog.
+    ScheduledList(scheduled_list::Message),
 }
 
 impl State {
@@ -168,6 +186,14 @@ impl State {
             }
             Message::ExportChat(m) => {
                 self.export_chat.update(m);
+                Task::none()
+            }
+            Message::Schedule(m) => {
+                self.schedule.update(m);
+                Task::none()
+            }
+            Message::ScheduledList(m) => {
+                self.scheduled_list.update(m);
                 Task::none()
             }
         }
@@ -242,6 +268,18 @@ impl State {
                 .into_iter()
                 .map(|command| (Kind::ExportChat, command)),
         );
+        outbox.extend(
+            self.schedule
+                .take_outbox()
+                .into_iter()
+                .map(|command| (Kind::Schedule, command)),
+        );
+        outbox.extend(
+            self.scheduled_list
+                .take_outbox()
+                .into_iter()
+                .map(|command| (Kind::ScheduledList, command)),
+        );
         outbox
     }
 
@@ -255,6 +293,8 @@ impl State {
         self.devtools.on_event(event);
         self.sign_out.on_event(event);
         self.export_chat.on_event(event);
+        self.schedule.on_event(event);
+        self.scheduled_list.on_event(event);
     }
 
     /// Tells the dialog that queued a command of `kind` that the command was not sent (no core
@@ -269,6 +309,8 @@ impl State {
             Kind::Devtools => self.devtools.send_failed(),
             Kind::SignOut => self.sign_out.send_failed(),
             Kind::ExportChat => self.export_chat.send_failed(),
+            Kind::Schedule => self.schedule.send_failed(),
+            Kind::ScheduledList => self.scheduled_list.send_failed(),
             // The feedback link is only a browser open: nothing waits for it.
             Kind::Feedback => {}
         }
@@ -305,6 +347,12 @@ impl State {
         }
         if let Some(outcome) = self.export_chat.take_outcome() {
             return Some(Finished::ExportChat(outcome));
+        }
+        if let Some(outcome) = self.schedule.take_outcome() {
+            return Some(Finished::Schedule(outcome));
+        }
+        if let Some(outcome) = self.scheduled_list.take_outcome() {
+            return Some(Finished::ScheduledList(outcome));
         }
         self.share_room.take_outcome().map(Finished::ShareRoom)
     }

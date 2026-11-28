@@ -27,7 +27,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// same, for a word with no replacement), `recording` (a voice message recorded: the recording bar
 /// shows in place of the field), `rich_toolbar` (rich mode, the rich format bar shown, "hello"
 /// selected and in bold), `rich_editing` (an edit of a formatted message, in rich mode) and
-/// `rich_replying` (a reply, typed in rich mode).
+/// `rich_replying` (a reply, typed in rich mode), `scheduled` (the "2 scheduled" banner of the
+/// room) and `schedule_menu` (the schedule menu open beside Send, over a typed message).
 pub fn page() -> Page {
     Page {
         name: "composer_area",
@@ -46,6 +47,8 @@ pub fn page() -> Page {
             "rich_toolbar",
             "rich_editing",
             "rich_replying",
+            "scheduled",
+            "schedule_menu",
         ],
         build,
     }
@@ -69,6 +72,11 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         }
         "attach_open" => {
             let _ = state.update(ComposerMessage::ToggleAttachMenu);
+        }
+        "scheduled" => state.set_scheduled(2),
+        "schedule_menu" => {
+            type_text(&mut state, "lunch at noon?");
+            let _ = state.update(ComposerMessage::ToggleScheduleMenu);
         }
         "thread" => state.set_thread(Some(fixtures::room()), Some(fixtures::thread_root())),
         "formatting" => {

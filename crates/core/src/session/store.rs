@@ -108,6 +108,11 @@ pub(crate) fn store_dir_name(user_id: &str) -> String {
     user_id.bytes().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// The directory of the account `user_id` under `data_dir`: its matrix store and its own files.
+pub(crate) fn account_dir(data_dir: &Path, user_id: &str) -> PathBuf {
+    data_dir.join(ACCOUNTS_DIR).join(store_dir_name(user_id))
+}
+
 /// Keyring key of the saved session of `user_id`.
 fn session_secret(user_id: &str) -> String {
     format!("{user_id}/session")

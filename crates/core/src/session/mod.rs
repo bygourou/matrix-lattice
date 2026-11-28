@@ -23,7 +23,7 @@ pub use error::SessionError;
 pub use store::erase_pending;
 /// The user IDs of the saved accounts, from the index only (no keyring).
 pub use store::saved_accounts;
-pub(crate) use store::store_dir_name;
+pub(crate) use store::{account_dir, store_dir_name};
 
 use std::sync::Arc;
 

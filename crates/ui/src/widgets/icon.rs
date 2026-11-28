@@ -92,6 +92,7 @@ icons! {
     Warning => "warning",
     Send => "send",
     History => "history",
+    Time => "time",
     Devices => "devices",
     SignOut => "sign-out",
     Document => "document",

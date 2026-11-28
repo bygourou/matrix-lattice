@@ -13,6 +13,7 @@ mod ids;
 mod list;
 pub mod media;
 pub mod rooms;
+pub mod scheduled;
 pub mod search;
 pub mod session;
 pub mod settings;
@@ -31,6 +32,9 @@ pub use list::{
 };
 pub use media::{MediaCmd, MediaEvt};
 pub use rooms::{RoomsCmd, RoomsEvt};
+pub use scheduled::{
+    ScheduleMode, ScheduledCmd, ScheduledEvt, ScheduledId, ScheduledMessage, ScheduledState,
+};
 pub use search::{SearchCmd, SearchEvt};
 pub use session::{SessionCmd, SessionEvt};
 pub use settings::{SettingLevel, SettingsCmd, SettingsEvt};
@@ -57,6 +61,8 @@ pub enum Command {
     Calls(CallsCmd),
     /// Native mods (W10).
     Extras(ExtrasCmd),
+    /// Scheduled send (W16.1).
+    Scheduled(ScheduledCmd),
 }
 
 impl Command {
@@ -72,6 +78,7 @@ impl Command {
             Self::Settings(_) => Area::Settings,
             Self::Calls(_) => Area::Calls,
             Self::Extras(_) => Area::Extras,
+            Self::Scheduled(_) => Area::Scheduled,
         }
     }
 }
@@ -98,6 +105,8 @@ pub enum Event {
     Calls(CallsEvt),
     /// Native mod events (W10).
     Extras(ExtrasEvt),
+    /// Scheduled send events (W16.1).
+    Scheduled(ScheduledEvt),
     /// A command failed, or a background task of `area` hit an error.
     Error {
         /// Area that failed.
@@ -130,6 +139,8 @@ pub enum Area {
     Calls,
     /// `api/extras.rs`.
     Extras,
+    /// `api/scheduled.rs`.
+    Scheduled,
 }
 
 /// Error categories the UI knows how to show (`docs/rules/core.md`).

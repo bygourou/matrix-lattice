@@ -459,6 +459,18 @@ impl State {
         self.rich.is_some()
     }
 
+    /// The text and format a plain-mode send would send, for scheduling it: the `/plain` and
+    /// `/markdown` prefixes apply, as they do on send. `None` in rich mode, with attachments, or
+    /// when the text is blank.
+    pub fn scheduled_text(&self) -> Option<(TextFormat, String)> {
+        if self.is_rich() || !self.attachments.is_empty() {
+            return None;
+        }
+        let text = self.text();
+        let (format, body) = split_format(&text, self.format);
+        (!body.is_empty()).then(|| (format, body.to_owned()))
+    }
+
     /// Switches rich mode on or off. On, the model is built from the text (`sync_text` from
     /// empty), so the text becomes the display text of the model. Off, the editor gets the plain
     /// text of the model, the styles are cleared and the undo history restarts from that text.

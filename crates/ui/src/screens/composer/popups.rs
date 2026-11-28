@@ -424,6 +424,34 @@ impl State {
         focus
     }
 
+    /// Opens the schedule menu above the composer, or closes it when it is open. Nothing opens while
+    /// no room is open, in a thread (scheduling is for the main timeline), or while recording.
+    pub(super) fn toggle_schedule_menu(&mut self) -> Task<Message> {
+        if self.schedule_open {
+            self.schedule_open = false;
+            return self.focus_editor();
+        }
+        if self.room.is_none() || self.thread.is_some() || self.is_recording() {
+            return Task::none();
+        }
+        self.picker = None;
+        self.attach_open = false;
+        self.schedule_open = true;
+        Task::none()
+    }
+
+    /// How many messages the open room has scheduled: the banner above the composer shows it.
+    pub fn set_scheduled(&mut self, count: usize) {
+        self.scheduled = count;
+    }
+
+    /// Clears the text once its message is scheduled: the message is no longer typed here.
+    pub fn text_scheduled(&mut self) {
+        self.editor.clear();
+        self.text_replaced();
+        self.clear_pills();
+    }
+
     /// Opens the attach menu above the composer, or closes it when it is open. Opening it closes
     /// the emoji picker. Nothing opens while no room is open or where the button is not shown.
     pub(super) fn toggle_attach_menu(&mut self) -> Task<Message> {

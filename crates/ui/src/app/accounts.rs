@@ -578,6 +578,8 @@ impl App {
         self.message_dialogs.close();
         self.verification.dismiss();
         self.dialogs.share_room.close();
+        self.dialogs.schedule.close();
+        self.dialogs.scheduled_list.close();
         self.dialogs.devtools.close();
         self.dialogs.export_chat.cancel();
         self.dialogs.invite_unknown.cancel();

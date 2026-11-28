@@ -62,6 +62,29 @@ pub(super) fn spaces_sub(source: &SpacesSource) -> impl Stream<Item = Message> +
         .map(Message::SpacesDiff)
 }
 
+/// The active account's core as the input of the scheduled messages subscription. Its identity is
+/// the account: a switch restarts it, and the new list replaces the old one.
+#[derive(Clone)]
+pub(super) struct ScheduledSource {
+    pub(super) key: AccountKey,
+    pub(super) core: CoreHandle,
+}
+
+impl Hash for ScheduledSource {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        "lattice-scheduled".hash(state);
+        self.key.hash(state);
+    }
+}
+
+/// Builder for the scheduled messages subscription (`run_with` needs a fn taking the data).
+pub(super) fn scheduled_sub(source: &ScheduledSource) -> impl Stream<Item = Message> + use<> {
+    source
+        .core
+        .subscribe_list::<lattice_core::api::ScheduledMessage>(ListKey::Scheduled)
+        .map(Message::ScheduledDiff)
+}
+
 /// The active account's core and the explored space as the input of the hierarchy subscription.
 /// Its identity is the account, the space and the generation of its hierarchy: exploring another
 /// space switches the stream, and a refresh of the hierarchy restarts it.

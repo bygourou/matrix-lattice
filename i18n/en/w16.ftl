@@ -1,0 +1,25 @@
+# W16 strings (Fluent), parity gaps before release. Reuse element-web key names where they exist (docs/rules/ui.md).
+w16-scheduled-menu-button = Schedule
+w16-scheduled-menu-item = Schedule message
+w16-scheduled-banner = { $count } scheduled
+w16-scheduled-toast = Message scheduled
+w16-scheduled-picker-title = Schedule message
+w16-scheduled-picker-confirm = Schedule
+w16-scheduled-picker-in-hour = In 1 hour
+w16-scheduled-picker-tomorrow = Tomorrow at 9:00
+w16-scheduled-picker-custom = Custom
+w16-scheduled-picker-date = Date
+w16-scheduled-picker-date-hint = YYYY-MM-DD
+w16-scheduled-picker-time = Time
+w16-scheduled-picker-time-hint = HH:MM
+w16-scheduled-picker-past = Pick a time in the future.
+w16-scheduled-preview = Sends { $when }
+w16-scheduled-failed = The message could not be scheduled. Try again.
+w16-scheduled-list-title = Scheduled messages
+w16-scheduled-list-empty = Nothing is scheduled in this room.
+w16-scheduled-list-send-now = Send now
+w16-scheduled-list-cancel = Cancel
+w16-scheduled-list-pending = Sends { $when }
+w16-scheduled-list-failed-state = Could not send, was due { $when }
+w16-scheduled-list-error = The request failed. Try again.
+w16-scheduled-send-failed = A scheduled message could not be sent. It is listed as failed.
