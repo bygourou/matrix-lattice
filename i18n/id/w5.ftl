@@ -3,6 +3,7 @@ w5-action-close = Tutup
 w5-server-info-title = Info server
 w5-server-info-continue = Lanjut
 w5-composer-placeholder = Kirim pesan…
+w5-composer-attachments-cancel = Batalkan
 w5-media-file-download = Unduh
 w5-time-date-short = { $day } { $month }
 w5-autocomplete-header-users = Orang

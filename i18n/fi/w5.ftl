@@ -3,6 +3,7 @@ w5-action-close = Sulje
 w5-server-info-title = Palvelimen tiedot
 w5-server-info-continue = Jatka
 w5-composer-placeholder = Lähetä viesti…
+w5-composer-attachments-cancel = Peruuta
 w5-media-file-download = Lataa
 w5-autocomplete-header-users = Ihmiset
 w5-autocomplete-header-rooms = Huoneet

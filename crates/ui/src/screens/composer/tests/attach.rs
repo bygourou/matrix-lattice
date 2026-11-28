@@ -404,3 +404,15 @@ fn opening_the_picker_closes_the_attach_menu() {
     assert!(state.picker.is_none(), "the menu closes the picker");
     assert!(state.attach_open);
 }
+
+#[test]
+fn escape_drops_the_attachments_and_keeps_the_text() {
+    let mut state = open();
+    type_text(&mut state, "keep me");
+    two_files(&mut state);
+    let _ = state.take_outbox();
+    assert!(state.leave_mode().is_some(), "Escape leaves the files");
+    assert!(state.editor.attachments().is_empty());
+    assert_eq!(state.editor.text(), "keep me");
+    assert!(state.leave_mode().is_none(), "nothing left to leave");
+}

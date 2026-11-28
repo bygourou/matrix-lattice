@@ -3,6 +3,7 @@ w5-action-close = Закрити
 w5-server-info-title = Інформація сервера
 w5-server-info-continue = Продовжити
 w5-composer-placeholder = Надіслати повідомлення…
+w5-composer-attachments-cancel = Скасувати
 w5-media-file-download = Завантажити
 w5-time-date-short = { $day }{ $month }
 w5-autocomplete-header-users = Люди

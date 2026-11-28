@@ -3,6 +3,7 @@ w5-action-close = 閉じる
 w5-server-info-title = サーバーの情報
 w5-server-info-continue = 続行
 w5-composer-placeholder = 暗号化されたメッセージを送信…
+w5-composer-attachments-cancel = キャンセル
 w5-media-file-download = ダウンロード
 w5-time-date-short = { $day }{ $month }
 w5-autocomplete-header-users = 連絡先

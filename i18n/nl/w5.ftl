@@ -2,6 +2,7 @@
 w5-action-close = Sluiten
 w5-server-info-continue = Doorgaan
 w5-composer-placeholder = Verstuur een versleuteld bericht…
+w5-composer-attachments-cancel = Annuleer
 w5-media-file-download = Downloaden
 w5-autocomplete-header-users = Personen
 w5-autocomplete-header-rooms = Kamers

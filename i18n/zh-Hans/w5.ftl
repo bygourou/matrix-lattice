@@ -3,6 +3,7 @@ w5-action-close = 关闭
 w5-server-info-title = 服务器信息
 w5-server-info-continue = 继续
 w5-composer-placeholder = 发送加密消息…
+w5-composer-attachments-cancel = 取消
 w5-media-file-download = 下载
 w5-time-date-short = { $day } { $month }
 w5-autocomplete-header-users = 人员

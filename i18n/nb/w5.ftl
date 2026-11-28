@@ -3,6 +3,7 @@ w5-action-close = Lukk
 w5-server-info-title = Serverinformasjon
 w5-server-info-continue = Fortsett
 w5-composer-placeholder = Send en melding…
+w5-composer-attachments-cancel = Avbryt
 w5-media-file-download = Nedlastning
 w5-time-date-short = { $day }{ $month }
 w5-autocomplete-header-users = Folk

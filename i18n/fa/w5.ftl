@@ -2,6 +2,7 @@
 w5-action-close = بستن
 w5-server-info-continue = ادامه
 w5-composer-placeholder = ارسال پیام رمزگذاری شده …
+w5-composer-attachments-cancel = لغو
 w5-media-file-download = دانلود
 w5-time-date-short = { $day }.{ $month }
 w5-autocomplete-header-users = افراد

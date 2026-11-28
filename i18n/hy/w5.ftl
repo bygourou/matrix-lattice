@@ -3,6 +3,7 @@ w5-action-close = Փակել
 w5-server-info-title = Սերվերի տեղեկություններ
 w5-server-info-continue = Շարունակել
 w5-composer-placeholder = Ուղարկել գաղտնագրված հաղորդագրություն...
+w5-composer-attachments-cancel = Չեղարկել
 w5-media-file-download = Ներբեռնել
 w5-time-date-short = { $day } { $month }
 w5-autocomplete-header-users = Մարդիկ

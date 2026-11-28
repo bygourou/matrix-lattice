@@ -3,6 +3,7 @@ w5-action-close = Akatona
 w5-server-info-title = Mombamomban'i mpizara
 w5-server-info-continue = Tohizo
 w5-composer-placeholder = Mandefa hafatra misy miafina…
+w5-composer-attachments-cancel = Hanafoana
 w5-media-file-download = Mampiditra
 w5-time-date-short = { $day } { $month }
 w5-autocomplete-header-users = Olona

@@ -25,7 +25,9 @@ impl State {
                 // change, so the stored draft never keeps a file the composer dropped.
                 if matches!(
                     message,
-                    editor::Message::AttachmentAdded(_) | editor::Message::RemoveAttachment(_)
+                    editor::Message::AttachmentAdded(_)
+                        | editor::Message::RemoveAttachment(_)
+                        | editor::Message::ClearAttachments
                 ) {
                     self.text_edited = self.room.is_some();
                 }

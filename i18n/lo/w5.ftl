@@ -3,6 +3,7 @@ w5-action-close = ປິດ
 w5-server-info-title = ຂໍ້ມູນເຊີບເວີ
 w5-server-info-continue = ສືບຕໍ່
 w5-composer-placeholder = ສົ່ງຂໍ້ຄວາມທີ່ເຂົ້າລະຫັດ…
+w5-composer-attachments-cancel = ຍົກເລີກ
 w5-media-file-download = ດາວໂຫຼດ
 w5-time-date-short = { $day }{ $month }
 w5-autocomplete-header-users = ຄົນ

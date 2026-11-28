@@ -3,6 +3,7 @@ w5-action-close = Zatvori
 w5-server-info-title = Informacije o poslužitelju
 w5-server-info-continue = Nastavi
 w5-composer-placeholder = Pošalji poruku…
+w5-composer-attachments-cancel = Otkazati
 w5-media-file-download = Preuzmi
 w5-time-date-short = { $day } { $month }
 w5-autocomplete-header-users = Osobe

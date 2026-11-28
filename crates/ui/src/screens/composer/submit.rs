@@ -464,8 +464,18 @@ impl State {
             || self.autocomplete.is_open()
             || self.spelling_popup.is_some()
             || self.external_popup.is_some();
-        if popover || matches!(self.mode, Mode::Normal) {
+        if popover {
             return None;
+        }
+        if matches!(self.mode, Mode::Normal) {
+            // Nothing to leave but the attached files: Escape drops them, as Element does. The text
+            // stays, and the stored draft drops the files too.
+            if self.editor.attachments().is_empty() {
+                return None;
+            }
+            self.editor.clear_attachments();
+            self.draft_request = None;
+            return Some(Task::batch([self.focus_editor(), self.schedule_draft()]));
         }
         self.cancel_mode();
         Some(self.focus_editor())
