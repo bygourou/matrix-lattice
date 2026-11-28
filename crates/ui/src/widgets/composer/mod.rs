@@ -459,12 +459,16 @@ impl State {
         self.rich.is_some()
     }
 
-    /// The text and format a plain-mode send would send, for scheduling it: the `/plain` and
-    /// `/markdown` prefixes apply, as they do on send. `None` in rich mode, with attachments, or
-    /// when the text is blank.
+    /// The text and format a send would send, for scheduling it: the `/plain` and `/markdown`
+    /// prefixes apply, as they do on send; rich text is its HTML. `None` with attachments, or when
+    /// the text is blank.
     pub fn scheduled_text(&self) -> Option<(TextFormat, String)> {
-        if self.is_rich() || !self.attachments.is_empty() {
+        if !self.attachments.is_empty() {
             return None;
+        }
+        if self.is_rich() {
+            let html = self.rich_html()?;
+            return (!self.plain_text().trim().is_empty()).then_some((TextFormat::Html, html));
         }
         let text = self.text();
         let (format, body) = split_format(&text, self.format);

@@ -4,7 +4,7 @@
 //! shows the Send now that waits). Fixture data is plain `lattice_core::api` data; no network.
 
 use iced::Element;
-use lattice_core::api::timeline::TextFormat;
+use lattice_core::api::timeline::{TextFormat, TextMessage};
 use lattice_core::api::{
     Command, ErrorKind, RoomId, ScheduleMode, ScheduledId, ScheduledMessage, ScheduledState,
 };
@@ -77,8 +77,12 @@ fn message(id: &str, room: &str, body: &str, state: ScheduledState) -> Scheduled
     ScheduledMessage {
         id: ScheduledId(id.to_owned()),
         room: RoomId::from(room),
-        body: body.to_owned(),
-        format: TextFormat::Plain,
+        message: TextMessage {
+            body: body.to_owned(),
+            format: TextFormat::Plain,
+            kind: Default::default(),
+            emoticons: Vec::new(),
+        },
         send_at_ms: SEND_AT_MS,
         mode: ScheduleMode::Local,
         state,

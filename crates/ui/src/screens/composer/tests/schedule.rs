@@ -1,3 +1,4 @@
+use super::emoticons::{open_with_packs, pick_zorb, zorb};
 use super::*;
 
 /// The composer open on the room with `text` typed.
@@ -17,9 +18,99 @@ fn schedule_menu_entry_asks_for_the_typed_text_in_the_room() {
 
     assert!(matches!(
         intents.as_slice(),
-        [Intent::Schedule { room: sent_room, body, .. }]
-            if *sent_room == room() && body == "lunch at noon?"
+        [Intent::Schedule { room: sent_room, message }]
+            if *sent_room == room() && message.body == "lunch at noon?"
     ));
+}
+
+/// The message the schedule menu asks to schedule, if it asks for one.
+fn scheduled(state: &mut State) -> Option<TextMessage> {
+    let _ = state.update(Message::ToggleScheduleMenu);
+    let _ = state.update(Message::ScheduleMessage);
+    state
+        .take_intents()
+        .into_iter()
+        .find_map(|intent| match intent {
+            Intent::Schedule { message, .. } => Some(message),
+            _ => None,
+        })
+}
+
+#[test]
+fn scheduled_plain_pill_is_an_html_link_with_its_label() {
+    let mut state = open();
+    state.set_prefs(DisplayPrefs {
+        use_markdown: false,
+        ..DisplayPrefs::default()
+    });
+    pick_alice(&mut state, "hi @al");
+
+    let message = scheduled(&mut state).expect("a schedule");
+
+    assert_eq!(message.format, TextFormat::Html);
+    assert_eq!(
+        message.body,
+        "hi <a href=\"https://matrix.to/#/@alice:example.org\">Alice</a>"
+    );
+}
+
+#[test]
+fn scheduled_markdown_pill_is_a_markdown_link() {
+    let mut state = open();
+    state.set_prefs(DisplayPrefs {
+        use_markdown: true,
+        ..DisplayPrefs::default()
+    });
+    pick_alice(&mut state, "hi @al");
+
+    let message = scheduled(&mut state).expect("a schedule");
+
+    assert_eq!(message.format, TextFormat::Markdown);
+    assert_eq!(
+        message.body,
+        "hi [Alice](https://matrix.to/#/@alice:example.org)"
+    );
+}
+
+#[test]
+fn scheduled_me_is_an_emote() {
+    let mut state = typed("/me waves");
+
+    let message = scheduled(&mut state).expect("a schedule");
+
+    assert_eq!(message.kind, TextKind::Emote);
+    assert_eq!(message.body, "waves");
+}
+
+#[test]
+fn scheduled_message_keeps_its_custom_emoji() {
+    let mut state = open_with_packs();
+    type_text(&mut state, "hey ");
+    pick_zorb(&mut state);
+
+    let message = scheduled(&mut state).expect("a schedule");
+
+    assert_eq!(message.emoticons, vec![zorb()]);
+}
+
+#[test]
+fn scheduled_rich_text_is_its_html() {
+    let mut state = open();
+    let _ = state.update(Message::ToggleRich);
+    type_text(&mut state, "hi");
+
+    let message = scheduled(&mut state).expect("a schedule");
+
+    assert_eq!(message.format, TextFormat::Html);
+    assert!(message.body.contains("hi"), "{message:?}");
+}
+
+#[test]
+fn action_command_cannot_be_scheduled() {
+    let mut state = typed("/invite @bob:example.org");
+
+    assert!(!state.schedulable(), "the menu is disabled");
+    assert_eq!(scheduled(&mut state), None);
 }
 
 #[test]

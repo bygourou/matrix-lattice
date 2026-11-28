@@ -27,7 +27,7 @@ use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
 use matrix_sdk::ruma::{OwnedRoomId, OwnedTransactionId, TransactionId};
 use tokio::sync::{Mutex, MutexGuard, watch};
 
-use crate::api::timeline::{TextFormat, TextKind};
+use crate::api::timeline::TextMessage;
 use crate::api::{
     Area, ErrorKind, Event, ListKey, ListSubscription, RequestId, RoomId, ScheduleMode,
     ScheduledCmd, ScheduledEvt, ScheduledId, ScheduledMessage, ScheduledState, SinkState,
@@ -129,12 +129,11 @@ impl AreaHandler for ScheduledHandler {
             ScheduledCmd::Schedule {
                 request,
                 room,
-                body,
-                format,
+                message,
                 send_at_ms,
             } => {
                 inner
-                    .schedule(ctx, request, room, body, format, send_at_ms)
+                    .schedule(ctx, request, room, message, send_at_ms)
                     .await;
             }
             ScheduledCmd::Cancel { request, id } => inner.cancel(ctx, request, id).await,
@@ -210,14 +209,10 @@ impl Inner {
         ctx: &CoreCtx,
         request: RequestId,
         room: RoomId,
-        body: String,
-        format: TextFormat,
+        message: TextMessage,
         send_at_ms: u64,
     ) {
-        match self
-            .schedule_message(ctx, room, body, format, send_at_ms)
-            .await
-        {
+        match self.schedule_message(ctx, room, message, send_at_ms).await {
             Ok(item) => ctx.emit(Event::Scheduled(ScheduledEvt::Scheduled { request, item })),
             Err(err) => ctx.error(Area::Scheduled, Some(request), err.kind()),
         }
@@ -229,8 +224,7 @@ impl Inner {
         &self,
         ctx: &CoreCtx,
         room: RoomId,
-        body: String,
-        format: TextFormat,
+        message: TextMessage,
         send_at_ms: u64,
     ) -> Result<ScheduledMessage, ScheduledError> {
         let (mut guard, client) = self.lock_book(ctx).await?;
@@ -245,7 +239,7 @@ impl Inner {
         let now = self.now();
         let delay_id = if send_at_ms > now && homeserver_holds(&client).await {
             let delay = Duration::from_millis(send_at_ms - now);
-            let content = build_content(&body, format);
+            let content = build_content(&message);
             Some(server::create_delayed(&client, room_id, txn, delay, &content).await?)
         } else {
             None
@@ -253,8 +247,7 @@ impl Inner {
         let item = ScheduledMessage {
             id,
             room,
-            body,
-            format,
+            message,
             send_at_ms,
             mode: if delay_id.is_some() {
                 ScheduleMode::Server
@@ -508,9 +501,14 @@ async fn homeserver_holds(client: &Client) -> bool {
     }
 }
 
-/// The content of a scheduled text message: the content the composer sends.
-fn build_content(body: &str, format: TextFormat) -> RoomMessageEventContent {
-    compose::build(body, format, TextKind::Text, &[]).with_relation(None)
+/// The content of a scheduled text message: the content `SendText` sends for the same message.
+fn build_content(message: &TextMessage) -> RoomMessageEventContent {
+    compose::text_content(
+        &message.body,
+        message.format,
+        message.kind,
+        &message.emoticons,
+    )
 }
 
 /// Sends a scheduled message from this device. The message keeps its transaction ID, so a send
@@ -522,7 +520,7 @@ async fn send_entry(client: &Client, entry: &Entry) -> Result<(), ScheduledError
         .get_room(&room_id)
         .ok_or_else(|| ScheduledError::RoomNotFound(entry.item.room.as_str().to_owned()))?;
     let txn = OwnedTransactionId::from(entry.item.id.0.as_str());
-    room.send(build_content(&entry.item.body, entry.item.format))
+    room.send(build_content(&entry.item.message))
         .with_transaction_id(txn)
         .await?;
     Ok(())

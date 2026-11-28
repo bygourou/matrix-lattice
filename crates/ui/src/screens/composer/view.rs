@@ -366,9 +366,7 @@ impl State {
             Position::Top,
         );
         // Beside Send: the schedule menu, in the main timeline only (a thread is not scheduled).
-        let can_schedule = !self.editor.is_empty()
-            && !self.editor.is_rich()
-            && self.editor.attachments().is_empty();
+        let can_schedule = self.schedulable();
         let schedule = (recording.is_none() && self.room.is_some() && self.thread.is_none())
             .then(|| self.schedule_button(can_schedule));
 

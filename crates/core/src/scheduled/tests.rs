@@ -15,7 +15,7 @@ use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::*;
-use crate::api::timeline::TextFormat;
+use crate::api::timeline::{TextFormat, TextMessage};
 use crate::api::{
     Area, ErrorKind, Event, ListKey, ListSubscription, RequestId, RoomId, ScheduleMode,
     ScheduledCmd, ScheduledEvt, ScheduledMessage, ScheduledState, list_channel,
@@ -138,7 +138,22 @@ async fn tick(fixture: &Fixture) {
 }
 
 /// Schedules a plain message in the room for `send_at_ms`, and returns what it answered.
+/// A plain text message of `body`.
+fn plain(body: &str) -> TextMessage {
+    TextMessage {
+        body: body.to_owned(),
+        format: TextFormat::Plain,
+        kind: Default::default(),
+        emoticons: Vec::new(),
+    }
+}
+
 async fn schedule(fixture: &Fixture, body: &str, send_at_ms: u64) -> Event {
+    schedule_with(fixture, plain(body), send_at_ms).await
+}
+
+/// Schedules `message` in the room for `send_at_ms`, and returns what it answered.
+async fn schedule_with(fixture: &Fixture, message: TextMessage, send_at_ms: u64) -> Event {
     let mut events = fixture.ctx.subscribe_events();
     fixture
         .handler
@@ -146,8 +161,7 @@ async fn schedule(fixture: &Fixture, body: &str, send_at_ms: u64) -> Event {
             ScheduledCmd::Schedule {
                 request: RequestId::next(),
                 room: RoomId::from(ROOM),
-                body: body.to_owned(),
-                format: TextFormat::Plain,
+                message,
                 send_at_ms,
             },
             &fixture.ctx,
@@ -187,7 +201,7 @@ async fn schedule_lists_a_local_message_without_homeserver_delays() {
 
     assert_eq!(item.mode, ScheduleMode::Local);
     assert_eq!(item.state, ScheduledState::Pending);
-    assert_eq!(item.body, "later");
+    assert_eq!(item.message.body, "later");
     assert_eq!(listed(&fixture), vec![item]);
 }
 
@@ -221,6 +235,47 @@ async fn due_local_message_is_sent_at_its_time_and_not_before() {
         "a sent message leaves the list"
     );
     fixture.server.server().verify().await;
+}
+
+#[tokio::test]
+async fn due_message_is_sent_with_the_content_of_a_send_text() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fixture = fixture(dir.path(), FakeClock::at(BASE_MS), false).await;
+    mount_send_ok(&fixture.server, 1).await;
+    let message = TextMessage {
+        body: "hi :zorb: **there**".to_owned(),
+        format: TextFormat::Markdown,
+        kind: crate::api::timeline::TextKind::Emote,
+        emoticons: vec![crate::api::timeline::Emoticon {
+            shortcode: "zorb".to_owned(),
+            mxc: crate::api::MxcUri::from("mxc://x/y"),
+            body: None,
+        }],
+    };
+    listed_item(&schedule_with(&fixture, message.clone(), BASE_MS + 60_000).await);
+
+    fixture.clock.set(BASE_MS + 60_000);
+    tick(&fixture).await;
+
+    // What `TimelineCmd::SendText` sends for the same input: the same content builder.
+    let expected = compose::text_content(
+        &message.body,
+        message.format,
+        message.kind,
+        &message.emoticons,
+    );
+    let requests = fixture
+        .server
+        .server()
+        .received_requests()
+        .await
+        .expect("requests are recorded");
+    let sent: Vec<serde_json::Value> = requests
+        .iter()
+        .filter(|request| request.url.path().contains("/send/"))
+        .map(|request| request.body_json().expect("a JSON body"))
+        .collect();
+    assert_eq!(sent, vec![serde_json::to_value(expected).expect("JSON")]);
 }
 
 #[tokio::test]
@@ -452,8 +507,7 @@ async fn schedule_in_an_unknown_room_is_not_found() {
             ScheduledCmd::Schedule {
                 request: RequestId::next(),
                 room: RoomId::from("!nowhere:localhost"),
-                body: "lost".to_owned(),
-                format: TextFormat::Plain,
+                message: plain("lost"),
                 send_at_ms: BASE_MS + 60_000,
             },
             &fixture.ctx,
@@ -494,5 +548,5 @@ async fn list_subscription_sends_the_scheduled_messages() {
         diff.apply(&mut items).expect("the diff applies");
     }
 
-    assert_eq!(items[0].body, "listed");
+    assert_eq!(items[0].message.body, "listed");
 }

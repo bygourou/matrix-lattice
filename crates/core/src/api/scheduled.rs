@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::timeline::TextFormat;
+use super::timeline::TextMessage;
 use super::{ErrorKind, RequestId, RoomId};
 
 /// Identifies a scheduled message: the transaction ID its send uses.
@@ -47,10 +47,10 @@ pub struct ScheduledMessage {
     pub id: ScheduledId,
     /// The room the message goes to.
     pub room: RoomId,
-    /// The text as typed; `format` says how to read it.
-    pub body: String,
-    /// How `body` is read (plain or Markdown, as the composer sends it).
-    pub format: TextFormat,
+    /// The content, as the composer sends it at once (format, `msgtype`, custom emoji). Old
+    /// entries without `kind` or `emoticons` load with their defaults.
+    #[serde(flatten)]
+    pub message: TextMessage,
     /// When it is sent, in milliseconds since the Unix epoch.
     pub send_at_ms: u64,
     /// Who holds it until it is due.
@@ -69,10 +69,8 @@ pub enum ScheduledCmd {
         request: RequestId,
         /// The room the message goes to.
         room: RoomId,
-        /// The text to send.
-        body: String,
-        /// How to read `body`.
-        format: TextFormat,
+        /// The content to send, as the composer sends it at once.
+        message: TextMessage,
         /// When to send it, in milliseconds since the Unix epoch.
         send_at_ms: u64,
     },

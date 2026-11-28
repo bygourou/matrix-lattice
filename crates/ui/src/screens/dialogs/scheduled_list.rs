@@ -260,7 +260,7 @@ impl State {
             .spacing(tokens.space.x1)
             .width(Length::Fill)
             .push(
-                text(excerpt(&item.body))
+                text(excerpt(&item.message.body))
                     .size(tokens.font.size_body_md)
                     .color(colors.text_primary),
             )
@@ -291,7 +291,7 @@ fn excerpt(body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::timeline::TextFormat;
+    use lattice_core::api::timeline::{TextFormat, TextMessage};
     use lattice_core::api::{Area, ScheduleMode};
 
     use super::*;
@@ -302,8 +302,12 @@ mod tests {
         ScheduledMessage {
             id: ScheduledId(id.to_owned()),
             room: RoomId::from(room),
-            body: format!("message {id}"),
-            format: TextFormat::Plain,
+            message: TextMessage {
+                body: format!("message {id}"),
+                format: TextFormat::Plain,
+                kind: Default::default(),
+                emoticons: Vec::new(),
+            },
             send_at_ms: 1_800_000_000_000,
             mode: ScheduleMode::Local,
             state: ScheduledState::Pending,

@@ -429,7 +429,7 @@ impl App {
                 );
                 Task::none()
             }
-            Intent::Schedule { room, body, format } => self.open_schedule(room, body, format),
+            Intent::Schedule { room, message } => self.open_schedule(room, message),
             Intent::OpenScheduled(room) => self.open_scheduled(room),
             Intent::CreatePoll => {
                 self.create_poll(None);
@@ -637,17 +637,16 @@ impl App {
         })
     }
 
-    /// Opens the schedule dialog for the composer's text, `body` sent as `format` in `room`.
-    /// Ignored while another dialog is open.
+    /// Opens the schedule dialog for the composer's message, sent in `room`. Ignored while another
+    /// dialog is open.
     pub(super) fn open_schedule(
         &mut self,
         room: RoomId,
-        body: String,
-        format: lattice_core::api::timeline::TextFormat,
+        message: lattice_core::api::timeline::TextMessage,
     ) -> Task<Message> {
         let twelve_hour = self.display_prefs.twelve_hour_timestamps;
         self.open_dialog(Overlay::Schedule, |dialogs| {
-            dialogs.schedule.open(room, body, format, twelve_hour);
+            dialogs.schedule.open(room, message, twelve_hour);
             Task::none()
         })
     }

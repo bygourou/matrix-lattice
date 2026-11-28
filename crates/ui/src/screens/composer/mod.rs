@@ -28,7 +28,7 @@ use lattice_core::api::rooms::{Member, RoomSummary};
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::timeline::{
     Draft, DraftFile, DraftKind, Emoticon, EventItem, EventKey, ImagePack, MessageKind, TextFormat,
-    TextKind, TimelineCmd, TimelineContent, TimelineEvt,
+    TextKind, TextMessage, TimelineCmd, TimelineContent, TimelineEvt,
 };
 use lattice_core::api::{Command, ErrorKind, Event, EventId, MxcUri, RequestId, RoomId, UserId};
 
@@ -468,15 +468,13 @@ pub enum Intent {
         user: UserId,
         reason: Option<String>,
     },
-    /// "Schedule message" was picked: the app opens the schedule dialog for this text, in this
-    /// room, sent as `format` (the widget's `scheduled_text`).
+    /// "Schedule message" was picked: the app opens the schedule dialog for this message, in this
+    /// room. The message is the one the composer sends at once (see `scheduled_message`).
     Schedule {
         /// The room the message goes to.
         room: RoomId,
-        /// The text to send.
-        body: String,
-        /// How to read `body`.
-        format: TextFormat,
+        /// The message to send.
+        message: TextMessage,
     },
     /// The "N scheduled" banner was pressed: the app opens the room's scheduled messages.
     OpenScheduled(RoomId),

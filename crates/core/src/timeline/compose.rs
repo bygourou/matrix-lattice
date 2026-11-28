@@ -2,7 +2,9 @@
 
 use matrix_sdk::ruma::OwnedUserId;
 use matrix_sdk::ruma::events::Mentions;
-use matrix_sdk::ruma::events::room::message::RoomMessageEventContentWithoutRelation;
+use matrix_sdk::ruma::events::room::message::{
+    RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
+};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 use crate::api::timeline::{Emoticon, TextFormat, TextKind};
@@ -69,6 +71,17 @@ pub(crate) fn build(
         content.mentions = Some(Mentions::with_user_ids(mentions));
     }
     content
+}
+
+/// The content of a text message as `TimelineCmd::SendText` sends it: [`build`] with no relation.
+/// A scheduled message is sent with this too, so a due message matches an immediate send.
+pub(crate) fn text_content(
+    text: &str,
+    format: TextFormat,
+    kind: TextKind,
+    emoticons: &[Emoticon],
+) -> RoomMessageEventContent {
+    build(text, format, kind, emoticons).with_relation(None)
 }
 
 /// The href prefix of a matrix.to link, as the HTML of a pill writes it.

@@ -75,7 +75,7 @@ pub(super) async fn save(path: &Path, entries: &[Entry]) -> Result<(), Scheduled
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::timeline::TextFormat;
+    use crate::api::timeline::{TextFormat, TextMessage};
     use crate::api::{RoomId, ScheduleMode, ScheduledId, ScheduledState};
 
     fn entry(id: &str, delay_id: Option<&str>) -> Entry {
@@ -83,8 +83,12 @@ mod tests {
             item: ScheduledMessage {
                 id: ScheduledId(id.to_owned()),
                 room: RoomId::from("!room:localhost"),
-                body: "hello".to_owned(),
-                format: TextFormat::Plain,
+                message: TextMessage {
+                    body: "hello".to_owned(),
+                    format: TextFormat::Plain,
+                    kind: Default::default(),
+                    emoticons: Vec::new(),
+                },
                 send_at_ms: 1_700_000_000_000,
                 mode: if delay_id.is_some() {
                     ScheduleMode::Server
@@ -107,6 +111,24 @@ mod tests {
         let loaded = load(&path).await.expect("load");
 
         assert_eq!(loaded, entries);
+    }
+
+    #[tokio::test]
+    async fn file_without_kind_or_emoticons_loads_with_the_defaults() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = path_in(dir.path());
+        // An entry written before the message kept its kind and its custom emoji.
+        let old = br#"{"version":1,"items":[{"item":{"id":"txn_1","room":"!room:localhost","body":"hello","format":"Plain","send_at_ms":1700000000000,"mode":"Local","state":"Pending"},"delay_id":null}]}"#;
+        tokio::fs::write(&path, old).await.expect("write");
+
+        let loaded = load(&path).await.expect("load");
+
+        assert_eq!(loaded, vec![entry("txn_1", None)]);
+        assert_eq!(
+            loaded[0].item.message.kind,
+            crate::api::timeline::TextKind::Text
+        );
+        assert!(loaded[0].item.message.emoticons.is_empty());
     }
 
     #[tokio::test]

@@ -74,10 +74,8 @@ impl State {
             }
             Message::ScheduleMessage => {
                 self.schedule_open = false;
-                if let (Some(room), Some((format, body))) =
-                    (self.room.clone(), self.editor.scheduled_text())
-                {
-                    self.intents.push(Intent::Schedule { room, body, format });
+                if let Some((room, message)) = self.scheduled_message() {
+                    self.intents.push(Intent::Schedule { room, message });
                 }
                 Task::none()
             }

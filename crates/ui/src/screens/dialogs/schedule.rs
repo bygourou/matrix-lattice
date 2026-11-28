@@ -9,7 +9,7 @@
 use chrono::{DateTime, Local, NaiveDate, NaiveTime, TimeDelta, TimeZone};
 use iced::widget::{Column, Row, text};
 use iced::{Element, Length};
-use lattice_core::api::timeline::TextFormat;
+use lattice_core::api::timeline::TextMessage;
 use lattice_core::api::{Command, ErrorKind, Event, RequestId, RoomId, ScheduledCmd, ScheduledEvt};
 
 use crate::t;
@@ -61,10 +61,8 @@ pub struct State {
     open: bool,
     /// The room the message goes to.
     room: Option<RoomId>,
-    /// The text to send.
-    body: String,
-    /// How `body` is read.
-    format: Option<TextFormat>,
+    /// The message to send, as the composer sends it at once.
+    message: Option<TextMessage>,
     /// Whether the times are shown on a 12-hour clock.
     twelve_hour: bool,
     /// The option picked.
@@ -110,24 +108,22 @@ pub enum Outcome {
 }
 
 impl State {
-    /// Opens the dialog for `body` in `room`, sent as `format`, on the current time.
-    pub fn open(&mut self, room: RoomId, body: String, format: TextFormat, twelve_hour: bool) {
-        self.open_at(room, body, format, twelve_hour, Local::now());
+    /// Opens the dialog for `message` in `room`, on the current time.
+    pub fn open(&mut self, room: RoomId, message: TextMessage, twelve_hour: bool) {
+        self.open_at(room, message, twelve_hour, Local::now());
     }
 
     /// [`State::open`] with the moment given.
     fn open_at(
         &mut self,
         room: RoomId,
-        body: String,
-        format: TextFormat,
+        message: TextMessage,
         twelve_hour: bool,
         now: DateTime<Local>,
     ) {
         self.reset();
         self.room = Some(room);
-        self.body = body;
-        self.format = Some(format);
+        self.message = Some(message);
         self.twelve_hour = twelve_hour;
         self.now = Some(now);
         self.date = time::format_day(now.date_naive().succ_opt().unwrap_or(now.date_naive()));
@@ -222,7 +218,8 @@ impl State {
         if self.pending.is_some() {
             return;
         }
-        let (Some(room), Some(format), Some(at)) = (self.room.clone(), self.format, self.send_at())
+        let (Some(room), Some(message), Some(at)) =
+            (self.room.clone(), self.message.clone(), self.send_at())
         else {
             return;
         };
@@ -235,8 +232,7 @@ impl State {
         self.outbox.push(Command::Scheduled(ScheduledCmd::Schedule {
             request,
             room,
-            body: self.body.clone(),
-            format,
+            message,
             send_at_ms,
         }));
     }
@@ -288,8 +284,7 @@ impl State {
     fn reset(&mut self) {
         self.open = false;
         self.room = None;
-        self.body.clear();
-        self.format = None;
+        self.message = None;
         self.date.clear();
         self.time.clear();
         self.preset = Preset::default();
@@ -390,6 +385,7 @@ pub fn custom_time(day: &str, clock: &str) -> Option<DateTime<Local>> {
 
 #[cfg(test)]
 mod tests {
+    use lattice_core::api::timeline::TextFormat;
     use lattice_core::api::{Area, ScheduleMode, ScheduledId, ScheduledMessage, ScheduledState};
 
     use super::*;
@@ -407,13 +403,13 @@ mod tests {
     /// The dialog open on a message, at [`now`].
     fn opened() -> State {
         let mut state = State::default();
-        state.open_at(
-            RoomId::from(ROOM),
-            "lunch?".to_owned(),
-            TextFormat::Plain,
-            false,
-            now(),
-        );
+        let message = TextMessage {
+            body: "lunch?".to_owned(),
+            format: TextFormat::Plain,
+            kind: Default::default(),
+            emoticons: Vec::new(),
+        };
+        state.open_at(RoomId::from(ROOM), message, false, now());
         state
     }
 
@@ -510,8 +506,12 @@ mod tests {
         let item = ScheduledMessage {
             id: ScheduledId("txn_1".to_owned()),
             room: RoomId::from(ROOM),
-            body: "lunch?".to_owned(),
-            format: TextFormat::Plain,
+            message: TextMessage {
+                body: "lunch?".to_owned(),
+                format: TextFormat::Plain,
+                kind: Default::default(),
+                emoticons: Vec::new(),
+            },
             send_at_ms: ms(now() + SOON),
             mode: ScheduleMode::Local,
             state: ScheduledState::Pending,

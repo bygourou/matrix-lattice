@@ -533,14 +533,32 @@ pub enum TextFormat {
 }
 
 /// The `msgtype` of an outgoing text message.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TextKind {
     /// `m.text`.
+    #[default]
     Text,
     /// `m.emote` (`/me`).
     Emote,
     /// `m.notice`.
     Notice,
+}
+
+/// The content of an outgoing text message, as `TimelineCmd::SendText` carries it, without the
+/// room and the request. A scheduled message keeps the same content, so it is sent as the composer
+/// would have sent it at once. `kind` and `emoticons` default when a stored message lacks them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextMessage {
+    /// The text typed by the user (for HTML, its plain fallback is made by the core).
+    pub body: String,
+    /// How to interpret `body`.
+    pub format: TextFormat,
+    /// The `msgtype`.
+    #[serde(default)]
+    pub kind: TextKind,
+    /// The custom emoji the text uses, as in `TimelineCmd::SendText`.
+    #[serde(default)]
+    pub emoticons: Vec<Emoticon>,
 }
 
 /// A custom emoji (MSC2545) of an image pack.

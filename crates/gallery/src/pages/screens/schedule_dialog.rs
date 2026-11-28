@@ -5,7 +5,7 @@
 
 use iced::widget::Space;
 use iced::{Element, Length};
-use lattice_core::api::timeline::TextFormat;
+use lattice_core::api::timeline::{TextFormat, TextMessage};
 use lattice_core::api::{Area, Command, ErrorKind, Event, RequestId, RoomId, ScheduledCmd};
 use ui::screens::dialogs::schedule::{Message, Preset, State};
 use ui::widgets::modal;
@@ -36,12 +36,13 @@ fn build(fixture: &str) -> Box<dyn PageView> {
 /// The page for `fixture`, opened and driven as the fixture says.
 fn open(fixture: &str) -> SchedulePage {
     let mut state = State::default();
-    state.open(
-        RoomId::from(ROOM),
-        BODY.to_owned(),
-        TextFormat::Plain,
-        false,
-    );
+    let message = TextMessage {
+        body: BODY.to_owned(),
+        format: TextFormat::Plain,
+        kind: Default::default(),
+        emoticons: Vec::new(),
+    };
+    state.open(RoomId::from(ROOM), message, false);
     let mut log = Vec::new();
     match fixture {
         "custom" => {
