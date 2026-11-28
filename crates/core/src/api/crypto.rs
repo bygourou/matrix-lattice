@@ -461,6 +461,13 @@ pub enum CryptoEvt {
         /// The request being answered.
         request: RequestId,
     },
+    /// Answer to `EnableRecovery` when a key backup already exists on the server (set up
+    /// elsewhere): recovery cannot be enabled over it. The UI asks for the existing recovery key,
+    /// and offers the identity reset from there.
+    RecoveryExists {
+        /// The request being answered.
+        request: RequestId,
+    },
     /// Answer to `RecoverWithKey`: secrets imported and this device is verified.
     Recovered {
         /// The request being answered.

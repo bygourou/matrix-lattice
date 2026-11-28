@@ -103,6 +103,15 @@ impl Respond for AccountDataHandler {
 /// A logged-in client on a fresh mock server, with its account data store.
 /// The server is returned too: it must stay alive as long as the client is used.
 pub(super) async fn logged_in(data: AccountData) -> (MatrixMockServer, Client, AccountData) {
+    logged_in_with_backup(data, false).await
+}
+
+/// Like [`logged_in`], but the server holds a key backup (set up on another client) when
+/// `backup_on_server` is set.
+pub(super) async fn logged_in_with_backup(
+    data: AccountData,
+    backup_on_server: bool,
+) -> (MatrixMockServer, Client, AccountData) {
     let server = MatrixMockServer::new().await;
     data.mount(&server).await;
     server.mock_upload_keys().ok().mount().await;
@@ -115,7 +124,11 @@ pub(super) async fn logged_in(data: AccountData) -> (MatrixMockServer, Client, A
         .await;
     server.mock_add_room_keys_version().ok().mount().await;
     server.mock_delete_room_keys_version().ok().mount().await;
-    server.mock_room_keys_version().none().mount().await;
+    if backup_on_server {
+        server.mock_room_keys_version().exists().mount().await;
+    } else {
+        server.mock_room_keys_version().none().mount().await;
+    }
     let client = server.client_builder().build().await;
     (server, client, data)
 }

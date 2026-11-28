@@ -433,6 +433,15 @@ impl State {
                 self.recovery_key = Some(key.clone());
                 self.step = Step::ShowKey;
             }
+            // A backup is on the server (set up elsewhere): the existing key is asked for, as Element
+            // does. "Forgot recovery key?" on that step leads to the identity reset.
+            CryptoEvt::RecoveryExists { request } if self.pending == Some(*request) => {
+                self.pending = None;
+                self.progress = None;
+                self.entry = Some(Entry::EnterRecoveryKey);
+                self.key_input.clear();
+                self.step = Step::EnterKey { problem: None };
+            }
             CryptoEvt::Recovered { request } if self.pending == Some(*request) => {
                 self.pending = None;
                 self.key_input.clear();
@@ -1473,6 +1482,17 @@ mod tests {
         let _ = state.update(Message::Close);
         assert_eq!(state.take_intents(), vec![Intent::Close]);
         assert!(matches!(state.step, Step::Idle));
+    }
+
+    #[test]
+    fn set_up_over_an_existing_backup_asks_for_the_key() {
+        let mut state = State::default();
+        state.start(Entry::SetUpRecovery);
+        let request = queued_request(&mut state);
+        state.on_event(&Event::Crypto(CryptoEvt::RecoveryExists { request }));
+        assert!(matches!(state.step, Step::EnterKey { problem: None }));
+        assert!(matches!(state.entry, Some(Entry::EnterRecoveryKey)));
+        assert!(state.recovery_key().is_none());
     }
 
     #[test]
