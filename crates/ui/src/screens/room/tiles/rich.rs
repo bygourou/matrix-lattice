@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use iced::widget::image::Handle;
 use iced::widget::text;
-use iced::{Element, Task};
+use iced::{Color, Element, Task};
 use lattice_core::api::timeline::{
     EventItem, MessageContent, MessageKind, TimelineContent, TimelineItem, TimelineItemId,
     TimelineItemKind,
@@ -256,9 +256,16 @@ pub fn body<'a>(
         }) => tokens.colors.text_secondary,
         _ => tokens.colors.text_primary,
     };
-    text(message::body(event))
-        .size(tokens.font.size_body_md)
+    plain(message::body(event), tokens.font.size_body_md, colour)
+}
+
+/// The plain body of a message as one text. It breaks inside a word wider than the bubble (a
+/// long unbroken string) instead of running past the bubble's edge.
+fn plain<'a>(content: String, size: f32, colour: Color) -> Element<'a, Message> {
+    text(content)
+        .size(size)
         .color(colour)
+        .wrapping(text::Wrapping::WordOrGlyph)
         .into()
 }
 
@@ -478,6 +485,29 @@ mod tests {
         assert_eq!(
             source(&item).as_deref(),
             Some("&lt;b&gt;x&lt;/b&gt; &amp; &quot;y&quot; &#39;z&#39;<br>https://a.org")
+        );
+    }
+
+    /// A 200-character word with no space breaks across lines in a 200 px bubble: the text is
+    /// taller than one line (a text's width is capped at its box, so the height shows the wrap).
+    #[test]
+    fn a_long_unbroken_word_wraps_inside_the_bubble() {
+        let height_in_bubble = |content: &str| {
+            let view: Element<'_, Message> =
+                iced::widget::container(plain(content.to_owned(), 14.0, Color::BLACK))
+                    .width(200.0)
+                    .into();
+            let mut sim = iced_test::simulator(view);
+            sim.find(content)
+                .expect("the body is shown")
+                .bounds()
+                .height
+        };
+        let word = "x".repeat(200);
+        let height = height_in_bubble(&word);
+        assert!(
+            height > 2.0 * height_in_bubble("x"),
+            "the word stays on one line: {height}"
         );
     }
 }

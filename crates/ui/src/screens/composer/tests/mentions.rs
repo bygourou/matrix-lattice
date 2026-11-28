@@ -845,3 +845,37 @@ fn format_message_applies_to_the_selection() {
     let _ = state.update(Message::Format(FormatAction::Bold));
     assert_eq!(state.editor.text(), "say **hello**");
 }
+
+/// The live case: default prefs, Markdown composer, a member named "bob" picked at the start of
+/// the message. The message goes out with the user as a link, not as plain "bob:".
+#[test]
+fn plain_pick_at_start_sends_the_user_as_a_link() {
+    let mut state = open();
+    let bob = Member {
+        id: UserId::from("@bob:localhost"),
+        display_name: Some("bob".to_owned()),
+        avatar: None,
+        power_level: 0,
+        state: MemberState::Joined,
+    };
+    type_text(&mut state, "@bo");
+    let _ = asked(&mut state);
+    state.suggest(autocomplete::Kind::User, "bo".to_owned(), &[bob], &[]);
+    let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
+    assert_eq!(
+        state.editor.decorations(PILLS).len(),
+        1,
+        "the pick makes a pill"
+    );
+    type_text(&mut state, "hi");
+    send(&mut state);
+    let cmds = messages(&mut state);
+    let [TimelineCmd::SendText { body, format, .. }] = cmds.as_slice() else {
+        panic!("{cmds:?}");
+    };
+    assert_eq!(
+        body.as_str(),
+        "[bob](https://matrix.to/#/@bob:localhost): hi"
+    );
+    assert_eq!(*format, TextFormat::Markdown);
+}

@@ -10,12 +10,12 @@ use matrix_sdk::RoomState;
 use matrix_sdk::ruma::{OwnedRoomId, RoomId};
 use matrix_sdk_ui::room_list_service::RoomListItem;
 use matrix_sdk_ui::room_list_service::filters::{
-    BoxedFilterFn, ReadReceiptsCategory, RoomCategory, new_filter_all, new_filter_category,
-    new_filter_favourite, new_filter_invite, new_filter_low_priority, new_filter_non_left,
-    new_filter_normalized_match_room_name, new_filter_not, new_filter_read_receipts,
-    new_filter_space,
+    BoxedFilterFn, RoomCategory, new_filter_all, new_filter_category, new_filter_favourite,
+    new_filter_invite, new_filter_low_priority, new_filter_non_left,
+    new_filter_normalized_match_room_name, new_filter_not, new_filter_space,
 };
 
+use super::room_list::unread_messages;
 use crate::api::rooms::{RoomListFilter, RoomListQuery};
 
 /// The rooms a scope keeps, computed by `spaces::scope_filter` from the joined spaces.
@@ -103,7 +103,8 @@ fn hidden_rule(hidden: &BTreeSet<crate::api::RoomId>) -> Option<BoxedFilterFn> {
 
 /// The category filter of `filter`, or `None` when the category does not narrow the list.
 ///
-/// `Unread` uses the SDK's read-receipt formula (unread notifications OR marked unread).
+/// `Unread` is the badge's rule (unread messages OR marked unread, see `unread_messages`): the
+/// SDK's read-receipt filter counts only the events of the rooms already cached.
 /// `Mentions` is stricter: only rooms with unread mentions match, like Element's
 /// MentionsFilter, so a room flagged unread by hand stays under `Unread` only. The mention
 /// count comes from the event cache, so `Mentions` only matches once it has computed the
@@ -111,9 +112,9 @@ fn hidden_rule(hidden: &BTreeSet<crate::api::RoomId>) -> Option<BoxedFilterFn> {
 fn category_filter(filter: RoomListFilter) -> Option<BoxedFilterFn> {
     let filter: BoxedFilterFn = match filter {
         RoomListFilter::All => return None,
-        RoomListFilter::Unread => Box::new(new_filter_read_receipts(
-            ReadReceiptsCategory::Notifications,
-        )),
+        RoomListFilter::Unread => {
+            Box::new(|room: &RoomListItem| unread_messages(room) > 0 || room.is_marked_unread())
+        }
         RoomListFilter::People => Box::new(new_filter_category(RoomCategory::People)),
         RoomListFilter::Rooms => Box::new(new_filter_category(RoomCategory::Group)),
         RoomListFilter::Favourites => Box::new(new_filter_favourite()),
@@ -175,7 +176,7 @@ mod tests {
         let server = MatrixMockServer::new().await;
         let client: Client = server.client_builder().build().await;
 
-        let body = json!({
+        let mut body = json!({
             "next_batch": "s1",
             "account_data": { "events": [
                 account_event("m.direct", json!({ "@bob:example.org": [BOB] })),
@@ -214,6 +215,9 @@ mod tests {
             },
         });
 
+        // A room never opened: its unread messages come from the server's count only.
+        body["rooms"]["join"][LUNCH]["unread_notifications"] =
+            json!({ "notification_count": 2, "highlight_count": 0 });
         Mock::given(method("GET"))
             .and(path("/_matrix/client/v3/sync"))
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
@@ -297,12 +301,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unread_matches_rooms_marked_unread_only() {
+    async fn unread_matches_marked_rooms_and_rooms_with_unread_messages() {
         let (_server, rooms) = synced_rooms().await;
 
         let got = matching(&rooms, &query(RoomListFilter::Unread, ""));
 
-        assert_eq!(got, [BOB]);
+        assert_eq!(got, [BOB, LUNCH]);
     }
 
     #[tokio::test]
