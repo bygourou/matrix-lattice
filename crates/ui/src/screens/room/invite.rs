@@ -7,7 +7,7 @@ use iced::alignment::Horizontal;
 use iced::widget::text::Wrapping;
 use iced::widget::{Column, Row, container, text};
 use iced::{Element, Length};
-use lattice_core::api::rooms::{InvitePreview, Membership, RoomSummary};
+use lattice_core::api::rooms::{InvitePreview, Membership, Removal, RoomSummary};
 use lattice_core::api::{Command, Event, RequestId, RoomId, RoomsCmd, RoomsEvt};
 
 use crate::screens::extras::streamer;
@@ -51,12 +51,24 @@ pub struct State {
     action_request: Option<RequestId>,
     /// The last accept, decline or join failed.
     action_failed: bool,
+    /// Who removed us from the room (a kick or a ban), once answered; `None` when we left.
+    removal: Option<Removal>,
+    /// The removal request in flight.
+    removal_request: Option<RequestId>,
 }
 
 impl State {
     /// Forgets the preview and the requests: the room view opened another room.
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// Asks who removed us from `room`, and why. The answer comes as an event.
+    pub fn request_removal(&mut self, room: RoomId) -> Command {
+        let request = RequestId::next();
+        self.removal = None;
+        self.removal_request = Some(request);
+        Command::Rooms(RoomsCmd::GetRemoval { request, room })
     }
 
     /// Asks for the preview of the invite to `room`. The answer comes as an event.
@@ -116,6 +128,12 @@ impl State {
                 if Some(*request) == self.action_request =>
             {
                 self.action_request = None;
+            }
+            Event::Rooms(RoomsEvt::Removal {
+                request, removal, ..
+            }) if Some(*request) == self.removal_request => {
+                self.removal = removal.clone();
+                self.removal_request = None;
             }
             Event::Error {
                 request: Some(request),
@@ -186,6 +204,15 @@ pub fn view<'a>(room: &'a RoomSummary, state: &'a State) -> Element<'a, Message>
             }
         }
         Membership::Left => {
+            if let Some(removal) = &state.removal {
+                content = content.push(note(&removed_line(&name_of(room), removal)));
+                if let Some(reason) = &removal.reason {
+                    content = content.push(note(&t!(
+                        "w6-room-removal-reason",
+                        reason = reason.as_str()
+                    )));
+                }
+            }
             let join = button::primary(&t!("w6-room-join"), (!busy).then_some(Message::Join));
             content = content.push(join);
         }
@@ -193,7 +220,21 @@ pub fn view<'a>(room: &'a RoomSummary, state: &'a State) -> Element<'a, Message>
             content = content.push(note(&t!("w6-room-requested")));
         }
         Membership::Banned => {
-            content = content.push(note(&t!("w6-room-banned")));
+            let line = match &state.removal {
+                Some(removal) => removed_line(&name_of(room), removal),
+                None => t!("w6-room-banned"),
+            };
+            content = content.push(note(&line));
+            if let Some(reason) = state
+                .removal
+                .as_ref()
+                .and_then(|removal| removal.reason.as_ref())
+            {
+                content = content.push(note(&t!(
+                    "w6-room-removal-reason",
+                    reason = reason.as_str()
+                )));
+            }
         }
         Membership::Joined => {}
     }
@@ -208,6 +249,28 @@ pub fn view<'a>(room: &'a RoomSummary, state: &'a State) -> Element<'a, Message>
         .height(Length::Fill)
         .center_x(Length::Fill)
         .into()
+}
+
+/// The name of `room` as the screen shows it (hidden in streamer mode).
+fn name_of(room: &RoomSummary) -> String {
+    streamer::name(&room.name).into_owned()
+}
+
+/// The line for a kick (`Left`) or a ban we did not choose, with the actor's name.
+fn removed_line(room: &str, removal: &Removal) -> String {
+    if removal.banned {
+        t!(
+            "w6-room-banned-by",
+            room = room,
+            actor = removal.actor_name.as_str()
+        )
+    } else {
+        t!(
+            "w6-room-removed-by",
+            room = room,
+            actor = removal.actor_name.as_str()
+        )
+    }
 }
 
 /// The inviter and the topic of the invite, or the loading line, or the error.
@@ -307,6 +370,7 @@ mod tests {
             is_favourite: false,
             is_low_priority: false,
             is_space: false,
+            member_count: 2,
             membership,
         }
     }

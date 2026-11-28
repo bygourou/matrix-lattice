@@ -245,8 +245,9 @@ impl App {
     /// lobby for `intent`, and the join is sent from there. Nothing happens without an open room and
     /// its screen, or while this device is in that call or joining it.
     ///
-    /// In a direct message with no group call running, the call is a 1:1 call (`m.call.*`), as in
-    /// Element: the core checks that the room is a pair of joined members.
+    /// In a direct message of two joined members with no group call running, the call is a 1:1 call
+    /// (`m.call.*`), as in Element. Any other room, a direct message with more members included,
+    /// starts a group call.
     pub(super) fn start_call(&mut self, intent: CallIntent) -> Task<Message> {
         let Some(room) = self.room.current().cloned() else {
             return Task::none();
@@ -258,7 +259,7 @@ impl App {
             return Task::none();
         }
         let group_call = screen.has_call();
-        if self.room.is_direct() && !group_call {
+        if self.room.is_pair() && !group_call {
             let video = matches!(intent, CallIntent::Video);
             let request = RequestId::next();
             self.send(Command::Calls(CallsCmd::PlaceLegacyCall {
@@ -1073,6 +1074,7 @@ mod tests {
             is_favourite: false,
             is_low_priority: false,
             is_space: false,
+            member_count: 2,
             membership: Membership::Joined,
         }
     }
@@ -1234,6 +1236,7 @@ mod tests {
     fn dm_room(id: &str) -> RoomSummary {
         RoomSummary {
             is_dm: true,
+            member_count: 2,
             ..joined(id)
         }
     }
@@ -1276,6 +1279,26 @@ mod tests {
             Command::Calls(CallsCmd::PlaceLegacyCall { video: true, .. })
         )));
         assert!(!app.call_screens[&room("!dm:lattice.test")].in_lobby());
+    }
+
+    #[test]
+    fn dm_of_three_members_starts_a_group_call() {
+        let dm = room("!dm:lattice.test");
+        let (mut app, mut endpoint) = app_in_dm("!dm:lattice.test");
+        app.room.open(RoomSummary {
+            member_count: 3,
+            ..dm_room("!dm:lattice.test")
+        });
+        let _ = drain(&mut endpoint);
+
+        let _ = app.start_call(CallIntent::Video);
+        let commands = drain(&mut endpoint);
+        assert!(
+            !commands
+                .iter()
+                .any(|command| matches!(command, Command::Calls(CallsCmd::PlaceLegacyCall { .. })))
+        );
+        assert!(app.call_screens[&dm].in_lobby());
     }
 
     #[test]

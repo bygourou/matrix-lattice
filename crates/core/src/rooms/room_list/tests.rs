@@ -74,6 +74,7 @@ fn summary(id: &str) -> RoomSummary {
         is_favourite: false,
         is_low_priority: false,
         is_space: false,
+        member_count: 2,
         membership: Membership::Joined,
         topic: None,
     }

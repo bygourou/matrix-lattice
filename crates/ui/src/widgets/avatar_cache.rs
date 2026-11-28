@@ -498,6 +498,7 @@ mod tests {
             is_favourite: false,
             is_low_priority: false,
             is_space: false,
+            member_count: 2,
             membership: lattice_core::api::rooms::Membership::Joined,
         };
         let diff = ListDiff::Reset(vec![room("a", Some("pic")), room("b", None)]);

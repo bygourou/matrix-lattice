@@ -108,6 +108,9 @@ w6-room-decline = Decline
 w6-room-join = Join
 w6-room-requested = You requested to join this room
 w6-room-banned = You were banned from this room
+w6-room-banned-by = You were banned from { $room } by { $actor }
+w6-room-removed-by = You were removed from { $room } by { $actor }
+w6-room-removal-reason = Reason: { $reason }
 w6-room-error-invite = Could not load this invite.
 w6-room-error-action = The request failed. Try again.
 

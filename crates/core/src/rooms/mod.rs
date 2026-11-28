@@ -21,6 +21,7 @@ mod notif_list;
 mod notifications;
 mod notify;
 mod pins;
+mod removal;
 mod roles;
 mod room_list;
 mod security;
@@ -405,6 +406,7 @@ impl AreaHandler for RoomsHandler {
                 invite_members,
             } => upgrade::upgrade(request, room, version, invite_members, ctx).await,
             RoomsCmd::GetBanned { request, room } => banned::list(request, room, ctx).await,
+            RoomsCmd::GetRemoval { request, room } => removal::answer(request, room, ctx).await,
             RoomsCmd::SetRoomNick {
                 request,
                 room,
