@@ -587,6 +587,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn redact_own_reply_marks_it_redacted() {
+        let (server, client) = logged_in_room().await;
+        let own = client.user_id().unwrap().to_owned();
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let key = EventKey::Remote(EventId::from("$reply:localhost"));
+        let timeline = registry::current(&reg, &ctx, &room).await.unwrap();
+        let reply = json!({
+            "type": "m.room.message",
+            "event_id": "$reply:localhost",
+            "sender": own.as_str(),
+            "origin_server_ts": 1_700_000_001_000u64,
+            "content": {
+                "msgtype": "m.text",
+                "body": "answer",
+                "m.relates_to": { "m.in_reply_to": { "event_id": "$orig:localhost" } },
+            },
+        });
+        sync_events(
+            &server,
+            &client,
+            json!([message("$orig:localhost", own.as_str(), "question"), reply]),
+        )
+        .await;
+        wait_for(&timeline, &own, &key, |_| true).await;
+        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_redact()
+            .ok(event_id!("$redaction:localhost"))
+            .mount()
+            .await;
+        let request = RequestId::next();
+        redact(&reg, request, room.clone(), key.clone(), None, &ctx).await;
+        let done = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Done { request: got }) if *got == request)
+        })
+        .await;
+        assert!(done.is_some(), "the redaction was not answered with Done");
+        sync_events(
+            &server,
+            &client,
+            json!([{
+                "type": "m.room.redaction",
+                "event_id": "$redaction:localhost",
+                "sender": own.as_str(),
+                "origin_server_ts": 1_700_000_002_000u64,
+                "redacts": "$reply:localhost",
+                "content": {},
+            }]),
+        )
+        .await;
+        let redacted = wait_for(&timeline, &own, &key, |event| {
+            matches!(event.content, TimelineContent::Redacted) && !event.redaction_pending
+        })
+        .await;
+        assert!(matches!(redacted.content, TimelineContent::Redacted));
+    }
+
+    #[tokio::test]
     async fn edit_history_lists_revisions() {
         let (server, client) = logged_in_room().await;
         let own = client.user_id().unwrap().to_owned();
