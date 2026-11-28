@@ -16,6 +16,9 @@ use iced_test::runtime::{self, Task, UserInterface, task, user_interface};
 /// What the emulator asks its owner to perform: see [`Emulator::perform`].
 pub type Event<P> = runtime::Action<<P as Program>::Message>;
 
+/// The most frames [`Emulator::frames`] runs in a row.
+const MAX_FRAMES: usize = 16;
+
 /// A headless runtime of the program `P`.
 pub struct Emulator<P: Program> {
     state: P::State,
@@ -243,6 +246,49 @@ impl<P: Program + 'static> Emulator<P> {
         self.run_task(task);
     }
 
+    /// Gives the UI frames (redraw requests) until no frame produces a message, at most
+    /// [`MAX_FRAMES`]. A window redraws after every state change; here nothing does, so widgets
+    /// that report from a redraw (the timeline's row sensors, which measure the rows and keep
+    /// the list at the bottom) would only get one frame per inspection and fall behind the
+    /// state. Returns whether any frame produced a message.
+    pub fn frames(&mut self, program: &P) -> bool {
+        let mut any = false;
+        for _ in 0..MAX_FRAMES {
+            let cache = std::mem::take(&mut self.cache);
+            let mut ui = UserInterface::build(
+                program.view(&self.state, self.window),
+                self.size,
+                cache,
+                &mut self.renderer,
+            );
+            let mut messages = Vec::new();
+            let _ = ui.update(
+                &[core::Event::Window(window::Event::RedrawRequested(
+                    core::time::Instant::now(),
+                ))],
+                self.cursor,
+                &mut self.renderer,
+                &mut self.clipboard,
+                &mut messages,
+            );
+            self.cache = ui.into_cache();
+            if messages.is_empty() {
+                break;
+            }
+            any = true;
+            let task = self.runtime.enter(|| {
+                Task::batch(
+                    messages
+                        .into_iter()
+                        .map(|message| program.update(&mut self.state, message)),
+                )
+            });
+            self.resubscribe(program);
+            self.run_task(task);
+        }
+        any
+    }
+
     /// Lays the view out with the widget state of the live UI and calls `f` on it, with the
     /// renderer. Like a window, it first gives the UI a frame (a redraw request): widgets that
     /// lay out their content while drawing (the timelines) have it then. The UI is not drawn.
@@ -251,6 +297,7 @@ impl<P: Program + 'static> Emulator<P> {
         program: &P,
         f: impl FnOnce(&mut UserInterface<'_, P::Message, P::Theme, P::Renderer>, &P::Renderer) -> R,
     ) -> R {
+        self.frames(program);
         let cache = std::mem::take(&mut self.cache);
         let mut ui = UserInterface::build(
             program.view(&self.state, self.window),

@@ -90,12 +90,21 @@ async fn serve<P>(driver: &mut commands::Driver<P>, listener: UnixListener)
 where
     P: Program<Theme = Theme> + 'static,
 {
+    // Events change the state; like a window, redraw once they stop coming (see `Emulator::frames`).
+    let mut dirty = false;
     loop {
         tokio::select! {
             event = driver.events.next() => match event {
-                Some(event) => driver.perform(event),
+                Some(event) => {
+                    driver.perform(event);
+                    dirty = true;
+                }
                 None => break,
             },
+            () = tokio::time::sleep(std::time::Duration::from_millis(20)), if dirty => {
+                driver.frames();
+                dirty = false;
+            }
             accepted = listener.accept() => {
                 let Ok((stream, _)) = accepted else { continue };
                 if driver.serve_connection(stream).await {
