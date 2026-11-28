@@ -313,6 +313,7 @@ fn message(index: usize, sender: &str, name: &str, body: &str) -> TimelineItem {
             can_edit: own,
             can_reply: true,
             redaction_pending: false,
+            redaction: None,
         })),
     }
 }

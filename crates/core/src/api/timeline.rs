@@ -81,6 +81,10 @@ pub struct EventItem {
     /// True while our own redaction of this event is not confirmed by the server (sent,
     /// pending or failed); false once its remote echo arrived, or when someone else redacted it.
     pub redaction_pending: bool,
+    /// Who removed this event and why, when it is redacted. `None` when not redacted, or when the
+    /// server did not send the redaction event.
+    #[serde(default)]
+    pub redaction: Option<Redaction>,
     /// Whether an edit was applied.
     pub edited: bool,
     /// The event this one replies to.
@@ -95,6 +99,17 @@ pub struct EventItem {
     pub can_edit: bool,
     /// The user can reply to this event.
     pub can_reply: bool,
+}
+
+/// A redaction of an event: who sent it and the reason given (if any).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Redaction {
+    /// Sender of the redaction event.
+    pub by: UserId,
+    /// Display name of `by`, when known.
+    pub by_name: Option<String>,
+    /// The reason typed with the removal.
+    pub reason: Option<String>,
 }
 
 /// What a legacy 1:1 call event (`m.call.*`) says, for its timeline line.

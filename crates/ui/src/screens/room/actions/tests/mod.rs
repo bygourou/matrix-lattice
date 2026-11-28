@@ -54,6 +54,7 @@ fn remote(id: &str, content: TimelineContent, own: bool) -> EventItem {
         can_edit: own,
         can_reply: true,
         redaction_pending: false,
+        redaction: None,
     }
 }
 
@@ -75,6 +76,7 @@ fn local_failed() -> EventItem {
         can_edit: false,
         can_reply: false,
         redaction_pending: false,
+        redaction: None,
         ..remote("$unused", text_content("Lost message"), true)
     }
 }

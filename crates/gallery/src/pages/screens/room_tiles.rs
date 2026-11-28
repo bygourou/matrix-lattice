@@ -32,7 +32,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// change), `memberships` (five membership changes in a row, collapsed), `memberships_expanded`
 /// (the same, expanded), `creation` (a room created by its creator: the creator's events fold
 /// into one collapsed line), `creation_expanded` (the same, expanded), `utd` (a message that could not be decrypted), `redacted` (a deleted
-/// message), `long` (many people in one summary, a long reason, a long body) and `empty`
+/// message), `redacted_removed` (a message a moderator removed with a reason, and one the sender
+/// removed with a reason), `long` (many people in one summary, a long reason, a long body) and `empty`
 /// (no rows), `room_tiles_prefs_hidden` (the rows the account settings hide, with those
 /// settings off), `room_tiles_twelve_hour_always` (12-hour times on every row), `link_previews`
 /// (link cards, with a hidden one behind the show button), `link_previews_disabled` (the same
@@ -71,6 +72,7 @@ pub fn page() -> Page {
             "creation_expanded",
             "utd",
             "redacted",
+            "redacted_removed",
             "long",
             "empty",
             "room_tiles_prefs_hidden",

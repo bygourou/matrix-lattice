@@ -58,6 +58,7 @@ fn event(id: &str, sender: &str, body: &str, own: bool) -> EventItem {
         can_edit: own,
         can_reply: true,
         redaction_pending: false,
+        redaction: None,
     }
 }
 

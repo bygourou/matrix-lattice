@@ -803,6 +803,10 @@ async fn redacted_message_is_marked_redacted() {
         "{:?}",
         event.content
     );
+    // The redaction event has no reason and its sender removed the message.
+    let redaction = event.redaction.as_ref().expect("redaction is read");
+    assert_eq!(redaction.by, UserId::from("@alice:localhost".to_owned()));
+    assert_eq!(redaction.reason, None);
 }
 
 #[tokio::test]

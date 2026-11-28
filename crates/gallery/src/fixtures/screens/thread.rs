@@ -124,6 +124,7 @@ fn message(
             can_edit: false,
             can_reply: true,
             redaction_pending: false,
+            redaction: None,
         })),
     }
 }
