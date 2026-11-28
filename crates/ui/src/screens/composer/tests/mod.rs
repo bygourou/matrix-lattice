@@ -14,6 +14,7 @@ mod rich;
 mod schedule;
 mod send;
 mod spelling;
+mod typing;
 
 use attach::*;
 use drafts::*;
