@@ -142,7 +142,12 @@ pub fn modal<'a, M: Clone + 'a>(
         .height(Length::Fill)
         .align_x(Horizontal::Center)
         .align_y(Vertical::Center);
-    stack([base, scrim(on_dismiss), centred.into()]).into()
+    // Tagged as an overlay layer for the drive (no drawing, no layout change).
+    let layer = accessible::tagged(
+        stack([scrim(on_dismiss), centred.into()]),
+        accessible::OverlayLayer,
+    );
+    stack([base, layer]).into()
 }
 
 /// What a click on the scrim does.

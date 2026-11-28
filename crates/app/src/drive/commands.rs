@@ -150,8 +150,8 @@ where
             program,
             events,
             fakes,
+            shot_count: last_shot_number(&shots),
             shots,
-            shot_count: 0,
             notified: 0,
             toasts_shown: Vec::new(),
             quit: false,
@@ -231,6 +231,7 @@ where
             "hover" => self.hover(rest).await,
             "drag" => self.drag(rest).await,
             "type" => match rest.first() {
+                Some(_) if !self.seen().iter().any(|s| s.focused) => self.no_focus(),
                 Some(text) => {
                     let events: Vec<_> = simulator::typewrite(text).collect();
                     let head = format!("OK type {} chars", text.chars().count());
@@ -258,6 +259,23 @@ where
                 "ERR unknown command {other:?} (tree find click rclick hover drag type key wait gone scroll shot pick drop notifications clipboard resize sleep quit)"
             ),
         }
+    }
+
+    /// The reply of `type` when nothing has the focus: the visible inputs, to pick one from.
+    fn no_focus(&mut self) -> String {
+        let seen = self.seen();
+        let mut out =
+            String::from("ERR no focused input: click \"#input\" or the composer first\n");
+        let inputs: Vec<&Seen> = seen.iter().filter(|s| s.kind == Kind::TextInput).collect();
+        if inputs.is_empty() {
+            out.push_str("visible inputs: none\n");
+        } else {
+            out.push_str("visible inputs:\n");
+            for input in inputs.iter().take(MAX_LINES - 2) {
+                let _ = writeln!(out, "input {:?} {}", clip(input.text()), input.at());
+            }
+        }
+        cap_lines(out)
     }
 
     fn seen(&mut self) -> Vec<Seen> {
@@ -431,13 +449,14 @@ where
             Target::Text { query, nth } => (query, nth),
         };
         let seen = self.seen();
-        let found: Vec<&Seen> = if query == "#input" {
-            seen.iter().filter(|s| s.kind == Kind::TextInput).collect()
-        } else {
-            matching(&seen, &query)
-        };
+        // With an overlay open, only its widgets are reachable: a click on the background would
+        // hit the scrim and close the overlay without a sign.
+        let reach = in_reach(&seen);
+        let found = candidates(reach, &query);
         let Some(target) = found.get(nth - 1) else {
-            let mut out = if found.is_empty() {
+            let mut out = if found.is_empty() && !candidates(&seen, &query).is_empty() {
+                format!("ERR no text {query:?} on screen (behind overlay)\n")
+            } else if found.is_empty() {
                 format!("ERR no text {query:?} on screen\n")
             } else {
                 format!(
@@ -722,6 +741,40 @@ where
             Err(err) => format!("ERR cannot write the shot: {err}"),
         }
     }
+}
+
+/// The widgets a query matches: text inputs for `#input`, else the texts that contain it.
+fn candidates<'a>(seen: &'a [Seen], query: &str) -> Vec<&'a Seen> {
+    if query == "#input" {
+        seen.iter().filter(|s| s.kind == Kind::TextInput).collect()
+    } else {
+        matching(seen, query)
+    }
+}
+
+/// The widgets a pointer command can reach: when an overlay (a modal) is open, the ones after its
+/// marker, which is the topmost layer. The layers before it are under the scrim.
+fn in_reach(seen: &[Seen]) -> &[Seen] {
+    match seen.iter().rposition(|s| s.kind == Kind::Overlay) {
+        Some(at) => &seen[at + 1..],
+        None => seen,
+    }
+}
+
+/// The number of a shot file (`NNN-label.png`), from its first three digits.
+fn shot_number(file: &str) -> Option<usize> {
+    file.get(..3)?.parse().ok()
+}
+
+/// The last shot number in `dir`, so that the numbering goes on after a restart.
+fn last_shot_number(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| shot_number(entry.file_name().to_str()?))
+        .max()
+        .unwrap_or(0)
 }
 
 /// A press and release of `button` at `at`, after the pointer moved there.
@@ -1265,6 +1318,14 @@ mod tests {
         assert!(is_tree_command("\"tree\" \"40\"\n"));
         assert!(is_tree_command("tree 5\n"));
         assert!(!is_tree_command("\"click\" \"tree\"\n"));
+    }
+
+    #[test]
+    fn shot_numbers_come_from_the_file_prefix() {
+        assert_eq!(shot_number("007-login.png"), Some(7));
+        assert_eq!(shot_number("123.png"), Some(123));
+        assert_eq!(shot_number("x.png"), None);
+        assert_eq!(shot_number(""), None);
     }
 
     #[test]

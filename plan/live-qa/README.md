@@ -8,18 +8,28 @@ Run everything from the repo root. Each command prints a short reply (at most 20
 - Start: `tools/drive start <area>-alice --user alice` (signs in by itself, ~10 s), and
   `tools/drive start <area>-bob --user bob` for a second person. Without `--user` you get a signed-out app.
 - Stop: `tools/drive stop <area>-alice` (and `-bob`), or `tools/drive stop --all`. `tools/drive ls` lists running ones.
-- Always stop your sessions at the end, even after a failure.
+- Restart: `tools/drive restart <area>-alice` (stop, then start again with the data kept), for reconnect checks.
+  A restored session needs no sign-in: the reply says `already signed in as alice (session restored, ...)`.
+  The device is the same, so the history from before the restart still decrypts.
+- Data persists per name: `target/drive/<name>/` keeps its profile, secrets and shots across stop and start.
+  Starting with `--user <other>` on another account's data is refused: add `--fresh`.
+- `--fresh`: `tools/drive start <name> --user alice --fresh` wipes the instance first (a new device, a sign-in).
+  `tools/drive stop <name> --fresh` stops and wipes it: use it to clean up at the end.
+- Always stop your sessions at the end, even after a failure (`stop --fresh` when the data is not needed).
 
 ## Commands (`tools/drive <name> <cmd>`)
 - `tree [N]`: on-screen texts, inputs, scrollables, and icon buttons with no text as `button (icon) @x,y WxH`. Example: `tools/drive x-alice tree 20`
 - `find "text"`: count of matches with bounds. Example: `... find "Welcome"`
-- `click "text" [nth]`: click a text (exact, else containing). Example: `... click "Continue"`
+- `click "text" [nth]`: click a text (exact, else containing). While a modal or menu is open, only its texts
+  count: a text behind it is `ERR ... (behind overlay)`, so the click cannot close the overlay by accident.
+  Example: `... click "Continue"`
 - `click X Y`: click a point. Example: `... click 906 180`
 - `rclick "text" [nth]` / `rclick X Y`: right-click (opens context menus, e.g. a room row). Example: `... rclick "General"`
 - `hover "text" [nth]` / `hover X Y`: rest the pointer there, then list what appeared (hover-only buttons on timeline rows). Example: `... hover "hello" 2`
 - `drag X1 Y1 X2 Y2`: left press at the first point, move in 5 steps, release. Example: `... drag 200 400 200 300`
 - `click "#input" [nth]`: focus a text input. Example: `... click "#input" 1`
-- `type "text"`: type into the focused input. Example: `... type "polish ok"`
+- `type "text"`: type into the focused input. With no focused input it is `ERR` and lists the visible inputs.
+  Example: `... type "polish ok"`
 - `key <name> [ctrl|shift|alt|cmd]...`: Example: `... key enter`, `... key a ctrl`
 - `wait "text" [secs]`: until on screen (default 10 s). Example: `... wait "Welcome" 20`
 - `gone "text" [secs]`: until no longer on screen. Example: `... gone "Checking the server" 10`
@@ -41,6 +51,7 @@ Every reply also lists new toasts as `toast: "..."` (the bottom-right notices).
 - Icon buttons have no text: click their centre, from the tree bounds `@x,y WxH` (centre = x+W/2, y+H/2). Labelled ones show as `label "…"`, unlabelled ones as `button (icon)`.
 - Use `wait "text"` or `gone "text"` instead of `sleep`. `sleep` is for "nothing happens" checks.
 - `shot` only when it helps: a bug, a layout question, or a result you must show. Note the path.
+  Numbering goes on across restarts (`shots/` is kept), so no shot is overwritten.
 - The composer has no text in `tree`: click its position (the bar at the bottom of the timeline) or the `Send message` button.
 - A banner ("Verify this device") can cover rows: click its `Later` first.
 - Text in `find` may come from the room list, not the timeline: check the pane you mean.
