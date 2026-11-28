@@ -57,27 +57,17 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
   `plan/live-qa/README.md`); W16 parity 16.1-16.7 and 16.9 a-e (legacy 1:1 calls, live interop pending);
   live QA waves 1-4 (timeline, composer, room list, media, user settings, room settings, E2EE, spaces, calls,
   notifications, threads, polls) and fix batches 1-3, spaces, E2EE 1. Triage: `plan/qa-live-2026-11-28.md`.
-- Running (Haiku, background; each commits on its branch; merge with `tools/merge-lane <branch>...`):
-  - `lattice-w8` `ws/w16-qa-calls`: HIGH call crash (`calls/video.rs:606`, tokio spawn from a libwebrtc
-    thread) + 7 call items + drive log rotation.
-  - `lattice-w11` `ws/w16-qa-fixes4`: DONE, ready to merge (core 1812, --ship 1957, ui 3740, gallery 883).
-    Items 1,3-8 fixed but none verified live; item 2 (typing in group rooms) has no change, possibly
-    covered by the receipts subscription fix - verify live in wave 5.
-  - `lattice-w15` `ws/w16-qa-e2ee2`: DONE, ready to merge (`997fea1` user-verification titles, `3f980ed`
-    WatchBackupProgress sent; no UI consumes BackupProgress yet). Open: SAS sticks at "Working…" 2/3 tries;
-    pre-device UTD indistinguishable from the generic "verify for history" line; space hierarchy is a
-    snapshot (child added while Explore is open shows only after reopen) - needs a core design call.
-    It restarted docker `postgres mas` (they had exited) and its `stop --all` killed `fx-c11`, `fx-c11b`, `qa-h`.
-- RULE for every tester/implementer brief: never `tools/drive stop --all`; stop only your own sessions.
-  - `lattice-w12` `ws/w16-qa-threads`: DONE, ready to merge (4 commits, ui 3742 / gallery 883 green).
-    Not done: undisclosed poll tallies (code already hides them; needs a live repro with a screenshot),
-    threads C-14 orphan stubs, C-16 blank timeline on re-entry. Its `stop --all --fresh` wiped drive
-    sessions `lagA`/`lagB`, which belonged to another lane (testers must stop only their own sessions).
-  If an agent died: start a fresh one with the same brief + "read `git log main..` and `git diff` first"
-  (Haiku resume fails with "No API key").
-- Next: merge the four lanes (one `tools/merge-lane` run), update the triage file, then wave 5 (search,
-  multi-account, auth, location 16.8, mods) as one Sonnet pilot via `tools/pi-session`, then 16.9f live
-  interop with Element Web, then release 9.8 (changelog, version bump, signing, dry run).
+- main = `3da9d6d`: the four fix lanes are MERGED (core --ship 1961, ui 3751, gallery 883 green).
+  Nothing is running. No fix from them is verified live yet (wave 5 re-runs calls, notifications, timeline).
+  Still open from those lanes:
+  - calls: item 2 (call timeline notices + msc4075 rtc.notification "Unsupported event"), 4 (screen share
+    tile), 5 (call view hidden at 700 px), 6 (lobby camera preview stuck), 1:1 view placement.
+  - typing in group rooms (no change; check live); SAS stuck at "Working…" 2/3 tries; pre-device UTD;
+    space hierarchy snapshot (core design call); undisclosed poll tallies (needs live repro); threads C-14,
+    C-16; BackupProgress has no UI consumer.
+- Next: one Sonnet pilot via `tools/pi-session` for: the open calls items + wave 5 (search, multi-account,
+  auth, location 16.8, mods) + live re-check of merged fixes. Then 16.9f live interop with Element Web,
+  then release 9.8 (changelog, version bump, signing, dry run).
 - Em: restart Pi Web from a fresh terminal (after lanes finish) so `PI_WEB_IDLE_TIMEOUT_MS=7200000`
   (~/.bashrc) applies. Leftover test session "Test session from the lead" can be deleted.
 - Open decisions: none new. Known: three flaky extras logout tests (open-points); the font family override
