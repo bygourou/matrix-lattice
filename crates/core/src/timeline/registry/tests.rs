@@ -1580,3 +1580,14 @@ async fn unrelated_setting_change_does_not_rebuild() {
     .await;
     assert!(quiet.is_err(), "the list ended");
 }
+
+#[test]
+fn legacy_call_signalling_is_hidden_and_the_invite_is_not() {
+    use super::hides_call_signalling;
+    assert!(hides_call_signalling("m.call.candidates"));
+    assert!(hides_call_signalling("m.call.select_answer"));
+    assert!(hides_call_signalling("m.call.negotiate"));
+    assert!(!hides_call_signalling("m.call.invite"));
+    assert!(!hides_call_signalling("m.call.hangup"));
+    assert!(!hides_call_signalling("m.room.message"));
+}
