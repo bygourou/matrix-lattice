@@ -32,10 +32,11 @@ pub struct Ellipsis {
     width: Length,
 }
 
-/// Builds an [`Ellipsis`] of `content`, filling the width it is given.
+/// Builds an [`Ellipsis`] of `content`, filling the width it is given. Line breaks in `content`
+/// show as spaces: the text is one line, whatever the source holds (see [`one_line`]).
 pub fn ellipsis(content: impl Into<String>) -> Ellipsis {
     Ellipsis {
-        content: content.into(),
+        content: one_line(&content.into()),
         size: None,
         font: None,
         color: None,
@@ -68,6 +69,15 @@ impl Ellipsis {
         self.width = width;
         self
     }
+}
+
+/// `text` with each line break (`\r\n`, `\r` or `\n`) replaced by a space. A text with no line
+/// break is returned as it is.
+pub fn one_line(text: &str) -> String {
+    if !text.contains(['\n', '\r']) {
+        return text.to_owned();
+    }
+    text.replace("\r\n", " ").replace(['\n', '\r'], " ")
 }
 
 /// The part of `text` that fits in `max_width`, measured by `measure`. A text that fits is
@@ -219,7 +229,7 @@ impl<M> Widget<M, Theme, Renderer> for Ellipsis {
 
 #[cfg(test)]
 mod tests {
-    use super::truncate;
+    use super::{one_line, truncate};
 
     /// Ten pixels per character.
     fn by_chars(text: &str) -> f32 {
@@ -245,6 +255,23 @@ mod tests {
         // "ab " would leave a space before the mark: it is cut to "ab…" instead of "ab …".
         assert_eq!(truncate("ab cdef", 30.0, by_chars), "ab…");
         assert_eq!(truncate("ab cdef", 50.0, by_chars), "ab c…");
+    }
+
+    #[test]
+    fn line_breaks_become_spaces() {
+        assert_eq!(
+            one_line("cp-9 line one\nline two"),
+            "cp-9 line one line two"
+        );
+        assert_eq!(one_line("a\r\nb\rc"), "a b c");
+        assert_eq!(one_line("no break"), "no break");
+    }
+
+    #[test]
+    fn a_multi_line_text_is_cut_on_one_line() {
+        let shown = truncate(&one_line("aaa\nbbbbbbbbbb"), 60.0, by_chars);
+        assert!(!shown.contains('\n'));
+        assert_eq!(shown, "aaa b…");
     }
 
     #[test]
