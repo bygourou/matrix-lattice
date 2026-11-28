@@ -268,6 +268,10 @@ impl State {
             }));
         }
         self.outbox.push(Command::Crypto(CryptoCmd::WatchStatus));
+        // Without it core never registers the incoming verification handlers: no request from
+        // another device or user is seen (X2, X3).
+        self.outbox
+            .push(Command::Crypto(CryptoCmd::WatchVerification));
     }
 
     /// Moves the splitter being dragged by the distance of the cursor since its last move.
@@ -512,7 +516,7 @@ mod tests {
         let mut state = State::default();
         state.init();
         let sent = state.take_outbox();
-        assert_eq!(sent.len(), 4, "{sent:?}");
+        assert_eq!(sent.len(), 5, "{sent:?}");
         assert!(matches!(
             &sent[0],
             Command::Settings(SettingsCmd::Get { key, level: SettingLevel::Device, .. })
@@ -529,6 +533,10 @@ mod tests {
                 if key == RIGHT_PANEL_OPEN_KEY
         ));
         assert!(matches!(sent[3], Command::Crypto(CryptoCmd::WatchStatus)));
+        assert!(matches!(
+            sent[4],
+            Command::Crypto(CryptoCmd::WatchVerification)
+        ));
     }
 
     #[test]
