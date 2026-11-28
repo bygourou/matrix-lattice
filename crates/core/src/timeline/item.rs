@@ -19,9 +19,10 @@ use matrix_sdk_ui::timeline::{
 use crate::api::crypto::UtdReason;
 use crate::api::media::MediaRef;
 use crate::api::timeline::{
-    EventItem, EventKey, FileInfo, ImageInfo, LiveLocationInfo, MessageContent, MessageKind,
-    ReactionGroup, ReplyDetails, ReplyPreview, SendState, ThreadSummary, TimelineContent,
-    TimelineItem, TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem, VoiceInfo,
+    CallNotice, EventItem, EventKey, FileInfo, ImageInfo, LiveLocationInfo, MessageContent,
+    MessageKind, ReactionGroup, ReplyDetails, ReplyPreview, SendState, ThreadSummary,
+    TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem,
+    VoiceInfo,
 };
 use crate::api::{EventId, MxcUri, UserId};
 use crate::crypto::classify_utd;
@@ -94,7 +95,8 @@ fn event_to_vm(
         sender_avatar: profile_avatar(event.sender_profile()),
         timestamp_ms: u64::from(event.timestamp().0),
         is_own: event.is_own(),
-        content: content_to_vm_with(content, Some(own_user), end_valid),
+        content: call_line(event)
+            .unwrap_or_else(|| content_to_vm_with(content, Some(own_user), end_valid)),
         reactions,
         // Everyone who read it, except the logged-in user: the UI hides their own receipt.
         read_by: event
@@ -261,6 +263,45 @@ fn content_to_vm_with(
         | TimelineItemContent::OtherState(_) => {
             state::state_content(content).unwrap_or_else(|| unsupported("state event"))
         }
+    }
+}
+
+/// The timeline line of a legacy call event (`m.call.invite`, `answer`, `reject`, `hangup`).
+/// `None` for the other events, which keep the unsupported line.
+fn call_line(event: &EventTimelineItem) -> Option<TimelineContent> {
+    let event_type = match event.content() {
+        TimelineItemContent::CallInvite => "m.call.invite".to_owned(),
+        TimelineItemContent::MsgLike(msg) => match &msg.kind {
+            MsgLikeKind::Other(other) => other.event_type().to_string(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    // The content is only needed for the hangup reason: a local echo has none yet.
+    let content = event
+        .original_json()
+        .and_then(|raw| raw.get_field::<serde_json::Value>("content").ok().flatten());
+    call_notice(&event_type, content.as_ref()).map(|notice| TimelineContent::Call { notice })
+}
+
+/// What a call event says, from its type and (when known) its content.
+fn call_notice(event_type: &str, content: Option<&serde_json::Value>) -> Option<CallNotice> {
+    match event_type {
+        "m.call.invite" => Some(CallNotice::Started),
+        "m.call.answer" => Some(CallNotice::Answered),
+        "m.call.reject" => Some(CallNotice::Declined),
+        "m.call.hangup" => {
+            let timeout = content
+                .and_then(|c| c.get("reason"))
+                .and_then(serde_json::Value::as_str)
+                == Some("invite_timeout");
+            Some(if timeout {
+                CallNotice::Missed
+            } else {
+                CallNotice::Ended
+            })
+        }
+        _ => None,
     }
 }
 
@@ -544,3 +585,57 @@ fn media_ref(source: &MediaSource) -> Option<MediaRef> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod call_notice_tests {
+    use serde_json::json;
+
+    use super::call_notice;
+    use crate::api::timeline::CallNotice;
+
+    #[test]
+    fn call_notice_names_invite_answer_and_reject() {
+        assert_eq!(
+            call_notice("m.call.invite", None),
+            Some(CallNotice::Started)
+        );
+        assert_eq!(
+            call_notice("m.call.answer", None),
+            Some(CallNotice::Answered)
+        );
+        assert_eq!(
+            call_notice("m.call.reject", None),
+            Some(CallNotice::Declined)
+        );
+    }
+
+    #[test]
+    fn call_notice_hangup_on_timeout_is_missed() {
+        let content = json!({ "call_id": "c", "version": "1", "reason": "invite_timeout" });
+        assert_eq!(
+            call_notice("m.call.hangup", Some(&content)),
+            Some(CallNotice::Missed)
+        );
+    }
+
+    #[test]
+    fn call_notice_hangup_for_any_other_reason_or_no_content_is_ended() {
+        let user = json!({ "call_id": "c", "version": "1", "reason": "user_hangup" });
+        assert_eq!(
+            call_notice("m.call.hangup", Some(&user)),
+            Some(CallNotice::Ended)
+        );
+        assert_eq!(call_notice("m.call.hangup", None), Some(CallNotice::Ended));
+    }
+
+    #[test]
+    fn call_notice_leaves_signalling_events_without_a_line() {
+        for event_type in [
+            "m.call.candidates",
+            "m.call.negotiate",
+            "m.call.select_answer",
+        ] {
+            assert_eq!(call_notice(event_type, None), None, "{event_type}");
+        }
+    }
+}

@@ -59,3 +59,9 @@ w16-threads-count = { $count ->
     [one] 1 unread thread
    *[other] { $count } unread threads
 }
+# Legacy 1:1 call timeline lines (16.9a): the call summary item.
+w16-call-started = {$name} started a call
+w16-call-answered = {$name} answered the call
+w16-call-declined = {$name} declined the call
+w16-call-missed = Missed call
+w16-call-ended = Call ended

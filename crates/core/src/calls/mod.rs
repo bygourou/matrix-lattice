@@ -3,6 +3,9 @@
 pub mod error;
 /// The LiveKit focus of a call: the service URL the homeserver advertises, and the JWT grant.
 pub mod focus;
+/// Legacy 1:1 VoIP (`m.call.*`, MSC2746): the event model and the signalling machine (16.9).
+#[cfg(feature = "calls")]
+pub mod legacy;
 /// MatrixRTC membership of a room call: the state events that say a device is in it.
 pub mod membership;
 

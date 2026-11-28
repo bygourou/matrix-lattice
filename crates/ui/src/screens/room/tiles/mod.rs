@@ -41,9 +41,9 @@ use iced::{Background, Border, ContentFit, Element, Length, Subscription, Task};
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{
-    EventItem, EventKey, FileInfo as CoreFileInfo, LiveLocationInfo, MembershipKind, MessageKind,
-    SendState, TimelineCmd, TimelineContent, TimelineEvt, TimelineItem, TimelineItemId,
-    TimelineItemKind, VirtualItem,
+    CallNotice, EventItem, EventKey, FileInfo as CoreFileInfo, LiveLocationInfo, MembershipKind,
+    MessageKind, SendState, TimelineCmd, TimelineContent, TimelineEvt, TimelineItem,
+    TimelineItemId, TimelineItemKind, VirtualItem,
 };
 use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 
@@ -676,6 +676,21 @@ fn is_state(event: &EventItem) -> bool {
     )
 }
 
+/// The line of a legacy call event: who started the call, or what became of it.
+fn call_line(event: &EventItem, notice: CallNotice) -> String {
+    let name = event
+        .sender_name
+        .clone()
+        .unwrap_or_else(|| event.sender.as_str().to_owned());
+    match notice {
+        CallNotice::Started => t!("w16-call-started", name = name.as_str()),
+        CallNotice::Answered => t!("w16-call-answered", name = name.as_str()),
+        CallNotice::Declined => t!("w16-call-declined", name = name.as_str()),
+        CallNotice::Missed => t!("w16-call-missed"),
+        CallNotice::Ended => t!("w16-call-ended"),
+    }
+}
+
 /// The text of an event drawn as a notice: its line and its optional detail. `None` for the
 /// messages, which `message` draws.
 fn notice_text(event: &EventItem) -> Option<(String, Option<String>)> {
@@ -690,6 +705,7 @@ fn notice_text(event: &EventItem) -> Option<(String, Option<String>)> {
         TimelineContent::Membership(_)
         | TimelineContent::ProfileChange(_)
         | TimelineContent::State(_) => (state::line(event), state::detail(event)),
+        TimelineContent::Call { notice } => (call_line(event, *notice), None),
         TimelineContent::Unsupported { description } => {
             (t!("w6-tile-unsupported"), notice::detail_of(description))
         }

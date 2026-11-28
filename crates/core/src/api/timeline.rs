@@ -97,8 +97,23 @@ pub struct EventItem {
     pub can_reply: bool,
 }
 
-/// What the event says. Kinds for later milestones (calls…) arrive as
-/// [`TimelineContent::Unsupported`] until their task lands.
+/// What a legacy 1:1 call event (`m.call.*`) says, for its timeline line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CallNotice {
+    /// Someone started a call (`m.call.invite`).
+    Started,
+    /// The call was answered (`m.call.answer`).
+    Answered,
+    /// The call was declined (`m.call.reject`).
+    Declined,
+    /// Nobody answered in time (`m.call.hangup` with reason `invite_timeout`).
+    Missed,
+    /// The call ended (`m.call.hangup`, any other reason).
+    Ended,
+}
+
+/// What the event says. Other call events (candidates, negotiation) arrive as
+/// [`TimelineContent::Unsupported`]; kinds for later milestones arrive the same way.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TimelineContent {
     /// A text, emote, notice, image, file, audio, video or location message.
@@ -127,6 +142,11 @@ pub enum TimelineContent {
     ProfileChange(ProfileChange),
     /// A room state event (name, topic, avatar, power levels, encryption, ACL…).
     State(StateChange),
+    /// A legacy 1:1 call event, as one line.
+    Call {
+        /// What happened.
+        notice: CallNotice,
+    },
     /// The event is of a kind this version does not render.
     Unsupported {
         /// Event type or short description.
