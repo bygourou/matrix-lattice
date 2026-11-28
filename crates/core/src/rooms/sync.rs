@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use futures_util::{Stream, StreamExt};
 use matrix_sdk::Client;
+use matrix_sdk::ruma::{OwnedRoomId, RoomId as SdkRoomId};
 use matrix_sdk_ui::sync_service::{State, SyncService};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep};
@@ -198,6 +199,40 @@ async fn replaced(
             .as_ref()
             .is_some_and(|installed| Arc::ptr_eq(installed, service));
         if !still_current {
+            return;
+        }
+    }
+}
+
+/// Key of the task that subscribes the rooms on screen, in the core's task registry.
+pub(super) const SUBSCRIBE_TASK: &str = "rooms.subscriptions";
+
+/// Keeps the sliding sync room subscriptions equal to the rooms whose timeline runs
+/// (`CoreCtx::timeline_rooms`), on each running sync service. The server sends the receipts of a
+/// room only while it is subscribed (the receipts extension is `AllSubscribed`), so without this
+/// the read receipts of the open room never arrive.
+pub(super) async fn follow_timeline_rooms(state: &RoomsState, ctx: &CoreCtx) {
+    let mut rooms = ctx.timeline_rooms();
+    let mut services = state.sync.subscribe();
+    loop {
+        let service = services.borrow_and_update().clone();
+        let wanted: Vec<OwnedRoomId> = rooms
+            .borrow_and_update()
+            .iter()
+            .filter_map(|room| OwnedRoomId::try_from(room.as_str()).ok())
+            .collect();
+        if let Some(service) = service {
+            let refs: Vec<&SdkRoomId> = wanted.iter().map(AsRef::as_ref).collect();
+            service
+                .room_list_service()
+                .set_room_subscriptions(&refs)
+                .await;
+        }
+        let changed = tokio::select! {
+            result = rooms.changed() => result,
+            result = services.changed() => result,
+        };
+        if changed.is_err() {
             return;
         }
     }

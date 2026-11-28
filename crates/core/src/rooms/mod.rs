@@ -90,6 +90,13 @@ impl RoomsHandler {
                 notify::watch_clients(&notify_ctx, notify_changes).await;
             });
             ctx.replace_task(NOTIFY_TASK, notify.abort_handle());
+
+            let subscribe_state = Arc::clone(&self.state);
+            let subscribe_ctx = ctx.clone();
+            let subscribe = tokio::spawn(async move {
+                sync::follow_timeline_rooms(&subscribe_state, &subscribe_ctx).await;
+            });
+            ctx.replace_task(sync::SUBSCRIBE_TASK, subscribe.abort_handle());
         });
     }
 }
