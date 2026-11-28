@@ -64,8 +64,10 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
     view, `member_count` + DM call fallback, spell check per edit, notification text, viewed-room race.
   - `lattice-w15` `ws/w16-qa-e2ee2`: in-room user verification, pre-device UTD hidden, WatchBackupProgress,
     space hierarchy hides public child.
-  - `lattice-w12` `ws/w16-qa-threads`: thread reply removal, latest reply in list, room thread dot,
-    undisclosed poll tallies.
+  - `lattice-w12` `ws/w16-qa-threads`: DONE, ready to merge (4 commits, ui 3742 / gallery 883 green).
+    Not done: undisclosed poll tallies (code already hides them; needs a live repro with a screenshot),
+    threads C-14 orphan stubs, C-16 blank timeline on re-entry. Its `stop --all --fresh` wiped drive
+    sessions `lagA`/`lagB`, which belonged to another lane (testers must stop only their own sessions).
   If an agent died: start a fresh one with the same brief + "read `git log main..` and `git diff` first"
   (Haiku resume fails with "No API key").
 - Next: merge the four lanes (one `tools/merge-lane` run), update the triage file, then wave 5 (search,
