@@ -272,6 +272,10 @@ impl State {
         // another device or user is seen (X2, X3).
         self.outbox
             .push(Command::Crypto(CryptoCmd::WatchVerification));
+        // The upload progress of the key backup (`CryptoEvt::BackupProgress`) is only emitted
+        // once this watcher runs: nothing else starts it.
+        self.outbox
+            .push(Command::Crypto(CryptoCmd::WatchBackupProgress));
     }
 
     /// Moves the splitter being dragged by the distance of the cursor since its last move.
@@ -516,7 +520,7 @@ mod tests {
         let mut state = State::default();
         state.init();
         let sent = state.take_outbox();
-        assert_eq!(sent.len(), 5, "{sent:?}");
+        assert_eq!(sent.len(), 6, "{sent:?}");
         assert!(matches!(
             &sent[0],
             Command::Settings(SettingsCmd::Get { key, level: SettingLevel::Device, .. })
@@ -536,6 +540,10 @@ mod tests {
         assert!(matches!(
             sent[4],
             Command::Crypto(CryptoCmd::WatchVerification)
+        ));
+        assert!(matches!(
+            sent[5],
+            Command::Crypto(CryptoCmd::WatchBackupProgress)
         ));
     }
 
