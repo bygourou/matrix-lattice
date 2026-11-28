@@ -56,17 +56,15 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
   `plan/live-qa/README.md`); W16 parity 16.1-16.7 and 16.9 a-e (legacy 1:1 calls, live interop pending);
   live QA waves 1-4 (timeline, composer, room list, media, user settings, room settings, E2EE, spaces, calls,
   notifications, threads, polls) and fix batches 1-3, spaces, E2EE 1. Triage: `plan/qa-live-2026-11-28.md`.
-- main = `3da9d6d`: the four fix lanes are MERGED (core --ship 1961, ui 3751, gallery 883 green).
-  Nothing is running. No fix from them is verified live yet (wave 5 re-runs calls, notifications, timeline).
-  Still open from those lanes:
-  - calls: item 2 (call timeline notices + msc4075 rtc.notification "Unsupported event"), 4 (screen share
-    tile), 5 (call view hidden at 700 px), 6 (lobby camera preview stuck), 1:1 view placement.
-  - typing in group rooms (no change; check live); SAS stuck at "Working…" 2/3 tries; pre-device UTD;
-    space hierarchy snapshot (core design call); undisclosed poll tallies (needs live repro); threads C-14,
-    C-16; BackupProgress has no UI consumer.
-- Next: one Sonnet pilot via `tools/pi-session` for: the open calls items + wave 5 (search, multi-account,
-  auth, location 16.8, mods) + live re-check of merged fixes. Then 16.9f live interop with Element Web,
-  then release 9.8 (changelog, version bump, signing, dry run).
+- main = `37edeeb`: wave 5 done (pilot, ~35 min) and its fixes merged (core --ship 1962, ui 3761,
+  gallery 883). Report: `plan/qa-live-2026-11-28.md` "Wave 5". auth, multi-account, notifications, typing: pass.
+- Running: `lattice-w15` `ws/w16-qa-w5-3` (Haiku): redaction reason + sender, contract request
+  w16-qa-w5-3-1 approved by the lead. `lattice-w11` `ws/w16-qa-sas` (sonnet-implementer): SAS stalls ~1/4.
+- Still open: screen share tile (needs a live run), search 300-char blank area (unreproduced), mods C2/C6
+  (need a LanguageTool key) and C8 (`login modsa` refused 3x); pre-device UTD; space hierarchy snapshot
+  (core design call); undisclosed poll tallies; threads C-14, C-16; BackupProgress has no UI consumer.
+- Next: merge the two lanes, then 16.9f live interop with Element Web (Element Web side: headless
+  browser per `~/.agents/skills/browser/SKILL.md`, read it first), then release 9.8.
 - Em: restart Pi Web from a fresh terminal (nothing running now) so `PI_WEB_IDLE_TIMEOUT_MS=7200000`
   (~/.bashrc) applies. Leftover test session "Test session from the lead" can be deleted.
 - Open decisions: none new. Known: three flaky extras logout tests (open-points); the font family override
