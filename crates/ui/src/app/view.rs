@@ -54,7 +54,7 @@ impl App {
                 .room_list
                 .view(&self.extensions, &ctx, self.room_list_title()),
             room,
-            right_panel: self.shell.right_panel_open().then(|| self.right_side()),
+            right_panel: self.shell.right_panel_shown().then(|| self.right_side()),
         };
         let base = self.shell.view(panes);
         // A gradient of the Themes mod is painted behind the shell.

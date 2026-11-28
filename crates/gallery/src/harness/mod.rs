@@ -84,6 +84,14 @@ pub fn transcript_capped(
     }
 }
 
+/// Like [`transcript`], in a window `size` big rather than the viewport.
+#[cfg(test)]
+pub fn transcript_in(page: &mut dyn PageView, size: Size) -> anyhow::Result<String> {
+    let mut session = Session::new(size)?;
+    session.max_lines = 0;
+    Ok(session.dump(page.view()))
+}
+
 /// Writes a PNG of `page`, 800 px wide, drawn with the active tokens.
 pub fn shot(page: &dyn PageView, path: &Path) -> anyhow::Result<()> {
     render::shot(page, path)

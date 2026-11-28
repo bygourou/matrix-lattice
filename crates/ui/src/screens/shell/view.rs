@@ -24,11 +24,11 @@ use crate::widgets::menu::{self, AccountAvatar, Dot, Item, Menu};
 use crate::widgets::tooltip::{self, Position};
 
 /// Width of the space bar column, in logical pixels (Element's space panel).
-const SPACE_BAR_WIDTH: f32 = 68.0;
+pub(super) const SPACE_BAR_WIDTH: f32 = 68.0;
 /// Side of the own avatar that opens the user menu, in logical pixels.
 const USER_MENU_AVATAR_SIZE: f32 = 32.0;
 /// Width of the grab area of a splitter, in logical pixels.
-const SPLITTER_WIDTH: f32 = 4.0;
+pub(super) const SPLITTER_WIDTH: f32 = 4.0;
 /// Side of the settings glyph (Element's quick settings button): with the button's padding it
 /// makes a 40 px button, centred in the space bar like the avatars above it.
 const SETTINGS_ICON_SIZE: f32 = 24.0;
@@ -56,19 +56,17 @@ pub fn layout<'a>(state: &'a State, panes: Panes<'a>) -> Element<'a, app::Messag
         right_panel,
     } = panes;
 
+    let fit = state.fit_panes();
     let mut items: Vec<Element<'a, app::Message>> = vec![
         space_bar(&tokens, user_menu, space_bar_slots),
-        pane(&tokens, room_list).width(state.room_list_width).into(),
+        pane(&tokens, room_list).width(fit.room_list).into(),
         splitter(&tokens, Splitter::RoomList),
         pane(&tokens, room).width(Length::Fill).into(),
     ];
-    if let Some(right_panel) = right_panel {
+    // The right panel is drawn only where the window has room for it (see `State::right_panel_shown`).
+    if let (Some(right_panel), Some(width)) = (right_panel, fit.right_panel) {
         items.push(splitter(&tokens, Splitter::RightPanel));
-        items.push(
-            pane(&tokens, right_panel)
-                .width(state.right_panel_width)
-                .into(),
-        );
+        items.push(pane(&tokens, right_panel).width(width).into());
     }
 
     let mut offline = false;
