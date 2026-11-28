@@ -51,15 +51,30 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
 (unreachable from every branch) deleted, `git fsck` clean. Backups to delete once satisfied:
 `~/Desktop/element-rust-git-backup-2026-11-27` (copy of .git before repair), `~/Desktop/lattice-w8-crashed-src.tgz`.
 
-## State 2026-11-28
-- main = `069978d`, green: core --ship 1799, ui --ship 3612, gallery 866, app 19.
-- Merged since 2026-11-27: chat export + review fixes; QA batches 1 and 2; W13 T1-T3, T5-T12 (T13 flake already
-  fixed, T14 timings now printed by tools/check, T15 not needed: compile is not dominant); W14 multi-account phases
-  1a-6 with two review rounds (data-loss guards: account claims before any store erase/open).
-- Open: manual tests for Em (calls 8.4b-8.5 in plan/W8-calls.md; multi-account: add second account, switch,
-  background notification, sign out one, restart restores both); QA leftovers in plan/qa-2026-11-27.md (image
-  bubble 8 px strip, lobby dropdowns "Default" after a choice, Wayland window list); 8.6 legacy VoIP (optional);
-  release 9.8 (changelog, version bump, signing, dry run).
+## State 2026-11-28 evening (read this first after a compaction)
+- main = `381b0a6`. Last full green: core 1807 (--ship 1941), ui 3736, gallery 883, app 22.
+- Done today: W14 multi-account (all phases); W13 T5-T7; W15 live-QA harness (`tools/drive`, guide
+  `plan/live-qa/README.md`); W16 parity 16.1-16.7 and 16.9 a-e (legacy 1:1 calls, live interop pending);
+  live QA waves 1-4 (timeline, composer, room list, media, user settings, room settings, E2EE, spaces, calls,
+  notifications, threads, polls) and fix batches 1-3, spaces, E2EE 1. Triage: `plan/qa-live-2026-11-28.md`.
+- Running (Haiku, background; each commits on its branch; merge with `tools/merge-lane <branch>...`):
+  - `lattice-w8` `ws/w16-qa-calls`: HIGH call crash (`calls/video.rs:606`, tokio spawn from a libwebrtc
+    thread) + 7 call items + drive log rotation.
+  - `lattice-w11` `ws/w16-qa-fixes4`: read receipts, typing in group rooms, redaction scroll, "removed by"
+    view, `member_count` + DM call fallback, spell check per edit, notification text, viewed-room race.
+  - `lattice-w15` `ws/w16-qa-e2ee2`: in-room user verification, pre-device UTD hidden, WatchBackupProgress,
+    space hierarchy hides public child.
+  - `lattice-w12` `ws/w16-qa-threads`: thread reply removal, latest reply in list, room thread dot,
+    undisclosed poll tallies.
+  If an agent died: start a fresh one with the same brief + "read `git log main..` and `git diff` first"
+  (Haiku resume fails with "No API key").
+- Next: merge the four lanes (one `tools/merge-lane` run), update the triage file, then wave 5 (search,
+  multi-account, auth, location 16.8, mods) as one Sonnet pilot via `tools/pi-session`, then 16.9f live
+  interop with Element Web, then release 9.8 (changelog, version bump, signing, dry run).
+- Em: restart Pi Web from a fresh terminal (after lanes finish) so `PI_WEB_IDLE_TIMEOUT_MS=7200000`
+  (~/.bashrc) applies. Leftover test session "Test session from the lead" can be deleted.
+- Open decisions: none new. Known: three flaky extras logout tests (open-points); the font family override
+  (Appearance) is not built; contract request w16-1 declined.
 
 ## Workflow since D35 (2026-11-28)
 - Briefs point to `docs/roles/brief.md` instead of repeating rules. Lanes commit on their ws/ branch.
