@@ -391,3 +391,24 @@ fn typing_on_each_change_then_off_on_send() {
             .any(|cmd| matches!(cmd, TimelineCmd::SendText { .. }))
     );
 }
+
+/// Spaces and line breaks are nothing to send: the send button stays off, Enter sends nothing and
+/// keeps the text, and any other character enables the button.
+#[test]
+fn whitespace_only_text_disables_send_and_keeps_the_text() {
+    let mut state = open();
+    type_text(&mut state, "  \n ");
+    assert!(!crate::screens::composer::view::send_enabled(
+        &state.editor,
+        false
+    ));
+    send(&mut state);
+    assert!(messages(&mut state).is_empty());
+    assert_eq!(state.editor.text(), "  \n ");
+
+    type_text(&mut state, "x");
+    assert!(crate::screens::composer::view::send_enabled(
+        &state.editor,
+        false
+    ));
+}

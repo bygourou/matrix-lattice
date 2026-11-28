@@ -3,6 +3,12 @@ use crate::widgets::text_field::text_field;
 
 /// The label of a Markdown link: the characters Markdown reads as markup (`\`, brackets, emphasis,
 /// code and strikethrough marks) are escaped, so that the link text is the label.
+/// Whether the send button is enabled: not while recording, and when there is something to send,
+/// which is text that is not only spaces and line breaks, or an attachment.
+pub(super) fn send_enabled(editor: &editor::State, recording: bool) -> bool {
+    !recording && (!editor.is_blank() || !editor.attachments().is_empty())
+}
+
 pub(super) fn markdown_label(label: &str) -> String {
     let mut out = String::with_capacity(label.len());
     for c in label.chars() {
@@ -414,8 +420,7 @@ impl State {
                 input.map(app::Message::Composer)
             }
         };
-        let can_send = recording.is_none()
-            && (!self.editor.is_empty() || !self.editor.attachments().is_empty());
+        let can_send = send_enabled(&self.editor, recording.is_some());
         let send = editor::send_button(
             can_send.then_some(app::Message::Composer(Message::Send)),
             &t!("w6-panel-send-message"),

@@ -322,6 +322,11 @@ impl State {
         self.len == 0
     }
 
+    /// Whether there is nothing to send in the text: empty, or spaces and line breaks only.
+    pub fn is_blank(&self) -> bool {
+        self.len == 0 || self.plain_text().trim().is_empty()
+    }
+
     /// Replaces the text, normalised as a paste is (line endings, control characters) and cut at
     /// [`MAX_BYTES`]. Puts the caret at its end and forgets the undo history. The decorations
     /// move as they do for an edit; the app sets them again when it has new ones.
