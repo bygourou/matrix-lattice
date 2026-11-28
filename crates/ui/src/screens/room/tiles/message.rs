@@ -124,8 +124,11 @@ fn group<'a>(
         let head = container(name_line)
             .height(Length::Fixed(avatar_size))
             .align_y(iced::alignment::Vertical::Center);
-        lines = lines.push(head).push(decorations::above(event, tokens));
+        lines = lines.push(head);
     }
+    // The quote is drawn on every row: a reply that continues its sender's run has no name line,
+    // but it is still a reply.
+    lines = lines.push(decorations::above(event, tokens));
     lines = lines.push(body_row).push(decorations::below(
         event,
         upload,

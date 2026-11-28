@@ -20,6 +20,9 @@ pub fn upload(name: &str) -> Option<(EventKey, u64, u64)> {
 /// The rows of the fixture `name`: one message with its decorations. Unknown names get the
 /// plain message.
 pub fn items(name: &str) -> Vec<TimelineItem> {
+    if name == "reply_continued" {
+        return continued_reply();
+    }
     let mut event = base(name);
     match name {
         "reply_loaded" => {
@@ -106,6 +109,48 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         id: TimelineItemId("deco".to_owned()),
         kind: TimelineItemKind::Event(Box::new(event)),
     }]
+}
+
+/// Two rows of the user's own sender: a message, then a reply to it. The reply continues the run,
+/// so its row has no sender line; its quote must still show.
+fn continued_reply() -> Vec<TimelineItem> {
+    let me = ("@me:example.org", "Me");
+    let mut first = base("reply_continued_first");
+    first.sender = UserId::from(me.0);
+    first.sender_name = Some(me.1.to_owned());
+    first.is_own = true;
+    first.content = TimelineContent::Message(MessageContent {
+        body: "Hello, see you there".to_owned(),
+        formatted_html: None,
+        kind: MessageKind::Text,
+    });
+    let mut reply = base("reply_continued");
+    reply.sender = UserId::from(me.0);
+    reply.sender_name = Some(me.1.to_owned());
+    reply.is_own = true;
+    reply.content = TimelineContent::Message(MessageContent {
+        body: "Sounds good".to_owned(),
+        formatted_html: None,
+        kind: MessageKind::Text,
+    });
+    reply.in_reply_to = Some(ReplyDetails {
+        event: EventId::from("$reply_continued_first"),
+        preview: Some(ReplyPreview {
+            sender: UserId::from(me.0),
+            sender_name: Some(me.1.to_owned()),
+            body: "Shall we move the sync to Thursday?".to_owned(),
+        }),
+    });
+    vec![
+        TimelineItem {
+            id: TimelineItemId("deco-first".to_owned()),
+            kind: TimelineItemKind::Event(Box::new(first)),
+        },
+        TimelineItem {
+            id: TimelineItemId("deco-reply".to_owned()),
+            kind: TimelineItemKind::Event(Box::new(reply)),
+        },
+    ]
 }
 
 /// The message of every fixture: sent by Alice, a plain text line, nothing decorated.
