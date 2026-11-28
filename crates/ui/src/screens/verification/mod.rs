@@ -85,7 +85,7 @@ pub struct State {
     sas_accepted: bool,
     /// Requests from other devices or users, waiting for the toast's answer, by flow. A
     /// request that is cancelled before the answer leaves the map.
-    incoming: HashMap<VerificationFlow, String>,
+    incoming: HashMap<VerificationFlow, bool>,
     /// Requests we sent and then left before the core answered: their flow is cancelled
     /// when the answer (`VerificationStarted`) comes.
     cancel_on_start: Vec<RequestId>,
@@ -376,11 +376,12 @@ impl State {
             CryptoEvt::VerificationRequested {
                 flow,
                 we_started: false,
+                self_verification,
                 other_device,
                 ..
             } => {
                 let from = incoming_text(&flow.user, other_device.as_ref());
-                self.incoming.insert(flow.clone(), from.clone());
+                self.incoming.insert(flow.clone(), *self_verification);
                 self.intents.push(Intent::IncomingRequest {
                     flow: flow.clone(),
                     from,
@@ -551,8 +552,15 @@ impl State {
         if self.locked() || !self.incoming.contains_key(flow) {
             return;
         }
-        self.incoming.remove(flow);
+        let self_verification = self.incoming.remove(flow).unwrap_or(false);
         self.abandon();
+        // Another user's request is a user verification (its title and done line name them);
+        // a request from our own other device is the device flow.
+        self.entry = Some(if self_verification {
+            Entry::VerifyDevice
+        } else {
+            Entry::VerifyUser(flow.user.clone())
+        });
         self.outbox
             .push(Command::Crypto(CryptoCmd::AcceptVerification {
                 flow: flow.clone(),
@@ -1185,6 +1193,29 @@ mod tests {
             ),
             "{outbox:?}"
         );
+    }
+
+    #[test]
+    fn accept_of_another_users_request_titles_the_dialog_with_the_user() {
+        let mut state = with_incoming();
+        let _ = state.update(Message::AcceptIncoming(flow()));
+        assert_eq!(
+            state.title(),
+            t!("w11-verify-user-title", user = "@bob:example.org")
+        );
+    }
+
+    #[test]
+    fn accept_of_our_own_device_request_titles_the_dialog_as_this_session() {
+        let mut state = State::default();
+        state.on_event(&Event::Crypto(CryptoEvt::VerificationRequested {
+            flow: flow(),
+            we_started: false,
+            self_verification: true,
+            other_device: Some(DeviceId::from("ABCDEF")),
+        }));
+        let _ = state.update(Message::AcceptIncoming(flow()));
+        assert_eq!(state.title(), t!("w6-verify-title"));
     }
 
     #[test]
