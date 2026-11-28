@@ -110,7 +110,13 @@ case "${1:-}" in
         -d "{\"type\":\"m.login.password\",\"identifier\":{\"type\":\"m.id.user\",\"user\":\"$user\"},\"password\":\"$user-password\"}" >/dev/null 2>&1 \
         || echo "warning: $user cannot log in with $user-password" >&2
     fi
-    rm -rf "$d"; mkdir -p "$d"
+    # The device settings file (data/settings.json) is device-level: it survives a restart, as it
+    # does for the app. The rest of the instance is fresh.
+    keep=$(mktemp -d)
+    [ -f "$d/data/settings.json" ] && cp "$d/data/settings.json" "$keep/"
+    rm -rf "$d"; mkdir -p "$d/data"
+    [ -f "$keep/settings.json" ] && mv "$keep/settings.json" "$d/data/"
+    rmdir "$keep"
     [ -n "$user" ] && echo "$user" > "$d/user"
     # No browser: every opener the `open` crate tries is a shim that records the URL in <dir>/opened
     # (`tools/drive <name> login` finishes the OIDC sign-in with it).
