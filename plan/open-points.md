@@ -59,3 +59,4 @@ Audited against the code; everything else in those files was done.
 
 - Flaky: core `extras::mute` timing test failed once (2026-11-28, W16.4 lane), passed on rerun.
 - Flaky: ui `logout_pushes_no_hidden_section` failed once under load (2026-11-28, W16.1 lane).
+- Flaky: core `extras::pinned::tests::logout_pushes_empty_pinned_rooms` failed once under load (2026-11-28); with the mute and hidden-section ones, the extras logout tests look timing-sensitive.
