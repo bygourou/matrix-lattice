@@ -20,7 +20,9 @@ mod space_picker;
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{column, container, text};
 use iced::{Element, Length, Point, Subscription, Task};
-use lattice_core::api::rooms::{RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd};
+use lattice_core::api::rooms::{
+    RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd, UnreadThreadRoom,
+};
 use lattice_core::api::{Area, Command, Event, ListDiff, RequestId, RoomId, RoomsEvt};
 
 use crate::app;
@@ -72,6 +74,8 @@ pub struct State {
     developer_mode: bool,
     /// The "Add to space" / "Move to space" dialog, while it is open.
     space_picker: Option<space_picker::SpacePicker>,
+    /// The rooms with unread threads (the `UnreadThreads` list): their row shows a dot.
+    unread_threads: Vec<UnreadThreadRoom>,
 }
 
 impl Default for State {
@@ -93,6 +97,7 @@ impl Default for State {
             private_receipts: true,
             developer_mode: false,
             space_picker: None,
+            unread_threads: Vec::new(),
         }
     }
 }
@@ -404,6 +409,19 @@ impl State {
         self.list.apply_diff_task(diff).map(Message::List)
     }
 
+    /// Applies a diff of the `UnreadThreads` list. A diff that does not apply empties the list.
+    pub fn on_unread_threads(&mut self, diff: ListDiff<UnreadThreadRoom>) {
+        if let Err(error) = diff.apply(&mut self.unread_threads) {
+            tracing::warn!(%error, "unread threads diff did not apply");
+            self.unread_threads.clear();
+        }
+    }
+
+    /// Whether `room` has unread threads, see [`State::on_unread_threads`].
+    pub fn has_unread_threads(&self, room: &RoomId) -> bool {
+        has_thread(&self.unread_threads, room)
+    }
+
     /// Applies a core event: the answers the "Add to space" dialog waits for. The room list
     /// changes otherwise only through its stream.
     pub fn on_event(&mut self, event: &Event) {
@@ -521,12 +539,20 @@ impl State {
             .and_then(|id| self.list.items().iter().find(|room| &room.id == id))
             .map(|room| menu_entries(room, developer_mode, ext, ctx))
             .unwrap_or_default();
+        let threads = &self.unread_threads;
         let rows = virtual_list::virtual_list(
             &self.list,
             move |room| {
                 let on_press = Message::Open(room.id.clone());
-                let row = row::view(room, selected == Some(&room.id), now, on_press)
-                    .map(app::Message::RoomList);
+                let threads_unread = has_thread(threads, &room.id);
+                let row = row::view(
+                    room,
+                    selected == Some(&room.id),
+                    now,
+                    threads_unread,
+                    on_press,
+                )
+                .map(app::Message::RoomList);
                 if !context_menu::offers_menu(room) {
                     return row;
                 }
@@ -664,6 +690,11 @@ fn leave_dialog<'a>(name: &str) -> modal::Dialog<'a, app::Message> {
             Some(app::Message::RoomList(Message::ConfirmLeave)),
         )
         .destructive_primary(true)
+}
+
+/// Whether `threads` lists `room` among the rooms with unread threads.
+fn has_thread(threads: &[UnreadThreadRoom], room: &RoomId) -> bool {
+    threads.iter().any(|thread| thread.room == *room)
 }
 
 /// Whether to ask for more rooms: the list is not empty, its visible rows end within
@@ -1571,6 +1602,23 @@ mod tests {
         // With nothing selected, forward starts at the top.
         state.selected = None;
         assert_eq!(state.unread_neighbour(true), Some(RoomId::from("!a")));
+    }
+
+    #[test]
+    fn unread_threads_mark_their_room_only() {
+        let mut state = State::default();
+        let thread = |id: &str| UnreadThreadRoom {
+            room: RoomId::from(id),
+            name: id.to_owned(),
+            avatar: None,
+            level: lattice_core::api::rooms::ThreadLevel::Activity,
+            unread_threads: 1,
+        };
+        state.on_unread_threads(ListDiff::Reset(vec![thread("!qa:lattice.test")]));
+        assert!(state.has_unread_threads(&RoomId::from("!qa:lattice.test")));
+        assert!(!state.has_unread_threads(&RoomId::from("!other:lattice.test")));
+        state.on_unread_threads(ListDiff::Clear);
+        assert!(!state.has_unread_threads(&RoomId::from("!qa:lattice.test")));
     }
 
     #[test]

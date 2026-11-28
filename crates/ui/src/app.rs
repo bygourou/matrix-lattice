@@ -1238,6 +1238,7 @@ impl App {
             }
             Message::UnreadThreadsDiff(diff) => {
                 self.want_avatars(list_avatars(&diff));
+                self.room_list.on_unread_threads(diff.clone());
                 self.spaces.on_unread_threads(diff);
                 Task::none()
             }

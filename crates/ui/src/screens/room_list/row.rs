@@ -29,11 +29,13 @@ const CLOCK_FORMAT: ClockFormat = ClockFormat::H24;
 const ROW_HEIGHT: f32 = 44.0;
 
 /// Renders the row of `room`. `selected` gives it the selection background; `now_ms` is the
-/// clock the time is shown against. The whole row is a button that sends `on_press`.
+/// clock the time is shown against; `threads_unread` says the room has unread threads (its dot).
+/// The whole row is a button that sends `on_press`.
 pub fn view<'a, M: Clone + 'a>(
     room: &'a RoomSummary,
     selected: bool,
     now_ms: u64,
+    threads_unread: bool,
     on_press: M,
 ) -> Element<'a, M> {
     let tokens = theme::active();
@@ -75,7 +77,7 @@ pub fn view<'a, M: Clone + 'a>(
     let preview = ellipsis(preview)
         .size(tokens.font.size_body_sm)
         .color(preview_colour);
-    let footer = row![preview, badges(room)]
+    let footer = row![preview, badges(room, threads_unread)]
         .spacing(tokens.space.x2)
         .align_y(Vertical::Center);
 
@@ -91,9 +93,12 @@ pub fn view<'a, M: Clone + 'a>(
             .spacing(tokens.space.x1)
             .width(Length::Fill)
     } else {
-        let line = row![container(heading).width(Length::Fill), badges(room)]
-            .spacing(tokens.space.x2)
-            .align_y(Vertical::Center);
+        let line = row![
+            container(heading).width(Length::Fill),
+            badges(room, threads_unread)
+        ]
+        .spacing(tokens.space.x2)
+        .align_y(Vertical::Center);
         column![line].width(Length::Fill)
     };
     let avatar: Element<'a, M> = Avatar::new(room.id.as_str(), Some(&room.name))
@@ -148,18 +153,24 @@ fn stamp_label<Tz: TimeZone>(timestamp: u64, now_ms: u64, zone: &Tz) -> String {
 }
 
 /// The unread marker of `room`, as Element shows it: the highlight count (red) when there are
-/// mentions, else the unread count (green), else a dot when the room is flagged unread.
-/// Nothing otherwise.
-fn badges<'a, M: 'a>(room: &RoomSummary) -> Element<'a, M> {
+/// mentions, else the unread count (green), else a dot when the room is flagged unread or has
+/// unread threads. Nothing otherwise.
+fn badges<'a, M: 'a>(room: &RoomSummary, threads_unread: bool) -> Element<'a, M> {
     if room.highlight_count > 0 {
         badge::badge(count(room.highlight_count), Kind::Mention)
     } else if room.unread_count > 0 {
         badge::badge(count(room.unread_count), Kind::Highlight)
-    } else if room.marked_unread {
+    } else if unread_dot_shown(room, threads_unread) {
         badge::unread_dot()
     } else {
         badge::badge(0, Kind::Neutral)
     }
+}
+
+/// Whether the row shows the unread dot when no count is shown: the room is flagged unread, or
+/// it has unread threads (the thread activity Element shows on the row).
+fn unread_dot_shown(room: &RoomSummary, threads_unread: bool) -> bool {
+    room.marked_unread || threads_unread
 }
 
 /// A count as the badges take it: saturates at `u32::MAX`, which the badge shows as `999+`.
@@ -201,7 +212,7 @@ mod tests {
         let room = room_with_last(Some("See you at noon"));
         set_streamer_mode(true);
         {
-            let mut sim = iced_test::simulator(view(&room, false, 0, ()));
+            let mut sim = iced_test::simulator(view(&room, false, 0, false, ()));
             assert!(sim.find("Design review").is_err(), "the name is hidden");
             assert!(
                 sim.find("See you at noon").is_err(),
@@ -211,9 +222,18 @@ mod tests {
             assert!(sim.find("Hidden").is_ok(), "the preview is masked");
         }
         set_streamer_mode(false);
-        let mut sim = iced_test::simulator(view(&room, false, 0, ()));
+        let mut sim = iced_test::simulator(view(&room, false, 0, false, ()));
         assert!(sim.find("Design review").is_ok(), "the name is shown");
         assert!(sim.find("See you at noon").is_ok(), "the preview is shown");
+    }
+
+    #[test]
+    fn unread_threads_show_the_dot_without_counts() {
+        let mut room = room_with_last(Some("hi"));
+        assert!(!unread_dot_shown(&room, false));
+        assert!(unread_dot_shown(&room, true), "the room has unread threads");
+        room.marked_unread = true;
+        assert!(unread_dot_shown(&room, false), "the room is flagged unread");
     }
 
     #[test]
