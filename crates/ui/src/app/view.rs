@@ -472,7 +472,8 @@ impl App {
                 subs.push(Subscription::run_with(source.clone(), timeline_sub));
                 subs.push(Subscription::run_with(MembersSource(source), members_sub));
             }
-            if self.call_screens.values().any(CallScreen::in_call) {
+            // Frames run for a call and for a lobby whose camera preview is on (see `wants_frames`).
+            if self.call_screens.values().any(CallScreen::wants_frames) {
                 subs.push(Subscription::run_with(
                     FramesSource {
                         key,
