@@ -491,3 +491,4 @@ w11-slash-snowfall = Odošle danú správu so snežením
 w11-slash-spaceinvaders = Odošle zadanú správu s efektom vesmíru
 w11-slash-hearts = Odošle danú správu so srdiečkami
 w11-sessions-verify = Overiť
+w11-search-quick-heading = Správy

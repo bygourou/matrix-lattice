@@ -469,3 +469,4 @@ w11-slash-snowfall = Yn anfon y neges a roddwyd gydag eira
 w11-slash-spaceinvaders = Yn anfon y neges a roddwyd gydag effaith ar thema gofod
 w11-slash-hearts = Yn anfon y neges a roddwyd gyda chalonnau
 w11-sessions-verify = Gwirio
+w11-search-quick-heading = Negeseuon

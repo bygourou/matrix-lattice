@@ -490,3 +490,4 @@ w11-slash-snowfall = Sendet die Nachricht mit Schneeflocken
 w11-slash-spaceinvaders = Sendet die Nachricht mit Raumschiffen
 w11-slash-hearts = Sendet die Nachricht mit Herzen
 w11-sessions-verify = Verifizieren
+w11-search-quick-heading = Nachrichten

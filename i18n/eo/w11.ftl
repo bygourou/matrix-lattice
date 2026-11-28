@@ -357,3 +357,4 @@ w11-slash-fireworks = Sendas la mesaĝon kun artfajraĵo
 w11-slash-snowfall = Sendas la mesaĝon kun neĝado
 w11-slash-spaceinvaders = Sendas mesaĝon kun la efekto de kosmo
 w11-sessions-verify = Kontroli
+w11-search-quick-heading = Mesaĝoj

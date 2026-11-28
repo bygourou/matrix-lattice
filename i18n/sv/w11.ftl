@@ -494,3 +494,4 @@ w11-slash-snowfall = Skickar det givna meddelandet med snöfall
 w11-slash-spaceinvaders = Skickar det givna meddelandet med en effekt med rymdtema
 w11-slash-hearts = Skickar det givna meddelandet med hjärtan
 w11-sessions-verify = Verifiera
+w11-search-quick-heading = Meddelanden

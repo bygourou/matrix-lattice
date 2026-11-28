@@ -1,11 +1,11 @@
 //! The call screens of the app (W8): one per joined room whose call the app watches. The open room's
-//! screen shows above its timeline. A screen in a call stays when the selection moves on, since the
+//! screen shows between its header and its timeline. A screen in a call stays when the selection moves on, since the
 //! call goes on in the core; the other screens are dropped, and their room unwatched, at once.
 
 use super::*;
 
 use iced::Length;
-use iced::widget::{column, container};
+use iced::widget::container;
 use lattice_core::api::calls::{
     CallIntent, CallsCmd, CallsEvt, LegacyCallState, LegacyCallVm, LegacyEndReason,
 };
@@ -888,28 +888,19 @@ impl App {
         }
     }
 
-    /// The room pane with the call of the open room. In a call, or with its lobby open, the call view
-    /// takes 3 parts of the pane and the room 2; with a call this device is not in, its banner sits
-    /// above the room; otherwise the room is alone.
-    pub(super) fn with_call<'a>(&'a self, room: Element<'a, Message>) -> Element<'a, Message> {
-        let Some(id) = self.room.current() else {
-            return room;
-        };
-        let Some(screen) = self.call_screens.get(id) else {
-            return room;
-        };
-        let view = screen.view().map(move |m| Message::CallView(id.clone(), m));
+    /// The call view of the open room, for the room pane: between its header and its timeline. In a
+    /// call, or with its lobby open, it takes 3 parts of the height and the timeline 2; with a call
+    /// this device is not in, it is its natural height. `None` otherwise.
+    pub(super) fn open_call_view(&self) -> Option<Element<'_, Message>> {
+        let id = self.room.current()?;
+        let screen = self.call_screens.get(id)?;
         if screen.in_call() || screen.in_lobby() {
-            column![
-                container(view).height(Length::FillPortion(3)),
-                container(room).height(Length::FillPortion(2)),
-            ]
-            .height(Length::Fill)
-            .into()
+            let view = screen.view().map(move |m| Message::CallView(id.clone(), m));
+            Some(container(view).height(Length::FillPortion(3)).into())
         } else if screen.has_call() {
-            column![view, room].height(Length::Fill).into()
+            Some(screen.view().map(move |m| Message::CallView(id.clone(), m)))
         } else {
-            room
+            None
         }
     }
 }

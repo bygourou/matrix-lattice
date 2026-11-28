@@ -482,3 +482,4 @@ w11-slash-snowfall = Отправляет сообщение со снегопа
 w11-slash-spaceinvaders = Отправить данное сообщение с эффектом космоса
 w11-slash-hearts = Отправляет данное сообщение с сердечками
 w11-sessions-verify = Заверить
+w11-search-quick-heading = Сообщения

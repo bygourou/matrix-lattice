@@ -496,3 +496,4 @@ w11-slash-snowfall = Šalje navedenu poruku sa snijegom
 w11-slash-spaceinvaders = Šalje navedenu poruku s efektom svemirske tematike
 w11-slash-hearts = Šalje navedenu poruku sa srcima
 w11-sessions-verify = Potvrdi
+w11-search-quick-heading = Poruke

@@ -450,3 +450,4 @@ w11-slash-snowfall = Nosūta doto ziņu ar sniegputeni
 w11-slash-spaceinvaders = Nosūta doto ziņu ar kosmosa tematikas efektu
 w11-slash-hearts = Nosūta doto ziņu ar sirsniņām
 w11-sessions-verify = Apliecināt
+w11-search-quick-heading = Ziņas

@@ -13,6 +13,7 @@
 //! form filled in. A place is read as `lat, lon`, as a `geo:` URI, or as an OpenStreetMap or
 //! Google Maps link.
 
+use iced::widget::scrollable::{self, Scrollable};
 use iced::widget::{Space, column, row, text};
 use iced::{Element, Length};
 use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
@@ -25,6 +26,7 @@ use crate::t;
 use crate::theme;
 use crate::widgets::button;
 use crate::widgets::error_text::error_text;
+use crate::widgets::scroll;
 use crate::widgets::text_field::text_field;
 
 /// Reads a place typed by the user: `lat, lon`, a `geo:` URI, or an OpenStreetMap or Google Maps
@@ -520,7 +522,11 @@ impl State {
                 (!sending).then_some(Message::ChoiceSelected(Choice::Live)),
             ));
         }
-        options.into()
+        // Narrow dialogs scroll the ways sideways rather than clip the last one.
+        Scrollable::new(options)
+            .direction(scrollable::Direction::Horizontal(scroll::bar()))
+            .width(Length::Fill)
+            .into()
     }
 
     /// The place field of the pin way.
@@ -543,7 +549,11 @@ impl State {
         } else {
             place.on_submit(Message::Send)
         };
-        Element::from(place)
+        // No map is drawn in this dialog, so the place is typed: say so instead of showing nothing.
+        let no_map = text(t!("w11-location-no-map")).color(theme::active().colors.text_secondary);
+        column![Element::from(place), Element::from(no_map)]
+            .spacing(theme::active().space.x2)
+            .into()
     }
 
     /// The device position of the own and live ways: the coordinates and accuracy when found, the

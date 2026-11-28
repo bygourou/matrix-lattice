@@ -432,3 +432,4 @@ w11-slash-snowfall = E dërgon mesazhin e dhënë të stolisur me rënie bore
 w11-slash-spaceinvaders = E dërgon mesazhin e dhënë me një efekt teme hapësinore
 w11-slash-hearts = Mesazhin e dhënë e dërgon me zemra
 w11-sessions-verify = Verifikoje
+w11-search-quick-heading = Mesazhe

@@ -266,11 +266,15 @@ fn content_to_vm_with(
     }
 }
 
+/// The MSC4075 call notification (group call ring or start), shown as a call start.
+const RTC_NOTIFICATION: &str = "org.matrix.msc4075.rtc.notification";
+
 /// The timeline line of a legacy call event (`m.call.invite`, `answer`, `reject`, `hangup`).
 /// `None` for the other events, which keep the unsupported line.
 fn call_line(event: &EventTimelineItem) -> Option<TimelineContent> {
     let event_type = match event.content() {
         TimelineItemContent::CallInvite => "m.call.invite".to_owned(),
+        TimelineItemContent::RtcNotification { .. } => RTC_NOTIFICATION.to_owned(),
         TimelineItemContent::MsgLike(msg) => match &msg.kind {
             MsgLikeKind::Other(other) => other.event_type().to_string(),
             _ => return None,
@@ -287,7 +291,7 @@ fn call_line(event: &EventTimelineItem) -> Option<TimelineContent> {
 /// What a call event says, from its type and (when known) its content.
 fn call_notice(event_type: &str, content: Option<&serde_json::Value>) -> Option<CallNotice> {
     match event_type {
-        "m.call.invite" => Some(CallNotice::Started),
+        "m.call.invite" | RTC_NOTIFICATION | "m.rtc.notification" => Some(CallNotice::Started),
         "m.call.answer" => Some(CallNotice::Answered),
         "m.call.reject" => Some(CallNotice::Declined),
         "m.call.hangup" => {
@@ -606,6 +610,14 @@ mod call_notice_tests {
         assert_eq!(
             call_notice("m.call.reject", None),
             Some(CallNotice::Declined)
+        );
+    }
+
+    #[test]
+    fn call_notice_rtc_notification_is_a_call_start() {
+        assert_eq!(
+            call_notice("org.matrix.msc4075.rtc.notification", None),
+            Some(CallNotice::Started)
         );
     }
 

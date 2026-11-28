@@ -444,3 +444,4 @@ w11-slash-snowfall = Gửi thông điệp đã cho với tuyết rơi
 w11-slash-spaceinvaders = Gửi tin nhắn đã soạn với hiệu ứng theo chủ đề space
 w11-slash-hearts = Gửi tin nhắn cùng với thả tim
 w11-sessions-verify = Xác thực
+w11-search-quick-heading = Tin nhắn

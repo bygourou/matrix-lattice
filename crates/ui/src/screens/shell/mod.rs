@@ -40,12 +40,58 @@ const ROOM_LIST_MAX: f32 = 480.0;
 const RIGHT_PANEL_DEFAULT: f32 = 320.0;
 const RIGHT_PANEL_MIN: f32 = 264.0;
 const RIGHT_PANEL_MAX: f32 = 600.0;
+/// Narrowest the room pane gets when the window is narrow: the side panes give way before it.
+const ROOM_PANE_MIN: f32 = 360.0;
+
+/// The widths of the side panes in a window: the room list, and the right panel when one is shown.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fit {
+    pub room_list: f32,
+    pub right_panel: Option<f32>,
+}
+
+/// The widths of the side panes in a window `window` logical pixels wide, from the widths the user
+/// chose. Narrow, the right panel gives way first (down to its minimum), then the room list (down to
+/// its minimum); the right panel is dropped when both minimums do not fit beside the room pane.
+/// Only what is drawn changes: the chosen widths stay, and come back when the window widens.
+fn fit(window: f32, room_list: f32, right_panel: f32, right_open: bool) -> Fit {
+    // The space bar and the room list's splitter are fixed; the room pane keeps its minimum.
+    let free = window - view::SPACE_BAR_WIDTH - view::SPLITTER_WIDTH - ROOM_PANE_MIN;
+    if !right_open {
+        return Fit {
+            room_list: room_list.min(free.max(ROOM_LIST_MIN)),
+            right_panel: None,
+        };
+    }
+    // What the room list and the right panel share, with the right panel's splitter.
+    let side = free - view::SPLITTER_WIDTH;
+    if side < ROOM_LIST_MIN + RIGHT_PANEL_MIN {
+        return Fit {
+            room_list: room_list.min(free.max(ROOM_LIST_MIN)),
+            right_panel: None,
+        };
+    }
+    if room_list + right_panel <= side {
+        return Fit {
+            room_list,
+            right_panel: Some(right_panel),
+        };
+    }
+    let room_list = room_list.min(side - RIGHT_PANEL_MIN).max(ROOM_LIST_MIN);
+    let right_panel = right_panel.min(side - room_list).max(RIGHT_PANEL_MIN);
+    Fit {
+        room_list,
+        right_panel: Some(right_panel),
+    }
+}
 
 /// Screen state.
 pub struct State {
     room_list_width: f32,
     right_panel_width: f32,
     right_panel_open: bool,
+    /// The window width, in logical pixels: the panes fit it. Infinite until the app gives it.
+    window_width: f32,
     /// Whether the user menu of the space bar is open.
     user_menu_open: bool,
     /// The splitter being dragged, if any.
@@ -174,6 +220,7 @@ impl Default for State {
             room_list_width: ROOM_LIST_DEFAULT,
             right_panel_width: RIGHT_PANEL_DEFAULT,
             right_panel_open: false,
+            window_width: f32::INFINITY,
             user_menu_open: false,
             drag: None,
             offline: false,
@@ -192,6 +239,7 @@ impl fmt::Debug for State {
             .field("room_list_width", &self.room_list_width)
             .field("right_panel_width", &self.right_panel_width)
             .field("right_panel_open", &self.right_panel_open)
+            .field("window_width", &self.window_width)
             .field("user_menu_open", &self.user_menu_open)
             .field("drag", &self.drag)
             .field("offline", &self.offline)
@@ -453,6 +501,26 @@ impl State {
     /// Whether the right panel is open.
     pub fn right_panel_open(&self) -> bool {
         self.right_panel_open
+    }
+
+    /// Whether the right panel is drawn: open, and there is room for it beside the room pane.
+    pub fn right_panel_shown(&self) -> bool {
+        self.fit_panes().right_panel.is_some()
+    }
+
+    /// The widths of the side panes in the window now (see [`fit`]).
+    pub(super) fn fit_panes(&self) -> Fit {
+        fit(
+            self.window_width,
+            self.room_list_width,
+            self.right_panel_width,
+            self.right_panel_open,
+        )
+    }
+
+    /// Keeps the window width the panes fit. The app calls it at start and on each resize.
+    pub fn set_window_width(&mut self, width: f32) {
+        self.window_width = width;
     }
 
     /// Forgets what belongs to the session (offline, crypto, drag, toasts, queued commands
@@ -892,6 +960,59 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The room pane's width in a window `window` wide, with the widths of `fit`.
+    fn room_width(window: f32, fit: Fit) -> f32 {
+        let right = fit.right_panel.map_or(0.0, |w| w + view::SPLITTER_WIDTH);
+        window - view::SPACE_BAR_WIDTH - view::SPLITTER_WIDTH - fit.room_list - right
+    }
+
+    #[test]
+    fn wide_window_keeps_the_chosen_widths() {
+        let f = fit(1600.0, ROOM_LIST_DEFAULT, RIGHT_PANEL_DEFAULT, true);
+        assert_eq!(
+            f,
+            Fit {
+                room_list: ROOM_LIST_DEFAULT,
+                right_panel: Some(RIGHT_PANEL_DEFAULT),
+            }
+        );
+        let f = fit(f32::INFINITY, ROOM_LIST_MAX, RIGHT_PANEL_MAX, true);
+        assert_eq!(f.room_list, ROOM_LIST_MAX);
+        assert_eq!(f.right_panel, Some(RIGHT_PANEL_MAX));
+    }
+
+    #[test]
+    fn narrow_window_drops_the_right_panel_and_keeps_the_room_minimum() {
+        // 700 px: the room list alone leaves the room its minimum.
+        let f = fit(700.0, ROOM_LIST_DEFAULT, RIGHT_PANEL_DEFAULT, true);
+        assert_eq!(f.right_panel, None);
+        assert_eq!(room_width(700.0, f), ROOM_PANE_MIN);
+        let f = fit(700.0, ROOM_LIST_DEFAULT, RIGHT_PANEL_DEFAULT, false);
+        assert_eq!(room_width(700.0, f), ROOM_PANE_MIN);
+    }
+
+    #[test]
+    fn medium_window_shrinks_the_side_panes_before_the_room() {
+        let f = fit(1000.0, ROOM_LIST_DEFAULT, RIGHT_PANEL_DEFAULT, true);
+        assert_eq!(f.room_list, 300.0);
+        assert_eq!(f.right_panel, Some(RIGHT_PANEL_MIN));
+        assert_eq!(room_width(1000.0, f), ROOM_PANE_MIN);
+    }
+
+    #[test]
+    fn right_panel_is_shown_only_where_it_fits() {
+        let mut state = State::default();
+        state.set_window_width(1600.0);
+        assert!(!state.right_panel_shown());
+        let _ = state.update(Message::ToggleRightPanel);
+        assert!(state.right_panel_shown());
+        state.set_window_width(700.0);
+        assert!(!state.right_panel_shown());
+        assert!(state.right_panel_open());
+        state.set_window_width(1600.0);
+        assert!(state.right_panel_shown());
     }
 
     #[test]

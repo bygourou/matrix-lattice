@@ -309,3 +309,4 @@ w11-slash-fireworks = این پیام را با انیمیشن آتش‌بازی
 w11-slash-snowfall = این پیام را با انیمیشن بارش برف ارسال کن
 w11-slash-spaceinvaders = پیام داده شده را به صورت مضمون فضای کاری ارسال می کند
 w11-sessions-verify = تأیید
+w11-search-quick-heading = پیام ها

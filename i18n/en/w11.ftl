@@ -863,6 +863,7 @@ w11-location-invalid = This is not a place. Use "lat, lon", a geo: link, or a ma
 w11-location-share = Share location
 w11-location-cancel = Cancel
 w11-location-share-failed = The location could not be shared. Try again.
+w11-location-no-map = No map is configured, so there is no map to pick from. Type the coordinates or paste a map link.
 w11-share-room-title = Share room
 w11-share-room-copied = Copied
 w11-copied = Copied
@@ -1072,3 +1073,6 @@ w11-slash-hearts = Sends the given message with hearts
 # --- task B ---
 w11-panel-copy-user-id = Copy user ID
 w11-sessions-verify = Verify
+w11-search-quick-heading = Messages
+w11-search-quick-messages = Search messages for “{ $query }”
+w11-search-quick-searching = Searching…

@@ -54,6 +54,11 @@ fn applied_theme(fixture: &str) -> Option<&'static str> {
 }
 
 fn build(fixture: &str) -> Box<dyn PageView> {
+    build_in(fixture, crate::harness::viewport())
+}
+
+/// [`build`] in a window `window` big: the side panes fit it.
+fn build_in(fixture: &str, window: iced::Size) -> Box<dyn PageView> {
     // Building the app writes the process-wide streamer flag (its updates sync it), so the build
     // holds the render lock too: no render of another test sees the flag mid-way.
     let _serial = crate::harness::serial();
@@ -62,7 +67,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     app.screen = Screen::Shell;
     // The window the shot is taken in (`--size`), so window-relative layout (the settings
     // dialog) is drawn as in a real window of that size.
-    let _ = app.update(Message::WindowResized(crate::harness::viewport(), false));
+    let _ = app.update(Message::WindowResized(window, false));
     // The session: the account, its display name, the sync and the crypto state.
     let _ = app.update(Message::Core(
         AccountKey::FIRST,
@@ -178,6 +183,12 @@ mod tests {
         harness::transcript_capped(page.as_mut(), None, 0).expect("dump")
     }
 
+    /// [`dump`] in a window `window` big.
+    fn dump_in(fixture: &str, window: iced::Size) -> String {
+        let mut page = build_in(fixture, window);
+        harness::transcript_in(page.as_mut(), window).expect("dump")
+    }
+
     #[test]
     fn every_fixture_renders() {
         for fixture in page().fixtures {
@@ -210,7 +221,9 @@ mod tests {
 
     #[test]
     fn right_panel_shows_room_info() {
-        let out = dump("right_panel");
+        // At the default 800 px the shell gives the panel's room to the room pane, so this fixture
+        // is drawn in a wider window, where the panel fits.
+        let out = dump_in("right_panel", iced::Size::new(1200.0, 800.0));
         assert!(out.contains("Room info"), "{out}");
         assert!(out.contains(ROOM_INFO_ONLY), "{out}");
     }

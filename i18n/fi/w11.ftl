@@ -464,3 +464,4 @@ w11-slash-snowfall = Lähettää viestin lumisateen kera
 w11-slash-spaceinvaders = Lähetä annettu viesti avaruusteemaisella tehosteella
 w11-slash-hearts = Lähettää viestin sydämien kera
 w11-sessions-verify = Varmenna
+w11-search-quick-heading = Viestit

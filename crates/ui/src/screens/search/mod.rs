@@ -180,6 +180,12 @@ impl State {
         self.outbox.push(Command::Search(SearchCmd::WatchIndex));
     }
 
+    /// Runs `query` in the current scope, as if it had been typed and submitted.
+    pub fn run_query(&mut self, query: String) {
+        self.query = query;
+        self.run();
+    }
+
     /// Closes the search. Answers still in flight are ignored.
     pub fn close(&mut self) {
         self.open = false;
@@ -248,7 +254,12 @@ impl State {
         match message {
             Message::Input(query) => {
                 self.query = query;
-                if self.query.trim().is_empty() {
+                // Hits of another query are stale: they go until Enter runs the new one.
+                let same = self
+                    .run
+                    .as_ref()
+                    .is_some_and(|run| run.query == self.query.trim());
+                if !same {
                     self.clear_results();
                 }
             }
@@ -797,6 +808,53 @@ mod tests {
 
         let _ = state.update(Message::Input(String::new()));
         assert_eq!(state.status(), Status::Idle);
+    }
+
+    #[test]
+    fn editing_the_query_drops_the_stale_hits() {
+        let mut state = State::default();
+        state.open(Some(room()));
+        let _ = state.update(Message::Input("polish".to_owned()));
+        let _ = state.update(Message::Submit);
+        let request = only_request(&mut state);
+        let _ = state.on_event(&results(
+            request,
+            vec![hit("!room:example.org", "$1")],
+            None,
+        ));
+        assert_eq!(state.status(), Status::Results);
+
+        let _ = state.update(Message::Input("polishx".to_owned()));
+        assert_eq!(state.status(), Status::Idle);
+        assert!(state.hits.is_empty());
+    }
+
+    #[test]
+    fn retyping_the_same_query_keeps_the_hits() {
+        let mut state = State::default();
+        state.open(Some(room()));
+        let _ = state.update(Message::Input("polish".to_owned()));
+        let _ = state.update(Message::Submit);
+        let request = only_request(&mut state);
+        let _ = state.on_event(&results(
+            request,
+            vec![hit("!room:example.org", "$1")],
+            None,
+        ));
+        let _ = state.update(Message::Input("polish ".to_owned()));
+        assert_eq!(state.status(), Status::Results);
+    }
+
+    #[test]
+    fn run_query_searches_at_once() {
+        let mut state = State::default();
+        state.open(Some(room()));
+        let _ = state.take_outbox();
+        state.run_query("polish".to_owned());
+        match take_searches(&mut state).as_slice() {
+            [SearchCmd::Search { query, .. }] => assert_eq!(query, "polish"),
+            other => panic!("unexpected commands: {other:?}"),
+        }
     }
 
     #[test]

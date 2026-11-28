@@ -397,3 +397,4 @@ w11-slash-snowfall = ສົ່ງຂໍ້ຄວາມທີ່ກຳນົດ�
 w11-slash-spaceinvaders = ສົ່ງຂໍ້ຄວາມທີ່ກຳນົດໃຫ້ພ້ອມດ້ວຍຫົວຂໍ້ພື້ນທີ່
 w11-slash-hearts = ສົ່ງຂໍ້ຄວາມທີ່ກຳນົດ ດ້ວຍຮູບຫົວໃຈ
 w11-sessions-verify = ຢືນຢັນ
+w11-search-quick-heading = ຂໍ້ຄວາມ
