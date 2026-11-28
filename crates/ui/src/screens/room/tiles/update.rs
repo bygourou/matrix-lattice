@@ -107,6 +107,12 @@ impl State {
         self.votes.insert(poll, poll::Pending { request, answers });
     }
 
+    /// Names the custom emoji of the room's packs: a reaction whose emoji is not loaded shows its
+    /// `:shortcode:`. Replaces the names of the room before.
+    pub fn set_emoji_names(&mut self, packs: &[lattice_core::api::timeline::ImagePack]) {
+        self.emoji.set_names(packs);
+    }
+
     /// Updates the tiles after the timeline of `room` changed: the groups, the pictures and
     /// the rich text of the new rows, and the work they need. The room view calls it after each
     /// diff with the whole list.

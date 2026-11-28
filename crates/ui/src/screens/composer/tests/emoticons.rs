@@ -249,6 +249,24 @@ fn composer_drops_emoticon_removed_from_body() {
 }
 
 #[test]
+fn effect_command_sends_its_custom_emoji_as_an_image() {
+    // The effect keeps its plain trigger emoji (the other clients start the effect from it), and
+    // the custom emoji of the text goes with the message as an image.
+    let mut state = open_with_packs();
+    pick_zorb(&mut state);
+    state.set_text_unchecked("/confetti :zorb:");
+    send(&mut state);
+    let sent = messages(&mut state).into_iter().find_map(|cmd| match cmd {
+        TimelineCmd::SendText {
+            body, emoticons, ..
+        } => Some((body, emoticons)),
+        _ => None,
+    });
+    let trigger = crate::widgets::effects::Kind::Confetti.emoji();
+    assert_eq!(sent, Some((format!(":zorb: {trigger}"), vec![zorb()])));
+}
+
+#[test]
 fn composer_thread_send_carries_emoticons() {
     let mut state = State::default();
     state.set_thread(Some(room()), Some(EventId::from("$root")));

@@ -121,6 +121,22 @@ fn picker_ignores_other_pack_answers() {
 }
 
 #[test]
+fn opening_a_joined_room_asks_its_packs_for_the_reaction_shortcodes() {
+    // A reaction whose custom emoji is not loaded shows the shortcode of the room's pack, so the
+    // packs are asked on open; their answer is applied once, and only that answer.
+    let mut state = State::default();
+    state.open(joined(PICKER_ROOM));
+    let request = packs_listing(&state.take_outbox()).expect("a packs listing");
+    assert_eq!(state.names_request, Some(request));
+    let _ = state.on_event(&Event::Timeline(TimelineEvt::ImagePacks {
+        request,
+        room: Some(RoomId::from(PICKER_ROOM)),
+        packs: vec![zorb_pack()],
+    }));
+    assert_eq!(state.names_request, None);
+}
+
+#[test]
 fn escape_closes_picker_without_reaction() {
     let mut state = State::default();
     let _ = open_picker(&mut state);
