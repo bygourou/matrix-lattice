@@ -14,7 +14,7 @@ use matrix_sdk::Client;
 use matrix_sdk::ruma::{OwnedEventId, OwnedUserId};
 use matrix_sdk_ui::timeline::{
     RoomExt, Timeline, TimelineEventFocusThreadMode, TimelineEventItemId, TimelineFocus,
-    TimelineItem as SdkItem,
+    TimelineItem as SdkItem, default_event_filter,
 };
 use matrix_sdk_ui::unable_to_decrypt_hook::UtdHookManager;
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -821,6 +821,16 @@ async fn build(
     build_focused(sdk_room, focus, utd, show_hidden).await
 }
 
+/// Whether `event_type` is legacy call signalling that the timeline hides, as Element does: the
+/// candidates, the answer selection and the renegotiation. They are not content, and each would
+/// otherwise show an unsupported line.
+fn hides_call_signalling(event_type: &str) -> bool {
+    matches!(
+        event_type,
+        "m.call.candidates" | "m.call.select_answer" | "m.call.negotiate"
+    )
+}
+
 /// Builds a timeline of `sdk_room` with the SDK focus `focus`. Undecryptable events are
 /// reported through `utd`. With `show_hidden` every event is kept (the SDK default filter
 /// is replaced), otherwise the SDK default filter applies.
@@ -837,7 +847,10 @@ async fn build_focused(
     let builder = if show_hidden {
         builder.event_filter(|_event, _rules| true)
     } else {
-        builder
+        builder.event_filter(|event, rules| {
+            default_event_filter(event, rules)
+                && !hides_call_signalling(&event.event_type().to_string())
+        })
     };
     let timeline = builder.build().await?;
     Ok(Arc::new(timeline))

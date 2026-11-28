@@ -39,6 +39,8 @@ use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
 #[cfg(feature = "calls")]
 use livekit::webrtc::video_stream::native::NativeVideoStream;
+#[cfg(feature = "calls")]
+use livekit::webrtc::video_track::RtcVideoTrack;
 
 use super::CallsError;
 use crate::api::RoomId;
@@ -566,6 +568,64 @@ pub(crate) async fn publish_screen(
     Ok((screen, publication))
 }
 
+/// Starts the camera `port` for a legacy 1:1 call (its own peer connection, no room): the capture
+/// fills a native source, and the camera is returned with the track to add to the peer connection.
+/// Dropping the camera stops the capture.
+#[cfg(feature = "calls")]
+pub(crate) async fn start_legacy_camera(
+    port: &Arc<dyn CameraSource>,
+    device: Option<&str>,
+    key: VideoKey,
+    channel: VideoChannel,
+    ended: Arc<Notify>,
+) -> Result<(LocalCamera, RtcVideoTrack), CallsError> {
+    let camera = LocalCamera::start(port, device, key, channel, ended).await?;
+    let source = NativeVideoSource::new(CAMERA_RESOLUTION, false);
+    let track =
+        LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
+    camera.attach(source);
+    Ok((camera, track.rtc_track()))
+}
+
+/// A remote camera of a legacy 1:1 call: its frames are decoded into `key` until this is dropped,
+/// and then the entry of `key` goes (see [`LegacyVideo::start`]).
+#[cfg(feature = "calls")]
+pub(crate) struct LegacyVideo {
+    channel: VideoChannel,
+    key: VideoKey,
+    shared: Arc<Shared>,
+    decoder: JoinHandle<()>,
+}
+
+#[cfg(feature = "calls")]
+impl LegacyVideo {
+    /// Decodes `track` into `key` from now on. Must run inside the tokio runtime.
+    pub(crate) fn start(channel: VideoChannel, key: VideoKey, track: RtcVideoTrack) -> Self {
+        let shared = Arc::new(Shared::new());
+        channel.claim(&key, &shared);
+        let decoder = tokio::spawn(decode_rtc(
+            track,
+            key.clone(),
+            channel.clone(),
+            Arc::clone(&shared),
+        ));
+        Self {
+            channel,
+            key,
+            shared,
+            decoder,
+        }
+    }
+}
+
+#[cfg(feature = "calls")]
+impl Drop for LegacyVideo {
+    fn drop(&mut self) {
+        self.decoder.abort();
+        self.channel.close(&self.key, &self.shared);
+    }
+}
+
 /// The remote video tracks of one call: each is decoded to RGBA by its own task, and its entry
 /// goes when the track or its device goes. Dropping it stops the tasks and removes its own entries.
 #[cfg(feature = "calls")]
@@ -695,7 +755,18 @@ async fn decode_remote(
     channel: VideoChannel,
     shared: Arc<Shared>,
 ) {
-    let mut stream = NativeVideoStream::new(track.rtc_track());
+    decode_rtc(track.rtc_track(), key, channel, shared).await;
+}
+
+/// Decodes the frames of any remote video track (LiveKit or legacy 1:1), see [`decode_remote`].
+#[cfg(feature = "calls")]
+async fn decode_rtc(
+    track: RtcVideoTrack,
+    key: VideoKey,
+    channel: VideoChannel,
+    shared: Arc<Shared>,
+) {
+    let mut stream = NativeVideoStream::new(track);
     while let Some(frame) = stream.next().await {
         let i420 = frame.buffer.to_i420();
         channel.write(&key, &shared, i420_to_vm(&i420));
