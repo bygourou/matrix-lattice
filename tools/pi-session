@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Starts and follows top-level pi sessions through the local Pi Web server, so a session can run
+# its own subagents (the Agent tool exists only in Pi Web sessions, not in `pi -p`). The sessions
+# show up in the Pi Web UI like any other, so they can be inspected and steered there.
+# Usage:
+#   tools/pi-session start <model> <brief-file> [--thinking low|medium|high] [--cwd <dir>]
+#       model: claude-sonnet-5-5, claude-haiku-5-5, claude-opus-5-5 (provider claude-bridge)
+#       prints the session id
+#   tools/pi-session status <id>     running / idle, and the session file
+#   tools/pi-session result <id> [N] last N lines (default 30) of the last assistant message
+#   tools/pi-session send <id> <text>  a follow-up prompt (queued after the current turn)
+# Env: PI_WEB_URL (default: read from ~/.pi/agent/pi-web-run/*.json).
+set -euo pipefail
+url=${PI_WEB_URL:-$(jq -r .url "$(ls -t ~/.pi/agent/pi-web-run/*.json | head -1)")}
+sessions=~/.pi/agent/sessions
+file_of() { ls "$sessions"/*/*"_$1.jsonl" 2>/dev/null | head -1; }
+last_text() { # session file -> text of the last assistant message
+  python3 - "$1" <<'EOF'
+import json, sys
+last = None
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    try: e = json.loads(line)
+    except ValueError: continue
+    m = e.get("message") or {}
+    if m.get("role") == "assistant":
+        t = "".join(c.get("text", "") for c in m.get("content", []) if isinstance(c, dict) and c.get("type") == "text")
+        if t.strip(): last = t
+print(last or "(no assistant text yet)")
+EOF
+}
+cmd=${1:-}; shift || true
+case "$cmd" in
+  start)
+    model=${1:?model}; brief=${2:?brief file}; shift 2
+    thinking=medium; cwd=$PWD
+    while [ $# -gt 0 ]; do case "$1" in --thinking) thinking=$2; shift 2 ;; --cwd) cwd=$2; shift 2 ;; *) echo "unknown $1" >&2; exit 2 ;; esac; done
+    body=$(jq -n --arg cwd "$cwd" --arg m "$model" --arg t "$thinking" --rawfile msg "$brief" \
+      '{cwd:$cwd, provider:"claude-bridge", modelId:$m, thinkingLevel:$t, type:"prompt", message:$msg}')
+    curl -fsS -X POST "$url/api/agent/new" -H 'Content-Type: application/json' -d "$body" | jq -r '.sessionId // .error' ;;
+  status)
+    id=${1:?id}
+    if curl -fsS "$url/api/agent/running" | jq -e --arg id "$id" '.runningSessionIds | index($id)' >/dev/null; then
+      streaming=$(curl -fsS "$url/api/agent/$id?systemPrompt=0" | jq -r '.state.isStreaming // false')
+      [ "$streaming" = true ] && echo "running" || echo "idle (alive)"
+    else echo "idle (closed)"; fi
+    file_of "$id" ;;
+  result)
+    id=${1:?id}; n=${2:-30}; f=$(file_of "$id"); [ -n "$f" ] || { echo "no session $id" >&2; exit 1; }
+    last_text "$f" | tail -n "$n" ;;
+  send)
+    id=${1:?id}; text=${2:?text}
+    curl -fsS -X POST "$url/api/agent/$id" -H 'Content-Type: application/json' \
+      -d "$(jq -n --arg m "$text" '{type:"prompt", message:$m, streamingBehavior:"followUp"}')" | jq -c '{success, error}' ;;
+  *) sed -n 2,13p "$0"; exit 2 ;;
+esac

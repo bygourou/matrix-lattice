@@ -67,6 +67,7 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
 - Models: Haiku for implementation, testing and code reading; Sonnet for root-cause hunts and tricky core work,
   ideally fed a Haiku explorer's map first. Haiku resume fails ("No API key"): start a fresh agent that reads
   `git log main..` and `git diff` first.
-- Big self-contained chunks (a QA wave plus its fixes) can run as a separate top-level session
-  (`claude -p --model claude-sonnet-5-5`, brief on stdin, `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`) that drives
-  its own Haiku subagents and reports in a few lines.
+- Big self-contained chunks (a QA wave plus its fixes) run as a separate Pi Web session that drives its own
+  Haiku subagents: `tools/pi-session start claude-sonnet-5-5 <brief-file>` (prints the id; visible in the Pi Web
+  UI), then `tools/pi-session status|result|send <id>`. `pi -p` has no Agent tool, so it can't do this. Pi Web
+  closes idle sessions after 10 min: the pilot waits for its subagents in the foreground, not in the background.

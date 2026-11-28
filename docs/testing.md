@@ -14,6 +14,7 @@ and a short excerpt when red; the full output is in a log file you grep, never c
 | 7 | `tools/drive start <name> --user alice`, then `tools/drive <name> <cmd>` | ~20 lines per reply | W15 live QA: the real app, headless, driven from bash (`tools/drive` lists every command). Campaign: `plan/live-qa/` |
 | 8 | `tools/merge-lane <branch>...` | ~6 lines | lead only: merge lanes into main, resolve translation/plan conflicts, regenerate i18n, run the checks once |
 | 9 | `tools/prune-targets [--all] [--dry-run]` | ~5 lines | free disk: build output of idle merged worktrees (`tools/cargo` refuses to build under 20 GB free) |
+| 10 | `tools/pi-session start <model> <brief>` | 1 line | lead only: a top-level Pi Web session that can run its own subagents (`status`, `result`, `send`) |
 
 `tools/check -p core --ship` and `tools/check -p ui --ship` also check the features that ship by default
 (core: calls, search-index; ui: video), which the plain run skips. Run both before merging changes under them.
