@@ -889,6 +889,28 @@ async fn space_scope_follows_the_child_state_of_the_space() {
     }
 }
 
+/// A room the account never opened still shows its unread messages: the server's notification
+/// count is the badge until the SDK has cached the room's events.
+#[tokio::test]
+async fn unopened_room_shows_the_server_unread_count() {
+    const GENERAL: &str = "!general:b.c";
+    let mut sync = sync_response(&[(GENERAL, "General")]);
+    // The counts sit at the top of the room (the wire type flattens them).
+    sync["rooms"][GENERAL]["notification_count"] = json!(3);
+    sync["rooms"][GENERAL]["highlight_count"] = json!(1);
+    let mut list = SortList::with_syncs(vec![sync]).await;
+    let mut rows = Vec::new();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 1),
+    )
+    .await
+    .expect("the room arrives within 5s");
+
+    assert_eq!(rows[0].unread_count, 3);
+    assert_eq!(rows[0].highlight_count, 1);
+}
+
 #[test]
 fn membership_maps_all_states() {
     assert_eq!(membership_of(RoomState::Joined), Membership::Joined);

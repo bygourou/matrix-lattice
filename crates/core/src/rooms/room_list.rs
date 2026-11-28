@@ -506,7 +506,7 @@ fn to_vm(room: &Room) -> RoomSummary {
         avatar: room.avatar_url().map(|uri| MxcUri::from(uri.as_str())),
         last_message: last_message(&room.latest_event()),
         timestamp_ms: room.latest_event_timestamp().map(|ts| u64::from(ts.0)),
-        unread_count: room.num_unread_messages(),
+        unread_count: unread_messages(room),
         highlight_count: room.unread_notification_counts().highlight_count,
         marked_unread: room.is_marked_unread(),
         is_dm: room.is_dm(),
@@ -516,6 +516,16 @@ fn to_vm(room: &Room) -> RoomSummary {
         is_space: room.is_space(),
         membership: membership_of(room.state()),
         topic: room.topic().filter(|topic| !topic.is_empty()),
+    }
+}
+
+/// Unread messages of `room`, for the badge and the Unread filter. The client-side count is
+/// zero until the SDK has cached the events of the room, so a room never opened would show no
+/// unread; the server's notification count stands in then, as Element's badge does.
+pub(super) fn unread_messages(room: &Room) -> u64 {
+    match room.num_unread_messages() {
+        0 => room.unread_notification_counts().notification_count,
+        counted => counted,
     }
 }
 
