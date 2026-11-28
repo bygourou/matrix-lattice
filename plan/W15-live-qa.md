@@ -36,5 +36,5 @@ click/type/read/screenshot it from bash, and run a QA campaign per area. Branch 
 ## Tasks
 - [x] 15.1 Harness: ui `application()`, app `drive` feature + socket server + fakes, shared dump, `tools/drive`,
   docs (`docs/testing.md` row). Test: a script logs alice in, sends a message, bob sees it.
-- [ ] 15.2 Campaign README + area list; dry run on one area to tune the command output.
+- [x] 15.2 Campaign README + area list; dry run on one area to tune the command output.
 - [ ] 15.3 Campaign: haiku per area (2–3 at a time), reports triaged into `plan/qa-live-<date>.md`.
