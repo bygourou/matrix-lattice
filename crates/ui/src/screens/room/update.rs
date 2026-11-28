@@ -219,11 +219,14 @@ impl State {
     /// Renders the screen. Extension entries (tile overlays) render as app messages, so the
     /// whole view is in `app::Message`; the room's own messages are `app::Message::Room`.
     /// `composer` is drawn under the timeline of a joined room (6.5a; the app builds it).
+    /// `call` is the call view of the room (the app builds it, sized for the pane): it sits
+    /// between the header and the timeline, and the timeline takes what it leaves.
     pub fn view<'a>(
         &'a self,
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
         composer: Element<'a, app::Message>,
+        call: Option<Element<'a, app::Message>>,
     ) -> Element<'a, app::Message> {
         let Some(room) = self.room.as_ref() else {
             return home::view(
@@ -249,8 +252,18 @@ impl State {
         } else {
             invite::view(room, &self.invite).map(|m| app::Message::Room(Message::Invite(m)))
         };
+        // The timeline takes the height the call view leaves (its share is set by the app).
+        let body_height = if call.is_some() {
+            Length::FillPortion(2)
+        } else {
+            Length::Fill
+        };
+        let body = container(body).width(Length::Fill).height(body_height);
         let mut content = Column::new().width(Length::Fill).height(Length::Fill);
         content = content.push(header);
+        if let Some(call) = call {
+            content = content.push(call);
+        }
         if let (true, Some(banner)) = (joined, self.live_share) {
             content = content.push(live_share_bar(banner));
         }

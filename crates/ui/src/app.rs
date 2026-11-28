@@ -788,6 +788,7 @@ impl App {
             update_in_flight: false,
             update_manual_pending: false,
         };
+        app.shell.set_window_width(window_size.width);
         app.user_settings.set_rageshake(app.host.rageshake_enabled);
         app.room.set_map_tiles(app.host.map_tiles.clone());
         let update = app.host.updates_enabled.then_some(UpdateStatus::Idle);
@@ -1147,6 +1148,7 @@ impl App {
                     return Task::none();
                 }
                 self.window_size = size;
+                self.shell.set_window_width(size.width);
                 if !maximised {
                     self.window_geometry.width = size.width.round() as u32;
                     self.window_geometry.height = size.height.round() as u32;

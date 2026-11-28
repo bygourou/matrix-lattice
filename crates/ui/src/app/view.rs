@@ -16,11 +16,12 @@ impl App {
         } else if self.spaces.main_page_open() {
             self.spaces.view_explore().map(Message::Spaces)
         } else {
-            self.with_call(self.room.view(
+            self.room.view(
                 &self.extensions,
                 &ctx,
                 self.composer.view(&self.extensions, &ctx),
-            ))
+                self.open_call_view(),
+            )
         };
         // The user menu: our name and avatar, the accounts, then the extension items after the
         // built-in ones and the extension badges over the avatar.
@@ -53,7 +54,7 @@ impl App {
                 .room_list
                 .view(&self.extensions, &ctx, self.room_list_title()),
             room,
-            right_panel: self.shell.right_panel_open().then(|| self.right_side()),
+            right_panel: self.shell.right_panel_shown().then(|| self.right_side()),
         };
         let base = self.shell.view(panes);
         // A gradient of the Themes mod is painted behind the shell.
@@ -306,6 +307,7 @@ impl App {
                     &self.extensions,
                     &ctx,
                     self.composer.view(&self.extensions, &ctx),
+                    self.open_call_view(),
                 )
             }
             Screen::Composer => self.composer.view(
@@ -472,7 +474,8 @@ impl App {
                 subs.push(Subscription::run_with(source.clone(), timeline_sub));
                 subs.push(Subscription::run_with(MembersSource(source), members_sub));
             }
-            if self.call_screens.values().any(CallScreen::in_call) {
+            // Frames run for a call and for a lobby whose camera preview is on (see `wants_frames`).
+            if self.call_screens.values().any(CallScreen::wants_frames) {
                 subs.push(Subscription::run_with(
                     FramesSource {
                         key,
