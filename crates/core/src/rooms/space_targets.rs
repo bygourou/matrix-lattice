@@ -141,7 +141,7 @@ async fn move_room(
 }
 
 /// Whether we may send the state event `event` in `room`: our level reaches its required level.
-async fn can_send(room: &Room, event: StateEventType) -> bool {
+pub(super) async fn can_send(room: &Room, event: StateEventType) -> bool {
     room.power_levels()
         .await
         .is_ok_and(|levels| levels.user_can_send_state(room.own_user_id(), event))

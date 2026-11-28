@@ -10,7 +10,9 @@ use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::*;
+use crate::api::rooms::CreateRoomOptions;
 use crate::api::{Area, ErrorKind};
+use crate::rooms::create::create_room;
 use crate::test_util::{self, await_event};
 
 const ROOM: &str = "!room:localhost";
@@ -319,6 +321,96 @@ async fn add_to_space_writes_only_the_target() {
         answer_of(&mut rx, request).await,
         Some(Event::Rooms(RoomsEvt::ActionDone { request }))
     );
+    server.server().verify().await;
+}
+
+/// The bodies of the `createRoom` requests the server received.
+async fn create_bodies(server: &MatrixMockServer) -> Vec<Value> {
+    let requests = server
+        .server()
+        .received_requests()
+        .await
+        .unwrap_or_default();
+    requests
+        .iter()
+        .filter(|req| req.url.path() == "/_matrix/client/v3/createRoom")
+        .map(|req| serde_json::from_slice(&req.body).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn create_in_space_gives_parent_then_adds_child() {
+    let server = MatrixMockServer::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let client = server.client_builder().build().await;
+    let own = client.user_id().unwrap().to_string();
+    let (ctx, mut rx) = synced_ctx(&server, client, dir.path(), fixture(&own)).await;
+    server.mock_create_room().ok().mock_once().mount().await;
+    // The child event in the space; the parent event is part of the creation.
+    expect_space_writes(&server, 1).await;
+    let request = RequestId::next();
+    let options = CreateRoomOptions {
+        name: "Team".to_owned(),
+        space: Some(RoomId::from(SPACE_EDITABLE)),
+        ..Default::default()
+    };
+
+    create_room(request, options, &ctx).await;
+
+    assert!(matches!(
+        await_event(&mut rx, TIMEOUT, |evt| matches!(
+            evt,
+            Event::Rooms(RoomsEvt::RoomCreated { request: got, .. }) if *got == request
+        ))
+        .await,
+        Some(Event::Rooms(RoomsEvt::RoomCreated { .. }))
+    ));
+    let bodies = create_bodies(&server).await;
+    assert_eq!(bodies.len(), 1, "exactly one createRoom request");
+    let parent = bodies[0]["initial_state"]
+        .as_array()
+        .and_then(|events| {
+            events
+                .iter()
+                .find(|event| event["type"] == "m.space.parent")
+        })
+        .expect("the room names the space as its parent");
+    assert_eq!(parent["state_key"], SPACE_EDITABLE);
+    assert_eq!(parent["content"]["canonical"], true);
+    server.server().verify().await;
+}
+
+#[tokio::test]
+async fn create_in_space_we_cannot_edit_is_forbidden_and_creates_nothing() {
+    let server = MatrixMockServer::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let client = server.client_builder().build().await;
+    let own = client.user_id().unwrap().to_string();
+    let (ctx, mut rx) = synced_ctx(&server, client, dir.path(), fixture(&own)).await;
+    Mock::given(method("POST"))
+        .and(path("/_matrix/client/v3/createRoom"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "room_id": "!new:localhost" })),
+        )
+        .expect(0)
+        .mount(server.server())
+        .await;
+    let request = RequestId::next();
+    let options = CreateRoomOptions {
+        name: "Team".to_owned(),
+        space: Some(RoomId::from(SPACE_READONLY)),
+        ..Default::default()
+    };
+
+    create_room(request, options, &ctx).await;
+
+    assert!(matches!(
+        answer_of(&mut rx, request).await,
+        Some(Event::Error {
+            kind: ErrorKind::Forbidden,
+            ..
+        })
+    ));
     server.server().verify().await;
 }
 

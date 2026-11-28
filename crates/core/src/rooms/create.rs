@@ -4,14 +4,18 @@ use matrix_sdk::ruma::OwnedUserId;
 use matrix_sdk::ruma::api::client::room::Visibility;
 use matrix_sdk::ruma::api::client::room::create_room::v3::{Request, RoomPreset};
 use matrix_sdk::ruma::events::InitialStateEvent;
+use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::events::room::encryption::RoomEncryptionEventContent;
 use matrix_sdk::ruma::events::room::join_rules::{JoinRule, RoomJoinRulesEventContent};
+use matrix_sdk::ruma::events::space::parent::SpaceParentEventContent;
 use matrix_sdk::{Client, Room};
 
 use crate::api::rooms::{CreateRoomOptions, RoomAccess};
 use crate::api::{Event, RequestId, RoomId, RoomsEvt, UserId};
 use crate::ctx::CoreCtx;
 
+use super::space_manage::{parse_room, route_of, write_child};
+use super::space_targets::can_send;
 use super::{RoomsError, report};
 
 /// Creates a room; answers `RoomsEvt::RoomCreated`.
@@ -51,13 +55,34 @@ pub(super) async fn create_dm(request: RequestId, user: UserId, ctx: &CoreCtx) {
     }
 }
 
-/// Sends the creation request built from `options`.
+/// Sends the creation request built from `options`. With `options.space`, the room is created
+/// with `m.space.parent` (canonical, as Element does) and then added to the space with
+/// `m.space.child`. We must be allowed to edit the space, which is checked before the creation.
 async fn send_create(client: &Client, options: CreateRoomOptions) -> Result<Room, RoomsError> {
-    let request = room_request(options)?;
-    client
+    let Some(space) = options.space.clone() else {
+        return client
+            .create_room(room_request(options)?)
+            .await
+            .map_err(RoomsError::from_sdk);
+    };
+    let space_id = parse_room(&space)?;
+    let space_room = client.get_room(&space_id).ok_or(RoomsError::RoomNotFound)?;
+    if !can_send(&space_room, StateEventType::SpaceChild).await {
+        return Err(RoomsError::NotEditable);
+    }
+    let via = route_of(&space_room, &space_id).await;
+    let mut request = room_request(options)?;
+    let mut parent = SpaceParentEventContent::new(via);
+    parent.canonical = true;
+    request
+        .initial_state
+        .push(InitialStateEvent::new(space_id, parent).to_raw_any());
+    let room = client
         .create_room(request)
         .await
-        .map_err(RoomsError::from_sdk)
+        .map_err(RoomsError::from_sdk)?;
+    write_child(&space_room, &room_id(&room), false).await?;
+    Ok(room)
 }
 
 /// Builds the `createRoom` request. The homeserver's default room version is used:

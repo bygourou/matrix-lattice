@@ -287,8 +287,13 @@ impl App {
 
     /// Opens the create-a-room dialog and focuses its name field.
     pub(super) fn open_create_room(&mut self) -> Task<Message> {
+        // A room made while a space is shown joins that space (as Element's create-room does).
+        let space = match self.spaces.scope() {
+            SpaceScope::Space(space) => Some(space.clone()),
+            SpaceScope::Home { .. } => None,
+        };
         self.open_dialog(Overlay::CreateRoom, |dialogs| {
-            dialogs.create_room.open();
+            dialogs.create_room.open_in(space);
             screens::dialogs::create_room::State::focus_task()
                 .map(screens::dialogs::Message::CreateRoom)
         })

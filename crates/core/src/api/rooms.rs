@@ -1319,6 +1319,9 @@ pub struct CreateRoomOptions {
     pub alias: Option<String>,
     /// Users to invite at creation.
     pub invite: Vec<UserId>,
+    /// The space the room joins: the room gets `m.space.parent`, and the space `m.space.child`
+    /// for it. We must be allowed to send `m.space.child` in the space, else nothing is created.
+    pub space: Option<RoomId>,
 }
 
 /// What can be seen of a room we are not in.
