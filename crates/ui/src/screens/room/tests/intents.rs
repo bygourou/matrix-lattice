@@ -634,3 +634,17 @@ fn accept_invite_queues_command() {
         "{outbox:?}"
     );
 }
+
+#[test]
+fn accept_of_a_verification_request_tile_queues_the_intent() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let flow = lattice_core::api::crypto::VerificationFlow {
+        user: UserId::from("@alice:lattice.test"),
+        flow_id: "$request".to_owned(),
+    };
+    let _ = state.update(Message::Tile(tiles::Message::AcceptVerification(
+        flow.clone(),
+    )));
+    assert_eq!(state.take_intents(), [Intent::AcceptVerification(flow)]);
+}

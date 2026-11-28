@@ -298,6 +298,8 @@ pub enum Intent {
     NewRoom,
     /// Files were dropped on the room: upload them (the upload dialog is 6.5b).
     UploadFiles(Vec<std::path::PathBuf>),
+    /// Accept an in-room verification request (its tile): the verification screen takes it.
+    AcceptVerification(lattice_core::api::crypto::VerificationFlow),
     /// Reply to an event (the composer is 6.5a).
     Reply(EventKey),
     /// Edit one of the user's events (the composer is 6.5a).

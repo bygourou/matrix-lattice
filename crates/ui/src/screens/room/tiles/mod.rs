@@ -273,6 +273,9 @@ pub enum Message {
     OpenLink(String),
     /// A permalink (a pill or a link to an event) was clicked. The room view routes it.
     OpenPermalink(String),
+    /// Accept of an in-room verification request (`m.key.verification.request`): the room view
+    /// routes it to the verification screen.
+    AcceptVerification(lattice_core::api::crypto::VerificationFlow),
     /// A decode of a picture answered.
     Image(TimelineItemId, image::Message),
     /// The cache file of a picture was read (empty when it could not be read).

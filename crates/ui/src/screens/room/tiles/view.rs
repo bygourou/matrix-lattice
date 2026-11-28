@@ -2,6 +2,35 @@ use iced::widget::column;
 
 use super::*;
 
+/// The msgtype of an in-room verification request.
+const VERIFICATION_REQUEST: &str = "m.key.verification.request";
+
+/// An in-room verification request: its text, and Accept while it is someone else's. The
+/// verification screen ignores an Accept of a request it does not hold (ended or answered).
+fn verification_request<'a>(event: &EventItem, tokens: &Tokens) -> Element<'a, Message> {
+    let from = event
+        .sender_name
+        .clone()
+        .unwrap_or_else(|| event.sender.as_str().to_owned());
+    let mut tile = column![
+        text(t!("w6-app-verify-request", from = from.as_str()))
+            .size(tokens.font.size_body_md)
+            .color(tokens.colors.text_primary)
+    ]
+    .spacing(tokens.space.x1);
+    if let (false, EventKey::Remote(id)) = (event.is_own, &event.key) {
+        let flow = lattice_core::api::crypto::VerificationFlow {
+            user: event.sender.clone(),
+            flow_id: id.as_str().to_owned(),
+        };
+        tile = tile.push(button::primary(
+            &t!("w6-room-accept"),
+            Some(Message::AcceptVerification(flow)),
+        ));
+    }
+    tile.into()
+}
+
 impl State {
     /// Renders the tile of `item` in `room`, with the W0.7 tile overlays. Returns an empty
     /// element for a row hidden in a collapsed group.
@@ -219,6 +248,9 @@ impl State {
                 self.maps.picture(geo_uri),
                 tokens,
             ),
+            MessageKind::Other { msgtype } if msgtype == VERIFICATION_REQUEST => {
+                verification_request(event, tokens)
+            }
             MessageKind::Other { .. } => plain_body(event, tokens),
         }
     }
