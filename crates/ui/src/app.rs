@@ -1528,6 +1528,15 @@ impl App {
 /// until the window closes. The window does not close by itself on a close request: the app hides
 /// it (tray) or quits.
 pub fn run(cores: Vec<CoreHandle>, host: Host) -> iced::Result {
+    application(cores, host).run()
+}
+
+/// The app as an iced program that is not run yet: [`run`] runs it in a window, and the drive
+/// harness (W15, feature `drive`) hands it to a headless emulator instead.
+pub fn application(
+    cores: Vec<CoreHandle>,
+    host: Host,
+) -> iced::Application<impl iced::Program<Theme = iced::Theme>> {
     let settings = window_settings(&host.window);
     let host = Mutex::new(Some(host));
     iced::application(
@@ -1546,7 +1555,6 @@ pub fn run(cores: Vec<CoreHandle>, host: Host) -> iced::Result {
     .subscription(App::subscription)
     .exit_on_close_request(false)
     .settings(app_settings())
-    .run()
 }
 
 /// The application settings: the app id is the window class on X11 and the Wayland `app_id`, so

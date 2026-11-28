@@ -13,12 +13,16 @@ default = []
 aw = ["dep:iced_aw"]
 # In-app video player (W5.10), D28: off by default in ui; app enables it (needs GStreamer system libs).
 video = ["dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
+# The drive harness (W15): the headless emulator and the widget-tree dump. The app's `drive`
+# feature (`--drive <dir>`) and the gallery use it; release builds never see it.
+drive = ["dep:iced_test"]
 
 [dependencies]
 brand.workspace = true
 core.workspace = true
 iced.workspace = true
 iced_aw = { workspace = true, optional = true }
+iced_test = { workspace = true, optional = true }
 image.workspace = true
 blurhash.workspace = true
 syntect.workspace = true
