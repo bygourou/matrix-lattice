@@ -52,7 +52,6 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
 `~/Desktop/element-rust-git-backup-2026-11-27` (copy of .git before repair), `~/Desktop/lattice-w8-crashed-src.tgz`.
 
 ## State 2026-11-28 evening (read this first after a compaction)
-- main = `381b0a6`. Last full green: core 1807 (--ship 1941), ui 3736, gallery 883, app 22.
 - Done today: W14 multi-account (all phases); W13 T5-T7; W15 live-QA harness (`tools/drive`, guide
   `plan/live-qa/README.md`); W16 parity 16.1-16.7 and 16.9 a-e (legacy 1:1 calls, live interop pending);
   live QA waves 1-4 (timeline, composer, room list, media, user settings, room settings, E2EE, spaces, calls,
@@ -68,7 +67,7 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
 - Next: one Sonnet pilot via `tools/pi-session` for: the open calls items + wave 5 (search, multi-account,
   auth, location 16.8, mods) + live re-check of merged fixes. Then 16.9f live interop with Element Web,
   then release 9.8 (changelog, version bump, signing, dry run).
-- Em: restart Pi Web from a fresh terminal (after lanes finish) so `PI_WEB_IDLE_TIMEOUT_MS=7200000`
+- Em: restart Pi Web from a fresh terminal (nothing running now) so `PI_WEB_IDLE_TIMEOUT_MS=7200000`
   (~/.bashrc) applies. Leftover test session "Test session from the lead" can be deleted.
 - Open decisions: none new. Known: three flaky extras logout tests (open-points); the font family override
   (Appearance) is not built; contract request w16-1 declined.
