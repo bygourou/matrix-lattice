@@ -1,7 +1,7 @@
 # Contract requests
 
 A workstream that needs a type, command, event or extension hook owned by another
-workstream asks for it here instead of editing the owner's file (`plan/ownership.txt`).
+workstream asks for it here instead of editing the owner's files.
 Every workstream may write in this folder.
 
 ## One request = one file

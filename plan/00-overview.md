@@ -93,7 +93,7 @@ account, auto-update, Flatpak), M4 calls (W8). M1 and M2 are done; see `open-poi
 ## Harness (how agents work)
 
 See the doc index in `AGENTS.md`. Orchestrators follow `docs/roles/orchestrator.md`.
-Guards: the edit hook and `tools/check-ownership` enforce `plan/ownership.txt` (D19).
+Guards: `tools/hooks/guard-cargo` blocks direct cargo. The ownership guard was removed (D35): one lead schedules lanes.
 Haiku subagents stay under 100k tokens: a task touches ≤ 6 files and ≤ ~800 lines; if a
 subagent hits the limit, the orchestrator splits the task, never raises the budget.
 

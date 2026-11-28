@@ -1,5 +1,4 @@
-# W0.5: fmt, clippy -D warnings and tests on the 3 OSes, sccache cache (D13), and the
-# ownership check on PRs from ws/* branches (D19).
+# W0.5: fmt, clippy -D warnings and tests on the 3 OSes, sccache cache (D13).
 name: CI
 
 on:
@@ -26,19 +25,6 @@ jobs:
       - run: cargo fmt --all --check
       - name: Translations are up to date (docs/rules/ui.md)
         run: python3 tools/import_element_i18n.py --check
-
-  ownership:
-    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'ws/')
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Check that the branch only touches its workstream's files
-        run: |
-          git fetch origin main:main
-          git checkout -B "$GITHUB_HEAD_REF"
-          tools/check-ownership
 
   test:
     strategy:

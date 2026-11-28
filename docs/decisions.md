@@ -73,10 +73,10 @@ decision to W9 (or ask Em).
   passphrase stored in the keyring next to the matrix-sdk store passphrase.
 - **D19** Ownership is per workstream (`plan/ownership.txt`), enforced by the edit hook
   and by `tools/check-ownership` before each commit (catches writes done through Bash).
-  Shared skeleton files created by W0 belong to W9 afterwards.
+  Shared skeleton files created by W0 belong to W9 afterwards. Superseded by D35 (ownership hook and lists removed).
 - **D20** Orchestrators commit each task on their own `ws/` branch (approved by Em,
   2026-11-04). Never on `main` (except the W0 lead and W9 merges), never push, never
-  open a PR/MR unless Em asks. Implementers and reviewers never commit.
+  open a PR/MR unless Em asks. Implementers and reviewers never commit. Superseded in part by D35: implementers commit on their own `ws/` branch.
 - **D29** Auto-update (`updater` feature) is off in default builds: it pulls a second reqwest
   (0.12, blocking) via cargo-packager-updater, and no update channel exists yet. It ships dormant
   (no check without `update_manifest_url` + `update_pubkey`; never under Flatpak/Snap/distro
@@ -100,3 +100,4 @@ decision to W9 (or ask Em).
   rules, threads activity centre, pin/move to space in the room list, the rich-text toolbar (lists, code blocks,
   pills), compact layout, custom emoji in chat effects, live location checked on a real server, legacy 1:1 VoIP
   (8.6). No welcome/onboarding tour. Upload confirm stays out (D31).
+- **D35** Process (Em, 2026-11-28): ownership hook and lists removed (one lead schedules lanes); any edit method allowed; implementers commit on their own ws/ branch, only the lead merges into main; reviewer pass only for risky changes (data loss, crypto, concurrency, persistence); generated translations are not committed in lanes (tools/merge-lane regenerates them).

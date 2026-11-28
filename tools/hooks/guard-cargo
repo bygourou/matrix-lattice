@@ -77,9 +77,4 @@ if is_heavy_cargo "$cmd"; then
   echo "Blocked: run heavy cargo commands through tools/cargo (e.g. tools/cargo build -p core) or tools/check: a machine-wide lock lets only one build run at a time. Use a 600000 ms timeout; exit 75 means the lock was busy, run it again." >&2
   exit 2
 fi
-if printf '%s' "$cmd" | grep -qE '(^|[;&|(`]|&&|\|\|)\s*(sed\s+(-[a-zA-Z]*i|--in-place)|perl\s+-[a-zA-Z]*i)' \
-   && printf '%s' "$cmd" | grep -qE '\.(rs|toml)\b'; then
-  echo "Blocked: edit .rs/.toml files with the Edit/Write tools, not sed -i/perl -i (AGENTS.md rule 1: the ownership hook only sees Edit/Write)." >&2
-  exit 2
-fi
 exit 0

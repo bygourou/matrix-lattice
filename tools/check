@@ -34,6 +34,12 @@ if [ "$ship" = 1 ]; then
     platform) features=tray,audio,camera,screen-capture ;;
   esac
 fi
+# app's default features include calls (clang + libwebrtc, the slowest build): a plain app check
+# builds without them; --ship builds the release set (the defaults).
+nodefault=0
+if [ "$crate" = app ] && [ -z "$features" ]; then
+  [ "$ship" = 1 ] || { nodefault=1; features=tray,audio; }
+fi
 if [ "${LATTICE_SLOT_HELD:-}" != 1 ]; then exec tools/cargo --exec "$self" "${orig[@]}"; fi
 mkdir -p target/check; log="target/check/$crate${target:+-$target}${features:+-${features//,/-}}.log"; : > "$log"
 
@@ -55,7 +61,8 @@ if { [ "$crate" = ui ] || [ "$crate" = gallery ]; } && grep -rnE 'Color::from_rg
 fi
 
 tflag=(); [ -n "$target" ] && tflag=(--target "$target")
-fflag=(); [ -n "$features" ] && fflag=(--features "$features")
+fflag=(); [ "$nodefault" = 1 ] && fflag=(--no-default-features)
+[ -n "$features" ] && fflag+=(--features "$features")
 t0=$SECONDS
 if ! tools/cargo clippy --locked -p "$crate" --all-targets "${tflag[@]}" "${fflag[@]}" --message-format=short -q -- -D warnings >>"$log" 2>&1; then
   echo "FAIL clippy ($crate):"

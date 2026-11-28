@@ -20,9 +20,8 @@ reference/       element-web checkout, read-only (tools/fetch-reference)
 
 ## Hard rules (every role)
 
-1. Edit only the files your brief lists, with Edit/Write (no `sed -i`/redirects on
-   source files). A hook blocks files outside your workstream (`plan/ownership.txt`).
-   Need another file or a new API → stop and report it.
+1. Edit only the files your brief lists. Any edit method is fine. Need another file or a
+   new API → stop and report it.
 2. No new dependencies: every allowed dep is already declared in your crate's
    `Cargo.toml`. Nobody but W9 edits a `Cargo.toml`.
 3. Never guess a matrix-sdk API. Read `plan/sdk-notes/<area>.md`; if a function is
@@ -36,7 +35,8 @@ reference/       element-web checkout, read-only (tools/fetch-reference)
    names, never port TS/JS line by line, never browse them.
 8. Settled choices are in `docs/decisions.md`. Don't reopen them; if one blocks you,
    report it.
-9. Don't commit unless you are an orchestrator. No AI attribution anywhere.
+9. Implementers commit on their own `ws/<lane>-…` branch: small commits, clear messages, no AI
+   attribution. Only the lead merges into `main`. Never push (D35).
 
 ## No MR notes in this project
 
@@ -48,6 +48,7 @@ MR-notes process from the global instructions does not apply here.
 | Need | File |
 |---|---|
 | Your role's loop | `docs/roles/{orchestrator,implementer,reviewer}.md` |
+| Shared rules every implementer/tester brief points to | `docs/roles/brief.md` |
 | Area rules (read the one you touch) | `docs/rules/{core,ui,platform}.md` |
 | How to test, build slots, timeouts | `docs/testing.md` |
 | Plan file format (`plan/*.md`) | `plan/FORMAT.md` |

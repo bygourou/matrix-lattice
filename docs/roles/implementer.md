@@ -14,15 +14,17 @@ You get one brief. It is the whole task: do it, nothing else.
 3. Run `tools/check -p <crate> <filter>` until it prints `OK` (build slots: `docs/testing.md`;
    write all the code and tests first, then check; fix every reported error before checking again). For UI, also
    `tools/ui-dump <page>` and compare with the brief.
-4. Report, in ≤ 15 lines: files changed, what each change does, check result, anything
+4. Commit on your own `ws/<lane>-…` branch: small commits, clear messages, no AI attribution.
+   Never merge into `main`, never push.
+5. Report in the line count the brief gives (default ≤ 15 lines): files changed, what each change does, check result, anything
    not done or unsure.
 
 Stop and report instead of improvising when:
 - you need a file outside the list, a new dependency, or a change in an `api/` file you
-  don't own (the hook will also block you);
+  don't own;
 - the SDK has no call matching the sdk-notes, or behaves differently;
 - the brief contradicts itself, a rule or `docs/decisions.md`;
 - the same check fails 3 times for a reason you don't understand.
 
-Never: change `Cargo.toml`, silence a lint with `#[allow]` without saying so in
+Never: commit to `main`, push, change `Cargo.toml`, silence a lint with `#[allow]` without saying so in
 your report, delete or weaken a test to make it pass, add a TODO instead of doing the job.

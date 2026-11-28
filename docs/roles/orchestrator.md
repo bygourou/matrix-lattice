@@ -32,10 +32,10 @@ A feature is one user-visible slice, small enough for one commit (touches <= ~10
    the same crate, and a core implementer never runs alongside a ui or gallery one.
 4. Builds are the bottleneck (build slots and timeouts: `docs/testing.md`): implementers run only filtered
    tests (`tools/check -p <crate> <filter>`); you run the full check of each touched crate
-   once per feature. Then a `haiku-reviewer` with the brief and the file list (`git add -N
-   <new files>` first); skip it for docs-only or < 30-line mechanical changes. Failing:
+   once per feature. Run a `haiku-reviewer` (brief and file list, `git add -N <new files>` first) only for risky
+   changes: data loss, crypto/E2EE, concurrency, persistence, security. Small UI fixes merge after green checks. Failing:
    send the failure lines back to the same implementer, max 2 rounds, then fix or re-split.
-5. `tools/check-ownership`, merge `main` into your branch, then commit
+5. Merge `main` into your branch, then commit
    `<what the feature is>` on your `ws/` branch (D20, AGENTS rule 9). Add one line to
    `plan/features.md` (format: `plan/FORMAT.md`); put any gap or deviation in `plan/open-points.md`.
 6. Report the feature to the lead (W9) with `SendMessage` to the session **"Rust Element

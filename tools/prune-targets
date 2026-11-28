@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Frees disk: deletes the build output of worktrees that have no build or drive session running,
+# and main's incremental cache. Sources, commits and drive data (target/drive) are kept.
+# Usage: tools/prune-targets [--all] [--dry-run]
+#   default: only worktrees whose branch is fully merged into main (idle lanes)
+#   --all: every worktree except the main checkout
+set -uo pipefail
+cd "$(dirname "$0")/.."
+all=0; dry=0
+for a in "$@"; do case "$a" in --all) all=1 ;; --dry-run) dry=1 ;; *) echo "usage: tools/prune-targets [--all] [--dry-run]" >&2; exit 2 ;; esac; done
+main=$(pwd)
+busy() { pgrep -f "$1/(target|tools)" >/dev/null; }
+git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt; do
+  [ "$wt" = "$main" ] && continue
+  [ -d "$wt/target/debug" ] || continue
+  if busy "$wt"; then echo "skip $wt (build or session running)"; continue; fi
+  br=$(git -C "$wt" branch --show-current)
+  if [ "$all" = 0 ] && [ -n "$(git log --oneline "main..$br" 2>/dev/null | head -1)" ]; then
+    echo "skip $wt ($br has unmerged commits; --all to prune anyway)"; continue
+  fi
+  size=$(du -sh "$wt/target/debug" | cut -f1)
+  [ "$dry" = 1 ] && { echo "would free $size in $wt"; continue; }
+  rm -rf "$wt/target/debug" && echo "freed $size in $wt"
+done
+if [ -d target/debug/incremental ] && ! busy "$main"; then
+  [ "$dry" = 1 ] && echo "would free $(du -sh target/debug/incremental | cut -f1) incremental in main" \
+    || { echo "freed $(du -sh target/debug/incremental | cut -f1) incremental in main"; rm -rf target/debug/incremental; }
+fi
+df -h . | awk 'NR==2 {print "free: " $4}'

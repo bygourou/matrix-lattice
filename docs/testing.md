@@ -12,6 +12,8 @@ and a short excerpt when red; the full output is in a log file you grep, never c
 | 5 | `tools/e2e [test]` | minutes | orchestrators/W9 only: real Synapse + MAS in docker (`testing/`), tests in `testing/e2e/`. Log: `target/e2e.log` |
 | 6 | `tools/perf [ui\|core]` | ~2 min | W9: performance budgets as `PERF` lines (over budget = warning, not failure) |
 | 7 | `tools/drive start <name> --user alice`, then `tools/drive <name> <cmd>` | ~20 lines per reply | W15 live QA: the real app, headless, driven from bash (`tools/drive` lists every command). Campaign: `plan/live-qa/` |
+| 8 | `tools/merge-lane <branch>...` | ~6 lines | lead only: merge lanes into main, resolve translation/plan conflicts, regenerate i18n, run the checks once |
+| 9 | `tools/prune-targets [--all] [--dry-run]` | ~5 lines | free disk: build output of idle merged worktrees (`tools/cargo` refuses to build under 20 GB free) |
 
 `tools/check -p core --ship` and `tools/check -p ui --ship` also check the features that ship by default
 (core: calls, search-index; ui: video), which the plain run skips. Run both before merging changes under them.
@@ -36,3 +38,6 @@ all its steps): use a 600000 ms Bash timeout, and on `BUSY` (exit 75) just run t
 - `ui-dump` scripts can `type`, `click "<label>"`, `key` and `scroll`. Buttons and their
   disabled state are not in the dump (iced doesn't report them): click a button by its
   label text, and check its effect in the next dump.
+
+`tools/check -p app` builds app without its `calls`/`video`/`search-index` defaults (fast); `--ship` builds the
+release feature set. Run the full set once per group of merges (`tools/merge-lane` does), not after each commit.

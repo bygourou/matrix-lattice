@@ -57,16 +57,18 @@ Every reply also lists new toasts as `toast: "..."` (the bottom-right notices).
 - Text in `find` may come from the room list, not the timeline: check the pane you mean.
 
 ## Isolation (wave 2+)
-- Other testers run at the same time. Do not use General unless a check needs a public room: alice creates
-  `<area>-qa` (private), invites bob, bob accepts. Prefix every message with `<area>-<n>`.
+- Each area uses fresh users: `tools/drive start <area>-a --user <area>a --fresh` (registered automatically),
+  not the shared alice/bob. Only checks that need the seeded rooms use alice and bob.
+- Other testers run at the same time. Do not use General unless a check needs a public room: `<area>a` creates
+  `<area>-qa` (private), invites `<area>b`, which accepts. Prefix every message with `<area>-<n>`.
 - The room list preview also matches `find`/`wait`: check the x of the match (room list x < 390, timeline > 390).
 - Dismiss the "Verify this device" banner with `click "Later"` right after start.
 - The DM alice↔bob is a real DM (People filter) since `m.direct` is seeded.
 
 ## Rules
-- One area per tester. At most two sessions, named `<area>-alice` and `<area>-bob`.
+- One area per tester. At most two sessions, named `<area>-a` and `<area>-b` (fresh users; alice/bob only for seeded-room checks).
 - Never edit code, plan files or config. Only write your report file.
-- Use only the test accounts `alice` and `bob` (password `<user>-password`). Never the real accounts of anyone.
+- Use only the test accounts: fresh `<area>a`/`<area>b` (password `<user>-password`), and alice/bob only for seeded-room checks. Never the real accounts of anyone.
 - Keep your screenshots under `target/drive/<session>/shots/` (the tool puts them there).
 
 ## Report: `plan/live-qa/<area>.md`

@@ -25,6 +25,8 @@ if [ -n "$free_gb" ] && [ "$free_gb" -lt "$min_free" ]; then
   exit 1
 fi
 slots=${LATTICE_BUILD_SLOTS:-2}
+# sccache keeps at most this much (its server reads it at start; default 15G, was 40G).
+export SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-15G}
 wait_s=${LATTICE_LOCK_WAIT:-540}
 lockdir="${XDG_RUNTIME_DIR:-/tmp}/lattice-build"
 # Sandboxed sessions see $lockdir read-only: flock works on a read-only open, so the lock
