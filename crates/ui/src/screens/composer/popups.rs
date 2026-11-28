@@ -130,6 +130,7 @@ impl State {
     /// underline nothing, then checks the text again.
     pub fn set_spell_checker(&mut self, checker: Option<Arc<SpellChecker>>) {
         self.spell = checker;
+        self.spell_scan = None;
         self.recheck_spelling();
     }
 
@@ -366,8 +367,10 @@ impl State {
             .flat_map(|source| self.editor.decorations(source).iter())
             .map(|pill| pill.range.clone())
             .collect();
-        let items: Vec<Decoration> = (*checker)(&text)
-            .into_iter()
+        let scan = rescan(self.spell_scan.as_ref(), &text, &*checker);
+        let items: Vec<Decoration> = scan
+            .found
+            .iter()
             .filter(|word| {
                 !pills
                     .iter()
@@ -377,12 +380,13 @@ impl State {
             .enumerate()
             .map(|(index, range)| Decoration {
                 id: index as u64,
-                range,
+                range: range.clone(),
                 severity: Severity::Error,
                 stroke: Stroke::Squiggly,
                 tooltip: None,
             })
             .collect();
+        self.spell_scan = Some(scan);
         if let Err(err) = self.editor.set_decorations(SPELLING, items) {
             tracing::debug!(%err, "cannot mark the misspelled words");
             self.editor.clear_decorations(SPELLING);

@@ -193,6 +193,8 @@ pub struct State {
     /// The spell suggester of the misspelled words, `None` while there is none (see
     /// [`State::set_spell_suggester`]).
     spell_suggest: Option<Arc<SpellSuggester>>,
+    /// The last check of the text by the spell checker (see [`rescan`]), `None` until one ran.
+    spell_scan: Option<SpellScan>,
     /// The popover of replacements for the misspelled word clicked, while it is open.
     spelling_popup: Option<SpellingPopup>,
     /// The popover of an external source (the Autocorrect mod), while it is open: its items are
@@ -226,6 +228,96 @@ pub struct State {
     /// The recording bar, while a voice message is recorded (see [`State::set_recording`]). The
     /// text field is not drawn meanwhile.
     recording: Option<RecordingView>,
+}
+
+/// The last full result of the spell checker: the text it checked, and the ranges it returned for
+/// that text, before the pill filter and the cap of [`MAX_DECORATIONS`].
+#[derive(Debug)]
+pub(super) struct SpellScan {
+    text: String,
+    found: Vec<Range<usize>>,
+}
+
+/// The misspelled ranges of `text`, as `check` returns them, from the previous scan `prev` of an
+/// earlier text. Only the words between the first and the last change are passed to `check`: the
+/// text is widened to whitespace on both sides, so no word is cut. The ranges outside those words
+/// are kept (moved when the length changed). The result is in text order, as `check` gives it for
+/// the whole text, when the checker judges each word on its own.
+pub(super) fn rescan(prev: Option<&SpellScan>, text: &str, check: &SpellChecker) -> SpellScan {
+    let Some(prev) = prev else {
+        return SpellScan {
+            text: text.to_owned(),
+            found: check(text),
+        };
+    };
+    let old = prev.text.as_str();
+    // The bytes before `lo` and after `hi` are the same in both texts.
+    let prefix = old
+        .bytes()
+        .zip(text.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let room = old.len().min(text.len()) - prefix;
+    let mut suffix = old
+        .bytes()
+        .rev()
+        .zip(text.bytes().rev())
+        .take(room)
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !text.is_char_boundary(text.len() - suffix) || !old.is_char_boundary(old.len() - suffix) {
+        suffix -= 1;
+    }
+    let mut lo = prefix;
+    while !text.is_char_boundary(lo) || !old.is_char_boundary(lo) {
+        lo -= 1;
+    }
+    let mut hi = text.len() - suffix;
+    while text[..lo]
+        .chars()
+        .next_back()
+        .is_some_and(|c| !c.is_whitespace())
+    {
+        lo -= 1;
+        while !text.is_char_boundary(lo) {
+            lo -= 1;
+        }
+    }
+    while text[hi..]
+        .chars()
+        .next()
+        .is_some_and(|c| !c.is_whitespace())
+    {
+        hi += text[hi..].chars().next().map_or(1, char::len_utf8);
+    }
+    // The bytes after `hi` are the same in both texts: they end at the same distance from the end.
+    let tail = text.len() - hi;
+    let old_hi = old.len() - tail;
+    let mut found: Vec<Range<usize>> = prev
+        .found
+        .iter()
+        .filter_map(|range| {
+            if range.end <= lo {
+                Some(range.clone())
+            } else if range.start >= old_hi {
+                Some(range.start - old_hi + hi..range.end - old_hi + hi)
+            } else {
+                None
+            }
+        })
+        .collect();
+    if lo < hi {
+        found.extend(
+            check(&text[lo..hi])
+                .into_iter()
+                .map(|range| range.start + lo..range.end + lo),
+        );
+    }
+    found.sort_by_key(|range| range.start);
+    SpellScan {
+        text: text.to_owned(),
+        found,
+    }
 }
 
 /// The popover of a click on a misspelled word: the word and its range in the text, and the
@@ -360,6 +452,7 @@ impl State {
             next_pill: 0,
             spell: None,
             spell_suggest: None,
+            spell_scan: None,
             spelling_popup: None,
             external_popup: None,
             text_revision: 0,
