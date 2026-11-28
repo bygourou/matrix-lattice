@@ -24,8 +24,7 @@ calls = [
     "dep:getrandom",
     "matrix-sdk/experimental-send-custom-to-device",
 ]
-# Legacy 1:1 VoIP over `m.call.*` (W8.6).
-voip-legacy = ["dep:webrtc"]
+# Legacy 1:1 VoIP (`m.call.*`, 16.9) is part of `calls`: it uses LiveKit's libwebrtc, no second stack.
 
 [dependencies]
 brand.workspace = true
@@ -55,7 +54,6 @@ image.workspace = true
 blurhash.workspace = true
 rqrr.workspace = true
 livekit = { workspace = true, optional = true }
-webrtc = { workspace = true, optional = true }
 
 # End-to-end tests against testing/ (W9.3): ignored by default, run with tools/e2e.
 [[test]]
