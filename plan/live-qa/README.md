@@ -11,10 +11,13 @@ Run everything from the repo root. Each command prints a short reply (at most 20
 - Always stop your sessions at the end, even after a failure.
 
 ## Commands (`tools/drive <name> <cmd>`)
-- `tree [N]`: on-screen texts, inputs, scrollables. Example: `tools/drive x-alice tree 20`
+- `tree [N]`: on-screen texts, inputs, scrollables, and icon buttons with no text as `button (icon) @x,y WxH`. Example: `tools/drive x-alice tree 20`
 - `find "text"`: count of matches with bounds. Example: `... find "Welcome"`
 - `click "text" [nth]`: click a text (exact, else containing). Example: `... click "Continue"`
 - `click X Y`: click a point. Example: `... click 906 180`
+- `rclick "text" [nth]` / `rclick X Y`: right-click (opens context menus, e.g. a room row). Example: `... rclick "General"`
+- `hover "text" [nth]` / `hover X Y`: rest the pointer there, then list what appeared (hover-only buttons on timeline rows). Example: `... hover "hello" 2`
+- `drag X1 Y1 X2 Y2`: left press at the first point, move in 5 steps, release. Example: `... drag 200 400 200 300`
 - `click "#input" [nth]`: focus a text input. Example: `... click "#input" 1`
 - `type "text"`: type into the focused input. Example: `... type "polish ok"`
 - `key <name> [ctrl|shift|alt|cmd]...`: Example: `... key enter`, `... key a ctrl`
@@ -35,7 +38,7 @@ Every reply also lists new toasts as `toast: "..."` (the bottom-right notices).
 
 ## Tips
 - Run `tree` before you click, to get the exact texts and bounds.
-- Icon buttons have no text: click their centre, from the tree bounds `@x,y WxH` (centre = x+W/2, y+H/2).
+- Icon buttons have no text: click their centre, from the tree bounds `@x,y WxH` (centre = x+W/2, y+H/2). Labelled ones show as `label "…"`, unlabelled ones as `button (icon)`.
 - Use `wait "text"` or `gone "text"` instead of `sleep`. `sleep` is for "nothing happens" checks.
 - `shot` only when it helps: a bug, a layout question, or a result you must show. Note the path.
 - The composer has no text in `tree`: click its position (the bar at the bottom of the timeline) or the `Send message` button.

@@ -31,6 +31,12 @@ const CATCH_UP_ROUNDS: usize = 16;
 const IDLE: Duration = Duration::from_millis(150);
 /// A command never waits longer than this for the UI to settle.
 const SETTLE_CAP: Duration = Duration::from_secs(3);
+/// A hover sends frames this far apart, `HOVER_FRAMES` times: iced shows a tooltip after half a
+/// second of rest, so the frames last longer than that.
+const HOVER_FRAME: Duration = Duration::from_millis(100);
+const HOVER_FRAMES: usize = 8;
+/// A drag moves the pointer in this many steps.
+const DRAG_STEPS: u8 = 5;
 
 /// A widget that is on screen: its kind, label and the part of its bounds that is visible.
 struct Seen {
@@ -205,7 +211,7 @@ where
             let _ = writeln!(reply, "toast: {:?}", clip(&text));
         }
         // `tree N` asks for N nodes: its own limit applies, not the reply cap.
-        if line.trim_start().starts_with("tree") {
+        if is_tree_command(line) {
             return reply;
         }
         cap_lines(reply)
@@ -220,7 +226,10 @@ where
         let rest = &args[1..];
         match command.as_str() {
             "tree" => self.tree(rest.first().and_then(|n| n.parse().ok()).unwrap_or(60)),
-            "click" => self.click(rest).await,
+            "click" => self.press(rest, mouse::Button::Left, "click").await,
+            "rclick" => self.press(rest, mouse::Button::Right, "rclick").await,
+            "hover" => self.hover(rest).await,
+            "drag" => self.drag(rest).await,
             "type" => match rest.first() {
                 Some(text) => {
                     let events: Vec<_> = simulator::typewrite(text).collect();
@@ -246,7 +255,7 @@ where
                 "OK bye".to_owned()
             }
             other => format!(
-                "ERR unknown command {other:?} (tree find click type key wait gone scroll shot pick drop notifications clipboard resize sleep quit)"
+                "ERR unknown command {other:?} (tree find click rclick hover drag type key wait gone scroll shot pick drop notifications clipboard resize sleep quit)"
             ),
         }
     }
@@ -332,7 +341,9 @@ where
         let mut out = format!("window {}x{}\n", size.width, size.height);
         let shown: Vec<&Seen> = seen
             .iter()
-            .filter(|s| s.is_text() || s.kind == Kind::Scrollable || s.kind == Kind::TextInput)
+            .filter(|s| {
+                s.is_text() || matches!(s.kind, Kind::Scrollable | Kind::TextInput | Kind::Button)
+            })
             .collect();
         for s in shown.iter().take(max) {
             let line = match s.kind {
@@ -345,6 +356,7 @@ where
                 Kind::Scrollable => {
                     format!("scroll {} offset={}", s.at(), s.offset_y.unwrap_or(0.0))
                 }
+                Kind::Button => format!("button (icon) {}", s.at()),
                 Kind::Label => format!("label {:?} {}", s.text(), s.at()),
                 _ => format!("text {:?} {}", s.text(), s.at()),
             };
@@ -357,28 +369,72 @@ where
         out
     }
 
-    async fn click(&mut self, args: &[String]) -> String {
-        let numbers: Vec<f32> = args.iter().filter_map(|a| a.parse().ok()).collect();
-        if args.len() == 2 && numbers.len() == 2 {
-            let at = Point::new(numbers[0], numbers[1]);
-            return self
-                .act(format!("OK click {},{}", at.x, at.y), click_at(at))
-                .await;
+    /// `click` (left) and `rclick` (right): the press, then the settle.
+    async fn press(&mut self, args: &[String], button: mouse::Button, verb: &str) -> String {
+        match self.locate(args, verb) {
+            Ok((at, head)) => self.act(head, click_at(at, button)).await,
+            Err(err) => err,
         }
-        let Some(query) = args.first() else {
-            return "ERR usage: click \"text\" [nth] | click X Y | click \"#input\" [nth]"
-                .to_owned();
+    }
+
+    /// `hover "text" [nth]` or `hover X Y`: the pointer rests there, the frames come for the
+    /// tooltips, and the reply lists what appeared.
+    async fn hover(&mut self, args: &[String]) -> String {
+        let (at, head) = match self.locate(args, "hover") {
+            Ok(found) => found,
+            Err(err) => return err,
         };
-        let nth = args
-            .get(1)
-            .and_then(|n| n.parse::<usize>().ok())
-            .unwrap_or(1)
-            .max(1);
+        let before = self.texts();
+        self.emu
+            .dispatch(&self.program, &[cursor_moved(at), redraw()]);
+        for _ in 0..HOVER_FRAMES {
+            self.emu.dispatch(&self.program, &[redraw()]);
+            self.listen(HOVER_FRAME).await;
+        }
+        self.pump(IDLE, SETTLE_CAP).await;
+        self.report(head, &before)
+    }
+
+    /// `drag X1 Y1 X2 Y2`: a left press at the first point, the pointer moved in steps to the
+    /// second, then the release.
+    async fn drag(&mut self, args: &[String]) -> String {
+        let (from, to) = match parse_drag(args) {
+            Ok(points) => points,
+            Err(err) => return format!("ERR {err}"),
+        };
+        let mut events = vec![
+            cursor_moved(from),
+            redraw(),
+            core::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        ];
+        for step in 1..=DRAG_STEPS {
+            let t = f32::from(step) / f32::from(DRAG_STEPS);
+            events.push(cursor_moved(Point::new(
+                from.x + (to.x - from.x) * t,
+                from.y + (to.y - from.y) * t,
+            )));
+        }
+        events.push(core::Event::Mouse(mouse::Event::ButtonReleased(
+            mouse::Button::Left,
+        )));
+        let head = format!("OK drag {},{} to {},{}", from.x, from.y, to.x, to.y);
+        self.act(head, events).await
+    }
+
+    /// Where a pointer command goes, and the head of its reply: the point, or the centre of the
+    /// nth text that matches (`#input`: the nth text input). `Err` is the reply for a miss.
+    fn locate(&mut self, args: &[String], verb: &str) -> Result<(Point, String), String> {
+        let (query, nth) = match parse_target(args, verb)? {
+            Target::Point(at) => {
+                return Ok((at, format!("OK {verb} {},{}", at.x, at.y)));
+            }
+            Target::Text { query, nth } => (query, nth),
+        };
         let seen = self.seen();
         let found: Vec<&Seen> = if query == "#input" {
             seen.iter().filter(|s| s.kind == Kind::TextInput).collect()
         } else {
-            matching(&seen, query)
+            matching(&seen, &query)
         };
         let Some(target) = found.get(nth - 1) else {
             let mut out = if found.is_empty() {
@@ -389,17 +445,17 @@ where
                     found.len()
                 )
             };
-            out.push_str(&closest(&seen, query));
-            return cap_lines(out);
+            out.push_str(&closest(&seen, &query));
+            return Err(cap_lines(out));
         };
         let at = target.rect.center();
         let head = format!(
-            "OK click {query:?} #{nth} of {} at {},{}",
+            "OK {verb} {query:?} #{nth} of {} at {},{}",
             found.len(),
             at.x.round(),
             at.y.round()
         );
-        self.act(head, click_at(at)).await
+        Ok((at, head))
     }
 
     async fn key(&mut self, args: &[String]) -> String {
@@ -668,16 +724,26 @@ where
     }
 }
 
-fn click_at(at: Point) -> Vec<core::Event> {
+/// A press and release of `button` at `at`, after the pointer moved there.
+fn click_at(at: Point, button: mouse::Button) -> Vec<core::Event> {
     vec![
-        core::Event::Mouse(mouse::Event::CursorMoved { position: at }),
+        cursor_moved(at),
         // Widgets that decide hover and visibility while drawing need a frame before the press.
-        core::Event::Window(core::window::Event::RedrawRequested(
-            core::time::Instant::now(),
-        )),
-        core::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-        core::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        redraw(),
+        core::Event::Mouse(mouse::Event::ButtonPressed(button)),
+        core::Event::Mouse(mouse::Event::ButtonReleased(button)),
     ]
+}
+
+fn cursor_moved(at: Point) -> core::Event {
+    core::Event::Mouse(mouse::Event::CursorMoved { position: at })
+}
+
+/// A frame of the window, as the platform sends one.
+fn redraw() -> core::Event {
+    core::Event::Window(core::window::Event::RedrawRequested(
+        core::time::Instant::now(),
+    ))
 }
 
 fn parse_key(name: &str) -> Option<keyboard::Key> {
@@ -824,6 +890,14 @@ fn cap_lines(text: String) -> String {
     out
 }
 
+/// Whether the line is a `tree` command. The client quotes every word (`"tree" "40"`), so the
+/// command is the first word, not the start of the line.
+fn is_tree_command(line: &str) -> bool {
+    tokenize(line)
+        .first()
+        .is_some_and(|word| word.as_str() == "tree")
+}
+
 /// Splits a command line into words: double quotes group, `\"`, `\\` and `\n` are escapes.
 fn tokenize(line: &str) -> Vec<String> {
     let mut words = Vec::new();
@@ -858,6 +932,62 @@ fn tokenize(line: &str) -> Vec<String> {
         words.push(current);
     }
     words
+}
+
+/// Where a pointer command (`click`, `rclick`, `hover`) goes.
+#[derive(Debug, Clone, PartialEq)]
+enum Target {
+    /// A point of the window, in pixels.
+    Point(Point),
+    /// The `nth` (from 1) text that `query` names, see [`matching`].
+    Text { query: String, nth: usize },
+}
+
+/// `click`/`rclick`/`hover` arguments: `X Y`, or `"text" [nth]` (`"#input" [nth]` for an input).
+fn parse_target(args: &[String], verb: &str) -> Result<Target, String> {
+    if let [x, y] = args
+        && let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>())
+    {
+        return Ok(Target::Point(Point::new(x, y)));
+    }
+    match args {
+        [query] => Ok(Target::Text {
+            query: query.clone(),
+            nth: 1,
+        }),
+        [query, count] => {
+            let nth = count
+                .parse::<usize>()
+                .ok()
+                .filter(|n| *n >= 1)
+                .ok_or_else(|| format!("not a match number (1 or more): {count:?}"))?;
+            Ok(Target::Text {
+                query: query.clone(),
+                nth,
+            })
+        }
+        _ => Err(format!(
+            "usage: {verb} \"text\" [nth] | {verb} X Y | {verb} \"#input\" [nth]"
+        )),
+    }
+}
+
+/// `drag` arguments: the two points, `X1 Y1 X2 Y2`.
+fn parse_drag(args: &[String]) -> Result<(Point, Point), String> {
+    const USAGE: &str = "usage: drag X1 Y1 X2 Y2";
+    let [x1, y1, x2, y2] = args else {
+        return Err(USAGE.to_owned());
+    };
+    let number = |text: &String| {
+        text.parse::<f32>()
+            .ok()
+            .filter(|n| n.is_finite())
+            .ok_or_else(|| format!("not a number: {text:?}"))
+    };
+    Ok((
+        Point::new(number(x1)?, number(y1)?),
+        Point::new(number(x2)?, number(y2)?),
+    ))
 }
 
 /// `wait`/`gone` arguments: the text, and the seconds to wait (10 when none is given).
@@ -1098,5 +1228,52 @@ mod tests {
         assert_eq!(seen(Kind::Label, "Close").toast(), None);
         assert!(seen(Kind::Label, "Close").is_text());
         assert_eq!(seen(Kind::Text, "toast: x").toast(), None);
+    }
+
+    #[test]
+    fn click_rclick_and_hover_take_a_text_or_a_point() {
+        let text = |query: &str, nth: usize| -> Result<Target, String> {
+            Ok(Target::Text {
+                query: query.to_owned(),
+                nth,
+            })
+        };
+        assert_eq!(
+            parse_target(&words(&["General"]), "rclick"),
+            text("General", 1)
+        );
+        assert_eq!(
+            parse_target(&words(&["Send", "2"]), "click"),
+            text("Send", 2)
+        );
+        assert_eq!(
+            parse_target(&words(&["#input", "1"]), "click"),
+            text("#input", 1)
+        );
+        assert_eq!(
+            parse_target(&words(&["906", "180"]), "hover"),
+            Ok(Target::Point(Point::new(906.0, 180.0)))
+        );
+        assert!(parse_target(&words(&["Send", "0"]), "click").is_err());
+        assert!(parse_target(&words(&["Send", "first"]), "click").is_err());
+        assert!(parse_target(&words(&["a", "b", "c"]), "hover").is_err());
+        assert!(parse_target(&[], "rclick").is_err());
+    }
+
+    #[test]
+    fn tree_is_the_first_word_quoted_or_not() {
+        assert!(is_tree_command("\"tree\" \"40\"\n"));
+        assert!(is_tree_command("tree 5\n"));
+        assert!(!is_tree_command("\"click\" \"tree\"\n"));
+    }
+
+    #[test]
+    fn drag_takes_two_points() {
+        assert_eq!(
+            parse_drag(&words(&["1", "2", "3", "4"])),
+            Ok((Point::new(1.0, 2.0), Point::new(3.0, 4.0)))
+        );
+        assert!(parse_drag(&words(&["1", "2", "3"])).is_err());
+        assert!(parse_drag(&words(&["1", "2", "3", "x"])).is_err());
     }
 }
