@@ -15,7 +15,7 @@ use matrix_sdk_ui::room_list_service::filters::{
     new_filter_normalized_match_room_name, new_filter_not, new_filter_space,
 };
 
-use super::room_list::unread_messages;
+use super::room_list::{unread_mentions, unread_messages};
 use crate::api::rooms::{RoomListFilter, RoomListQuery};
 
 /// The rooms a scope keeps, computed by `spaces::scope_filter` from the joined spaces.
@@ -118,7 +118,7 @@ fn category_filter(filter: RoomListFilter) -> Option<BoxedFilterFn> {
         RoomListFilter::People => Box::new(new_filter_category(RoomCategory::People)),
         RoomListFilter::Rooms => Box::new(new_filter_category(RoomCategory::Group)),
         RoomListFilter::Favourites => Box::new(new_filter_favourite()),
-        RoomListFilter::Mentions => Box::new(|room: &RoomListItem| room.num_unread_mentions() > 0),
+        RoomListFilter::Mentions => Box::new(|room: &RoomListItem| unread_mentions(room) > 0),
         RoomListFilter::Invites => Box::new(new_filter_invite()),
         RoomListFilter::LowPriority => Box::new(new_filter_low_priority()),
     };
@@ -215,9 +215,9 @@ mod tests {
             },
         });
 
-        // A room never opened: its unread messages come from the server's count only.
+        // A room never opened: its unread messages and mentions come from the server's counts only.
         body["rooms"]["join"][LUNCH]["unread_notifications"] =
-            json!({ "notification_count": 2, "highlight_count": 0 });
+            json!({ "notification_count": 2, "highlight_count": 1 });
         Mock::given(method("GET"))
             .and(path("/_matrix/client/v3/sync"))
             .respond_with(ResponseTemplate::new(200).set_body_json(body))
@@ -337,15 +337,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mentions_excludes_rooms_marked_unread() {
-        // BOB is marked unread by hand but has no unread mention: Mentions must skip it.
-        // Setting a mention count needs the event cache (not reachable from this test),
-        // so the positive case (a room with mentions matches) is not covered here.
+    async fn mentions_match_server_highlights_and_skip_rooms_marked_unread() {
+        // LUNCH has a server highlight, never opened: it matches. BOB is marked unread by hand
+        // but has no mention: Mentions must skip it.
         let (_server, rooms) = synced_rooms().await;
 
         let got = matching(&rooms, &query(RoomListFilter::Mentions, ""));
 
-        assert!(got.is_empty());
+        assert_eq!(got, [LUNCH]);
     }
 
     #[tokio::test]

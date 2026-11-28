@@ -12,6 +12,7 @@ use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk::{Client, RoomState};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
+use super::room_list::unread_messages;
 use super::space_order::{self, OrderEcho};
 use super::spaces::space_children;
 use crate::api::rooms::SpaceSummary;
@@ -181,7 +182,7 @@ async fn read_spaces(
             continue;
         }
         let counts = Unread {
-            messages: room.num_unread_messages(),
+            messages: unread_messages(&room),
             highlights: room.unread_notification_counts().highlight_count,
         };
         unread.insert(child, counts);
@@ -489,7 +490,9 @@ mod tests {
         })
     }
 
-    /// The spaces list holds the joined space with its child count and its child's highlight.
+    /// The spaces list holds the joined space with its child count, and its child's unread count
+    /// and highlight. The child was never opened: its unread count is the server's count (see
+    /// `unread_messages`), as the room badge shows it.
     #[tokio::test]
     async fn spaces_list_holds_the_joined_space_with_its_child() {
         let server = MatrixMockServer::new().await;
@@ -518,7 +521,7 @@ mod tests {
             .expect("the spaces list arrives within 5s");
         assert_eq!(
             first,
-            Some(ListDiff::Reset(vec![summary(WORK, "Work", &[], 1, (0, 1))]))
+            Some(ListDiff::Reset(vec![summary(WORK, "Work", &[], 1, (1, 1))]))
         );
     }
 

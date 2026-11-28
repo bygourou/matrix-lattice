@@ -522,9 +522,18 @@ fn to_vm(room: &Room) -> RoomSummary {
 /// Unread messages of `room`, for the badge and the Unread filter. The client-side count is
 /// zero until the SDK has cached the events of the room, so a room never opened would show no
 /// unread; the server's notification count stands in then, as Element's badge does.
-pub(super) fn unread_messages(room: &Room) -> u64 {
+pub(crate) fn unread_messages(room: &Room) -> u64 {
     match room.num_unread_messages() {
         0 => room.unread_notification_counts().notification_count,
+        counted => counted,
+    }
+}
+
+/// Unread mentions of `room`, for the Mentions filter: the client-side count, else the server's
+/// highlight count (the mentions Element's badge counts), as `unread_messages` does for messages.
+pub(super) fn unread_mentions(room: &Room) -> u64 {
+    match room.num_unread_mentions() {
+        0 => room.unread_notification_counts().highlight_count,
         counted => counted,
     }
 }
