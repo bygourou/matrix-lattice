@@ -3,6 +3,7 @@ w5-action-close = 닫기
 w5-server-info-title = 서버 정보
 w5-server-info-continue = 계속하기
 w5-composer-placeholder = 메시지 보내기
+w5-composer-attachments-cancel = 취소
 w5-media-file-download = 다운로드
 w5-time-date-short = { $day } { $month }
 w5-autocomplete-header-users = 사람들

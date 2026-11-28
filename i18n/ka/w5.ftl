@@ -3,6 +3,7 @@ w5-action-close = დახურვა
 w5-server-info-title = სერვერის ინფორმაცია
 w5-server-info-continue = განაგრძეთ
 w5-composer-placeholder = დაშიფრული შეტყობინების გაგზავნა…
+w5-composer-attachments-cancel = გაუქმება
 w5-media-file-download = ჩამოტვირთვა
 w5-time-date-short = { $day } { $month }
 w5-autocomplete-header-users = ხალხი

@@ -36,6 +36,7 @@ use crate::widgets::icon::Icon;
 use crate::widgets::scroll;
 use crate::widgets::spinner;
 use crate::widgets::tabs::{self, Tab};
+use crate::widgets::toggle::toggle;
 
 /// Width of the tab list, in logical pixels (Element's settings dialogs).
 const SIDEBAR_WIDTH: f32 = 220.0;
@@ -58,6 +59,9 @@ pub struct State {
     /// The homeserver URL of the account, shown by the Help tab's Advanced section. `None` while
     /// logged out. Set from the session events, kept across the dialog's openings.
     homeserver: Option<String>,
+    /// Desktop notifications turned off by the Notifications tab's "for this session" switch. Kept
+    /// across the dialog's openings: the switch lasts as long as the app runs.
+    desktop_off: bool,
 }
 
 /// What is open: the user, the tab shown, and the state of each tab.
@@ -173,6 +177,8 @@ pub enum Message {
     Account(account::Message),
     /// A message of the Notifications tab.
     Notifications(notifications::Message),
+    /// The Notifications tab's "for this session" switch: desktop notifications on or off.
+    DesktopNotifications(bool),
     /// A message of the Preferences or the Sidebar tab.
     Preferences(preferences::Message),
     /// A message of the Security & Privacy tab.
@@ -227,6 +233,12 @@ impl State {
     /// logs. Kept when the dialog reopens.
     pub fn set_rageshake(&mut self, enabled: bool) {
         self.rageshake = enabled;
+    }
+
+    /// Whether desktop notifications are shown: on, unless the Notifications tab turned them off
+    /// for this session.
+    pub fn desktop_notifications(&self) -> bool {
+        !self.desktop_off
     }
 
     /// Sets the Updates section of the Help tab: `None` when the host has no updates, otherwise
@@ -395,6 +407,9 @@ impl State {
                     self.intents.push(intent);
                 }
             }
+            Message::DesktopNotifications(on) => {
+                self.desktop_off = !on;
+            }
             Message::Notifications(message) => {
                 session.notifications.update(message, &mut self.outbox);
             }
@@ -509,11 +524,20 @@ impl State {
                 .view(session.own_user.as_ref())
                 .map(Message::Account)
                 .map(app::Message::UserSettings),
-            Section::Notifications => session
-                .notifications
-                .view()
-                .map(Message::Notifications)
-                .map(app::Message::UserSettings),
+            Section::Notifications => {
+                let desktop = toggle(
+                    t!("w6-user-settings-notif-desktop-session"),
+                    !self.desktop_off,
+                    Some(|on: bool| Message::DesktopNotifications(on)),
+                );
+                let tab: Element<'_, Message> = column![
+                    desktop,
+                    session.notifications.view().map(Message::Notifications)
+                ]
+                .spacing(theme::active().space.x2)
+                .into();
+                tab.map(app::Message::UserSettings)
+            }
             Section::Preferences => session
                 .preferences
                 .view_preferences()
@@ -1115,5 +1139,22 @@ mod tests {
         assert!(!state.is_open());
         assert!(state.take_outbox().is_empty());
         assert!(state.take_intents().is_empty());
+    }
+
+    #[test]
+    fn desktop_notifications_switch_is_kept_across_openings() {
+        let mut state = State::default();
+        assert!(state.desktop_notifications(), "on by default");
+        state.open(Some(alice()));
+        let _ = state.update(Message::DesktopNotifications(false));
+        assert!(!state.desktop_notifications());
+        state.close();
+        state.open(Some(alice()));
+        assert!(
+            !state.desktop_notifications(),
+            "the switch lasts as long as the app runs"
+        );
+        let _ = state.update(Message::DesktopNotifications(true));
+        assert!(state.desktop_notifications());
     }
 }

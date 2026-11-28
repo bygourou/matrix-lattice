@@ -3,6 +3,7 @@ w5-action-close = Loka
 w5-server-info-title = Upplýsingar um þjón
 w5-server-info-continue = Halda áfram
 w5-composer-placeholder = Senda dulrituð skilaboð…
+w5-composer-attachments-cancel = Hætta við
 w5-media-file-download = Niðurhal
 w5-autocomplete-header-users = Fólk
 w5-autocomplete-header-rooms = Spjallrásir

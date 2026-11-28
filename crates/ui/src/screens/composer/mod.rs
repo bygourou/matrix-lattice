@@ -13,7 +13,7 @@ mod view;
 
 use view::*;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -214,6 +214,12 @@ pub struct State {
     /// The file name of each `SendAttachment` not answered yet, by its request. A refused one
     /// gets a notice naming the file (see [`State::on_event`]).
     attachment_requests: HashMap<RequestId, String>,
+    /// The `SendAttachment` commands of the files not sent yet, in the order the composer shows
+    /// them. The core prepares each file on its own task, so they are sent one after another: the
+    /// next goes out once the one before is queued (see [`State::send_next_attachment`]).
+    attachment_waiting: VecDeque<Command>,
+    /// The request of the `SendAttachment` sent and not answered yet, if any.
+    attachment_in_flight: Option<RequestId>,
     /// Whether the notice that the files of a draft are not kept was shown. Once per composer:
     /// the notice is not repeated on each save.
     draft_files_notified: bool,
@@ -362,6 +368,8 @@ impl State {
             anonymise_uploads: false,
             text_rules: Vec::new(),
             attachment_requests: HashMap::new(),
+            attachment_waiting: VecDeque::new(),
+            attachment_in_flight: None,
             recording: None,
         }
     }

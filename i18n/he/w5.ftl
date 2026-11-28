@@ -2,6 +2,7 @@
 w5-action-close = סגור
 w5-server-info-continue = המשך
 w5-composer-placeholder = שליחת הודעה מוצפנת…
+w5-composer-attachments-cancel = ביטול
 w5-media-file-download = הורדה
 w5-time-date-short = { $day }-{ $month }
 w5-autocomplete-header-users = אנשים

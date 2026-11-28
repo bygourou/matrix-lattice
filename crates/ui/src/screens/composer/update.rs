@@ -20,7 +20,19 @@ impl State {
             return Task::none();
         }
         let mut task = match message {
-            Message::Editor(message) => self.editor.update(message).map(Message::Editor),
+            Message::Editor(message) => {
+                // A file added or removed changes the draft too: its save is scheduled as for a text
+                // change, so the stored draft never keeps a file the composer dropped.
+                if matches!(
+                    message,
+                    editor::Message::AttachmentAdded(_)
+                        | editor::Message::RemoveAttachment(_)
+                        | editor::Message::ClearAttachments
+                ) {
+                    self.text_edited = self.room.is_some();
+                }
+                self.editor.update(message).map(Message::Editor)
+            }
             Message::Send => {
                 // With rows shown, the send button accepts the chosen row, as Enter does.
                 if self.autocomplete.wants_keys() {
@@ -209,6 +221,8 @@ impl State {
         self.settle_emoji();
         self.settle_format();
         if std::mem::take(&mut self.text_edited) {
+            // The user changed the composer: a draft load still in flight must not fill it now.
+            self.draft_request = None;
             task = Task::batch([task, self.schedule_draft()]);
         }
         task
@@ -271,6 +285,7 @@ impl State {
             }
             Event::Timeline(TimelineEvt::Queued { request, .. }) => {
                 self.attachment_requests.remove(request);
+                self.attachment_answered(request);
                 Task::none()
             }
             Event::Media(evt) => self.emoji.on_evt(evt).map(Message::Emoji),
@@ -280,6 +295,7 @@ impl State {
                 ..
             } => {
                 self.emoji.on_error(request);
+                self.attachment_answered(request);
                 if let Some(name) = self.attachment_requests.remove(request) {
                     let reason = match kind {
                         ErrorKind::Other(text) => text.clone(),

@@ -233,6 +233,48 @@ fn loaded_draft_restores_the_files() {
 }
 
 #[test]
+fn removing_a_file_schedules_the_draft_save() {
+    let mut state = open();
+    let _ = state.add_attachment(Attachment::new("a.txt", "text/plain", vec![1]));
+    let _ = state.take_outbox();
+    let before = state.draft_generation;
+    let _ = state.update(Message::Editor(editor::Message::RemoveAttachment(0)));
+    assert_ne!(state.draft_generation, before, "the removal is a change");
+    let generation = state.draft_generation;
+    let _ = state.update(Message::DraftTick(generation));
+    assert_eq!(
+        saved_draft(&mut state),
+        None,
+        "the stored draft drops the file"
+    );
+}
+
+#[test]
+fn late_draft_does_not_restore_a_removed_file() {
+    let mut state = State::default();
+    state.set_room(Some(room()));
+    let request = load_request(&mut state);
+    let _ = state.add_attachment(Attachment::new("a.txt", "text/plain", vec![1]));
+    let _ = state.update(Message::Editor(editor::Message::RemoveAttachment(0)));
+    assert!(state.editor.attachments().is_empty());
+    let draft = Draft {
+        text: String::new(),
+        html: None,
+        kind: DraftKind::NewMessage,
+        attachments: vec![DraftFile {
+            name: "a.txt".to_owned(),
+            mime: "text/plain".to_owned(),
+            data: vec![1],
+        }],
+    };
+    let _ = state.on_event(&draft_answer(request, &room(), None, Some(draft)));
+    assert!(
+        state.editor.attachments().is_empty(),
+        "a draft answer that arrives after the user changed the files is ignored"
+    );
+}
+
+#[test]
 fn loaded_draft_ignored_when_user_typed() {
     let mut state = State::default();
     state.set_room(Some(room()));

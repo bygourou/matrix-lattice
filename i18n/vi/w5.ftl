@@ -3,6 +3,7 @@ w5-action-close = Đóng
 w5-server-info-title = Thông tin máy chủ
 w5-server-info-continue = Tiếp tục
 w5-composer-placeholder = Gửi tin nhắn mã hóa…
+w5-composer-attachments-cancel = Huỷ bỏ
 w5-media-file-download = Tải xuống
 w5-time-date-short = { $day }{ $month }
 w5-autocomplete-header-users = Danh bạ

@@ -191,6 +191,8 @@ pub enum Message {
     ThumbnailReady { id: u64, thumbnail: Option<Handle> },
     /// Remove the attachment at this index (its × button).
     RemoveAttachment(usize),
+    /// Remove every attachment (the Cancel button of the attachments).
+    ClearAttachments,
     /// A left click on a decoration (no drag). Sent by the editor; see [`Out::DecorationClicked`].
     DecorationClicked {
         source: &'static str,
@@ -429,6 +431,11 @@ impl State {
     /// Removes the attachment at `index` and returns it, or `None` when there is none there.
     pub fn remove_attachment(&mut self, index: usize) -> Option<Attachment> {
         (index < self.attachments.len()).then(|| self.attachments.remove(index).attachment)
+    }
+
+    /// Removes every attachment. The text stays.
+    pub fn clear_attachments(&mut self) {
+        self.attachments.clear();
     }
 
     /// Sets the decorations of `source`, replacing its previous ones; an empty list clears it.
@@ -899,6 +906,11 @@ impl State {
             Message::RemoveAttachment(index) => {
                 if self.enabled {
                     self.remove_attachment(index);
+                }
+            }
+            Message::ClearAttachments => {
+                if self.enabled {
+                    self.clear_attachments();
                 }
             }
             Message::DecorationClicked { source, id, anchor } => {
@@ -1816,6 +1828,21 @@ mod tests {
             })
         );
         assert_eq!(state.attachments().len(), 2);
+    }
+
+    #[test]
+    fn clear_attachments_message_removes_all_and_keeps_text() {
+        let mut state = State::new();
+        let _ = state
+            .add_attachment(png_attachment("a.png"))
+            .expect("added");
+        let _ = state
+            .add_attachment(png_attachment("b.png"))
+            .expect("added");
+        state.set_text("hello");
+        let _ = state.update(Message::ClearAttachments);
+        assert!(state.attachments().is_empty());
+        assert_eq!(state.text(), "hello");
     }
 
     #[test]

@@ -37,6 +37,7 @@ w5-composer-placeholder = Send a message…
 
 # Composer (W5.6b): attachments. The × of a chip, and the size of a file, in bytes, KB or MB.
 w5-composer-attachment-remove = Remove attachment
+w5-composer-attachments-cancel = Cancel
 w5-composer-size-bytes = { $count } B
 w5-composer-size-kb = { $count } KB
 w5-composer-size-mb = { $count } MB

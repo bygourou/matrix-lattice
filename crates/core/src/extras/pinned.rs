@@ -18,6 +18,7 @@ use crate::ctx::CoreCtx;
 use super::error::ExtrasError;
 use super::features::{self, StoreState};
 use super::store::ExtrasStore;
+use crate::rooms::unread_messages;
 
 /// Key of the watcher task that follows the pinned rooms.
 const WATCH_TASK: &str = "extras-pinned";
@@ -99,7 +100,7 @@ pub(super) fn summaries(state: &StoreState, ctx: &CoreCtx, ids: &[RoomId]) -> Ve
                 room: id.clone(),
                 name,
                 avatar: room.avatar_url().map(|url| MxcUri::from(url.as_str())),
-                unread_count: room.num_unread_messages(),
+                unread_count: unread_messages(&room),
                 highlight_count: room.unread_notification_counts().highlight_count,
             })
         })

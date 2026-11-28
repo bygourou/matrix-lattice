@@ -131,7 +131,11 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
             .iter()
             .enumerate()
             .map(|(index, chip)| chip_view(index, chip, enabled, &tokens));
-        stack = stack.push(row(chips).spacing(spacing).wrap());
+        let cancel = crate::widgets::button::secondary(
+            &t!("w5-composer-attachments-cancel"),
+            enabled.then_some(Message::ClearAttachments),
+        );
+        stack = stack.push(row(chips).push(cancel).spacing(spacing).wrap());
     }
     stack.push(editor).into()
 }

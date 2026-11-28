@@ -23,6 +23,7 @@ w5-emoji-attribution = Graphismes des emojis : Twemoji, © Twitter, Inc. et aut
 w5-spinner-label = Chargement
 w5-composer-placeholder = Envoyer un message chiffré…
 w5-composer-attachment-remove = Retirer la pièce jointe
+w5-composer-attachments-cancel = Annuler
 w5-composer-size-bytes = { $count } o
 w5-composer-size-kb = { $count } Ko
 w5-composer-size-mb = { $count } Mo

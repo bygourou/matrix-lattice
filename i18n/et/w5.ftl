@@ -3,6 +3,7 @@ w5-action-close = Sulge
 w5-server-info-title = Serveri teave
 w5-server-info-continue = Jätka
 w5-composer-placeholder = Saada sõnum…
+w5-composer-attachments-cancel = Loobu
 w5-media-file-download = Laadi alla
 w5-time-date-short = { $day } { $month }
 w5-autocomplete-header-users = Osalejad

@@ -584,6 +584,7 @@ w6-user-settings-keyboard-close-dialog = Close dialog or context menu
 w6-user-settings-notif-loading = Loading…
 w6-user-settings-notif-load-failed = Could not load notification settings.
 w6-user-settings-notif-retry = Try again
+w6-user-settings-notif-desktop-session = Enable desktop notifications for this session
 w6-user-settings-notif-error = Could not save the change. Settings were reloaded.
 w6-user-settings-notif-default-title = Default notifications
 w6-user-settings-notif-direct-messages = Direct messages

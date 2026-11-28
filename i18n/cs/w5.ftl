@@ -3,6 +3,7 @@ w5-action-close = Zavřít
 w5-server-info-title = Informace o serveru
 w5-server-info-continue = Pokračovat
 w5-composer-placeholder = Odeslat zprávu...
+w5-composer-attachments-cancel = Storno
 w5-media-file-download = Stáhnout
 w5-time-date-short = { $day } { $month }
 w5-autocomplete-header-users = Lidé

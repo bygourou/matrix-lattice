@@ -27,6 +27,7 @@ w5-spinner-label = Chargement
 
 # Zone de saisie (W5.6a) : le texte de la zone de message vide. Même texte que le placeholder_encrypted d’Element (reference/element-web en_EN.json).
 w5-composer-attachment-remove = Retirer la pièce jointe
+w5-composer-attachments-cancel = Annuler
 w5-composer-size-bytes = { $count } o
 w5-composer-size-kb = { $count } Ko
 w5-composer-size-mb = { $count } Mo

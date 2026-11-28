@@ -3,6 +3,7 @@ w5-action-close = Kapat
 w5-server-info-title = Sunucu bilgisi
 w5-server-info-continue = Devam Et
 w5-composer-placeholder = Şifrelenmiş bir mesaj gönder…
+w5-composer-attachments-cancel = İptal
 w5-media-file-download = İndir
 w5-time-date-short = { $day }{ $month }
 w5-autocomplete-header-users = Kişiler

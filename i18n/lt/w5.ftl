@@ -3,6 +3,7 @@ w5-action-close = Uždaryti
 w5-server-info-title = Serverio informacija
 w5-server-info-continue = Tęsti
 w5-composer-placeholder = Siųsti šifruotą žinutę…
+w5-composer-attachments-cancel = Atšaukti
 w5-media-file-download = Atsisiųsti
 w5-autocomplete-header-users = Žmonės
 w5-autocomplete-header-rooms = Kambariai

@@ -3,6 +3,7 @@ w5-action-close = Schließen
 w5-server-info-title = Server-Info
 w5-server-info-continue = Weiter
 w5-composer-placeholder = Nachricht senden …
+w5-composer-attachments-cancel = Abbrechen
 w5-media-file-download = Herunterladen
 w5-time-date-short = { $day } { $month }
 w5-autocomplete-header-users = Personen

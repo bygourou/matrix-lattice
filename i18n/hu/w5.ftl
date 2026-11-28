@@ -3,6 +3,7 @@ w5-action-close = Bezárás
 w5-server-info-title = Kiszolgálóinformációk
 w5-server-info-continue = Folytatás
 w5-composer-placeholder = Üzenet küldése…
+w5-composer-attachments-cancel = Mégse
 w5-media-file-download = Letöltés
 w5-time-date-short = { $day } { $month }
 w5-autocomplete-header-users = Emberek

@@ -3,6 +3,7 @@ w5-action-close = Aizvērt
 w5-server-info-title = Servera informācija
 w5-server-info-continue = Turpināt
 w5-composer-placeholder = Nosūtīt šifrētu ziņu…
+w5-composer-attachments-cancel = Atcelt
 w5-media-file-download = Lejupielādēt
 w5-time-date-short = { $day } { $month }
 w5-autocomplete-header-users = Cilvēki

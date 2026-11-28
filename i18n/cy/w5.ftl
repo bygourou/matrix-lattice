@@ -3,6 +3,7 @@ w5-action-close = Cau
 w5-server-info-title = Gwybodaeth am y gweinydd
 w5-server-info-continue = Parhau
 w5-composer-placeholder = Anfon neges…
+w5-composer-attachments-cancel = Canslo
 w5-media-file-download = Llwytho i lawr
 w5-autocomplete-header-users = Pobl
 w5-autocomplete-header-rooms = Ystafelloedd

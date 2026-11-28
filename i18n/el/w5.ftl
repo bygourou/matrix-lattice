@@ -3,6 +3,7 @@ w5-action-close = Κλείσιμο
 w5-server-info-title = Πληροφορίες διακομιστή
 w5-server-info-continue = Συνέχεια
 w5-composer-placeholder = Στείλτε ένα μήνυμα…
+w5-composer-attachments-cancel = Ακύρωση
 w5-media-file-download = Λήψη
 w5-time-date-short = { $day } { $month }
 w5-autocomplete-header-users = Άτομα

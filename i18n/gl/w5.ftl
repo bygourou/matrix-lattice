@@ -3,6 +3,7 @@ w5-action-close = Pechar
 w5-server-info-title = Info do servidor
 w5-server-info-continue = Continuar
 w5-composer-placeholder = Enviar unha mensaxe cifrada…
+w5-composer-attachments-cancel = Cancelar
 w5-media-file-download = Descargar
 w5-autocomplete-header-users = Persoas
 w5-autocomplete-header-rooms = Salas

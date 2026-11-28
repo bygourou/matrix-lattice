@@ -3,6 +3,7 @@ w5-action-close = 關閉
 w5-server-info-title = 伺服器資訊
 w5-server-info-continue = 繼續
 w5-composer-placeholder = 傳送加密訊息…
+w5-composer-attachments-cancel = 取消
 w5-media-file-download = 下載
 w5-autocomplete-header-users = 聯絡人
 w5-autocomplete-header-rooms = 聊天室

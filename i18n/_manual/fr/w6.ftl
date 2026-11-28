@@ -304,6 +304,7 @@ w6-room-roles-loading = Chargement des autorisations…
 w6-room-roles-load-failed = Échec du chargement des autorisations.
 w6-room-notif-loading = Chargement des paramètres de notification…
 w6-room-notif-load-failed = Échec du chargement des paramètres de notification.
+w6-user-settings-notif-desktop-session = Activer les notifications de bureau pour cette session
 w6-room-notif-error = Le paramètre de notification n’a pas pu être modifié. Réessayez.
 w6-room-notif-mentions = @mentions et mots-clés
 w6-spaces-join-failed = Impossible de rejoindre ce salon. Réessayez.

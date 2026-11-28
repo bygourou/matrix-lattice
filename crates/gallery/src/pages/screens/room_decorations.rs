@@ -30,6 +30,7 @@ pub fn page() -> Page {
         fixtures: &[
             "reply_loaded",
             "reply_unloaded",
+            "reply_continued",
             "edited",
             "reactions",
             "sending",
@@ -132,6 +133,12 @@ mod tests {
         assert!(out.contains("Bob"), "{out}");
         assert!(out.contains("Shall we move the sync to Thursday?"), "{out}");
         assert!(out.contains("…"), "the long excerpt is cut: {out}");
+    }
+
+    #[test]
+    fn reply_continuing_a_run_keeps_its_quote() {
+        let out = dump("reply_continued");
+        assert!(out.contains("Shall we move the sync to Thursday?"), "{out}");
     }
 
     #[test]
