@@ -56,6 +56,7 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         "memberships" | "memberships_expanded" => memberships(),
         "utd" => utd(),
         "redacted" => redacted(),
+        "redacted_removed" => redacted_removed(),
         "long" => long(),
         "room_tiles_prefs_hidden" => prefs_hidden(),
         "room_tiles_twelve_hour_always" => twelve_hour_always(),
@@ -697,6 +698,51 @@ fn redacted() -> Vec<TimelineItem> {
     ]
 }
 
+/// A removed message with its reason: one a moderator removed, one the sender removed.
+fn redacted_removed() -> Vec<TimelineItem> {
+    let mut by_moderator = event(
+        "removed",
+        "@bob:example.org",
+        Some("Bob"),
+        TimelineContent::Redacted,
+    );
+    let mut by_sender = event(
+        "own",
+        "@alice:example.org",
+        Some("Alice"),
+        TimelineContent::Redacted,
+    );
+    for (row, by, by_name, reason) in [
+        (
+            &mut by_moderator,
+            "@mod:example.org",
+            "Moderator",
+            "Off topic",
+        ),
+        (
+            &mut by_sender,
+            "@alice:example.org",
+            "Alice",
+            "Sent by mistake",
+        ),
+    ] {
+        if let TimelineItemKind::Event(event) = &mut row.kind {
+            event.redaction = Some(lattice_core::api::timeline::Redaction {
+                by: UserId::from(by),
+                by_name: Some(by_name.to_owned()),
+                reason: Some(reason.to_owned()),
+            });
+        }
+    }
+    vec![
+        day("day-1"),
+        message("before", "@bob:example.org", Some("Bob"), "Oops"),
+        by_moderator,
+        by_sender,
+        message("after", "@alice:example.org", Some("Alice"), "Never mind"),
+    ]
+}
+
 /// Rows the account settings of `room_tiles_prefs_hidden` hide (join and leave, a removed
 /// message, a display name change), around a kick and messages that stay.
 fn prefs_hidden() -> Vec<TimelineItem> {
@@ -989,6 +1035,7 @@ fn event(
             can_edit: false,
             can_reply: false,
             redaction_pending: false,
+            redaction: None,
         })),
     }
 }

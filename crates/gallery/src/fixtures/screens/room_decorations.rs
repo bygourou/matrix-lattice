@@ -183,5 +183,6 @@ fn base(name: &str) -> EventItem {
         can_edit: false,
         can_reply: false,
         redaction_pending: false,
+        redaction: None,
     }
 }

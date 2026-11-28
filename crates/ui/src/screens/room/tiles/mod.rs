@@ -703,7 +703,7 @@ fn notice_text(event: &EventItem) -> Option<(String, Option<String>)> {
         | TimelineContent::Poll(_) => {
             return None;
         }
-        TimelineContent::Redacted => (t!("w6-tile-redacted"), None),
+        TimelineContent::Redacted => (redacted_line(event), None),
         TimelineContent::UnableToDecrypt { reason, cause } => notice::utd(cause, reason),
         TimelineContent::Membership(_)
         | TimelineContent::ProfileChange(_)
@@ -717,6 +717,32 @@ fn notice_text(event: &EventItem) -> Option<(String, Option<String>)> {
         }
     };
     Some(notice)
+}
+
+/// The line of a redacted event, in Element's wording. "Message deleted" when no redaction is
+/// known, or when the sender removed it without a reason. Otherwise who removed it, and the reason.
+fn redacted_line(event: &EventItem) -> String {
+    let Some(redaction) = &event.redaction else {
+        return t!("w6-tile-redacted");
+    };
+    let by_sender = redaction.by == event.sender;
+    match &redaction.reason {
+        None if by_sender => t!("w6-tile-redacted"),
+        reason => {
+            let who = redaction
+                .by_name
+                .as_deref()
+                .unwrap_or(redaction.by.as_str());
+            match reason {
+                Some(reason) => t!(
+                    "w16-redacted-by-reason",
+                    name = who,
+                    reason = reason.as_str()
+                ),
+                None => t!("w16-redacted-by", name = who),
+            }
+        }
+    }
 }
 
 fn is_redacted(event: &EventItem) -> bool {
@@ -834,6 +860,7 @@ pub(crate) mod testing {
                 can_edit: false,
                 can_reply: false,
                 redaction_pending: false,
+                redaction: None,
             })),
         }
     }

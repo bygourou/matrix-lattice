@@ -80,3 +80,5 @@ w16-voip-camera-failed = The camera cannot be turned on in this call.
 w16-spaces-invite = Invite
 w16-spaces-candidates-failed = Could not load the rooms to add. Try again.
 w16-spaces-create-room = Create new room
+w16-redacted-by = Message removed by { $name }
+w16-redacted-by-reason = Message removed by { $name }: { $reason }

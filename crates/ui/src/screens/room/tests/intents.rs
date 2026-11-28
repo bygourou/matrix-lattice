@@ -37,6 +37,7 @@ pub(super) fn message_item(id: &str) -> TimelineItem {
             can_edit: false,
             can_reply: true,
             redaction_pending: false,
+            redaction: None,
         })),
     }
 }

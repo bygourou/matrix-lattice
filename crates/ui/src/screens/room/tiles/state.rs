@@ -217,6 +217,7 @@ mod tests {
             can_edit: false,
             can_reply: false,
             redaction_pending: false,
+            redaction: None,
         }
     }
 

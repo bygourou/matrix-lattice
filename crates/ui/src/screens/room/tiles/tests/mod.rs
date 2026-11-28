@@ -414,6 +414,47 @@ fn notice_text_dispatches_the_non_message_contents() {
     assert_eq!(notice_text(event_of(&text_message)), None);
 }
 
+/// A redacted row of `sender`, removed by `by` (with its name and reason, when known).
+fn removed(sender: &str, by: Option<(&str, Option<&str>, Option<&str>)>) -> TimelineItem {
+    let mut row = item(sender, None, TimelineContent::Redacted);
+    if let TimelineItemKind::Event(event) = &mut row.kind {
+        event.redaction = by.map(
+            |(by, by_name, reason)| lattice_core::api::timeline::Redaction {
+                by: UserId::from(by),
+                by_name: by_name.map(str::to_owned),
+                reason: reason.map(str::to_owned),
+            },
+        );
+    }
+    row
+}
+
+#[test]
+fn redacted_line_follows_element_wording() {
+    let line = |row: &TimelineItem| notice_text(event_of(row));
+    let deleted = Some(("Message deleted".to_owned(), None));
+    // No redaction known, or the sender removed it without a reason: plain "Message deleted".
+    assert_eq!(line(&removed("@a:x", None)), deleted);
+    assert_eq!(line(&removed("@a:x", Some(("@a:x", None, None)))), deleted);
+    // A moderator, named or not, with and without a reason.
+    assert_eq!(
+        line(&removed(
+            "@a:x",
+            Some(("@mod:x", Some("Mod"), Some("spam")))
+        )),
+        Some(("Message removed by Mod: spam".to_owned(), None))
+    );
+    assert_eq!(
+        line(&removed("@a:x", Some(("@mod:x", None, None)))),
+        Some(("Message removed by @mod:x".to_owned(), None))
+    );
+    // The sender removed it with a reason: it is no longer a plain deletion.
+    assert_eq!(
+        line(&removed("@a:x", Some(("@a:x", None, Some("oops"))))),
+        Some(("Message removed by @a:x: oops".to_owned(), None))
+    );
+}
+
 #[test]
 fn a_separator_is_not_grouped_and_not_hidden() {
     let separator = TimelineItem {

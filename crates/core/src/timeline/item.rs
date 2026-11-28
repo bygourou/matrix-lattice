@@ -20,7 +20,7 @@ use crate::api::crypto::UtdReason;
 use crate::api::media::MediaRef;
 use crate::api::timeline::{
     CallNotice, EventItem, EventKey, FileInfo, ImageInfo, LiveLocationInfo, MessageContent,
-    MessageKind, ReactionGroup, ReplyDetails, ReplyPreview, SendState, ThreadSummary,
+    MessageKind, ReactionGroup, Redaction, ReplyDetails, ReplyPreview, SendState, ThreadSummary,
     TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem,
     VoiceInfo,
 };
@@ -88,6 +88,12 @@ fn event_to_vm(
         .event_id()
         .and_then(|id| ends.verdict(id))
         .unwrap_or(true);
+    let content_vm =
+        call_line(event).unwrap_or_else(|| content_to_vm_with(content, Some(own_user), end_valid));
+    // Only a redacted event has a redaction to read: the others skip the lookup.
+    let redaction = matches!(content_vm, TimelineContent::Redacted)
+        .then(|| redaction_to_vm(event))
+        .flatten();
     EventItem {
         key: event_key(event.identifier()),
         sender: UserId::from(event.sender().to_string()),
@@ -95,8 +101,7 @@ fn event_to_vm(
         sender_avatar: profile_avatar(event.sender_profile()),
         timestamp_ms: u64::from(event.timestamp().0),
         is_own: event.is_own(),
-        content: call_line(event)
-            .unwrap_or_else(|| content_to_vm_with(content, Some(own_user), end_valid)),
+        content: content_vm,
         reactions,
         // Everyone who read it, except the logged-in user: the UI hides their own receipt.
         read_by: event
@@ -107,6 +112,7 @@ fn event_to_vm(
             .collect(),
         send_state: event.send_state().map(send_state_to_vm),
         redaction_pending: event.redaction_send_state().is_some(),
+        redaction,
         edited: content.as_message().is_some_and(Message::is_edited),
         in_reply_to: content.in_reply_to().map(|details| reply_to_vm(&details)),
         thread_root: content
@@ -121,6 +127,34 @@ fn event_to_vm(
         can_edit: event.is_editable(),
         can_reply: event.can_be_replied_to(),
     }
+}
+
+/// Who redacted an event and why, from `unsigned.redacted_because` (the redaction event).
+/// `None` when the server did not send that event.
+fn redaction_to_vm(event: &EventTimelineItem) -> Option<Redaction> {
+    let unsigned: serde_json::Value = event
+        .original_json()?
+        .get_field("unsigned")
+        .ok()
+        .flatten()?;
+    redaction_from_unsigned(&unsigned)
+}
+
+/// The redaction in an `unsigned` object: its sender, and its reason when it is not empty.
+fn redaction_from_unsigned(unsigned: &serde_json::Value) -> Option<Redaction> {
+    let because = unsigned.get("redacted_because")?;
+    let by = because.get("sender")?.as_str()?;
+    let reason = because
+        .pointer("/content/reason")
+        .and_then(serde_json::Value::as_str)
+        .filter(|reason| !reason.is_empty())
+        .map(str::to_owned);
+    Some(Redaction {
+        by: UserId::from(by.to_owned()),
+        // Resolving the name needs the room members: the UI shows the user ID until then.
+        by_name: None,
+        reason,
+    })
 }
 
 /// Local echoes are keyed by transaction ID, sent events by event ID.
@@ -589,6 +623,64 @@ fn media_ref(source: &MediaSource) -> Option<MediaRef> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod redaction_tests {
+    use serde_json::json;
+
+    use super::redaction_from_unsigned;
+    use crate::api::UserId;
+
+    #[test]
+    fn redaction_keeps_sender_and_reason() {
+        let unsigned = json!({ "redacted_because": {
+            "sender": "@mod:localhost",
+            "content": { "reason": "spam" }
+        } });
+
+        let redaction = redaction_from_unsigned(&unsigned).expect("redaction");
+
+        assert_eq!(redaction.by, UserId::from("@mod:localhost".to_owned()));
+        assert_eq!(redaction.reason.as_deref(), Some("spam"));
+        assert_eq!(redaction.by_name, None);
+    }
+
+    #[test]
+    fn redaction_without_reason_has_no_reason() {
+        let unsigned = json!({ "redacted_because": {
+            "sender": "@alice:localhost",
+            "content": {}
+        } });
+
+        let redaction = redaction_from_unsigned(&unsigned).expect("redaction");
+
+        assert_eq!(redaction.reason, None);
+    }
+
+    #[test]
+    fn redaction_with_empty_reason_has_no_reason() {
+        let unsigned = json!({ "redacted_because": {
+            "sender": "@alice:localhost",
+            "content": { "reason": "" }
+        } });
+
+        let redaction = redaction_from_unsigned(&unsigned).expect("redaction");
+
+        assert_eq!(redaction.reason, None);
+    }
+
+    #[test]
+    fn redaction_absent_without_redacted_because() {
+        assert_eq!(redaction_from_unsigned(&json!({ "age": 12 })), None);
+    }
+
+    #[test]
+    fn redaction_absent_without_sender() {
+        let unsigned = json!({ "redacted_because": { "content": { "reason": "spam" } } });
+
+        assert_eq!(redaction_from_unsigned(&unsigned), None);
+    }
+}
 
 #[cfg(test)]
 mod call_notice_tests {
