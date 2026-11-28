@@ -157,7 +157,7 @@ async fn read_spaces(
             children: children.get(&id).cloned().unwrap_or_default(),
             name: room
                 .cached_display_name()
-                .map(|name| name.to_string())
+                .map(|name| super::name::name_text(&name))
                 .unwrap_or_else(|| id.to_string()),
             avatar: room.avatar_url().map(|uri| MxcUri::from(uri.as_str())),
             topic: room.topic().filter(|topic| !topic.is_empty()),

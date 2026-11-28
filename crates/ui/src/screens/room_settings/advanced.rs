@@ -6,6 +6,7 @@
 //! The room is read with [`RoomsCmd::GetAdvanced`] when the dialog opens. A failed upgrade keeps
 //! the panel open and re-enables its buttons.
 
+use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row, text};
 use iced::{Color, Element, Length};
 use lattice_core::api::rooms::{RoomAdvanced, RoomsCmd, RoomsEvt, ServerAcl};
@@ -172,7 +173,8 @@ impl State {
                 text(self.room.as_str().to_owned())
                     .size(tokens.font.size_root)
                     .color(tokens.colors.text_primary)
-                    .width(Length::Fill),
+                    .width(Length::Fill)
+                    .wrapping(Wrapping::Glyph),
                 button::secondary(&t!("w6-room-settings-copy"), Some(copy_message(&self.room))),
             ]
             .spacing(tokens.space.x2)
@@ -418,6 +420,28 @@ mod tests {
             [Command::Rooms(RoomsCmd::UpgradeRoom { request, .. })] => *request,
             other => panic!("expected one UpgradeRoom, got {other:?}"),
         }
+    }
+
+    /// Height of the room ID's text in a 220 px wide tab.
+    fn id_height(id: &str) -> f32 {
+        let state = State::new(RoomId::from(id));
+        let mut sim = iced_test::simulator(container(state.view(None)).width(220.0));
+        sim.find(id)
+            .expect("the room ID is on screen")
+            .bounds()
+            .height
+    }
+
+    #[test]
+    fn long_room_id_wraps_inside_a_narrow_tab() {
+        // Without glyph wrapping the ID is one line, so it runs under the Copy button.
+        let short = id_height("!room:lattice.test");
+        let long =
+            id_height("!d3GggCyS35yi3d3C3mtkskyPdjwpvrquah6S10c2gVYxxxxxxxxxxx:lattice.test");
+        assert!(
+            long > 1.5 * short,
+            "long ID is {long} px high, one line is {short} px"
+        );
     }
 
     #[test]

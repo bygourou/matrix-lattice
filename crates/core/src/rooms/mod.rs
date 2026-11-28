@@ -16,6 +16,7 @@ mod invites;
 mod join;
 mod members;
 mod moderation;
+pub(crate) mod name;
 mod notif_list;
 mod notifications;
 mod notify;

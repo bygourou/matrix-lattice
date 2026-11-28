@@ -1366,7 +1366,8 @@ fn name_rooms(ctx: &CoreCtx, subscriptions: &mut [Subscription]) {
 /// The name of a room the client knows, `None` otherwise.
 fn room_name(client: &Client, room: &str) -> Option<String> {
     let room = known_room(client, room)?;
-    room.cached_display_name().map(|name| name.to_string())
+    room.cached_display_name()
+        .map(|name| crate::rooms::name::name_text(&name))
 }
 
 /// The room of the client, joined or not. `None` when it is unknown or the ID does not parse.

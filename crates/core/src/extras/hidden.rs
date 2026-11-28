@@ -36,7 +36,7 @@ fn room_name(ctx: &CoreCtx, room: &RoomId) -> String {
         .zip(matrix_sdk::ruma::RoomId::parse(room.as_str()).ok())
         .and_then(|(client, id)| client.get_room(&id))
         .and_then(|room| room.cached_display_name())
-        .map(|name| name.to_string())
+        .map(|name| crate::rooms::name::name_text(&name))
         .unwrap_or_else(|| room.as_str().to_owned())
 }
 

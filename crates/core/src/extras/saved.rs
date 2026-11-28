@@ -149,9 +149,10 @@ async fn snapshot(
         .as_ref()
         .and_then(|member| member.avatar_url())
         .map(|url| MxcUri::from(url.as_str()));
-    let room_name = sdk_room
-        .cached_display_name()
-        .map_or_else(|| room.as_str().to_owned(), |name| name.to_string());
+    let room_name = sdk_room.cached_display_name().map_or_else(
+        || room.as_str().to_owned(),
+        |name| crate::rooms::name::name_text(&name),
+    );
 
     Ok(SavedMessage {
         room: room.clone(),

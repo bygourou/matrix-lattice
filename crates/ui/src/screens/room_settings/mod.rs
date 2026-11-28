@@ -238,6 +238,9 @@ impl State {
     pub fn on_event(&mut self, event: &Event) {
         if let Some(session) = self.session.as_mut() {
             session.general.on_event(event);
+            if let Event::Rooms(lattice_core::api::RoomsEvt::ActionDone { request }) = event {
+                session.general.refresh_avatar(*request, &mut self.outbox);
+            }
             session.security.on_event(event);
             session.roles.on_event(event);
             session.notifications.on_event(event);

@@ -116,6 +116,11 @@ pub struct State {
     /// The value each change still waiting for the core replaces, in the order of the changes,
     /// with its request.
     undo: Vec<(RequestId, Undo)>,
+    /// The avatar changes and removals of this tab, until their answer: then the settings are
+    /// read again, because the core returns no new avatar address.
+    avatar_requests: Vec<RequestId>,
+    /// The read of the settings that refreshes the avatar address after a change.
+    avatar_refresh: Option<RequestId>,
     /// The last change failed.
     failed: bool,
 }
@@ -164,6 +169,8 @@ impl State {
             alias_draft: String::new(),
             alias_error: None,
             undo: Vec::new(),
+            avatar_requests: Vec::new(),
+            avatar_refresh: None,
             failed: false,
         }
     }
@@ -200,6 +207,16 @@ impl State {
                 if self.aliases.is_loading(*request) =>
             {
                 self.aliases = Load::Loaded(aliases.clone());
+            }
+            Event::Rooms(RoomsEvt::RoomSettings { request, settings })
+                if self.avatar_refresh == Some(*request) =>
+            {
+                // Only the avatar changes: the drafts typed meanwhile are kept.
+                self.avatar_refresh = None;
+                if let Some(current) = self.settings.loaded_mut() {
+                    current.has_avatar = settings.avatar.is_some();
+                    current.avatar = settings.avatar.clone();
+                }
             }
             Event::Rooms(RoomsEvt::ActionDone { request }) => {
                 self.undo.retain(|(pending, _)| pending != request);
@@ -316,6 +333,24 @@ impl State {
                 Undo::Avatar(had, settings.avatar.clone())
             },
         );
+        if let Some((request, _)) = self.undo.last() {
+            self.avatar_requests.push(*request);
+        }
+    }
+
+    /// Reads the settings again once an avatar change of this tab is answered, so the preview
+    /// shows the new picture. Queues the read in `out`; other answers are ignored.
+    pub fn refresh_avatar(&mut self, done: RequestId, out: &mut Vec<Command>) {
+        if !self.avatar_requests.contains(&done) {
+            return;
+        }
+        self.avatar_requests.retain(|request| *request != done);
+        let request = RequestId::next();
+        self.avatar_refresh = Some(request);
+        out.push(Command::Rooms(RoomsCmd::GetRoomSettings {
+            request,
+            room: self.room.clone(),
+        }));
     }
 
     /// Whether the URL previews toggle is shown: not for a space.
@@ -762,7 +797,7 @@ fn editable<'a>(field: TextField<'a, Message>, may: bool) -> TextField<'a, Messa
 /// The avatar, with the buttons to change and remove it.
 fn avatar_row<'a>(settings: &Settings, may: bool, room: &RoomId) -> Element<'a, Message> {
     let tokens = theme::active();
-    let avatar = Avatar::new(room.as_str(), None)
+    let avatar = Avatar::new(room.as_str(), settings.name.as_deref())
         .mxc(settings.avatar.as_ref())
         .size(64.0)
         .view();
@@ -865,6 +900,40 @@ mod tests {
             [command] => command,
             other => panic!("expected one command, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn avatar_preview_shows_the_new_picture_and_keeps_the_drafts() {
+        let mut state = loaded_state(None);
+        let mut out = Vec::new();
+        state.set_avatar("image/png".to_owned(), vec![1, 2, 3], &mut out);
+        let upload = match single(&out) {
+            Command::Rooms(RoomsCmd::SetRoomAvatar { request, .. }) => *request,
+            other => panic!("expected SetRoomAvatar, got {other:?}"),
+        };
+        state.update(Message::Name("Typed meanwhile".to_owned()), &mut Vec::new());
+
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request: upload }));
+        let mut out = Vec::new();
+        state.refresh_avatar(upload, &mut out);
+        let read = match single(&out) {
+            Command::Rooms(RoomsCmd::GetRoomSettings { request, .. }) => *request,
+            other => panic!("expected GetRoomSettings, got {other:?}"),
+        };
+        let mut fresh = settings("Design review");
+        fresh.avatar = Some(MxcUri::from("mxc://lattice.test/avatar"));
+        state.on_event(&Event::Rooms(RoomsEvt::RoomSettings {
+            request: read,
+            settings: fresh,
+        }));
+
+        let loaded = state.settings.loaded().expect("the settings are loaded");
+        assert!(loaded.has_avatar);
+        assert_eq!(
+            loaded.avatar,
+            Some(MxcUri::from("mxc://lattice.test/avatar"))
+        );
+        assert_eq!(state.name_draft, "Typed meanwhile");
     }
 
     /// The answer of the core to `request` when it failed.

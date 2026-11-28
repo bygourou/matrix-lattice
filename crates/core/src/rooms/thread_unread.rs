@@ -214,7 +214,7 @@ async fn scan_room(client: &Client, board: &mut Board, id: &OwnedRoomId) {
         Ok(roots) => {
             let name = room
                 .cached_display_name()
-                .map(|name| name.to_string())
+                .map(|name| super::name::name_text(&name))
                 .unwrap_or_else(|| id.to_string());
             let avatar = room.avatar_url().map(|uri| MxcUri::from(uri.as_str()));
             board.store(id, name, avatar, &roots);
