@@ -24,8 +24,10 @@ use crate::ctx::CoreCtx;
 
 /// Body of an event that sync could not decrypt.
 const ENCRYPTED_BODY: &str = "Encrypted message";
-/// Body of a notified event that is neither a text message nor encrypted.
-const OTHER_BODY: &str = "Sent an event";
+/// Body of a call ring: a 1:1 call invite, or the notify of a group call.
+const CALL_BODY: &str = "Incoming call";
+/// Body of a listed event with no readable text (the notifications panel keeps every entry).
+pub(super) const OTHER_BODY: &str = "Sent an event";
 
 /// What a handler needs from the watcher: the generation it belongs to, the time from which
 /// events are new, and where to send the items.
@@ -116,8 +118,8 @@ async fn to_item(
     }
     let sender = sender.to_owned();
     let event_id = EventId::from(event.event_id().as_str());
-    // Only the events that are shown get decrypted.
-    let body = body_of(&readable(room, raw, event).await);
+    // Only the events that are shown get decrypted. An event with no readable body is not shown.
+    let body = body_of(&readable(room, raw, event).await)?;
 
     let room_name = room
         .display_name()
@@ -186,18 +188,29 @@ fn is_encrypted(event: &AnySyncTimelineEvent) -> bool {
     )
 }
 
-/// The plain body of an event: the text of a message, or a fixed text when the event is still
-/// encrypted.
-pub(super) fn body_of(event: &AnySyncTimelineEvent) -> String {
+/// The plain body of a notified event: the text of a message, a fixed text for a call ring or an
+/// event still encrypted. `None` for the other events (membership, state, reactions): Element does
+/// not notify those, and a generic text would tell the user nothing.
+pub(super) fn body_of(event: &AnySyncTimelineEvent) -> Option<String> {
     match event {
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
             SyncMessageLikeEvent::Original(message),
-        )) => message.content.body().to_owned(),
+        )) => Some(message.content.body().to_owned()),
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomEncrypted(_)) => {
-            ENCRYPTED_BODY.to_owned()
+            Some(ENCRYPTED_BODY.to_owned())
         }
-        _ => OTHER_BODY.to_owned(),
+        _ if is_call_ring(event) => Some(CALL_BODY.to_owned()),
+        _ => None,
     }
+}
+
+/// Whether `event` rings a call: `m.call.invite` (1:1) or a `notify` of a group call (stable or
+/// MSC4075).
+fn is_call_ring(event: &AnySyncTimelineEvent) -> bool {
+    matches!(
+        event.event_type().to_string().as_str(),
+        "m.call.invite" | "m.call.notify" | "org.matrix.msc4075.call.notify"
+    )
 }
 
 /// Milliseconds since the Unix epoch, or 0 when the clock is before it.
@@ -372,10 +385,25 @@ mod tests {
     }
 
     #[test]
-    fn body_of_reads_text_and_marks_other_events() {
-        let text: AnySyncTimelineEvent =
+    fn body_of_reads_messages_and_calls_only() {
+        let message: AnySyncTimelineEvent =
             serde_json::from_value(text("$m:localhost", ALICE, 1, "hi")).expect("message");
-        assert_eq!(body_of(&text), "hi");
+        assert_eq!(body_of(&message).as_deref(), Some("hi"));
+
+        let invite: AnySyncTimelineEvent = serde_json::from_value(json!({
+            "type": "m.call.invite",
+            "event_id": "$c:localhost",
+            "sender": ALICE,
+            "origin_server_ts": 1,
+            "content": {
+                "call_id": "call-1",
+                "lifetime": 60000,
+                "version": "1",
+                "offer": {"type": "offer", "sdp": "v=0"}
+            }
+        }))
+        .expect("call invite");
+        assert_eq!(body_of(&invite).as_deref(), Some(CALL_BODY));
 
         let state: AnySyncTimelineEvent = serde_json::from_value(json!({
             "type": "m.room.topic",
@@ -386,7 +414,7 @@ mod tests {
             "content": {"topic": "not a message"}
         }))
         .expect("state event");
-        assert_eq!(body_of(&state), OTHER_BODY);
+        assert_eq!(body_of(&state), None);
     }
 
     /// A client of `ME` synced once with the test room, and that room. The server is returned
@@ -416,7 +444,7 @@ mod tests {
         let out = readable(&room, &raw, event).await;
 
         assert_eq!(out.event_id().as_str(), "$msg:localhost");
-        assert_eq!(body_of(&out), "hello");
+        assert_eq!(body_of(&out).as_deref(), Some("hello"));
     }
 
     #[tokio::test]
@@ -429,6 +457,6 @@ mod tests {
 
         let out = readable(&room, &raw, event).await;
 
-        assert_eq!(body_of(&out), ENCRYPTED_BODY);
+        assert_eq!(body_of(&out).as_deref(), Some(ENCRYPTED_BODY));
     }
 }

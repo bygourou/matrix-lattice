@@ -10,7 +10,7 @@ use crate::api::rooms::{NotificationEntry, RoomsEvt};
 use crate::api::{Event, EventId, RequestId, RoomId, UserId};
 use crate::ctx::CoreCtx;
 
-use super::notify::{body_of, readable, sender_name};
+use super::notify::{OTHER_BODY, body_of, readable, sender_name};
 use super::{RoomsError, report};
 
 /// Notifications asked per page.
@@ -76,13 +76,14 @@ async fn to_vm(notification: &Notification, client: &Client) -> Option<Notificat
                 .await
                 .map_or_else(|_| room.room_id().to_string(), |name| name.to_string());
             let sender_name = sender_name(&room, &sender).await;
-            let body = body_of(&readable(&room, &notification.event, event).await);
+            let body = body_of(&readable(&room, &notification.event, event).await)
+                .unwrap_or_else(|| OTHER_BODY.to_owned());
             (room_name, sender_name, body)
         }
         None => (
             notification.room_id.to_string(),
             sender.to_string(),
-            body_of(&event),
+            body_of(&event).unwrap_or_else(|| OTHER_BODY.to_owned()),
         ),
     };
 
