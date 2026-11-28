@@ -15,3 +15,6 @@ w16-rt-link-cancel = Avbryt
 w16-rt-link-save = Spara
 w16-scheduled-list-cancel = Avbryt
 w16-threads-title = Trådar
+w16-call-started = { $name } startade ett samtal
+w16-call-missed = Missat samtal
+w16-call-ended = Samtalet avslutades

@@ -8,3 +8,6 @@ w16-rt-link-cancel = ຍົກເລີກ
 w16-rt-link-save = ບັນທຶກ
 w16-scheduled-list-cancel = ຍົກເລີກ
 w16-threads-title = ກະທູ້
+w16-call-started = { $name } ເລີ່ມໂທ
+w16-call-missed = ສາຍບໍ່ໄດ້ຮັບ
+w16-call-ended = ສິ້ນສຸດການໂທ

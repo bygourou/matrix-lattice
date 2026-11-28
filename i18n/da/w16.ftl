@@ -13,3 +13,6 @@ w16-rt-link-cancel = Afbryd
 w16-rt-link-save = Gem
 w16-scheduled-list-cancel = Afbryd
 w16-threads-title = Tråde
+w16-call-started = { $name } startede et opkald
+w16-call-missed = Ubesvaret opkald
+w16-call-ended = Opkaldet er afsluttet

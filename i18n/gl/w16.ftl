@@ -8,3 +8,6 @@ w16-rt-link-cancel = Cancelar
 w16-rt-link-save = Gardar
 w16-scheduled-list-cancel = Cancelar
 w16-threads-title = Conversas
+w16-call-started = { $name } iniciou unha chamada
+w16-call-missed = Chamada perdida
+w16-call-ended = Chamada rematada

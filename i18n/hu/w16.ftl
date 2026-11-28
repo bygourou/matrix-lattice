@@ -15,3 +15,6 @@ w16-rt-link-cancel = Mégse
 w16-rt-link-save = Mentés
 w16-scheduled-list-cancel = Mégse
 w16-threads-title = Üzenetszálak
+w16-call-started = { $name } hívást indított
+w16-call-missed = Nem fogadott hívás
+w16-call-ended = A hívás befejeződött

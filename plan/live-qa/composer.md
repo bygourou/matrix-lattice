@@ -1,18 +1,39 @@
 # Live QA: composer (rich text, mentions, commands, drafts)
-Date: -   Commit: -   Tester: -
-Sessions: composer-alice (--user alice), composer-bob (--user bob)
-C1 | TODO | steps: alice: click "General"; click 700 768; type "formatting"; find the formatting button (tree label "Formatting" or the "A" icon at the composer's left); click it | expected: a formatting toolbar shows (bold, italic, code...) | got: - | shot: -
-C2 | TODO | steps: alice: type "@bo"; tree 15 | expected: a mention suggestion for bob appears; clicking it inserts "@bob" as a pill | got: - | shot: -
-C3 | TODO | steps: alice: type "/" then tree 15 | expected: the command list shows (e.g. /shrug, /me); Escape closes it | got: - | shot: -
-C4 | TODO | steps: alice: type "/shrug hi"; key enter | expected: the message is sent with the shrug prefix (¯\_(ツ)_/¯ hi) | got: - | shot: -
-C5 | TODO | steps: alice: type "/unknowncmd x"; key enter | expected: an error or the text sent as-is, with no crash | got: - | shot: -
-C6 | TODO | steps: alice: type "draft one"; click "Random" (or the bob DM); click "General" again | expected: the composer still shows "draft one" (drafts are kept per room) | got: - | shot: -
-C7 | TODO | steps: alice: type 3000 characters; tree 10 | expected: the composer grows or scrolls; no crash; the send button still works | got: - | shot: -
-C8 | TODO | steps: alice: type "שלום עולם 🙂" then key enter | expected: sent; the RTL text is aligned right on both sides | got: - | shot: -
-C9 | TODO | steps: alice: type "line one", key shift enter, type "line two"; key enter | expected: a two-line message (shift+enter adds a line, enter sends) | got: - | shot: -
-C10 | TODO | steps: alice: type "undo me"; key a ctrl; key backspace; key z ctrl | expected: the text returns after undo; no crash | got: - | shot: -
-C11 | TODO | steps: alice: type "copy me"; key a ctrl; key c ctrl; click "General" (other room) then back; key v ctrl in composer | expected: "copy me" pastes into the composer | got: - | shot: -
-C12 | TODO | steps: alice: type "abc"; key escape | expected: no crash; the text stays in the composer | got: - | shot: -
-C13 | TODO | steps: bob: in General, click the composer; type "bob typing"; then alice: send from composer "x", check bob's composer is independent | expected: each composer keeps its own text | got: - | shot: -
-C14 | TODO | steps: alice: resize 700 800; click 500 768 (composer); type "narrow"; resize 1280 800 | expected: the composer reflows; text kept; no crash | got: - | shot: -
-C15 | TODO | steps: alice: type "emoji :smile" then tree 10 | expected: an emoji suggestion (or the text stays); no crash | got: - | shot: -
+Date: 2026-11-28   Commit: 2424c8d   Tester: composer (QA agent)
+Sessions: composer-alice (--user alice), composer-bob (--user bob); both stopped at the end
+C1 | ok | steps: alice: click "General"; click 700 768; type "formatting"; find the formatting button (tree label "Formatting" or the "A" icon at the composer's left); click it | expected: a formatting toolbar shows (bold, italic, code...) | got: toolbar shows Bold, Italics, Strikethrough, Code, Quote, Insert link (no list or code-block button) | shot: target/drive/composer-alice/shots/003-c1-toolbar.png
+C2 | BUG(med) | steps: alice: type "@bo"; tree 15 | expected: a mention suggestion for bob appears; clicking it inserts "@bob" as a pill | got: suggestion "bob @bob:localhost" shows, but clicking it puts "bob:" in the composer (no "@", no pill look) | shot: target/drive/composer-alice/shots/006-c2-pill.png
+C3 | ok | steps: alice: type "/" then tree 15 | expected: the command list shows (e.g. /shrug, /me); Escape closes it | got: "Commands" list (me, shrug, tableflip, unflip, +9); Escape closed it | shot: -
+C4 | ok | steps: alice: type "/shrug hi"; key enter | expected: the message is sent with the shrug prefix (¯\_(ツ)_/¯ hi) | got: sent as "¯\_(ツ)_/¯ hi" (room preview and bob's notification) | shot: -
+C5 | ok | steps: alice: type "/unknowncmd x"; key enter | expected: an error or the text sent as-is, with no crash | got: "Unrecognised command: /unknowncmd" with a "Send as message" option; nothing sent; text kept | shot: target/drive/composer-alice/shots/011-c5-unknown.png
+C6 | ok | steps: alice: type "draft one"; click "Random" (or the bob DM); click "General" again | expected: the composer still shows "draft one" (drafts are kept per room) | got: "cp-6 draft one" still in General's composer after Random and back | shot: -
+C7 | ok | steps: alice: type 3000 characters; tree 10 | expected: the composer grows or scrolls; no crash; the send button still works | got: 2995 chars typed (cp-7 + "abcdefghij" x299); composer grew to 2 lines; Send button sent it | shot: -
+C8 | ok | steps: alice: type "שלום עולם 🙂" then key enter | expected: sent; the RTL text is aligned right on both sides | got: sent; Hebrew and emoji order correct. With the "cp-8" prefix the bubble is left-aligned (LTR base); pure "שלום עולם 🙂" also sent. Right alignment not visible in a shrink-wrapped bubble | shot: target/drive/composer-alice/shots/018-c8-rtl-bottom.png
+C9 | ok | steps: alice: type "line one", key shift enter, type "line two"; key enter | expected: a two-line message (shift+enter adds a line, enter sends) | got: two-line message sent (composer showed 2 lines before send) | shot: -
+C10 | ok | steps: alice: type "undo me"; key a ctrl; key backspace; key z ctrl | expected: the text returns after undo; no crash | got: ctrl+z restored "cp-10 undo me" (selected) | shot: -
+C11 | ok | steps: alice: type "copy me"; key a ctrl; key c ctrl; click "General" (other room) then back; key v ctrl in composer | expected: "copy me" pastes into the composer | got: clipboard held "cp-11 copy me"; ctrl+v after switching rooms pasted it | shot: -
+C12 | ok | steps: alice: type "abc"; key escape | expected: no crash; the text stays in the composer | got: no crash; "abc cp-12" stays | shot: -
+C13 | ok | steps: bob: in General, click the composer; type "bob typing"; then alice: send from composer "x", check bob's composer is independent | expected: each composer keeps its own text | got: bob's composer kept "cp-13 bob typing" after alice sent "x cp-13" | shot: target/drive/composer-bob/shots/003-c13-bob.png
+C14 | ok | steps: alice: resize 700 800; click 500 768 (composer); type "narrow"; resize 1280 800 | expected: the composer reflows; text kept; no crash | got: at 700px the composer wraps to 2 lines and keeps its text; back at 1280px one line, text kept (first try mis-clicked the narrow-layout "A" button, retried at x=440) | shot: target/drive/composer-alice/shots/030-c14-wide2.png
+C15 | ok | steps: alice: type "emoji :smile" then tree 10 | expected: an emoji suggestion (or the text stays); no crash | got: emoji suggestions appear (😄 :smile:, 😃 :smiley:, 😺 ...) | shot: -
+C16 | BUG(med) | steps: alice: type "cp-16 link"; key a ctrl; click Insert link (617 725) | expected: a link dialog to set URL and text | got: no dialog; "[cp-16 link](url)" is inserted with "url" selected | shot: target/drive/composer-alice/shots/033-f-link.png
+C17 | BUG(med) | steps: alice: type "- cp-16 item one", shift+enter, "- item two"; look for a list control | expected: a list button or "- " auto-formats as a list | got: no list button in the toolbar; "- " lines stay plain text in the composer | shot: target/drive/composer-alice/shots/034-f-list.png
+C18 | BUG(med) | steps: alice: type "```cp-16 code"; select it; click Code (537 725) | expected: a code block control; fenced block | got: no code-block control; "```" stays raw; the Code button only wraps the selection in single backticks | shot: target/drive/composer-alice/shots/036-f-code-btn.png
+C19 | ok | steps: alice: click clock (1216 768) > Schedule message > "In 1 hour" (default) > Schedule; click "1 scheduled"; Cancel; then schedule again and "Send now" | expected: "N scheduled" banner; Cancel removes it; Send now delivers it now | got: banner and "Message scheduled" toast; list shows the message with Send now / Cancel; Cancel leaves "Nothing is scheduled"; Send now delivered "cp-17c sendnow2" (bob's notification) and "cp-17b sendnow" (timeline). "Tomorrow at 9:00" and "Custom" not tried | shot: target/drive/composer-alice/shots/044-s-sendnow.png
+C20 | ok | steps: alice: type "/me waves cp-18" enter; then "/plain **cp-18b** _raw_" enter | expected: /me sends an emote; /plain sends the text without markdown | got: bob received "waves cp-18" (emote) and "**cp-18b** _raw_" (literal) | shot: -
+
+## Bug notes
+- C2 (med): the mention suggestion is correct, but the inserted text is "bob:" (no "@"), with no visible pill. A workaround is typing "@bob" by hand. Shot 006.
+- C16 (med): the Insert link button opens no dialog; it inserts "[text](url)" markdown with "url" selected. Typing the URL over it works. Shot 033.
+- C17 (med): the toolbar has no list button (only Bold, Italics, Strikethrough, Code, Quote, Link). Typed "- " stays plain in the composer. Not checked after sending. Shot 034.
+- C18 (med): no code-block control; typed "```" stays raw; the toolbar Code button gives inline backticks only. Shots 035, 036.
+- Side note (not a line): a long unbroken word from another tester ("xxxx...") runs past the right edge of the timeline at 1280px. Shot target/drive/composer-alice/shots/013-c7-long.png. Likely low.
+
+## Harness notes
+- General is flooded by other testers (tl-*, rl-*, n*), so my messages scroll out of the visible timeline. I checked sends through the room-list preview, bob's notifications, and scrolling to the bottom. I did not create composer-qa because the checks name General.
+- `tree` shows at most 20 lines and never shows the composer text, so text checks need screenshots. `find` only sees the same tree.
+- `notifications` output is capped at 20 lines ("… N more lines"), so earlier notifications cannot be read after a call.
+- A "Verify this device" banner covers the room list; `click "General"` reports OK but does nothing until `click "Later"`. The README mentions this, but the click still reports OK.
+- `click "Schedule"` matched the clock icon behind the dialog (2 matches) and closed the dialog. Use the coordinates of the dialog's button instead.
+- `tools/drive stop composer-bob` printed "stopped", but `ls` still listed it on the first try. A second stop cleared it.
+- `git status` shows plan/live-qa/room-list.md modified. I did not touch it; it is another tester's file.

@@ -9,3 +9,6 @@ w16-rt-link-cancel = Ακύρωση
 w16-rt-link-save = Αποθήκευση
 w16-scheduled-list-cancel = Ακύρωση
 w16-threads-title = Νήμα εκτέλεσης
+w16-call-started = Ο { $name } ξεκίνησε μια κλήση
+w16-call-missed = Αναπάντητη κλήση
+w16-call-ended = Τέλος κλήσης

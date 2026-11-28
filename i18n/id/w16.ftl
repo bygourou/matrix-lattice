@@ -14,3 +14,6 @@ w16-rt-link-cancel = Batalkan
 w16-rt-link-save = Simpan
 w16-scheduled-list-cancel = Batalkan
 w16-threads-title = Utasan
+w16-call-started = { $name } memulai sebuah panggilan
+w16-call-missed = Panggilan terlewat
+w16-call-ended = Panggilan berakhir

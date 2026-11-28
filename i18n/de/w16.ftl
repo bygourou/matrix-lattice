@@ -15,3 +15,6 @@ w16-rt-link-cancel = Abbrechen
 w16-rt-link-save = Speichern
 w16-scheduled-list-cancel = Abbrechen
 w16-threads-title = Threads
+w16-call-started = { $name } hat einen Anruf gestartet
+w16-call-missed = Verpasster Anruf
+w16-call-ended = Anruf beendet

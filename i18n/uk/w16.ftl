@@ -15,3 +15,6 @@ w16-rt-link-cancel = Скасувати
 w16-rt-link-save = Зберегти
 w16-scheduled-list-cancel = Скасувати
 w16-threads-title = Гілки
+w16-call-started = { $name } розпочинає виклик
+w16-call-missed = Пропущений виклик
+w16-call-ended = Виклик завершено

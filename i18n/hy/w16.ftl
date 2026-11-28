@@ -14,3 +14,6 @@ w16-rt-link-cancel = Չեղարկել
 w16-rt-link-save = Պահպանել
 w16-scheduled-list-cancel = Չեղարկել
 w16-threads-title = Թեմաներ
+w16-call-started = { $name }-ն սկսել է զանգ
+w16-call-missed = Բաց թողնված զանգ
+w16-call-ended = Զանգն ավարտվել է

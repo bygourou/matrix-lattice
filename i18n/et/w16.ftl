@@ -14,3 +14,6 @@ w16-rt-link-cancel = Loobu
 w16-rt-link-save = Salvesta
 w16-scheduled-list-cancel = Loobu
 w16-threads-title = Jutulõngad
+w16-call-started = { $name } alustas kõnet
+w16-call-missed = Vastamata kõne
+w16-call-ended = Kõne lõppes

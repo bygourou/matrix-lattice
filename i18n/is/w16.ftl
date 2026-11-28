@@ -12,3 +12,6 @@ w16-rt-link-cancel = Hætta við
 w16-rt-link-save = Vista
 w16-scheduled-list-cancel = Hætta við
 w16-threads-title = Spjallþræðir
+w16-call-started = { $name } hóf símtal
+w16-call-missed = Ósvarað símtal
+w16-call-ended = Símtali lokið

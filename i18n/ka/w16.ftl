@@ -8,3 +8,6 @@ w16-rt-link-cancel = გაუქმება
 w16-rt-link-save = შენახვა
 w16-scheduled-list-cancel = გაუქმება
 w16-threads-title = ძაფები
+w16-call-started = { $name }დაიწყო ზარი
+w16-call-missed = გამოტოვებული ზარი
+w16-call-ended = ზარი დასრულდა

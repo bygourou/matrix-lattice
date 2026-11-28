@@ -7,3 +7,6 @@ w16-rt-link-cancel = Nuligi
 w16-rt-link-save = Konservi
 w16-scheduled-list-cancel = Nuligi
 w16-threads-title = Fadenoj
+w16-call-started = { $name } komencis vokon
+w16-call-missed = Nerespondita voko
+w16-call-ended = Voko finiĝis

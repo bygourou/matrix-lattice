@@ -12,3 +12,6 @@ w16-rt-link-cancel = İptal
 w16-rt-link-save = Kaydet
 w16-scheduled-list-cancel = İptal
 w16-threads-title = Konular
+w16-call-started = { $name } bir çağrı başlattı
+w16-call-missed = Cevapsız çağrı
+w16-call-ended = Çağrı sonlandı

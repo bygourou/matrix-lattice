@@ -12,3 +12,6 @@ w16-rt-link-cancel = Annulla
 w16-rt-link-save = Salva
 w16-scheduled-list-cancel = Annulla
 w16-threads-title = Conversazioni
+w16-call-started = { $name } ha iniziato una chiamata
+w16-call-missed = Chiamata persa
+w16-call-ended = Chiamata terminata

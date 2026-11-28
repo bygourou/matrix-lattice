@@ -15,3 +15,6 @@ w16-rt-link-cancel = Anuluj
 w16-rt-link-save = Zapisz
 w16-scheduled-list-cancel = Anuluj
 w16-threads-title = Wątki
+w16-call-started = { $name } rozpoczął połączenie
+w16-call-missed = Nieodebrane połączenie
+w16-call-ended = Połączenie zakończone

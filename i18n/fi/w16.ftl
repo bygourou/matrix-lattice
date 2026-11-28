@@ -12,3 +12,6 @@ w16-rt-link-cancel = Peruuta
 w16-rt-link-save = Tallenna
 w16-scheduled-list-cancel = Peruuta
 w16-threads-title = Ketjut
+w16-call-started = { $name } aloitti puhelun
+w16-call-missed = Vastaamaton puhelu
+w16-call-ended = Puhelu päättyi

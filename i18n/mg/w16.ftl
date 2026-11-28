@@ -12,3 +12,6 @@ w16-rt-link-cancel = Hanafoana
 w16-rt-link-save = Hitahiry
 w16-scheduled-list-cancel = Hanafoana
 w16-threads-title = Zanaka lahy
+w16-call-started = { $name }nanomboka antso
+w16-call-missed = Antso tsy hita
+w16-call-ended = Nitsahatra ny antso

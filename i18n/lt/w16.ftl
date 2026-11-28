@@ -10,3 +10,5 @@ w16-rt-link-cancel = Atšaukti
 w16-rt-link-save = Išsaugoti
 w16-scheduled-list-cancel = Atšaukti
 w16-threads-title = Temos
+w16-call-started = { $name } pradėjo skambutį
+w16-call-ended = Skambutis baigtas

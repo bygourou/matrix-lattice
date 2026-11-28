@@ -12,3 +12,6 @@ w16-rt-link-cancel = Huỷ bỏ
 w16-rt-link-save = Lưu
 w16-scheduled-list-cancel = Huỷ bỏ
 w16-threads-title = Chủ đề
+w16-call-started = { $name } đã bắt đầu một cuộc gọi
+w16-call-missed = Cuộc gọi nhỡ
+w16-call-ended = Cuộc gọi đã kết thúc

@@ -15,3 +15,6 @@ w16-rt-link-cancel = 取消
 w16-rt-link-save = 保存
 w16-scheduled-list-cancel = 取消
 w16-threads-title = 消息列
+w16-call-started = { $name } 已开始通话
+w16-call-missed = 未接来电
+w16-call-ended = 通话已结束

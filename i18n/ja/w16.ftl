@@ -12,3 +12,6 @@ w16-rt-link-cancel = キャンセル
 w16-rt-link-save = 保存
 w16-scheduled-list-cancel = キャンセル
 w16-threads-title = スレッド
+w16-call-started = { $name }が通話を開始しました
+w16-call-missed = 不在着信
+w16-call-ended = 通話が終了しました

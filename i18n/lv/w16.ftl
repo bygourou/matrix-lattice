@@ -12,3 +12,6 @@ w16-rt-link-cancel = Atcelt
 w16-rt-link-save = Saglabāt
 w16-scheduled-list-cancel = Atcelt
 w16-threads-title = Pavedieni
+w16-call-started = { $name } uzsāka zvanu
+w16-call-missed = Neatbildēts zvans
+w16-call-ended = Zvans beidzās

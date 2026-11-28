@@ -1,18 +1,36 @@
 # Live QA: room list (filters, sections, context menu, search, create/join)
-Date: -   Commit: -   Tester: -
-Sessions: room-list-alice (--user alice), room-list-bob (--user bob)
-C1 | TODO | steps: start both; tree 30 | expected: alice's rooms "General", "Random", "drive-qa" or the DM "bob" listed with a last message and time | got: - | shot: -
-C2 | TODO | steps: click "Unread"; tree 15; click "Unread" again | expected: the list filters to unread rooms, then returns to all | got: - | shot: -
-C3 | TODO | steps: click "People"; tree 15; click "Rooms"; tree 15 | expected: only DMs, then only rooms; each filter label shows as active | got: - | shot: -
-C4 | TODO | steps: click "Show all filters"; tree 20 | expected: the filter menu lists more options; Escape closes it | got: - | shot: -
-C5 | TODO | steps: right-click (not a command: click the room row with bob's account instead); if no context menu, SKIP | expected: menu opens with room actions (mark read, favourite, leave) | got: - | shot: -
-C6 | TODO | steps: click "Search" (or key k ctrl); type "gen"; tree 15 | expected: General matches; a non-matching word shows no rows and no crash | got: - | shot: -
-C7 | TODO | steps: type 300 characters in the room search; key escape | expected: no crash; the list returns to all rooms after escape | got: - | shot: -
-C8 | TODO | steps: type "Été 🙂 שלום" in the room search | expected: no crash; the text is shown intact; matches none, or the right room | got: - | shot: -
-C9 | TODO | steps: click "Add" (the + by the Home title); tree 20 | expected: the create/join menu shows Create room, Join room (or similar); Escape closes it | got: - | shot: -
-C10 | TODO | steps: Add; click "Create room"; click "Cancel" | expected: the create dialog opens and cancels; no room is created | got: - | shot: -
-C11 | TODO | steps: bob: the DM "alice" row; alice: General; send 5 messages fast (type + key enter, no sleep); then tree | expected: General moves to the top with the newest preview; unread badge counts correctly | got: - | shot: -
-C12 | TODO | steps: bob: click "Random" (invited); tree 15 | expected: the invite shows "Invited" and Accept/Decline (or a join); no crash | got: - | shot: -
-C13 | TODO | steps: alice: resize 700 800 then tree 10; resize 1280 800 | expected: the room list narrows without clipped names; restored at 1280 | got: - | shot: -
-C14 | TODO | steps: tools/drive stop room-list-bob; alice: send "offline check" to General; wait "offline check" 10 | expected: alice's own message shows; the app does not crash while bob is gone | got: - | shot: -
-C15 | TODO | steps: start room-list-bob again --user bob; click "General"; wait "offline check" 30 | expected: after reconnect bob sees the message sent while he was offline | got: - | shot: -
+Date: 2026-11-28   Commit: 2424c8d   Tester: QA agent (Claude)
+Sessions: roomlist-alice (--user alice), roomlist-bob (--user bob); both stopped at the end
+C1 | ok | steps: start both; tree 30 | expected: alice's rooms General, drive-qa or DM bob listed with last message and time | got: General 10:47 "gradient.png", drive-qa 10:05 "hello from drive", bob DM row, Random listed; tree shows only 20 lines so the rest was checked by scroll/shot | shot: -
+C2 | ok | steps: click "Unread"; tree 15; click "Unread" again | expected: list filters to unread rooms, then returns to all | got: pill turns solid when on, list empty (alice has no unread), back to all rooms when off; see also C11 for bob | shot: target/drive/roomlist-alice/shots/005-c2-toggle3.png
+C3 | BUG(med) | steps: click "People"; tree 15; click "Rooms"; tree 15 | expected: only DMs, then only rooms; each filter label shows as active | got: People shows an empty list (the bob/alice DM is missing); Rooms shows General, drive-qa, bob, Random (the DM is listed as a room); active pill highlight works | shot: target/drive/roomlist-alice/shots/006-c3-people.png
+C4 | BUG(low) | steps: click "Show all filters"; tree 20; Escape | expected: filter menu lists more options; Escape closes it | got: expands to Favourites, Mentions, Invites, Low priority; Escape does NOT collapse it (only the "Show fewer filters" chevron does) | shot: target/drive/roomlist-alice/shots/009-c4-after-esc.png
+C5 | SKIP | steps: right-click the room row (bob's account) | expected: room context menu (mark read, favourite, leave) | got: harness: no right-click command in tools/drive (only click, click X Y, key, scroll) | shot: -
+C6 | ok | steps: click "Search"; type "gen"; tree 15 | expected: General matches; non-matching word shows no rows and no crash | got: "Search" opens the Quick switcher (not an inline list filter); "gen" -> General; "zzqx" -> "No results"; no crash | shot: target/drive/roomlist-alice/shots/010-c6-gen.png
+C7 | ok | steps: type 300 characters in the room search; Escape | expected: no crash; list returns to all rooms after Escape | got: 300 chars accepted, no crash; Escape closes switcher and the list shows all rooms | shot: target/drive/roomlist-alice/shots/013-c7-after-esc.png
+C8 | ok | steps: type "Été 🙂 שלום" in the room search | expected: no crash; text shown intact; no match or right room | got: text intact in the switcher input; no rows shown; no crash (no "No results" text shown for this query, unlike "zzqx") | shot: target/drive/roomlist-alice/shots/014-c8-unicode.png
+C9 | ok | steps: click "+" (Add) by Home title; tree 20 | expected: create/join menu shows Create room, Join room (or similar); Escape closes it | got: menu shows "Start new chat", "New room", "Explore public rooms"; Escape closes it | shot: -
+C10 | ok | steps: Add; click "New room"; click "Cancel" | expected: create dialog opens and cancels; no room created | got: "Create a room" dialog opens; Cancel closes it; no new room in the list | shot: target/drive/roomlist-alice/shots/017-c10-cancelled.png
+C11 | BUG(med) | steps: bob: DM "alice" row; alice: General; send 5 messages fast (type + enter); tree | expected: General moves to top with newest preview; unread badge counts correctly | got: order and preview correct (General top, newest preview); but bob's General shows no unread badge, bob got notifications for it, and bob's Unread filter is EMPTY | shot: target/drive/roomlist-bob/shots/003-c11-bob-unread.png
+C12 | ok | steps: bob: click "Random" (invited); tree 15 | expected: "Invited" with Accept/Decline (or a join); no crash | got: row shows "Invited"; room view shows "Invited by", Accept, Decline | shot: target/drive/roomlist-bob/shots/004-c12-invite.png
+C13 | ok | steps: alice: resize 700 800; tree 10; resize 1280 800 | expected: room list narrows without clipped names; restored at 1280 | got: at 700px names and times intact; back at 1280 after resize | shot: target/drive/roomlist-alice/shots/020-c13-narrow.png
+C14 | ok | steps: stop roomlist-bob; alice: send "offline check" to General; wait | expected: alice's message shows; no crash while bob is gone | got: "offline check" shows for alice; app stable | shot: -
+C15 | ok | steps: start roomlist-bob --user bob; click "General"; wait "offline check" 30 | expected: bob sees the message sent while offline | got: bob sees "offline check" in General after restart (the wait command timed out because tree only reaches 20 lines; the shot confirms it) | shot: target/drive/roomlist-bob/shots/001-c15-bob-offline.png
+C-x1 | BUG(low) | steps: after C15, bob's Home list (General preview is a 2-line message "cp-9 line one / line two") | expected: a multi-line preview is clipped to one row | got: the second preview line "line two" spills over the Random row below it | shot: target/drive/roomlist-bob/shots/001-c15-bob-offline.png
+C-x2 | ok | steps: Add (+ in the space bar) > "Create a space" (Private) > Next > name "rl-space" > Next > Create | expected: space rl-space created and selectable | got: created; space bar shows R; step 3 "Create" went through; General and Random appeared inside rl-space right after creation (I did not add them explicitly; the wizard may pre-select suggestions) | shot: target/drive/roomlist-alice/shots/025-space-created.png
+C-x3 | ok | steps: alice: click the threads icon at the bottom of the space bar (33,184 on Home) | expected: threads popup opens; "No unread threads" when none | got: popup opens with "Threads / No unread threads" | shot: -
+C-x4 | SKIP | steps: bob replies in a thread in General (alice is in it); then alice: check dot, popup lists General, click opens threads panel | expected: dot on the threads button, popup lists General, click opens the panel | got: harness: no hover, and the "Reply in thread" action only appears on hover; Tab-focus did not reveal it. Alice-side dot/popup not tested | shot: target/drive/roomlist-bob/shots/005-bob-tab.png
+C-x5 | SKIP | steps: room context menu "Add to space…" / "Move to space…" / favourite / low priority on General or Random | expected: menu items work; favourite/low priority move the room to the matching filter | got: harness: needs right-click (no command). Room info has no favourite toggle. Favourites and Low priority filters exist (C4) but were not exercised | shot: -
+
+## Bug notes
+- C3 (med): People filter is empty on alice's Home, and the DM with bob is listed under Rooms. Checked on bob's side too: People is empty there as well, while the DM "alice" exists. DMs are not classified as DMs.
+- C4 (low): Escape does not collapse the expanded filter row. Clicking "Show fewer filters" does. Workaround exists.
+- C11 (med): bob's Unread filter is empty and General has no unread badge, even though bob received notifications for General messages (notifications came from alice's messages). Ordering and previews are fine. Probably the unread count is not computed for rooms bob has not opened.
+- C-x1 (low): a multi-line room preview overflows into the next row. Cosmetic only.
+
+## Harness notes
+- `tree N` is capped at 20 lines in the reply ("… N more lines" hidden). Room rows below the first few and the Room info panel are not visible in tree. Use `shot` plus `find`. `wait "text"` also misses text that is only lower in the list or timeline (C15 timed out even though the message was on screen).
+- No right-click command: the room context menu (C5, C-x5) cannot be opened. No hover either, so message action bars ("Reply in thread") can't be reached (C-x4).
+- Screenshots sometimes show the previous state after a click (C2 first shots); a `sleep` before `shot` was needed.
+- General is shared with other testers, so its timeline and previews change constantly (C11, C15 counts are noisy). Other testers' rooms were not touched.
+- The space wizard pre-added rooms (C-x2), which I could not confirm.

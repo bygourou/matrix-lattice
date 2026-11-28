@@ -14,3 +14,6 @@ w16-rt-link-cancel = Canslo
 w16-rt-link-save = Cadw
 w16-scheduled-list-cancel = Canslo
 w16-threads-title = Edafedd
+w16-call-started = Dechreuodd { $name } alwad
+w16-call-missed = Galwad coll
+w16-call-ended = Galwad i ben

@@ -15,3 +15,6 @@ w16-rt-link-cancel = Otkazati
 w16-rt-link-save = Spremi
 w16-scheduled-list-cancel = Otkazati
 w16-threads-title = Niti
+w16-call-started = { $name } započeo/la je poziv
+w16-call-missed = Propušteni poziv
+w16-call-ended = Poziv je završio

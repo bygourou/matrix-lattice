@@ -8,3 +8,6 @@ w16-rt-link-cancel = Annuleer
 w16-rt-link-save = Opslaan
 w16-scheduled-list-cancel = Annuleer
 w16-threads-title = Onderwerpen
+w16-call-started = { $name } heeft een oproep gestart
+w16-call-missed = Oproep gemist
+w16-call-ended = Oproep beëindigd

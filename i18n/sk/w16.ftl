@@ -14,3 +14,6 @@ w16-rt-link-cancel = Zrušiť
 w16-rt-link-save = Uložiť
 w16-scheduled-list-cancel = Zrušiť
 w16-threads-title = Vlákna
+w16-call-started = { $name } začal/a hovor
+w16-call-missed = Zmeškaný hovor
+w16-call-ended = Hovor skončil
