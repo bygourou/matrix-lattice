@@ -22,6 +22,7 @@ use crate::theme::{self, fonts};
 use crate::widgets::avatar::{self, Avatar};
 use crate::widgets::button::{self, Kind, Size};
 use crate::widgets::checkbox::checkbox;
+use crate::widgets::ellipsis::ellipsis;
 use crate::widgets::error_text::error_text;
 use crate::widgets::radio::radio_group;
 use crate::widgets::scroll;
@@ -51,13 +52,14 @@ pub fn view(state: &State) -> Element<'_, Message> {
         text(t!("w6-spaces-explore-rooms"))
             .size(tokens.font.size_body_sm)
             .color(colors.text_secondary),
-        text(shown_name(&name))
+        ellipsis(shown_name(&name))
             .size(tokens.font.size_heading_md)
             .font(fonts::weight(tokens.font.weight_semibold))
             .color(colors.text_primary),
     ]
-    .spacing(tokens.space.x1);
-    let mut header = row![title, Space::new().width(Length::Fill)]
+    .spacing(tokens.space.x1)
+    .width(Length::Fill);
+    let mut header = row![title]
         .spacing(tokens.space.x2)
         .align_y(Vertical::Center);
     if state.adding.is_none() && state.can_invite() {
