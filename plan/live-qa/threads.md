@@ -31,4 +31,4 @@ C-16 | ok | steps: bob in another room; alice sends thread reply; bob runs notif
 - Room info panel: clicking "Room info" in the header when a right panel is open can toggle to the People sub-view; use "Back" to return to Room info.
 - Other testers' rooms (nt-qa, calls-qa, sp-pub-room, "Empty Room") show in the room list and threads popup; they add noise to `find` and the popup.
 - Toast "The call was answered on another device." appeared when bob accepted the invite; unrelated to threads, noted only.
-- Both sessions stopped at the end with `stop --fresh`.
+- Both sessions stopped at the end with plain `stop` (not `--fresh`), so the cited shots stay in target/drive/. thpo-bob was restarted once (C11) with `start --user bob` (no --fresh), which restored it.

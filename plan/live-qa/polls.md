@@ -1,14 +1,34 @@
 # Live QA: polls
-Date: -   Commit: -   Tester: -
-Sessions: polls-alice (--user alice), polls-bob (--user bob), both in General
-C1 | TODO | steps: alice: click 1215 768 (paperclip); click "Poll"; tree 20 | expected: the poll composer opens with a question and options fields | got: - | shot: -
-C2 | TODO | steps: alice: type the question "Lunch?"; fill option 1 "Pizza", option 2 "Soup"; click "Create" (or Send) | expected: the poll shows in General with two options and 0 votes | got: - | shot: -
-C3 | TODO | steps: bob: click "General"; wait "Lunch?" 20; click "Pizza" | expected: bob's vote counts (Pizza 1); alice sees 1 vote after reload or live | got: - | shot: -
-C4 | TODO | steps: bob: click "Soup" after "Pizza" | expected: the vote moves to Soup (one vote per user) | got: - | shot: -
-C5 | TODO | steps: alice: open the poll's menu; "End poll"; confirm | expected: the poll ends; votes are frozen; bob's click on an option does nothing | got: - | shot: -
-C6 | TODO | steps: alice: create a poll with an empty question | expected: refused (Create disabled or an error); nothing sent | got: - | shot: -
-C7 | TODO | steps: alice: create a poll with 25 options | expected: refused at the limit with a message, or all shown; no crash | got: - | shot: -
-C8 | TODO | steps: alice: create a poll with question "Été 🙂 שלום ?" and options "א", "🙂" | expected: the text shows intact on both sides | got: - | shot: -
-C9 | TODO | steps: alice: create a poll with a 500-character question | expected: sent and wrapped, or refused with a message; no crash | got: - | shot: -
-C10 | TODO | steps: bob: double-click "Pizza" twice quickly (click "Pizza" 2 times in two commands) | expected: one vote, no duplicate, no crash | got: - | shot: -
-C11 | TODO | steps: alice: cancel the poll composer halfway (type a question, then Cancel) | expected: nothing sent; no crash | got: - | shot: -
+Date: 2026-11-28   Commit: 2374089   Tester: Claude (claude-haiku-5-5)
+Sessions: thpo-alice, thpo-bob (private room "thpo-qa"; not General, per the run brief)
+C1 | ok | steps: alice: attach (paperclip) > "Poll"; tree 20 | expected: poll composer opens with question and options fields | got: "Create a poll" modal with Question, Answer 1, Answer 2, Add an answer, Open/Closed poll | shot: target/drive/thpo-alice/shots/030-p-c1-composer.png
+C2 | ok | steps: alice: question "Lunch?"; Answer 1 "Pizza", Answer 2 "Soup"; scroll; click "Create poll" | expected: poll shows in thpo-qa with two options and 0 votes | got: poll shows with Pizza and Soup, "Based on 0 votes"; room preview "Lunch?" | shot: target/drive/thpo-alice/shots/033-p-c2-created.png
+C3 | ok | steps: bob: click thpo-qa; wait "Lunch?" 20; click "Pizza" | expected: bob's vote counts (Pizza 1); alice sees 1 vote | got: bob sees Pizza checked, "Based on 1 vote"; alice sees "Based on 1 vote" live | shot: target/drive/thpo-bob/shots/023-p-c3-bob.png
+C4 | ok | steps: bob: click "Soup" after "Pizza" | expected: vote moves to Soup (one vote per user) | got: alice sees Pizza 0, Soup 1, "Based on 1 vote" (one vote, moved) | shot: target/drive/thpo-alice/shots/034-p-c4-alice.png
+C5 | ok | steps: alice: poll menu > "End poll" > "End poll" (confirm); bob clicks "Pizza" | expected: poll ends; votes frozen; bob's click does nothing | got: "Final result, based on 1 vote", Soup marked Winner, poll moved to Past polls; bob's click on Pizza changed nothing | shot: target/drive/thpo-alice/shots/037-p-c5-ended2.png
+C6 | ok | steps: alice: open poll; leave Question empty, fill answers; click "Create poll" | expected: refused (Create disabled or an error); nothing sent | got: refused: "Write a question." shown inline; nothing sent | shot: target/drive/thpo-alice/shots/039-p-c6-after-click.png
+C7 | BUG(low) | steps: alice: poll with question "C7 25 options"; click "Add an answer" until it stops | expected: refused at the limit with a message, or all shown; no crash | got: stops at 20 answers, "Add an answer" greyed out, no message explaining the limit; no crash; 20-option poll created | shot: target/drive/thpo-alice/shots/042-p-c7-state2.png
+C8 | ok | steps: alice: question "Été 🙂 שלום ?", options "א", "🙂" | expected: text intact on both sides | got: intact on alice and bob (question, "א", "🙂") | shot: target/drive/thpo-bob/shots/026-p-c8-bob.png
+C9 | ok | steps: alice: 500-char question; options "Yes", "No" | expected: sent and wrapped, or refused with message | got: sent in full, wrapped over 4 lines, poll works | shot: target/drive/thpo-alice/shots/047-p-c9-timeline.png
+C10 | ok | steps: bob: on open poll "Lunch2?" (the Lunch? poll had ended), click "Pizza" twice in two commands | expected: one vote, no duplicate, no crash | got: "Based on 1 vote", Pizza checked once; no crash (2nd click changed nothing) | shot: target/drive/thpo-bob/shots/027-p-c10-bob.png
+C11 | ok | steps: alice: open poll, type question and an answer, scroll, click "Cancel" | expected: nothing sent; no crash | got: modal closed; no "C11 cancel me" message in the room | shot: target/drive/thpo-alice/shots/048-p-c11-after-cancel.png
+C-12 | SKIP | steps: alice: open poll composer; scroll to the bottom; look for a multiple-choice option | expected: a single/multiple choice switch | got: no multiple-choice option exists; only "Open poll" / "Closed poll" (disclosed/undisclosed); nothing to test | shot: target/drive/thpo-alice/shots/049-p-cx-bottom.png
+C-13 | BUG(med) | steps: alice: create "Secret?" with "Closed poll" (A, B); bob votes "A"; alice looks while the poll is open | expected: closed (undisclosed) poll hides tallies until it ends (composer says so) | got: alice sees A bar at full with "1" and "Based on 1 vote" while open; results shown before the end | shot: target/drive/thpo-alice/shots/051-p-cx-closed-alice2.png
+C-14 | ok | steps: alice: Room info > Polls; check Active polls and Past polls tabs | expected: lists open and ended polls; ended ones in Past | got: Active lists Secret?, Lunch2?, the 500-char and other open polls; Past lists "Lunch?" | shot: target/drive/thpo-alice/shots/056-p-history4.png
+C-15 | ok | steps: bob: create "Bob poll?" (Red, Blue); alice opens thpo-qa, clicks "Red" | expected: alice sees bob's poll; her vote counts on bob's side | got: alice sees bob's poll and her vote (Based on 1 vote); bob sees "Based on 1 vote" after Jump to latest | shot: target/drive/thpo-alice/shots/058-p-bobpoll-alice.png
+C-16 | BUG(low) | steps: bob: switch from thpo-qa to a DM and back, then open thpo-qa after alice made polls | expected: timeline shows the latest messages on opening the room | got: timeline area is blank until "Jump to latest" is clicked (scrolled past the content); not a data loss | shot: target/drive/thpo-bob/shots/030-p-cx-closed-bob3.png
+
+## Bug notes
+- C-13 (med): Closed ("undisclosed") poll shows tallies while open. Alice saw bob's one vote on A (bar and "Based on 1 vote") before the poll ended. The composer's own text says a closed poll shows results only once it ends. Shot 051. Caveat: the "Closed poll" click was not separately screenshotted before Create; I rely on the click result, and the Past/Active lists do not show the type. Worth re-checking the poll type in the event source.
+- C7 (low): The 20-answer cap is enforced (Add an answer greyed out at 20), but there is no message explaining why. The expected result "refused with a message" is only half met.
+- C-16 (low): On re-entering a room (bob, after switching to a DM and back), the timeline area shows empty until "Jump to latest" is clicked. Shot 030 (bob). Happened twice on bob; not reproduced on alice.
+- C-12 is SKIP, not a bug: the composer has no multiple-choice option. If multiple choice is a requirement, that is a missing feature.
+- Ended poll: the Lunch? poll ended in C5, so C10 used "Lunch2?" (open poll) instead of "Pizza" on the ended poll.
+
+## Harness notes
+- thpo-bob stopped on its own between C8 and C-13 (`tools/drive ls` no longer listed it; I did not stop it). Restarted with `start thpo-bob --user bob` (no --fresh), which restored the session. Worth checking why it died.
+- The composer attach icon is at x 1181 only when no side panel is open; with a panel it moves to 857. Several of my first clicks hit the emoji picker or the wrong panel. I recovered and screenshot-checked.
+- In C-13's setup, a bob click on "A" hit the room list avatar (the DM with alice), not the poll option, because the option was not in view. Use `find`/`tree` with x > 390 for in-timeline options.
+- Scrolling inside the Create poll modal is needed to reach "Create poll" and "Cancel" (scroll -10 at 635,500).
+- Room info "Threads" sub-view persisted across opens; use "Back" to reach Room info.
+- Both sessions to be stopped with `stop --fresh` at the end.
