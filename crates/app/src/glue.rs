@@ -4,13 +4,16 @@
 //! [`ui::host`].
 
 use std::path::PathBuf;
-use std::sync::Arc;
-#[cfg(feature = "updater")]
-use std::sync::Mutex;
 #[cfg(feature = "updater")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+
+use lattice_core::Core;
+use lattice_core::CoreShutdown;
+use lattice_core::api::CoreHandle;
+use lattice_core::ports::{AccountSlot, CoreConfig};
 
 use platform::autostart::{Autostart, AutostartError, SystemAutostart};
 #[cfg(not(target_os = "linux"))]
@@ -21,19 +24,24 @@ use platform::badge::{Deduplicating, linux::LauncherBadge};
 use platform::clipboard::{Clipboard, SystemClipboard};
 use platform::devices::{self, DevicesError, MediaDevices, SystemDevices};
 use platform::instance::ForwardedArgs;
-use platform::notifications::{DesktopNotifier, Notification, Notifier};
+use platform::notifications::{DesktopNotifier, Notification, Notifier, parse_click_payload};
 use platform::spellcheck::SpellService;
 use platform::tray::{Tray, TrayEvent, TrayState};
 use platform::window::WindowState;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
+use tokio::task::{JoinHandle, JoinSet};
 #[cfg(feature = "updater")]
 use ui::host::UpdateOffer;
 use ui::host::{
-    AutostartState, CheckUpdateFn, ClipboardImage, DialogFuture, GeoPosition, Host, HostEvent,
-    HostNotification, InstallUpdateFn, MapTiles, MediaDevice, MediaKind, MediaList, PositionError,
-    RageshakeReport, SpellChecker, SpellLanguages, SpellSuggester, WindowGeometry, WindowInit,
+    AccountSlotReq, AccountsPort, AutostartState, CheckUpdateFn, ClipboardImage, DialogFuture,
+    GeoPosition, Host, HostEvent, HostNotification, InstallUpdateFn, MapTiles, MediaDevice,
+    MediaKind, MediaList, PositionError, RageshakeReport, SpellChecker, SpellLanguages,
+    SpellSuggester, WindowGeometry, WindowInit,
 };
+
+/// How long a core may take to drain when it is stopped, and at exit (each core has its own).
+const DRAIN: Duration = Duration::from_secs(3);
 
 /// The Host's read of the login entry: its state, or the OS message when it cannot be read.
 pub type ReadAutostart = Arc<dyn Fn() -> Result<AutostartState, String> + Send + Sync>;
@@ -154,7 +162,7 @@ pub fn unread_reporter(
 
 /// The desktop notification callback: each notification is handed to one blocking worker, which
 /// shows it, so the UI thread never waits for the desktop. A click on a notification sends its
-/// room to the UI as [`HostEvent::OpenRoom`].
+/// account and room to the UI as [`HostEvent::OpenRoom`].
 pub fn notification_reporter(
     runtime: &Handle,
     events: mpsc::UnboundedSender<HostEvent>,
@@ -162,25 +170,11 @@ pub fn notification_reporter(
     let (tx, rx) = std_mpsc::channel::<HostNotification>();
     // The worker ends when the sender is dropped, when the app closes.
     let _worker = runtime.spawn_blocking(move || {
-        let notifier = DesktopNotifier::new(move |room_id| {
-            // The platform notifier does not carry the account yet (W14 phase 5): none is named.
-            let _ = events.send(HostEvent::OpenRoom {
-                account: None,
-                room: room_id,
-            });
+        let notifier = DesktopNotifier::new(move |payload| {
+            let _ = events.send(open_room_event(&payload));
         });
         for host in rx {
-            let note = Notification {
-                room_id: host.room_id,
-                room_name: host.room_name,
-                sender_name: host.sender_name,
-                body: host.body,
-                avatar_path: None,
-                silent: host.silent,
-                account_label: None,
-                account_id: None,
-            };
-            if let Err(err) = notifier.show(&note) {
+            if let Err(err) = notifier.show(&platform_notification(host)) {
                 tracing::warn!(%err, "cannot show the desktop notification");
             }
         }
@@ -189,6 +183,137 @@ pub fn notification_reporter(
         // Fails only once the worker has ended, which is when the app is closing.
         let _ = tx.send(notification);
     })
+}
+
+/// The platform notification of a host request: the account it names (label and user id), each
+/// left out when empty (no account signed in).
+pub fn platform_notification(host: HostNotification) -> Notification {
+    let non_empty = |value: String| (!value.is_empty()).then_some(value);
+    Notification {
+        room_id: host.room_id,
+        room_name: host.room_name,
+        sender_name: host.sender_name,
+        body: host.body,
+        avatar_path: None,
+        silent: host.silent,
+        account_label: non_empty(host.account),
+        account_id: non_empty(host.account_id),
+    }
+}
+
+/// The host event of a notification click: its payload names the account and the room (see
+/// `platform::notifications::click_payload`). A payload without an account is the old room-only
+/// format.
+pub fn open_room_event(payload: &str) -> HostEvent {
+    let (account, room) = parse_click_payload(payload);
+    HostEvent::OpenRoom { account, room }
+}
+
+/// The cores the app runs, one per account. Each entry keeps its handle, which holds the core's
+/// command channel open until the core is drained, and its shutdown.
+pub struct CoreRegistry {
+    cores: Mutex<Vec<(CoreHandle, CoreShutdown)>>,
+    runtime: Handle,
+}
+
+impl CoreRegistry {
+    /// An empty registry. The stopped cores are drained on `runtime`.
+    pub fn new(runtime: Handle) -> Self {
+        Self {
+            cores: Mutex::new(Vec::new()),
+            runtime,
+        }
+    }
+
+    /// The runtime the cores run on.
+    pub fn runtime(&self) -> &Handle {
+        &self.runtime
+    }
+
+    /// Keeps a started core until it is stopped or drained at exit.
+    pub fn register(&self, core: CoreHandle, shutdown: CoreShutdown) {
+        self.lock().push((core, shutdown));
+    }
+
+    /// Forgets `core` and drains it in the background: the returned task ends once it is drained.
+    /// `None` when the registry does not hold `core` (it is not drained again).
+    pub fn stop(&self, core: &CoreHandle) -> Option<JoinHandle<()>> {
+        let (held, shutdown) = {
+            let mut cores = self.lock();
+            let at = cores.iter().position(|(held, _)| same_core(held, core))?;
+            cores.remove(at)
+        };
+        // The handle moves into the task: the command channel stays open until the drain is done.
+        Some(self.runtime.spawn(async move {
+            let _keep = held;
+            shutdown.drain(DRAIN).await;
+        }))
+    }
+
+    /// Drains every core still held, all at once, each for at most [`DRAIN`]. Used at exit.
+    pub async fn drain_all(&self) {
+        let cores = std::mem::take(&mut *self.lock());
+        let mut drains = JoinSet::new();
+        for (held, shutdown) in cores {
+            drains.spawn(async move {
+                let _keep = held;
+                shutdown.drain(DRAIN).await;
+            });
+        }
+        while drains.join_next().await.is_some() {}
+    }
+
+    /// How many cores are held.
+    #[cfg(test)]
+    fn held(&self) -> usize {
+        self.lock().len()
+    }
+
+    /// The list, even when a panic poisoned its lock: it holds no invariant a panic could break.
+    fn lock(&self) -> MutexGuard<'_, Vec<(CoreHandle, CoreShutdown)>> {
+        self.cores.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Whether two handles are of one core: clones of a handle share its video channel.
+fn same_core(a: &CoreHandle, b: &CoreHandle) -> bool {
+    a.video_frames().same_channel(&b.video_frames())
+}
+
+/// Starts one core on `slot`, with the config every core of the app shares, and sets the camera
+/// and screen sources of this build on it. Needs the runtime to be entered.
+pub fn start_core(template: &CoreConfig, slot: AccountSlot) -> (CoreHandle, CoreShutdown) {
+    let config = CoreConfig {
+        account: slot,
+        ..template.clone()
+    };
+    let (core, shutdown) = Core::start_with_shutdown(config);
+    #[cfg(feature = "camera")]
+    core.set_camera_source(Arc::new(platform::devices::NokhwaCamera));
+    #[cfg(feature = "screen-capture")]
+    core.set_screen_source(Arc::new(platform::devices::XcapScreen));
+    (core, shutdown)
+}
+
+/// The Host's accounts: `start` builds and registers a core for the account the app asks for,
+/// `stop` drains one core in the background.
+pub fn accounts_port(registry: Arc<CoreRegistry>, template: CoreConfig) -> AccountsPort {
+    let stopping = Arc::clone(&registry);
+    AccountsPort {
+        start: Arc::new(move |req| {
+            let _enter = registry.runtime().enter();
+            let slot = match req {
+                AccountSlotReq::Saved(id) => AccountSlot::Saved(id),
+                AccountSlotReq::Fresh => AccountSlot::Fresh,
+            };
+            let (core, shutdown) = start_core(&template, slot);
+            registry.register(core.clone(), shutdown);
+            core
+        }),
+        stop: Arc::new(move |core| {
+            let _ = stopping.stop(&core);
+        }),
+    }
 }
 
 /// The unread badge of this platform. Linux only for now: other platforms show none.
@@ -672,6 +797,7 @@ fn to_host_image(image: platform::clipboard::ClipboardImage) -> Option<Clipboard
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lattice_core::api::{Command, RequestId, SettingsCmd};
 
     #[test]
     fn map_tiles_are_off_without_a_template() {
@@ -867,5 +993,142 @@ mod tests {
         let result = run_install(offer, Arc::clone(&relaunch), "9.9.9".to_owned()).await;
         assert_eq!(result, Err("no such update".to_owned()));
         assert!(!relaunch.load(Ordering::SeqCst));
+    }
+
+    /// A scratch data dir of this test run, removed by the test that made it.
+    fn scratch(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("lattice-glue-{}-{name}", std::process::id()))
+    }
+
+    fn ping() -> Command {
+        Command::Settings(SettingsCmd::Ping {
+            request: RequestId::next(),
+        })
+    }
+
+    /// Whether `core` has stopped taking commands, within a few seconds.
+    async fn stopped(core: &CoreHandle) -> bool {
+        for _ in 0..300 {
+            if core.send(ping()).is_err() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn registry_drains_all_cores() {
+        let dir = scratch("drains-all");
+        let template = lattice_core::test_util::test_config(&dir);
+        let registry = CoreRegistry::new(Handle::current());
+        let mut cores = Vec::new();
+        for _ in 0..3 {
+            let (core, shutdown) = start_core(&template, AccountSlot::Fresh);
+            registry.register(core.clone(), shutdown);
+            cores.push(core);
+        }
+        assert_eq!(registry.held(), 3);
+
+        registry.drain_all().await;
+
+        assert_eq!(registry.held(), 0);
+        for core in &cores {
+            assert!(stopped(core).await);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn stop_drains_one_and_forgets_it() {
+        let dir = scratch("stop-one");
+        let template = lattice_core::test_util::test_config(&dir);
+        let registry = CoreRegistry::new(Handle::current());
+        let (first, first_shutdown) = start_core(&template, AccountSlot::Fresh);
+        let (second, second_shutdown) = start_core(&template, AccountSlot::Fresh);
+        registry.register(first.clone(), first_shutdown);
+        registry.register(second.clone(), second_shutdown);
+
+        let drained = registry
+            .stop(&first)
+            .expect("the registry holds the first core");
+        drained.await.expect("the drain ends");
+
+        assert!(stopped(&first).await);
+        assert!(second.send(ping()).is_ok(), "the other core keeps running");
+        assert_eq!(registry.held(), 1);
+        assert!(
+            registry.stop(&first).is_none(),
+            "a stopped core is forgotten"
+        );
+        registry.drain_all().await;
+        assert!(stopped(&second).await);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn click_payload_opens_the_room_of_its_account() {
+        let payload =
+            platform::notifications::click_payload(Some("@alice:example.org"), "!room:example.org");
+        assert_eq!(
+            open_room_event(&payload),
+            HostEvent::OpenRoom {
+                account: Some("@alice:example.org".to_owned()),
+                room: "!room:example.org".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn click_payload_without_account_opens_the_room_alone() {
+        assert_eq!(
+            open_room_event("!room:example.org"),
+            HostEvent::OpenRoom {
+                account: None,
+                room: "!room:example.org".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn notification_click_round_trips_the_account() {
+        let host = HostNotification {
+            account: "Work".to_owned(),
+            account_id: "@alice:example.org".to_owned(),
+            room_id: "!room:example.org".to_owned(),
+            room_name: "Team".to_owned(),
+            sender_name: "Bob".to_owned(),
+            body: "hi".to_owned(),
+            silent: false,
+        };
+        let note = platform_notification(host);
+        assert_eq!(note.account_label.as_deref(), Some("Work"));
+        assert_eq!(note.account_id.as_deref(), Some("@alice:example.org"));
+        let payload =
+            platform::notifications::click_payload(note.account_id.as_deref(), &note.room_id);
+        assert_eq!(
+            open_room_event(&payload),
+            HostEvent::OpenRoom {
+                account: Some("@alice:example.org".to_owned()),
+                room: "!room:example.org".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn notification_without_account_names_none() {
+        let host = HostNotification {
+            account: String::new(),
+            account_id: String::new(),
+            room_id: "!room:example.org".to_owned(),
+            room_name: "Team".to_owned(),
+            sender_name: "Bob".to_owned(),
+            body: "hi".to_owned(),
+            silent: true,
+        };
+        let note = platform_notification(host);
+        assert_eq!(note.account_label, None);
+        assert_eq!(note.account_id, None);
+        assert!(note.silent);
     }
 }

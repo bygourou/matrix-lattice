@@ -6,9 +6,8 @@ mod glue;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use lattice_core::Core;
 use lattice_core::api::settings::{
     HARDWARE_ACCELERATION, LANGUAGE, PROXY_URL, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
 };
@@ -145,26 +144,36 @@ fn main() -> anyhow::Result<()> {
     // The voice message recorder and player read the microphone and speaker of the settings at
     // each use: read before the data dir moves into the core.
     let (audio_supported, start_recording, play_audio) = audio::audio(paths.data_dir.clone());
-    let config = CoreConfig {
-        // Built before the data dir moves into the config below.
+    // One core per saved account, in index order. The first one is restored at start and the UI
+    // restores the others after it (one keyring prompt at a time). With no saved account, one fresh
+    // core answers the sign-in.
+    let saved = lattice_core::session::saved_accounts(&paths.data_dir);
+    let template = CoreConfig {
+        // Built once: every core of the app shares these stores.
         shared: SharedStores::new(&paths.data_dir),
         data_dir: paths.data_dir,
         cache_dir: paths.cache_dir,
         secrets: platform::secrets::system_store(),
         url_opener: Arc::new(SystemOpener),
         proxy,
-        // One account until W14 phase 4 starts one core per saved account.
+        // Set per core by `glue::start_core`.
         account: AccountSlot::FirstSaved,
     };
-    let (core, shutdown) = Core::start_with_shutdown(config);
-    #[cfg(feature = "camera")]
-    core.set_camera_source(Arc::new(platform::devices::NokhwaCamera));
-    #[cfg(feature = "screen-capture")]
-    core.set_screen_source(Arc::new(platform::devices::XcapScreen));
-    // The UI drops its handle when the window closes. This clone keeps the command channel open
-    // until the drain below, so the commands queued before the close still run.
-    let core_alive = core.clone();
-    tracing::info!("{} started", brand::APP_NAME);
+    // The registry keeps every core's handle until it is drained, so the commands queued before the
+    // window closes still run.
+    let registry = Arc::new(glue::CoreRegistry::new(runtime.handle().clone()));
+    let slots = if saved.is_empty() {
+        vec![AccountSlot::Fresh]
+    } else {
+        saved.into_iter().map(AccountSlot::Saved).collect()
+    };
+    let mut cores = Vec::with_capacity(slots.len());
+    for slot in slots {
+        let (core, shutdown) = glue::start_core(&template, slot);
+        cores.push(core.clone());
+        registry.register(core, shutdown);
+    }
+    tracing::info!(accounts = cores.len(), "{} started", brand::APP_NAME);
     let on_notification = glue::notification_reporter(runtime.handle(), host_tx.clone());
 
     // The spell check: the dictionaries load in the background, then the UI is told. The stored
@@ -190,9 +199,7 @@ fn main() -> anyhow::Result<()> {
         glue::autostart(cli.profile.as_deref(), cli.profile_dir.is_some());
 
     let host = Host {
-        // W14 phase 4 starts one core per saved account and sets the port here; until then the app
-        // runs the one account it was given.
-        accounts: None,
+        accounts: Some(glue::accounts_port(Arc::clone(&registry), template)),
         window: glue::window_init(&initial, start_hidden),
         events: Mutex::new(Some(host_rx)),
         on_geometry: Arc::new(move |geometry| {
@@ -226,12 +233,11 @@ fn main() -> anyhow::Result<()> {
         current_position: glue::current_position(),
         map_tiles,
     };
-    let result = ui::run(vec![core], host);
+    let result = ui::run(cores, host);
 
     let started = Instant::now();
-    runtime.block_on(shutdown.drain(Duration::from_secs(3)));
-    tracing::info!(elapsed = ?started.elapsed(), "core drained");
-    drop(core_alive);
+    runtime.block_on(registry.drain_all());
+    tracing::info!(elapsed = ?started.elapsed(), "cores drained");
     result?;
 
     // The debounced save may not have run for the last move or resize: save it now.
