@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
-use iced::{Point, Rectangle, Size, Theme};
+use iced::{Point, Rectangle, Size, Theme, Vector};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::UnixStream;
 use ui::drive::dump::{self, Kind, Node};
@@ -24,6 +24,9 @@ use super::host::Fakes;
 
 /// A reply is at most this many lines.
 const MAX_LINES: usize = 20;
+/// The most rounds of "handle ready events, redraw" before a command goes on.
+const CATCH_UP_ROUNDS: usize = 16;
+
 /// The UI is settled after this long without an event.
 const IDLE: Duration = Duration::from_millis(150);
 /// A command never waits longer than this for the UI to settle.
@@ -73,19 +76,30 @@ impl Seen {
 /// around them.
 fn visible(nodes: &[Node], size: Size) -> Vec<Seen> {
     let window = Rectangle::new(Point::ORIGIN, size);
-    let mut clips: Vec<(usize, Rectangle)> = Vec::new();
+    // The scrollables around the current node: depth, clip on screen, and the content shift.
+    // iced reports the widgets of a scrollable's content where they are laid out, before the
+    // scroll offset: on screen they are `translation` higher.
+    let mut clips: Vec<(usize, Rectangle, Vector)> = Vec::new();
     let mut out = Vec::new();
     for node in nodes {
-        while clips.last().is_some_and(|(depth, _)| *depth >= node.depth) {
+        while clips.last().is_some_and(|(depth, ..)| *depth >= node.depth) {
             clips.pop();
         }
+        let shift = clips
+            .iter()
+            .fold(Vector::new(0.0, 0.0), |sum, (.., by)| sum + *by);
         let mut rect = Some(window);
-        for (_, clip) in &clips {
+        for (_, clip, _) in &clips {
             rect = rect.and_then(|r| r.intersection(clip));
         }
-        let own = rect.and_then(|r| r.intersection(&node.bounds));
+        let bounds = Rectangle {
+            x: node.bounds.x - shift.x,
+            y: node.bounds.y - shift.y,
+            ..node.bounds
+        };
+        let own = rect.and_then(|r| r.intersection(&bounds));
         if node.kind == Kind::Scrollable {
-            clips.push((node.depth, node.bounds));
+            clips.push((node.depth, bounds, node.offset.unwrap_or_default()));
         }
         if let Some(rect) = own.filter(|r| r.width > 0.0 && r.height > 0.0) {
             out.push(Seen {
@@ -142,6 +156,22 @@ where
         self.emu.perform(&self.program, event);
     }
 
+    /// Handles the events that are ready and redraws, until the UI has caught up with the state
+    /// (a frame can ask for a scroll, which comes back as an event, and so on).
+    pub fn frames(&mut self) {
+        for _ in 0..CATCH_UP_ROUNDS {
+            let mut busy = false;
+            while let Ok(event) = self.events.try_recv() {
+                self.emu.perform(&self.program, event);
+                busy = true;
+            }
+            busy |= self.emu.frames(&self.program);
+            if !busy {
+                return;
+            }
+        }
+    }
+
     pub fn exited(&self) -> bool {
         self.quit || self.emu.exited()
     }
@@ -182,6 +212,7 @@ where
     }
 
     async fn command(&mut self, line: &str) -> String {
+        self.frames();
         let args = tokenize(line);
         let Some(command) = args.first() else {
             return "ERR empty command".to_owned();
@@ -245,7 +276,10 @@ where
                 return;
             }
             match tokio::time::timeout(idle.min(left), self.events.next()).await {
-                Ok(Some(event)) => self.emu.perform(&self.program, event),
+                Ok(Some(event)) => {
+                    self.emu.perform(&self.program, event);
+                    self.frames();
+                }
                 _ => return,
             }
         }
@@ -601,7 +635,10 @@ where
                 return;
             }
             match tokio::time::timeout(left, self.events.next()).await {
-                Ok(Some(event)) => self.emu.perform(&self.program, event),
+                Ok(Some(event)) => {
+                    self.emu.perform(&self.program, event);
+                    self.frames();
+                }
                 _ => return,
             }
         }
@@ -916,6 +953,37 @@ fn parse_sleep(args: &[String]) -> Result<Duration, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn node(kind: Kind, depth: usize, y: f32, offset: Option<Vector>) -> Node {
+        Node {
+            kind,
+            depth,
+            label: Some("row".to_owned()),
+            bounds: Rectangle::new(Point::new(0.0, y), Size::new(100.0, 20.0)),
+            focused: false,
+            offset,
+        }
+    }
+
+    #[test]
+    fn rows_of_a_scrolled_list_are_seen_where_they_are_drawn() {
+        // A timeline at the bottom: content laid out 900 px down, scrolled by 900.
+        let mut list = node(Kind::Scrollable, 0, 100.0, Some(Vector::new(0.0, 900.0)));
+        list.bounds.height = 400.0;
+        let nodes = [
+            list,
+            node(Kind::Text, 1, 1000.0, None),
+            node(Kind::Text, 1, 100.0, None),
+        ];
+        let seen = visible(&nodes, Size::new(800.0, 600.0));
+        let rows: Vec<_> = seen
+            .iter()
+            .filter(|s| s.is_text())
+            .map(|s| s.rect.y)
+            .collect();
+        // The row at 1000 is on screen at 100; the one laid out at 100 is scrolled out.
+        assert_eq!(rows, [100.0]);
+    }
 
     #[test]
     fn words_quotes_and_escapes() {
