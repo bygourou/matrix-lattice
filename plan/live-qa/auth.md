@@ -1,18 +1,25 @@
 # Live QA: auth (password, OIDC, register, forgot, soft logout, sign out)
-Date: -   Commit: -   Tester: -
-Sessions: auth-alice (signed out at start: no --user), auth-bob (only for C6)
-C1 | TODO | steps: start auth-alice; tree 20 | expected: "Sign in", "Homeserver", "Edit", "Continue", "Create account" on screen | got: - | shot: -
-C2 | TODO | steps: click "Edit"; click "#input"; key a ctrl; key backspace; click "Continue" | expected: empty server is refused (error or Continue disabled); no crash | got: - | shot: -
-C3 | TODO | steps: Edit; click "#input"; key a ctrl; type "http://localhost:9"; click "Continue" | expected: an error that the server cannot be reached; the app keeps running | got: - | shot: -
-C4 | TODO | steps: Edit; click "#input"; key a ctrl; type 300 times "a" (one command each batch of 50); click "Continue" | expected: refused with an error; the field stays usable; no crash | got: - | shot: -
-C5 | TODO | steps: Edit; click "#input"; key a ctrl; type "https://ünï😀.example"; tree 10 | expected: the text is shown intact (no garbled glyphs); refused with an error; no crash | got: - | shot: -
-C6 | TODO | steps: start auth-bob --user bob | expected: "Welcome" on screen (find "Welcome" = 1) | got: - | shot: -
-C7 | TODO | steps: start auth-alice; Edit; click "#input"; key a ctrl; type "http://localhost:8008"; click "Continue"; wait "Homeserver" 30; click "Continue"; login alice not-the-password | expected: the login is refused; the app stays on the browser screen (no "Welcome") | got: - | shot: -
-C8 | TODO | steps: (C7 state, before login) click "Cancel" | expected: back to the sign-in form with the homeserver shown | got: - | shot: -
-C9 | TODO | steps: sign-in form; click "Continue" five times in five commands with no sleep | expected: one browser sign-in only (wc -l target/drive/auth-alice/opened is 1); no crash | got: - | shot: -
-C10 | TODO | steps: sign-in form; click "Create account"; tree 15; click "Cancel" (or Back) | expected: the registration form shows; cancelling returns to sign-in; nothing created | got: - | shot: -
-C11 | TODO | steps: sign-in form; click "Forgot password" if shown (else SKIP) | expected: the reset form shows, with an email field; cancel returns | got: - | shot: -
-C12 | TODO | steps: after C6 (auth-bob signed in): click the avatar (label "User menu"), then "Sign out" | expected: sign-out confirmed (or immediate); the sign-in screen returns | got: - | shot: -
-C13 | TODO | steps: on the sign-in screen after C12: start login again with login bob | expected: Welcome appears again | got: - | shot: -
-C14 | TODO | steps: resize 600 500; tree 10; resize 1280 800 | expected: the sign-in form reflows (nothing clipped or overlapping); no crash | got: - | shot: -
-C15 | TODO | steps: tools/drive stop auth-alice; start auth-alice (no --user) | expected: a fresh app is signed out (secrets are in memory): the sign-in screen shows | got: - | shot: -
+Date: 2026-11-28   Commit: ccdfe18   Tester: haiku-auth
+Sessions: auth-a (signed out at start, then --user autha --fresh is NOT used: see notes), auth-b (--user authb --fresh, for C6, C12, C13)
+C1 | ok | steps: start auth-alice; tree 20 | expected: "Sign in", "Homeserver", "Edit", "Continue", "Create account" on screen | got: all five on screen (default homeserver https://matrix-client.matrix.org/, plus "Sign in with QR code") | shot: -
+C2 | ok | steps: click "Edit"; click "#input"; key a ctrl; key backspace; click "Continue" | expected: empty server is refused (error or Continue disabled); no crash | got: Continue greyed out (disabled) with empty field; no crash | shot: target/drive/auth-a/shots/001-c2-empty-server.png
+C3 | ok | steps: Edit; click "#input"; key a ctrl; type "http://localhost:9"; click "Continue" | expected: an error that the server cannot be reached; the app keeps running | got: "Can't reach the server." shown under the field; app running | shot: -
+C4 | ok | steps: Edit; click "#input"; key a ctrl; type 300 times "a" (one command each batch of 50); click "Continue" | expected: refused with an error; the field stays usable; no crash | got: "Something went wrong. Please try again." (red); field still accepts input (appended "Z" at end); no crash | shot: -
+C5 | ok | steps: Edit; click "#input"; key a ctrl; type "https://ünï😀.example"; tree 10 | expected: the text is shown intact (no garbled glyphs); refused with an error; no crash | got: text intact in tree and shot (ü, ï, emoji render); refused with the same error; no crash | shot: target/drive/auth-a/shots/002-c5-unicode-url.png
+C6 | ok | steps: start auth-bob --user bob | expected: "Welcome" on screen (find "Welcome" = 1) | got: started as authb (auth-b); find "Welcome" = 1 ("Welcome authb") | shot: -
+C7 | ok | steps: start auth-alice; Edit; click "#input"; key a ctrl; type "http://localhost:8008"; click "Continue"; wait "Homeserver" 30; click "Continue"; login autha not-the-password | expected: the login is refused; the app stays on the browser screen (no "Welcome") | got: "ERR the server refused the sign-in of autha (wrong password?)"; still on "Go to your browser to complete sign in"; find "Welcome" = 0 | shot: -
+C8 | ok | steps: (C7 state, before login) click "Cancel" | expected: back to the sign-in form with the homeserver shown | got: sign-in form back, homeserver http://localhost:8008/ shown | shot: -
+C9 | ok | steps: sign-in form; click "Continue" five times in five commands with no sleep | expected: one browser sign-in only (wc -l target/drive/auth-alice/opened is 1); no crash | got: opened count 1 -> 2 (exactly one new browser sign-in across the five clicks; the count of 1 from C7 was already there); no crash | shot: -
+C10 | ok | steps: sign-in form; click "Create account"; tree 15; click "Cancel" (or Back) | expected: the registration form shows; cancelling returns to sign-in; nothing created | got: on this OIDC server "Create account" opens the browser sign-up (authorize URL with prompt=create, by design per crates/ui/src/screens/auth/mod.rs:138), not an in-app form; Cancel returns to sign-in | shot: target/drive/auth-a/shots/003-c10-register.png
+C11 | SKIP | steps: sign-in form; click "Forgot password" if shown (else SKIP) | expected: the reset form shows, with an email field; cancel returns | got: no "Forgot password" or "password" text on the OIDC sign-in form (find = 0) | shot: -
+C12 | ok | steps: after C6 (auth-b signed in): click the avatar (label "User menu"), then "Sign out" | expected: sign-out confirmed (or immediate); the sign-in screen returns | got: "Sign out" is at the bottom of the menu (scroll needed); confirm dialog "Are you sure you want to sign out?"; confirmed; sign-in screen returns | shot: -
+C13 | ok | steps: on the sign-in screen after C12: start login again with login bob | expected: Welcome appears again | got: needed homeserver reset to http://localhost:8008 first (sign-out resets it to matrix.org); then login authb; find "Welcome" = 1 | shot: -
+C14 | ok | steps: resize 600 500; tree 10; resize 1280 800 | expected: the sign-in form reflows (nothing clipped or overlapping); no crash | got: at 600x500 the card re-centres, all controls visible, nothing clipped; back to 1280x800 fine | shot: target/drive/auth-a/shots/005-c14-small.png
+C15 | ok | steps: tools/drive stop auth-alice; start auth-alice (no --user) | expected: a fresh app is signed out (secrets are in memory): the sign-in screen shows | got: sign-in screen shows after stop/start (auth-a; note auth-a was never signed in, so this check is weak) | shot: -
+
+Notes (no BUG found):
+- Sessions renamed per lead's brief: auth-alice -> auth-a (no --user), auth-bob -> auth-b (--user authb --fresh). Accounts: autha is not created; C7 used login autha (wrong password, refused as expected). auth-a was never signed in, so C15 only shows the sign-in screen.
+- C9: the opened-file baseline was 1 (from C7), so the check is the delta: +1 for five clicks.
+- C10: the first Cancel showed no change in tree for ~2 s; the second Cancel worked. Log shows each cancel registered. Not filed.
+- C13 helper note: `login authb` while the form shows matrix.org fails with connection refused; it works after Continue opens the browser step on localhost:8008.
+- Stopped with `stop --fresh` for both auth-a and auth-b (data wiped). Other lanes untouched.

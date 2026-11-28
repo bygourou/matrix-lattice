@@ -82,3 +82,9 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
   Haiku subagents: `tools/pi-session start claude-sonnet-5-5 <brief-file>` (prints the id; visible in the Pi Web
   UI), then `tools/pi-session status|result|send <id>`. `pi -p` has no Agent tool, so it can't do this. Pi Web
   closes idle sessions after 10 min: the pilot waits for its subagents in the foreground, not in the background.
+
+## Pi Web restart pitfall (2026-11-28)
+A Pi Web restart can rewrite a resumed session's tool list (seen: read/bash/edit/write dropped, line
+"toolsRemoved" in the session file). Fix once the session is idle:
+`curl -X POST $PI_WEB/api/agent/<id> -d '{"type":"set_tools","toolNames":["read","bash","edit","write"]}'`
+(built-in names only; it refuses while the session is running, so send it from a background agent that retries).
