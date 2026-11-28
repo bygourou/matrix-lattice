@@ -30,7 +30,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `create_space_access` (the create form, on its first step), `create_space_details_public` (the
 /// details of a public space, with its address), `create_space_rooms` (the first rooms, with
 /// General and Random), `create_space_creating` (the form waiting for the answer) and
-/// `create_space_failed` (the form back on the details after a refused creation).
+/// `create_space_failed` (the form back on the details after a refused creation), `threads_none`
+/// (no room has unread threads: the Threads button has no badge), `threads_unread` (activity only:
+/// a dot), `threads_highlight` (a mention: a red count), `threads_popup` (the popup open, with the
+/// rows of the rooms and their counts).
 pub fn page() -> Page {
     Page {
         name: "spaces",
@@ -61,6 +64,10 @@ pub fn page() -> Page {
             "create_space_rooms",
             "create_space_creating",
             "create_space_failed",
+            "threads_none",
+            "threads_unread",
+            "threads_highlight",
+            "threads_popup",
         ],
         build,
     }
@@ -113,6 +120,15 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "bar_long" => state.on_spaces(ListDiff::Reset(fixtures::long_spaces())),
         _ => state.on_spaces(ListDiff::Reset(fixtures::spaces(false))),
     }
+    match fixture {
+        "threads_unread" => {
+            state.on_unread_threads(ListDiff::Reset(fixtures::unread_threads(false)));
+        }
+        "threads_highlight" | "threads_popup" => {
+            state.on_unread_threads(ListDiff::Reset(fixtures::unread_threads(true)));
+        }
+        _ => {}
+    }
     let work = RoomId::from(fixtures::WORK_ID);
     match fixture {
         "bar_selected" => {
@@ -132,6 +148,9 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         }
         "leave_confirm" => {
             let _ = state.update(Message::Leave(work));
+        }
+        "threads_popup" => {
+            let _ = state.update(Message::ThreadsToggle);
         }
         "explore"
         | "explore_loading"
@@ -272,6 +291,7 @@ impl SpacesPage {
                 Intent::OpenRoom(room) => format!("intent: open {}", room.as_str()),
                 Intent::OpenSettings(space) => format!("intent: settings {}", space.as_str()),
                 Intent::AddExisting(space) => format!("intent: add existing {}", space.as_str()),
+                Intent::OpenThread(room) => format!("intent: open threads {}", room.as_str()),
                 Intent::Error(text) => format!("intent: error {text}"),
             };
             self.log.push(line);
@@ -368,6 +388,23 @@ mod tests {
         let out = dump("menu");
         assert!(out.contains("Move up"), "{out}");
         assert!(out.contains("Move down"), "{out}");
+    }
+
+    #[test]
+    fn threads_popup_lists_the_rooms_with_their_unread_counts() {
+        let out = dump("threads_popup");
+        assert!(out.contains("Design sync"), "{out}");
+        assert!(out.contains("2 unread threads"), "{out}");
+        assert!(out.contains("General"), "{out}");
+        assert!(out.contains("1 unread thread"), "{out}");
+    }
+
+    #[test]
+    fn threads_closed_shows_no_popup() {
+        for fixture in ["threads_none", "threads_unread", "threads_highlight"] {
+            let out = dump(fixture);
+            assert!(!out.contains("Design sync"), "{fixture}: {out}");
+        }
     }
 
     #[test]

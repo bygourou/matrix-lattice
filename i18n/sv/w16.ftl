@@ -14,3 +14,4 @@ w16-rt-link-remove = Ta bort
 w16-rt-link-cancel = Avbryt
 w16-rt-link-save = Spara
 w16-scheduled-list-cancel = Avbryt
+w16-threads-title = Trådar

@@ -11,3 +11,4 @@ w16-rt-link-remove = Kaldır
 w16-rt-link-cancel = İptal
 w16-rt-link-save = Kaydet
 w16-scheduled-list-cancel = İptal
+w16-threads-title = Konular

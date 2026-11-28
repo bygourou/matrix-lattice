@@ -8,3 +8,4 @@ w16-rt-link-remove = Αφαίρεση
 w16-rt-link-cancel = Ακύρωση
 w16-rt-link-save = Αποθήκευση
 w16-scheduled-list-cancel = Ακύρωση
+w16-threads-title = Νήμα εκτέλεσης

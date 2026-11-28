@@ -6,3 +6,4 @@ w16-rt-link-remove = Forigi
 w16-rt-link-cancel = Nuligi
 w16-rt-link-save = Konservi
 w16-scheduled-list-cancel = Nuligi
+w16-threads-title = Fadenoj

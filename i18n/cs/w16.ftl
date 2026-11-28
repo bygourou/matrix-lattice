@@ -13,3 +13,4 @@ w16-rt-link-remove = Smazat
 w16-rt-link-cancel = Storno
 w16-rt-link-save = Uložit
 w16-scheduled-list-cancel = Storno
+w16-threads-title = Vlákna

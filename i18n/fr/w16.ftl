@@ -51,3 +51,9 @@ w16-scheduled-list-pending = Envoi { $when }
 w16-scheduled-list-failed-state = Échec de l'envoi, prévu { $when }
 w16-scheduled-list-error = La demande a échoué. Réessayez.
 w16-scheduled-send-failed = Un message programmé n'a pas pu être envoyé. Il est listé en échec.
+w16-threads-title = Fils de discussion
+w16-threads-empty = Aucun fil de discussion non lu
+w16-threads-count = { $count ->
+    [one] 1 fil non lu
+   *[other] { $count } fils non lus
+}

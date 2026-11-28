@@ -11,3 +11,4 @@ w16-rt-link-remove = 移除
 w16-rt-link-cancel = 取消
 w16-rt-link-save = 儲存
 w16-scheduled-list-cancel = 取消
+w16-threads-title = 討論串

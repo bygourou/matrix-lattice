@@ -11,3 +11,4 @@ w16-rt-link-remove = Rimuovi
 w16-rt-link-cancel = Annulla
 w16-rt-link-save = Salva
 w16-scheduled-list-cancel = Annulla
+w16-threads-title = Conversazioni

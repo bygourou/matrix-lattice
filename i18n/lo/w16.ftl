@@ -7,3 +7,4 @@ w16-rt-link-remove = ເອົາອອກ
 w16-rt-link-cancel = ຍົກເລີກ
 w16-rt-link-save = ບັນທຶກ
 w16-scheduled-list-cancel = ຍົກເລີກ
+w16-threads-title = ກະທູ້

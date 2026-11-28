@@ -11,3 +11,4 @@ w16-rt-link-remove = Hiqe
 w16-rt-link-cancel = Anuloje
 w16-rt-link-save = Ruaje
 w16-scheduled-list-cancel = Anuloje
+w16-threads-title = Rrjedha

@@ -53,3 +53,9 @@ w16-scheduled-list-pending = Sends { $when }
 w16-scheduled-list-failed-state = Could not send, was due { $when }
 w16-scheduled-list-error = The request failed. Try again.
 w16-scheduled-send-failed = A scheduled message could not be sent. It is listed as failed.
+w16-threads-title = Threads
+w16-threads-empty = No unread threads
+w16-threads-count = { $count ->
+    [one] 1 unread thread
+   *[other] { $count } unread threads
+}

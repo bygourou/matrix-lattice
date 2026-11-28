@@ -1636,6 +1636,34 @@ pub struct SpaceSummary {
     pub order: Option<String>,
 }
 
+/// How unread a thread is, the strongest first. Activity is unread replies with no notification.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ThreadLevel {
+    /// Unread replies, no notification (a dot).
+    #[default]
+    Activity,
+    /// Replies the push rules notify (a count).
+    Notification,
+    /// A reply that mentions the user or matches a keyword (a red count).
+    Highlight,
+}
+
+/// A room with unread threads, as an item of the `UnreadThreads` list (threads activity centre).
+/// The list is ordered as the centre shows it: the strongest level first, then the latest reply.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UnreadThreadRoom {
+    /// Room ID.
+    pub room: RoomId,
+    /// Display name.
+    pub name: String,
+    /// Avatar.
+    pub avatar: Option<MxcUri>,
+    /// The strongest level among the room's unread threads.
+    pub level: ThreadLevel,
+    /// Number of unread threads in the room.
+    pub unread_threads: u64,
+}
+
 /// A child of a space, as an item of the `SpaceChildren` list.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SpaceChild {

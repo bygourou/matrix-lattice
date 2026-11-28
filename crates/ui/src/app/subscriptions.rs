@@ -70,9 +70,24 @@ pub(super) struct ScheduledSource {
     pub(super) core: CoreHandle,
 }
 
+/// The active account's core as the input of the unread threads subscription. Its identity is the
+/// account: a switch restarts it.
+#[derive(Clone)]
+pub(super) struct UnreadThreadsSource {
+    pub(super) key: AccountKey,
+    pub(super) core: CoreHandle,
+}
+
 impl Hash for ScheduledSource {
     fn hash<H: Hasher>(&self, state: &mut H) {
         "lattice-scheduled".hash(state);
+        self.key.hash(state);
+    }
+}
+
+impl Hash for UnreadThreadsSource {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        "lattice-unread-threads".hash(state);
         self.key.hash(state);
     }
 }
@@ -83,6 +98,15 @@ pub(super) fn scheduled_sub(source: &ScheduledSource) -> impl Stream<Item = Mess
         .core
         .subscribe_list::<lattice_core::api::ScheduledMessage>(ListKey::Scheduled)
         .map(Message::ScheduledDiff)
+}
+/// Builder for the unread threads subscription (`run_with` needs a fn taking the data).
+pub(super) fn unread_threads_sub(
+    source: &UnreadThreadsSource,
+) -> impl Stream<Item = Message> + use<> {
+    source
+        .core
+        .subscribe_list::<UnreadThreadRoom>(ListKey::UnreadThreads)
+        .map(Message::UnreadThreadsDiff)
 }
 
 /// The active account's core and the explored space as the input of the hierarchy subscription.

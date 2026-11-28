@@ -13,3 +13,4 @@ w16-rt-link-remove = Հեռացնել
 w16-rt-link-cancel = Չեղարկել
 w16-rt-link-save = Պահպանել
 w16-scheduled-list-cancel = Չեղարկել
+w16-threads-title = Թեմաներ

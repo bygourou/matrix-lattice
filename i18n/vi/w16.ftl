@@ -11,3 +11,4 @@ w16-rt-link-remove = Xoá
 w16-rt-link-cancel = Huỷ bỏ
 w16-rt-link-save = Lưu
 w16-scheduled-list-cancel = Huỷ bỏ
+w16-threads-title = Chủ đề

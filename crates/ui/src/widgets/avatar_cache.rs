@@ -10,7 +10,7 @@ use std::sync::{LazyLock, PoisonError, RwLock};
 use iced::Task;
 use iced::widget::image::Handle;
 use lattice_core::api::media::{MediaRef, ThumbnailSize};
-use lattice_core::api::rooms::{Member, RoomSummary, SpaceChild, SpaceSummary};
+use lattice_core::api::rooms::{Member, RoomSummary, SpaceChild, SpaceSummary, UnreadThreadRoom};
 use lattice_core::api::timeline::{TimelineItem, TimelineItemKind};
 use lattice_core::api::{Command, Event, ListDiff, MediaCmd, MediaEvt, MxcUri, RequestId};
 
@@ -250,6 +250,12 @@ impl HasAvatar for RoomSummary {
 }
 
 impl HasAvatar for SpaceSummary {
+    fn avatar(&self) -> Option<MxcUri> {
+        self.avatar.clone()
+    }
+}
+
+impl HasAvatar for UnreadThreadRoom {
     fn avatar(&self) -> Option<MxcUri> {
         self.avatar.clone()
     }

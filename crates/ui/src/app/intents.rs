@@ -845,6 +845,11 @@ impl App {
                 self.open_room_settings(space, true);
                 Task::none()
             }
+            screens::spaces::Intent::OpenThread(room) => {
+                // The threads panel opens in `flush`, once the room is the open one.
+                self.pending_threads = Some(room.clone());
+                self.open_room(&room)
+            }
         }
     }
 

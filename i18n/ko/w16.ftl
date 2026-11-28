@@ -13,3 +13,4 @@ w16-rt-link-remove = 제거
 w16-rt-link-cancel = 취소
 w16-rt-link-save = 저장
 w16-scheduled-list-cancel = 취소
+w16-threads-title = 스레드

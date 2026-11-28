@@ -14,3 +14,4 @@ w16-rt-link-remove = Прибрати
 w16-rt-link-cancel = Скасувати
 w16-rt-link-save = Зберегти
 w16-scheduled-list-cancel = Скасувати
+w16-threads-title = Гілки

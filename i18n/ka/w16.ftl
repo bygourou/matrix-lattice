@@ -7,3 +7,4 @@ w16-rt-link-remove = წაშლა
 w16-rt-link-cancel = გაუქმება
 w16-rt-link-save = შენახვა
 w16-scheduled-list-cancel = გაუქმება
+w16-threads-title = ძაფები

@@ -52,6 +52,15 @@ impl App {
         for intent in self.spaces.take_intents() {
             tasks.push(self.spaces_intent(intent));
         }
+        // A room opened from the threads popup shows its threads panel once it is the open room.
+        if let Some(room) = self.pending_threads.clone() {
+            self.open_selected_room();
+            self.sync_right_panel();
+            if self.right_panel.room() == Some(&room) {
+                self.pending_threads = None;
+                tasks.push(self.open_right_panel_page(screens::right_panel::Message::OpenThreads));
+            }
+        }
         for intent in self.room_settings.take_intents() {
             tasks.push(self.room_settings_intent(intent));
         }

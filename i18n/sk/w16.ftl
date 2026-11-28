@@ -13,3 +13,4 @@ w16-rt-link-remove = Odstrániť
 w16-rt-link-cancel = Zrušiť
 w16-rt-link-save = Uložiť
 w16-scheduled-list-cancel = Zrušiť
+w16-threads-title = Vlákna
