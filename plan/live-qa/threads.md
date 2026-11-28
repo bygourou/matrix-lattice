@@ -1,14 +1,34 @@
 # Live QA: threads
-Date: -   Commit: -   Tester: -
-Sessions: threads-alice (--user alice), threads-bob (--user bob), both in General
-C1 | TODO | steps: alice: hover a message; open its menu; click "Reply in thread"; tree 15 | expected: a thread panel opens on the right with the root message | got: - | shot: -
-C2 | TODO | steps: alice: in the thread, click the thread composer; type "thread one"; key enter | expected: the reply shows in the thread and as "1 reply" under the root in the timeline | got: - | shot: -
-C3 | TODO | steps: bob: click "General"; click the "1 reply" link (find "reply"); wait "thread one" 20 | expected: bob sees the thread summary and can open it with the reply | got: - | shot: -
-C4 | TODO | steps: bob: in the thread, type "" (empty) and key enter | expected: nothing sent; no crash | got: - | shot: -
-C5 | TODO | steps: bob: type 2000 characters in the thread composer; key enter | expected: sent or refused with a clear error; the thread panel still works | got: - | shot: -
-C6 | TODO | steps: alice: type "thread 🙂 שלום"; key enter in the thread | expected: arrives intact on bob's side | got: - | shot: -
-C7 | TODO | steps: alice and bob: send 5 thread replies each, fast, no sleep | expected: all 10 appear in order, the count is 10 on the root | got: - | shot: -
-C8 | TODO | steps: alice: close the thread panel (click the close icon in its header; tree 10 for the label "Close") | expected: the panel closes; the timeline is back; no crash | got: - | shot: -
-C9 | TODO | steps: alice: open the threads list (tree label "Threads" or the room header); tree 15 | expected: the list shows the thread with its root and latest reply | got: - | shot: -
-C10 | TODO | steps: alice: resize 700 800; open the thread again; resize 1280 800 | expected: the thread panel fits the narrow window and comes back at full width | got: - | shot: -
-C11 | TODO | steps: tools/drive stop threads-bob; alice: reply in a thread "while bob away"; start threads-bob --user bob; open the thread | expected: bob sees the reply sent while he was away | got: - | shot: -
+Date: 2026-11-28   Commit: 2374089   Tester: Claude (claude-haiku-5-5)
+Sessions: thpo-alice, thpo-bob (private room "thpo-qa", invite-only + E2EE; not General, per the run brief)
+C1 | ok | steps: alice: hover root; menu; click "Reply in thread"; tree 15 | expected: thread panel opens on the right with the root message | got: panel "Thread" opened with root "thpo-root hello thread" after brief "Loading thread…" | shot: -
+C2 | ok | steps: alice: in the thread, click thread composer; type "thread one"; key enter | expected: reply shows in thread and as "1 reply" under root | got: reply in thread; root shows "1 reply" + preview | shot: -
+C3 | ok | steps: bob: click room; click "1 reply"; wait "thread one" 20 | expected: bob sees thread summary and can open it with the reply | got: bob saw "1 reply" summary, opened thread, "thread one" visible | shot: -
+C4 | ok | steps: bob: in the thread, empty composer, key enter | expected: nothing sent; no crash | got: nothing sent, count unchanged, no crash | shot: -
+C5 | ok | steps: bob: type 2000 chars in thread composer; key enter | expected: sent or refused with clear error; panel still works | got: sent in full (2000 chars), "2 replies" count, panel still scrolls and works | shot: -
+C6 | ok | steps: alice: type "thread 🙂 שלום"; key enter in thread | expected: arrives intact on bob's side | got: intact on alice and bob (find matched exact text on both) | shot: -
+C7 | ok | steps: alice and bob: 5 thread replies each, no sleep | expected: all 10 appear in order; count on root correct | got: all 10 in order on both sides; root says "13 replies" (10 new + 3 earlier, so the count is right) | shot: -
+C8 | ok | steps: alice: click "Close thread" | expected: panel closes; timeline back; no crash | got: panel closed, timeline shown, no crash (the right panel then showed People, which was left open from an earlier step) | shot: -
+C9 | BUG(med) | steps: alice: Room info > "Threads" (All threads); tree 15 | expected: list shows thread with root and latest reply | got: list shows root "thpo-root hello thread" and "13 replies" but not the latest reply text; time shown is the root's 15:48 | shot: target/drive/thpo-alice/shots/014-c9-thread-list3.png
+C10 | ok | steps: alice: resize 700 800; open thread; resize 1280 800 | expected: panel fits narrow window and returns to full width | got: narrow: thread panel takes the window, timeline hidden, composer ok; wide: back to three columns | shot: target/drive/thpo-alice/shots/016-c10-wide.png
+C11 | ok | steps: stop thpo-bob; alice replies "while bob away"; start thpo-bob --user bob; open thread | expected: bob sees the reply sent while away | got: after restart bob's room shows "14 replies" with "while bob away" preview; thread shows it | shot: -
+C-12 | ok | steps: alice: hover own thread reply; Edit; ctrl+a; type " EDITED"; Save | expected: edited text with "(edited)" on both sides | got: alice shows "EDITED (edited)"; bob sees the same after opening the thread. Note: my ctrl+a replaced the whole text, so the result is " EDITED", not an append (my step error, not an app bug) | shot: -
+C-13 | BUG(med) | steps: bob: hover own thread reply "thpo-13 to redact"; menu > Remove; watch for the confirm dialog | expected: confirm dialog, then reply shows "Message deleted" in the thread | got: no confirm dialog appears for a thread reply; the reply stays in the thread on both sides; a stray "Message deleted" label appears under the root in the main timeline. The same Remove on a main-timeline message works (dialog then "Message deleted") | shot: target/drive/thpo-alice/shots/020-c13-alice-view.png
+C-14 | BUG(low) | steps: alice: thread "thpo-14 root doomed" with a reply; remove the root from the main timeline (Remove, confirm) | expected: root shows "Message deleted"; thread still reachable and clean | got: root removed and thread panel still works, but stray "Message deleted" labels sit outside the timeline column (x≈396, over the room list edge) and the threads list shows the orphan as "Message unavailable" | shot: target/drive/thpo-alice/shots/025-c14-removed.png
+C-15 | BUG(med) | steps: bob: open a different room (General); alice posts a thread reply in thpo-qa; check the thpo-qa row, then the Threads button | expected: thpo-qa row shows an unread-thread dot; Threads popup lists thpo-qa | got: Threads button shows badge and the popup lists "thpo-qa — 1 unread thread" (ok), but the thpo-qa row in the room list has no unread dot | shot: target/drive/thpo-bob/shots/020-c16-unread-dot.png
+C-16 | ok | steps: bob in another room; alice sends thread reply; bob runs notifications | expected: bob gets a notification for the thread reply | got: "thpo-qa / alice: thpo-15 notify thread" delivered | shot: -
+
+## Bug notes
+- C9 (med): Threads list (Room info > Threads > All threads) shows the root and count but not the latest reply, and the timestamp is the root's time, not the latest reply's. Workaround: open the thread. Shot 014.
+- C-13 (med): Remove on a thread reply does not show the confirm dialog that main-timeline Remove shows. The reply stays visible on both clients, and a stray "Message deleted" appears in the main timeline under the root. Reproduced twice on bob's side and seen on alice's side. Shot 020. Main-timeline Remove of bob's own message works (dialog then "Message deleted"), so the bug is thread-specific.
+- C-14 (low): After the root of a thread is removed, the "Message deleted" stubs render outside the timeline column (x≈396), and the Threads list shows the orphan thread as "Message unavailable" with an unread dot. Thread panel still works. Shot 025.
+- C-15 (med): The unread thread indicator is only on the Threads button popup. The room row in the room list gets no dot or badge for an unread thread. Shot 020 (bob).
+- Note: the thread on the deleted root reads "3 replies"; these are my thpo-14/15/16 replies. thpo-15/16 went to that thread because alice's thread panel was still on it (my step error, not a bug).
+
+## Harness notes
+- The run brief named sessions thpo-alice/thpo-bob and room thpo-qa; the file header said threads-alice and General. I followed the brief. Private room was created via "New room" (defaults to Invite only + E2EE) and bob invited/accepted.
+- `click "#input" 1` in one step hit an unrelated button (opened the People panel). `click "Remove"` closes the menu on the first try for thread replies, so the dialog check needs a wait, and the dialog for main messages appears after a short delay (use `wait "Remove message?"`).
+- Room info panel: clicking "Room info" in the header when a right panel is open can toggle to the People sub-view; use "Back" to return to Room info.
+- Other testers' rooms (nt-qa, calls-qa, sp-pub-room, "Empty Room") show in the room list and threads popup; they add noise to `find` and the popup.
+- Toast "The call was answered on another device." appeared when bob accepted the invite; unrelated to threads, noted only.
+- Both sessions stopped at the end with `stop --fresh`.
