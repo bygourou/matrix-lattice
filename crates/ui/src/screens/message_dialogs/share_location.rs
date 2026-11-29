@@ -353,7 +353,7 @@ impl State {
                 self.back_to_editing();
             }
             Message::FindMyLocation => {
-                if matches!(self.position, PositionState::Failed(_)) {
+                if matches!(self.position, PositionState::Failed(error) if offers_retry(error)) {
                     self.ask_position();
                 }
             }
@@ -451,12 +451,14 @@ impl State {
         let mut body = column![self.choices_view(sending)].spacing(tokens.space.x3);
         match self.choice {
             Choice::Pin => body = body.push(self.place_view(sending)),
-            Choice::Own => body = body.push(self.position_view()),
-            Choice::Live => {
-                body = body
-                    .push(self.position_view())
-                    .push(self.duration_view(sending));
+            Choice::Own | Choice::Live => {
+                if let Some(found) = self.position_found_view() {
+                    body = body.push(found);
+                }
             }
+        }
+        if self.choice == Choice::Live {
+            body = body.push(self.duration_view(sending));
         }
 
         let description_label = t!("w11-location-description");
@@ -496,7 +498,11 @@ impl State {
         ]
         .spacing(tokens.space.x2);
 
-        body.push(actions).into()
+        let body = body.push(actions);
+        match self.position_status_view() {
+            Some(status) => body.push(status).into(),
+            None => body.into(),
+        }
     }
 
     /// The ways to share, as buttons: the selected one is primary. Live is left out in a thread.
@@ -556,38 +562,48 @@ impl State {
             .into()
     }
 
-    /// The device position of the own and live ways: the coordinates and accuracy when found, the
-    /// message and a retry button when the host gave none.
-    fn position_view(&self) -> Element<'_, Message> {
+    /// The device position of the own and live ways, once found: the coordinates and accuracy.
+    fn position_found_view(&self) -> Option<Element<'_, Message>> {
+        let PositionState::Found(position) = self.position else {
+            return None;
+        };
         let tokens = theme::active();
         let colors = &tokens.colors;
+        let coordinates = t!(
+            "w10-location-coordinates",
+            latitude = format!("{:.5}", position.latitude),
+            longitude = format!("{:.5}", position.longitude),
+        );
+        let mut lines = column![text(coordinates)].spacing(tokens.space.x2);
+        if let Some(metres) = position.accuracy_m {
+            let accuracy = t!("w10-location-accuracy", metres = format!("{metres:.0}"));
+            lines = lines.push(text(accuracy).color(colors.text_secondary));
+        }
+        Some(lines.into())
+    }
+
+    /// Why the own or live share cannot start while no position is found, under the buttons: the
+    /// message, and a retry button when the host gave a retryable error. `None` for the pin way and
+    /// once a position is found.
+    fn position_status_view(&self) -> Option<Element<'_, Message>> {
+        if self.choice == Choice::Pin {
+            return None;
+        }
+        let message = position_status_text(self.position)?;
+        let tokens = theme::active();
         match self.position {
-            PositionState::Idle | PositionState::Locating => text(t!("w10-location-locating"))
-                .color(colors.text_secondary)
-                .into(),
-            PositionState::Found(position) => {
-                let coordinates = t!(
-                    "w10-location-coordinates",
-                    latitude = format!("{:.5}", position.latitude),
-                    longitude = format!("{:.5}", position.longitude),
-                );
-                let mut lines = column![text(coordinates)].spacing(tokens.space.x2);
-                if let Some(metres) = position.accuracy_m {
-                    let accuracy = t!("w10-location-accuracy", metres = format!("{metres:.0}"));
-                    lines = lines.push(text(accuracy).color(colors.text_secondary));
-                }
-                lines.into()
-            }
             PositionState::Failed(error) => {
-                let mut lines =
-                    column![error_text(position_error_text(error))].spacing(tokens.space.x2);
+                let mut lines = column![error_text(message)].spacing(tokens.space.x2);
                 if offers_retry(error) {
                     lines = lines.push(button::secondary(
                         &t!("w10-location-find"),
                         Some(Message::FindMyLocation),
                     ));
                 }
-                lines.into()
+                Some(lines.into())
+            }
+            PositionState::Idle | PositionState::Locating | PositionState::Found(_) => {
+                Some(text(message).color(tokens.colors.text_secondary).into())
             }
         }
     }
@@ -713,6 +729,15 @@ fn option_button<'a, M: Clone + 'a>(
 /// the position at all.
 fn offers_retry(error: PositionError) -> bool {
     error != PositionError::Unsupported
+}
+
+/// The line that says why no position is found yet, `None` once one is found.
+fn position_status_text(position: PositionState) -> Option<String> {
+    match position {
+        PositionState::Found(_) => None,
+        PositionState::Idle | PositionState::Locating => Some(t!("w10-location-locating")),
+        PositionState::Failed(error) => Some(position_error_text(error)),
+    }
 }
 
 /// The message for a position the host did not give.
@@ -1069,6 +1094,49 @@ mod tests {
         );
         assert!(offers_retry(PositionError::Denied));
         assert!(!offers_retry(PositionError::Unsupported));
+    }
+
+    #[test]
+    fn no_position_says_why_and_offers_no_retry() {
+        let mut state = open();
+        locate(&mut state, Err(PositionError::Unsupported));
+        assert!(!state.can_share());
+        assert_eq!(
+            position_status_text(state.position),
+            Some(t!("w10-location-not-available"))
+        );
+        state.update(Message::FindMyLocation);
+        assert!(state.take_position_request().is_none(), "no retry asked");
+    }
+
+    #[test]
+    fn unavailable_position_says_why_and_retries() {
+        let mut state = open();
+        locate_live(&mut state, Err(PositionError::Unavailable));
+        assert!(!state.can_share());
+        assert_eq!(
+            position_status_text(state.position),
+            Some(t!("w10-location-failed"))
+        );
+        assert!(offers_retry(PositionError::Unavailable));
+        state.update(Message::FindMyLocation);
+        assert_eq!(state.position, PositionState::Locating);
+        assert_eq!(
+            position_status_text(state.position),
+            Some(t!("w10-location-locating"))
+        );
+    }
+
+    #[test]
+    fn status_clears_once_position_is_found() {
+        let mut state = open();
+        locate(&mut state, Err(PositionError::Timeout));
+        assert!(position_status_text(state.position).is_some());
+        state.update(Message::FindMyLocation);
+        let ask = state.take_position_request().expect("a position is asked");
+        state.on_position(ask, Ok(here()));
+        assert!(state.can_share());
+        assert_eq!(position_status_text(state.position), None);
     }
 
     #[test]
