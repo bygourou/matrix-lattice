@@ -74,7 +74,6 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
   - sonnet-implementer `lattice-rel-font` `ws/rel-oidc`: re-sign-in stuck on "Go to your browser".
 - Then: version number (ask Em), tag dry run, Em's manual tests. Left low: threads C-14/C-16, undisclosed
   poll tallies, pre-device UTD, space hierarchy snapshot, BackupProgress UI.
-- Then: performance round (Sonnet pilot with `tools/perf`), release prep 9.8, Em's manual tests.
 - Mods C8: re-sign-in blocked by MAS "Too many password checks" (test server); after a successful browser
   login the app stayed on "Go to your browser" - possible Lattice OIDC bug, unconfirmed.
 - Still open: screen share tile (needs a live run), search 300-char blank area (unreproduced), mods C2/C6
