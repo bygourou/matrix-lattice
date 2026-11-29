@@ -4,14 +4,8 @@ Main includes: W10 mods 6.1 to 6.11, W11 UX pass 3 (3a, 3b batch 1, batch 2 lane
 streamer masking, narrow room header), W8 8.2b, 8.3, 8.4, 8.5 (8.6 optional, open), W12 splits (app.rs, composer, extras, room, spaces).
 
 ## Next dispatch candidates
-1. W8: manual tests by Em (`plan/W8-calls.md`), the camera self-ending capture gap, then 8.6 legacy VoIP (optional).
-2. W11: batch 2 leftovers:
-   header "D…" at 1024x700 with the right panel open (recheck at runtime; narrow-width call buttons now hide
-   below 440 px), room row pin/move-to-space (`room_list/context_menu.rs`), chat export (committed on `ws/w11-notifications` `acf1172`, not on main; scope in D32).
-3. W12 next splits (largest ui files): `right_panel/mod.rs`, `room/tiles/mod.rs`, `room/actions.rs`,
-   `dialogs/start_dm.rs`, `extras/themes.rs`. Core files over 2.5k lines (`timeline/registry.rs`, `timeline/poll.rs`,
-   `extras/store.rs`) are candidates too.
-4. Close the 6.7b leftovers (composer pills, gallery variants), then bigger items (multi-account: D33).
+See `plan/w9-handover.md` "State" (kept current). After release: W12 splits of the largest ui/core files,
+6.7b leftovers (composer pills, gallery variants).
 
 ## Decisions needed from Em
 - Scheduled send (client-side, only fires while the app runs?).
