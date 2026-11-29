@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use iced::alignment::Vertical;
-use iced::widget::{Space, column, container, row, text};
+use iced::alignment::{Horizontal, Vertical};
+use iced::widget::{Space, column, container, responsive, row, text};
 use iced::{Border, Color, Element, Length};
 use lattice_core::api::calls::{CallIntent, ScreenSourceInfo, ScreenSourceKind};
 
@@ -121,7 +121,7 @@ fn in_call<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, CallMessag
     if let Some(sources) = state.screen_sources.as_deref() {
         children.push(share_picker(sources, tokens));
     }
-    children.push(controls(state, tokens));
+    children.push(controls(state));
     container(
         column(children)
             .spacing(tokens.space.x3)
@@ -213,42 +213,59 @@ fn share_picker<'a>(sources: &[ScreenSourceInfo], tokens: &Tokens) -> Element<'a
     .into()
 }
 
+/// Below this width, in px, the control bar takes two rows: the Leave button goes under the other
+/// controls, centred, so it stays in view.
+const CONTROLS_ONE_ROW_MIN: f32 = 720.0;
+
 /// The control bar, centred: microphone, camera, share screen, the layout toggle and leave. The
-/// buttons are disabled while a join or a leave waits for its answer.
-fn controls<'a>(state: &CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
+/// buttons are disabled while a join or a leave waits for its answer. Below
+/// [`CONTROLS_ONE_ROW_MIN`] the leave button moves to a second row, so it is never clipped.
+fn controls<'a>(state: &CallScreen) -> Element<'a, CallMessage> {
     let busy = state.joining.is_some() || state.leaving.is_some();
-    let act = |message: CallMessage| (!busy).then_some(message);
+    let enabled = !busy;
+    let mic_muted = state.local.mic_muted;
+    let camera_on = state.local.camera_on;
 
-    let [mic, camera] = media_buttons(tokens, state.local.mic_muted, state.local.camera_on, !busy);
-
-    let (share_label, share_message) = share_action(state.local.screen_sharing);
-    let share_button = button::secondary(&share_label, act(share_message));
+    // No share without a screen source to share (the core reports it); a share in progress keeps
+    // its button to stop it.
+    let share = (state.local.screen_share_available || state.local.screen_sharing)
+        .then(|| share_action(state.local.screen_sharing));
 
     // The button names the layout it switches to, as the microphone button names its action.
     let (layout_label, layout) = match state.layout {
         CallLayout::Grid => (t!("w8-call-layout-spotlight"), CallLayout::Spotlight),
         CallLayout::Spotlight => (t!("w8-call-layout-grid"), CallLayout::Grid),
     };
-    let layout_button = button::secondary(&layout_label, act(CallMessage::SetLayout(layout)));
 
-    let leave = leave_button(tokens, !busy);
+    // The buttons are built from the width they are given, so the view is built in [`responsive`].
+    responsive(move |size| {
+        let tokens = theme::active();
+        let act = |message: CallMessage| enabled.then_some(message);
 
-    let mut items: Vec<Element<'a, CallMessage>> = vec![mic, camera];
-    // No share without a screen source to share (the core reports it); a share in progress keeps
-    // its button to stop it.
-    if state.local.screen_share_available || state.local.screen_sharing {
-        items.push(share_button.into());
-    }
-    items.push(layout_button.into());
-    items.push(leave);
+        let [mic, camera] = media_buttons(&tokens, mic_muted, camera_on, enabled);
+        let mut items: Vec<Element<'a, CallMessage>> = vec![mic, camera];
+        if let Some((label, message)) = &share {
+            items.push(button::secondary(label, act(message.clone())).into());
+        }
+        items.push(button::secondary(&layout_label, act(CallMessage::SetLayout(layout))).into());
+        let leave = leave_button(&tokens, enabled);
+        let spacing = tokens.space.x3;
 
-    container(
-        row(items)
-            .spacing(tokens.space.x3)
-            .align_y(Vertical::Center),
-    )
-    .width(Length::Fill)
-    .center_x(Length::Fill)
+        let bar: Element<'a, CallMessage> = if size.width >= CONTROLS_ONE_ROW_MIN {
+            items.push(leave);
+            row(items).spacing(spacing).align_y(Vertical::Center).into()
+        } else {
+            column![row(items).spacing(spacing).align_y(Vertical::Center), leave,]
+                .spacing(spacing)
+                .align_x(Horizontal::Center)
+                .into()
+        };
+        container(bar)
+            .width(Length::Fill)
+            .center_x(Length::Fill)
+            .into()
+    })
+    .height(Length::Shrink)
     .into()
 }
 

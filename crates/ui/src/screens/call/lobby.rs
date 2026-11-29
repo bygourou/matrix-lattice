@@ -17,7 +17,7 @@ use super::view::{encryption_label, media_buttons};
 use super::{CallMessage, CallScreen};
 use crate::t;
 use crate::theme::Tokens;
-use crate::widgets::{button, dropdown};
+use crate::widgets::{button, dropdown, scroll};
 
 /// Height of the camera preview, in px.
 const PREVIEW_HEIGHT: f32 = 240.0;
@@ -390,20 +390,21 @@ pub(super) fn view<'a>(
         .spacing(tokens.space.x2)
         .align_y(Vertical::Center);
 
+    // The lobby scrolls: on a short window its rows keep their height and Join stays reachable.
     let canvas = colors.bg_canvas_default;
+    let body = column![
+        column![title, encryption].spacing(tokens.space.x1),
+        preview(state, lobby, tokens),
+        toggles,
+        devices,
+        actions
+    ]
+    .spacing(tokens.space.x3)
+    .width(Length::Fill);
     container(
-        column![
-            column![title, encryption].spacing(tokens.space.x1),
-            preview(state, lobby, tokens),
-            toggles,
-            devices,
-            actions
-        ]
-        .spacing(tokens.space.x3)
-        .width(Length::Fill)
-        .height(Length::Fill),
+        scroll::vertical(container(body).padding(tokens.space.x4).width(Length::Fill))
+            .height(Length::Fill),
     )
-    .padding(tokens.space.x4)
     .width(Length::Fill)
     .height(Length::Fill)
     .style(move |_| container::Style {
