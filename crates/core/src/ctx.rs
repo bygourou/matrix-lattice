@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use matrix_sdk::Client;
@@ -112,6 +113,8 @@ struct Inner {
     taps: broadcast::Sender<Tap>,
     lists: ListRegistry,
     tasks: Mutex<HashMap<&'static str, AbortHandle>>,
+    /// Set by `abort_all_tasks`, under the `tasks` lock: a task registered later is aborted at once.
+    stopped: AtomicBool,
     /// The account this core holds open, from login or restore until logout (see `shared`).
     claim: Mutex<Option<AccountClaim>>,
     /// Rooms hidden by the user (W10 hide room).
@@ -176,6 +179,7 @@ impl CoreCtx {
                 taps: broadcast::Sender::new(TAP_CAPACITY),
                 lists: ListRegistry::default(),
                 tasks: Mutex::default(),
+                stopped: AtomicBool::new(false),
                 claim: Mutex::default(),
                 hidden_rooms: watch::Sender::new(Arc::default()),
                 timeline_rooms: watch::Sender::new(Arc::default()),
@@ -343,8 +347,15 @@ impl CoreCtx {
     /// `CoreCtx` clone, so several cores (e.g. parallel tests) never share one.
     /// Use a key prefixed by the area, e.g. `"crypto.status"`.
     pub fn replace_task(&self, key: &'static str, task: AbortHandle) {
-        let previous = self.tasks().insert(key, task);
-        if let Some(previous) = previous {
+        let mut tasks = self.tasks();
+        // A task that was mid-poll when the core stopped (a startup task opening a store) may
+        // register its own tasks after the stop drained the map: they would hold this context,
+        // and with it the event sender, forever.
+        if self.inner.stopped.load(Ordering::Acquire) {
+            task.abort();
+            return;
+        }
+        if let Some(previous) = tasks.insert(key, task) {
             previous.abort();
         }
     }
@@ -355,8 +366,12 @@ impl CoreCtx {
     /// A stopped core also drops its client and then releases its account claim, so another core
     /// may open the account only once this core no longer holds its store.
     pub fn abort_all_tasks(&self) {
-        for (_, task) in self.tasks().drain() {
-            task.abort();
+        {
+            let mut tasks = self.tasks();
+            self.inner.stopped.store(true, Ordering::Release);
+            for (_, task) in tasks.drain() {
+                task.abort();
+            }
         }
         // Also detaches the tap handlers.
         self.set_client(None);
@@ -407,6 +422,16 @@ mod task_tests {
             tokio::spawn(std::future::pending::<()>()).abort_handle(),
         );
         assert!(first.await.unwrap_err().is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn task_registered_after_the_stop_is_aborted() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(dir.path());
+        ctx.abort_all_tasks();
+        let late = tokio::spawn(std::future::pending::<()>());
+        ctx.replace_task("test.late", late.abort_handle());
+        assert!(late.await.unwrap_err().is_cancelled());
     }
 
     #[tokio::test]
