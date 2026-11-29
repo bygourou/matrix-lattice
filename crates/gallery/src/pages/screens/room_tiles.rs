@@ -33,7 +33,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// (the same, expanded), `creation` (a room created by its creator: the creator's events fold
 /// into one collapsed line), `creation_expanded` (the same, expanded), `utd` (a message that could not be decrypted), `redacted` (a deleted
 /// message), `redacted_removed` (a message a moderator removed with a reason, and one the sender
-/// removed with a reason), `long` (many people in one summary, a long reason, a long body) and `empty`
+/// removed with a reason), `redacted_irc`, `redacted_bubble` and `redacted_compact` (a deleted
+/// message among others, in the IRC, bubble and compact layouts), `long` (many people in one summary, a long reason, a long body) and `empty`
 /// (no rows), `room_tiles_prefs_hidden` (the rows the account settings hide, with those
 /// settings off), `room_tiles_twelve_hour_always` (12-hour times on every row), `link_previews`
 /// (link cards, with a hidden one behind the show button), `link_previews_disabled` (the same
@@ -75,6 +76,9 @@ pub fn page() -> Page {
             "utd",
             "redacted",
             "redacted_removed",
+            "redacted_irc",
+            "redacted_bubble",
+            "redacted_compact",
             "long",
             "empty",
             "room_tiles_prefs_hidden",
@@ -139,6 +143,19 @@ fn prefs_of(fixture: &str) -> DisplayPrefs {
             ..DisplayPrefs::default()
         },
         "room_tiles_compact" => DisplayPrefs {
+            compact_layout: true,
+            always_show_timestamps: true,
+            ..DisplayPrefs::default()
+        },
+        "redacted_irc" => DisplayPrefs {
+            layout: MessageLayout::Irc,
+            ..DisplayPrefs::default()
+        },
+        "redacted_bubble" => DisplayPrefs {
+            layout: MessageLayout::Bubble,
+            ..DisplayPrefs::default()
+        },
+        "redacted_compact" => DisplayPrefs {
             compact_layout: true,
             always_show_timestamps: true,
             ..DisplayPrefs::default()
@@ -542,6 +559,15 @@ mod tests {
     fn redacted_shows_the_notice() {
         let out = dump("redacted");
         assert!(out.contains("Message deleted"), "{out}");
+    }
+
+    #[test]
+    fn redacted_rows_show_the_notice_in_every_layout() {
+        for fixture in ["redacted_irc", "redacted_bubble", "redacted_compact"] {
+            let out = dump(fixture);
+            assert!(out.contains("Message deleted"), "{fixture}: {out}");
+            assert!(out.contains("Hello from Bob"), "{fixture}: {out}");
+        }
     }
 
     #[test]

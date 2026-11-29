@@ -97,14 +97,22 @@ impl State {
     ) -> Element<'a, app::Message> {
         let main = match notice_text(event, &self.member_names) {
             Some((line, detail)) if is_state(event) => state::view(line, detail, tokens),
-            Some((line, detail)) => notice::view(line, detail, tokens),
-            None => {
+            Some((line, detail)) if !is_redacted(event) => notice::view(line, detail, tokens),
+            // A message row: a message, or a redacted event whose line is its body. The line
+            // then lines up with the bodies of the messages in every layout.
+            notice => {
                 let place = message::Place {
                     continuation: self.continuations.contains(&item.id),
                     hovered: self.hovered.as_ref() == Some(&item.id),
                     thread_link: !self.thread_view,
                 };
-                let mut body = self.body(item, event, tokens);
+                let mut body: Element<'a, Message> = match notice {
+                    Some((line, _)) => text(line)
+                        .size(tokens.font.size_body_sm)
+                        .color(tokens.colors.text_secondary)
+                        .into(),
+                    None => self.body(item, event, tokens),
+                };
                 // The link previews go inside the body: message::view keeps its arguments. Their
                 // pictures are not drawn while the media are blurred.
                 if let Some(cards) = self.previews.view(&item.id, tokens, self.blur) {
