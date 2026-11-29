@@ -1,0 +1,40 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Open a room\n2. …"
+  - type: input
+    id: version
+    attributes:
+      label: Lattice version
+      description: Settings > Help & About.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Linux, Windows, macOS]
+    validations:
+      required: true
+  - type: input
+    id: homeserver
+    attributes:
+      label: Homeserver
+      description: e.g. matrix.org, or "self-hosted Synapse 1.120". No private addresses needed.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Settings > Help & About > Submit debug logs can collect logs. Remove anything private.

@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest an improvement or a missing Element feature
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What you'd like
+      description: The feature, and the problem it solves for you.
+    validations:
+      required: true
+  - type: textarea
+    id: element
+    attributes:
+      label: How Element does it
+      description: If Element has it, where (a screenshot helps).
