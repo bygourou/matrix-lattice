@@ -1,6 +1,7 @@
 //! The LiveKit focus of a call: the service the homeserver advertises, and the JWT that joins a
 //! room on it.
 
+use std::future::Future;
 use std::time::Duration;
 
 use matrix_sdk::Client;
@@ -15,6 +16,26 @@ use crate::api::settings::{ProxyError, check_proxy_url};
 const SLOT_ID: &str = "m.call#ROOM";
 /// Ceiling of one request to the JWT service.
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// Ceiling of the transport discovery (the homeserver's well-known and RTC transports).
+const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(8);
+/// Ceiling of the OpenID token request.
+const OPENID_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long the join may spend before it writes its membership: the locks of the room, the
+/// transport discovery and the grant. The LiveKit connect that follows has its own ceiling.
+pub(crate) const PRE_JOIN_BUDGET: Duration = Duration::from_secs(15);
+
+/// Runs `step` until `deadline`: a step that is not done by then fails with
+/// [`CallsError::Timeout`] naming `stage`. Only for steps that change nothing, so dropping one
+/// leaves nothing to undo.
+pub(crate) async fn before<T>(
+    deadline: tokio::time::Instant,
+    stage: &'static str,
+    step: impl Future<Output = T>,
+) -> Result<T, CallsError> {
+    tokio::time::timeout_at(deadline, step)
+        .await
+        .map_err(|_| CallsError::Timeout(stage))
+}
 
 /// The identity a grant is asked for: a member of a room, seen from one device.
 #[derive(Clone, Copy, Debug)]
@@ -73,7 +94,14 @@ impl std::fmt::Debug for LiveKitGrant {
 
 /// The LiveKit service URL the homeserver advertises in its RTC transports.
 pub async fn service_url(client: &Client) -> Result<String, CallsError> {
-    let transports = client.discover_rtc_transports().await?.unwrap_or_default();
+    let discovery = tokio::time::Instant::now() + DISCOVERY_TIMEOUT;
+    let transports = before(
+        discovery,
+        "transport discovery",
+        client.discover_rtc_transports(),
+    )
+    .await??
+    .unwrap_or_default();
     livekit_url(&transports).ok_or(CallsError::NoLiveKitTransport)
 }
 
@@ -122,7 +150,13 @@ pub async fn fetch_grant(
 
 /// Requests an OpenID token for the account and copies it into [`OpenIdToken`].
 async fn openid_token(client: &Client) -> Result<OpenIdToken, CallsError> {
-    let response = client.account().request_openid_token().await?;
+    let deadline = tokio::time::Instant::now() + OPENID_TIMEOUT;
+    let response = before(
+        deadline,
+        "OpenID token",
+        client.account().request_openid_token(),
+    )
+    .await??;
     Ok(OpenIdToken {
         access_token: response.access_token,
         token_type: response.token_type.to_string(),
@@ -504,5 +538,81 @@ mod tests {
     fn proxy_of_an_unsupported_scheme_is_a_client_error() {
         let result = http_client(Some("ftp://proxy.example"));
         assert!(matches!(result, Err(CallsError::Client(_))), "{result:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn before_gives_up_on_a_step_that_never_ends() {
+        let started = tokio::time::Instant::now();
+
+        let result = before(
+            started + Duration::from_secs(15),
+            "step",
+            std::future::pending::<()>(),
+        )
+        .await;
+
+        assert!(
+            matches!(result, Err(CallsError::Timeout("step"))),
+            "{result:?}"
+        );
+        assert_eq!(started.elapsed(), Duration::from_secs(15));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn before_keeps_a_step_that_ends_in_time() {
+        let now = tokio::time::Instant::now();
+
+        let result = before(now + Duration::from_secs(15), "step", async {
+            tokio::time::sleep(Duration::from_secs(14)).await;
+            7
+        })
+        .await;
+
+        assert!(matches!(result, Ok(7)), "{result:?}");
+    }
+
+    #[test]
+    fn a_timeout_shows_as_a_network_error() {
+        assert_eq!(
+            CallsError::Timeout("step").kind(),
+            crate::api::ErrorKind::Network
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn service_url_times_out_when_the_homeserver_never_answers() {
+        let server = MatrixMockServer::new().await;
+        Mock::given(method("GET"))
+            .and(path_regex("rtc/transports"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(600)))
+            .mount(server.server())
+            .await;
+        let client = logged_in_client(&server).await;
+
+        let result = service_url(&client).await;
+
+        assert!(
+            matches!(result, Err(CallsError::Timeout("transport discovery"))),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn grant_times_out_when_the_openid_token_never_comes() {
+        let server = MatrixMockServer::new().await;
+        Mock::given(method("POST"))
+            .and(path_regex("openid/request_token"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(600)))
+            .mount(server.server())
+            .await;
+        let client = logged_in_client(&server).await;
+        let service = format!("{}/livekit/jwt", server.uri());
+
+        let result = fetch_grant(&client, &service, request(), None).await;
+
+        assert!(
+            matches!(result, Err(CallsError::Timeout("OpenID token"))),
+            "{result:?}"
+        );
     }
 }

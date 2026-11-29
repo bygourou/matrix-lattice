@@ -37,6 +37,9 @@ pub enum CallsError {
     /// A JSON body could not be built or read.
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    /// A step of the join before the membership did not answer in time.
+    #[error("no answer in time: {0}")]
+    Timeout(&'static str),
     /// The LiveKit room could not be connected.
     #[error("cannot connect to the LiveKit room: {0}")]
     Live(String),
@@ -67,7 +70,7 @@ impl CallsError {
             Self::Http(err) => http_kind(err),
             Self::Sdk(err) => sdk_kind(err),
             Self::GrantRejected { status } => grant_kind(*status),
-            Self::Transport(_) => ErrorKind::Network,
+            Self::Transport(_) | Self::Timeout(_) => ErrorKind::Network,
             Self::NotLoggedIn => ErrorKind::Auth,
             Self::NoRoom => ErrorKind::NotFound,
             Self::NoLiveKitTransport
