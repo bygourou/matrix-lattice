@@ -51,3 +51,10 @@ R-5 | BUG(med) | steps: rc2-a "Share screen" → pick "Test pattern" in Screens;
 - `wait "Incoming call"` expected a text that does not exist: the toast reads "Incoming video call from …".
 - The "Verify this device" banner reappears after every restart; `click "Later"` must follow each start.
 - Sessions were stopped with plain `stop` (not `--fresh`) so the shots stay on disk for this report.
+
+# Re-test rel2 (calls, group call rt-qa)
+Date: 2026-11-29   Commit: 677ca5a   Tester: rt-qa (pi agent)   Sessions: rt-a (rta, room admin), rt-b (rtb), room rt-qa (private, rta created, rtb accepted)
+R-rel2-1 | ok | steps: rt-a Voice call > Join (1280x800); rt-b Join voice > Join; rt-a Share screen > Test pattern; tree on both | expected: separate screen tile on both sides | got: rt-a "Your screen" tile + "Stop sharing"; rt-b "rta's screen" tile showing the test pattern; 3 tiles on rt-b | shot: target/drive/rt-a/shots/003-screen-a.png, target/drive/rt-b/shots/002-screen-b.png
+R-rel2-2 | ok | steps: rt-a click "Stop sharing"; find "screen" on both | expected: screen tile goes away on both sides | got: only the "Share screen" button matches on both; tiles back to You + rta/rtb | shot: target/drive/rt-b/shots/003-screen-gone.png
+R-rel2-3 | ok | steps: rt-a lobby at 1280x800 (room call, Room info open); tree; scroll -5 in lobby; find "Join" | expected: Join reachable | got: Join is NOT in the first tree (lobby pane 372 px, Join below the fold); after scroll -5 it is at 884,451 and click joins the call. Reachable with a scroll only | shot: target/drive/rt-a/shots/002-lobby-1280.png
+R-rel2-4 | ok | steps: rt-a in the call; resize 700 800; find "Leave call" | expected: Leave call visible | got: "Leave call" at 494,440 (52x40) inside the 700 px window; "Pin You" and "Pin rtb" tiles visible | shot: target/drive/rt-a/shots/004-w700.png
