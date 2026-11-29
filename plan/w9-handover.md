@@ -58,8 +58,12 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
   notifications, threads, polls) and fix batches 1-3, spaces, E2EE 1. Triage: `plan/qa-live-2026-11-28.md`.
 - main = `37edeeb`: wave 5 done (pilot, ~35 min) and its fixes merged (core --ship 1962, ui 3761,
   gallery 883). Report: `plan/qa-live-2026-11-28.md` "Wave 5". auth, multi-account, notifications, typing: pass.
-- Running: `lattice-w15` `ws/w16-qa-w5-3` (Haiku): redaction reason + sender, contract request
-  w16-qa-w5-3-1 approved by the lead. `lattice-w11` `ws/w16-qa-sas` (sonnet-implementer): SAS stalls ~1/4.
+- main = `7073a5c`: + redaction "removed by X: reason" (shows the user id, `by_name` not filled yet) and
+  autocorrect key sent as `token` to self-hosted servers (grammalocald at http://127.0.0.1:8091/v2, token in
+  ~/.config/grammalocal/config.toml - never commit it). Mods C2 to re-run live after a `tools/drive build`.
+- Running: `lattice-w11` `ws/w16-qa-sas` (sonnet-implementer): SAS stalls ~1/4.
+- Mods C8: re-sign-in blocked by MAS "Too many password checks" (test server); after a successful browser
+  login the app stayed on "Go to your browser" - possible Lattice OIDC bug, unconfirmed.
 - Still open: screen share tile (needs a live run), search 300-char blank area (unreproduced), mods C2/C6
   (need a LanguageTool key) and C8 (`login modsa` refused 3x); pre-device UTD; space hierarchy snapshot
   (core design call); undisclosed poll tallies; threads C-14, C-16; BackupProgress has no UI consumer.
