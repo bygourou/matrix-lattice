@@ -65,11 +65,17 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
   (codecs, location warning, no auto-update in v1: release.yml still enables `updater`, turn it off in 9.8).
 - main = `20b6435`+: merged font family override (applies at next start), muted room no ring, redactor
   name, stale Accept cards. `tools/merge-lane` now tolerates tester reports left uncommitted on main.
-- Running (2026-11-29 ~02:10):
-  - pilot `01a224b6-b0c1-…` (`plan/pilots/live-rel1.md`): re-checks, 16.8, 16.9f; fixes in `lattice-w8`
-    `ws/rel-live-<n>`; its testers write `plan/live-qa/*.md` on main (uncommitted until it commits them).
+- Running (2026-11-29 ~04:00):
   - pilot `01a224e0-7dda-…` (`plan/pilots/perf1.md`): performance round in `lattice-w11` `ws/rel-perf`.
-  - Haiku `lattice-w12` `ws/rel-flaky`: the flaky tests (T13 + 3 logout/mute).
+  - Haiku `lattice-w12` `ws/rel-flaky`: logout flakes fixed (4c4a49b); now login_pushes/watcher_pushes.
+  - Haiku `lattice-w8` `ws/rel-ui2`: thread-view moderator Remove, user menu fits at 800 px, location tabs at 700 px.
+  - Haiku tester (rt-a/rt-b): screen share tile, Remove + reason, lobby 800 px, live location L3-L8 with
+    LATTICE_DRIVE_POSITION_FILE, EW->Lattice legacy call, EW sees live location (I6).
+- Merged: live-check pilot's 5 branches (`d83745f`): call layout fixes, moderator Remove, MatrixRTC member
+  events hidden + declined/hangup notices, live-location reason, screen-share tile. Passed live: SAS 5/5,
+  search, autocorrect, lobby preview, Lattice<->EW messages/E2EE/SAS/voice call/group call.
+- After release (needs design): group call "ended" notice and missed-call notice without hangup; pin drop
+  has no map; EW shows rounded coordinates.
 - Merged since: release prep (no updater, D36 plugin set, CHANGELOG), version 1.0.0 (`55914d5`, Em), OIDC
   re-sign-in = harness bug (drive replayed the old URL; fixed in drive_client.py), http revocation WARN quiet.
   Small UX: user menu "Sign out" needs scrolling at 800 px height.
