@@ -61,7 +61,13 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
 - main = `7073a5c`: + redaction "removed by X: reason" (shows the user id, `by_name` not filled yet) and
   autocorrect key sent as `token` to self-hosted servers (grammalocald at http://127.0.0.1:8091/v2, token in
   ~/.config/grammalocal/config.toml - never commit it). Mods C2 to re-run live after a `tools/drive build`.
-- Running: `lattice-w11` `ws/w16-qa-sas` (sonnet-implementer): SAS stalls ~1/4.
+- main = `6cd33c5`+: SAS fix merged (crypto/wake.rs pokes the encryption sync; 7/7 live). D36 recorded
+  (codecs, location warning, no auto-update in v1: release.yml still enables `updater`, turn it off in 9.8).
+- Running: `lattice-w12` `ws/rel-font` (Haiku, font family override); `lattice-w15` `ws/rel-fixes1` (Haiku:
+  muted room no ring, redactor display name, stale verification Accept cards); pilot session
+  `01a224b6-b0c1-…` (brief `plan/pilots/live-rel1.md`: re-checks, 16.8, 16.9f, fixes in `lattice-w8`
+  `ws/rel-live-<n>`), watched by a Haiku poller.
+- Then: performance round (Sonnet pilot with `tools/perf`), release prep 9.8, Em's manual tests.
 - Mods C8: re-sign-in blocked by MAS "Too many password checks" (test server); after a successful browser
   login the app stayed on "Go to your browser" - possible Lattice OIDC bug, unconfirmed.
 - Still open: screen share tile (needs a live run), search 300-char blank area (unreproduced), mods C2/C6
