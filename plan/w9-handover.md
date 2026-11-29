@@ -63,10 +63,17 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
   ~/.config/grammalocal/config.toml - never commit it). Mods C2 to re-run live after a `tools/drive build`.
 - main = `6cd33c5`+: SAS fix merged (crypto/wake.rs pokes the encryption sync; 7/7 live). D36 recorded
   (codecs, location warning, no auto-update in v1: release.yml still enables `updater`, turn it off in 9.8).
-- Running: `lattice-w12` `ws/rel-font` (Haiku, font family override); `lattice-w15` `ws/rel-fixes1` (Haiku:
-  muted room no ring, redactor display name, stale verification Accept cards); pilot session
-  `01a224b6-b0c1-…` (brief `plan/pilots/live-rel1.md`: re-checks, 16.8, 16.9f, fixes in `lattice-w8`
-  `ws/rel-live-<n>`), watched by a Haiku poller.
+- main = `20b6435`+: merged font family override (applies at next start), muted room no ring, redactor
+  name, stale Accept cards. `tools/merge-lane` now tolerates tester reports left uncommitted on main.
+- Running (2026-11-29 ~02:10):
+  - pilot `01a224b6-b0c1-…` (`plan/pilots/live-rel1.md`): re-checks, 16.8, 16.9f; fixes in `lattice-w8`
+    `ws/rel-live-<n>`; its testers write `plan/live-qa/*.md` on main (uncommitted until it commits them).
+  - pilot `01a224e0-7dda-…` (`plan/pilots/perf1.md`): performance round in `lattice-w11` `ws/rel-perf`.
+  - Haiku `lattice-w15` `ws/rel-prep`: release.yml without updater, GStreamer plugin set per D36, CHANGELOG.
+  - Haiku `lattice-w12` `ws/rel-flaky`: the flaky tests (T13 + 3 logout/mute).
+  - sonnet-implementer `lattice-rel-font` `ws/rel-oidc`: re-sign-in stuck on "Go to your browser".
+- Then: version number (ask Em), tag dry run, Em's manual tests. Left low: threads C-14/C-16, undisclosed
+  poll tallies, pre-device UTD, space hierarchy snapshot, BackupProgress UI.
 - Then: performance round (Sonnet pilot with `tools/perf`), release prep 9.8, Em's manual tests.
 - Mods C8: re-sign-in blocked by MAS "Too many password checks" (test server); after a successful browser
   login the app stayed on "Go to your browser" - possible Lattice OIDC bug, unconfirmed.
