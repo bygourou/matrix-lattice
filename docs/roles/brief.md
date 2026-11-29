@@ -6,7 +6,11 @@ itself gives the task, the files to write, and the report length.
 1. Read `AGENTS.md` and the rule file of your area (`docs/rules/{core,ui,platform}.md`).
    Read only the files the brief names.
 2. Checks: `tools/check -p <crate> [filter] [--ship]`, with a timeout of 600 s or more.
-   Rerun when it exits 75. Never run bare `cargo`.
+   Rerun when it exits 75. Never run bare `cargo`. Build slots are shared by every lane: while
+   working, run only the filtered check of the tests you touch; run each touched crate's full
+   check once, at the end. Use `--ship` only when you touched calls or search code (the lead's
+   merge runs `--ship` anyway).
+   Commit after each finished item: a quota stop can end your session at any time.
 3. Never guess a matrix-sdk API. Read `plan/sdk-notes/<area>.md`. If the function is missing
    there, open only that function in `~/.cargo/registry/src/*/matrix-sdk*-<ver>/`.
 4. No `unwrap()` or `expect()` outside tests.

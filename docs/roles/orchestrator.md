@@ -84,3 +84,8 @@ Done when: <acceptance bullets>
 
 Give exact names (types, fields, functions) when you have them: the less the implementer
 has to decide, the less it deviates.
+
+## Load limits (2026-11-29)
+- At most 5 lanes at once (quota and the 2 build slots); queued lanes start as others finish.
+- Sonnet only for root causes, design judgement and pilots; everything else Haiku.
+- After each merge: `tools/prune-targets` (builds refuse under 20 GB free).
