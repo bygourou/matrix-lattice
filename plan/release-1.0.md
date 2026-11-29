@@ -15,19 +15,22 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
 - [ ] Em: manual pass on the real window (GPU, Wayland/X11, HiDPI, tray, notifications, sound)
 - [ ] Tag v1.0.0, release workflow (Linux)
 
-## Known, not fixed for 1.0.0 (decide: fix now or accept)
-- Undisclosed poll tallies: reported once, never reproduced (code hides them).
-- Threads: orphan thread stubs (C-14); blank timeline when re-entering a thread (C-16).
-- Messages from before a new device joined: not labelled distinctly from other undecryptable ones.
-- Space directory doesn't refresh while open (shows new rooms after reopening).
-- Key-backup progress is not shown anywhere.
-- "Offline" appears ~30 s after an outage and clears ~30 s after recovery (SDK retry timing).
-- A 401 on sync after a slow upload showed no state (maybe a test-harness artefact).
-- Group calls have no "call ended" notice; no missed-call notice when no hangup arrives.
-- Location pin drop has no map; Element Web shows rounded coordinates of our shares.
-- Classic 1:1 calls never tested against Element (test Element uses Element Call only).
-- 10k-message rooms: ~17 ms per new event (normal rooms 2-3 ms).
-- No screen reader support (accesskit) — post-1.0.
+## Queued fix lanes (Em: every known bug is fixed before 1.0.0), started as running lanes finish
+- [ ] Q1 threads: orphan thread stubs (C-14), blank timeline on re-entry (C-16) — sonnet
+- [ ] Q2 E2EE UX: pre-device messages labelled distinctly; key-backup progress shown; 401/session-rejected
+      state (repro through faultproxy with MAS proxied, then a clear "signed out, sign in again") — sonnet
+- [ ] Q3 freshness: space directory refreshes while open; "Offline" shown/cleared faster than SDK retries
+      (own probe on /versions, debounced) — sonnet (after ws/rel-ux-a, same area)
+- [ ] Q4 calls: group call "ended" notice, missed-call notice without hangup (Element wording), classic 1:1
+      call interop with Element (test EW config without `use_exclusively`) — sonnet
+- [ ] Q5 location: pin drop map (same tile source as the location view; no map configured = coordinates
+      field), our shares carry full precision (check geo: URI and `m.location` content) — haiku
+- [ ] Q6 polls: undisclosed tallies live repro with Element Web as the voter; 10k-room new-event cost
+      (sync only added rows, tiles/update.rs:121,362) — haiku + sonnet
+- [ ] Then: refactor wave (split the largest ui/core files so agents read less: right_panel/mod.rs,
+      room/tiles/mod.rs, room/actions.rs, timeline/registry.rs, extras/store.rs...), measured by build
+      and check time, no behaviour change
+- [ ] Then: full QA wave on the release build, all areas
 
 ## Later
 - 1.1.0: update-available notice (GitHub releases), Em's daily use on a real account, public announcement.
