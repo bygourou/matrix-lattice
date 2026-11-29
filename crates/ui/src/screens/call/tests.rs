@@ -8,7 +8,7 @@ use lattice_core::api::calls::{
 };
 use lattice_core::api::{Area, Command, DeviceId, ErrorKind, Event, RequestId, RoomId, UserId};
 
-use super::tiles::{frame_for, local_frame, shows_share, spotlight_focus};
+use super::tiles::{Slot, frame_for, local_frame, order, spotlight_focus};
 use super::view::share_action;
 use super::{CallLayout, CallMessage, CallScreen};
 use crate::t;
@@ -1265,34 +1265,73 @@ fn leaving_drops_the_picker_and_pending_share() {
 }
 
 #[test]
-fn own_screen_share_is_the_self_tile_picture_while_sharing() {
+fn own_screen_share_gets_its_own_tile_after_the_camera_tile() {
     let mut state = joined(sharing());
     let own = "@me:example.org:LATTICE";
     state.set_own(
         UserId("@me:example.org".to_owned()),
         DeviceId("LATTICE".to_owned()),
     );
+    let slot = |screen| Slot {
+        identity: Some(own),
+        screen,
+    };
+    let _ = state.update(CallMessage::Frames(frames(vec![(
+        key(&room(), own),
+        frame(1),
+    )])));
+    assert_eq!(order(&state), vec![slot(false)]);
+
     let _ = state.update(CallMessage::Frames(frames(vec![
         (key(&room(), own), frame(1)),
         (screen_share_key(&room(), own), frame(2)),
     ])));
-
-    assert!(shows_share(&state, Some(own)));
-    let share = frame_for(&state, Some(own), true).map(|handle| handle.id());
-    let camera = frame_for(&state, Some(own), false).map(|handle| handle.id());
-    assert!(share.is_some() && camera.is_some());
-    assert_ne!(
-        share, camera,
-        "the self tile shows the share, not the camera"
-    );
+    assert_eq!(order(&state), vec![slot(false), slot(true)]);
     let _ = state.view();
+
+    // The track goes: its tile goes.
+    let _ = state.update(CallMessage::Frames(frames(vec![(
+        key(&room(), own),
+        frame(1),
+    )])));
+    assert_eq!(order(&state), vec![slot(false)]);
 }
 
 #[test]
-fn remote_tiles_keep_their_camera_in_the_grid() {
-    let state = with_remotes(&[ALICE]);
-    assert!(!shows_share(&state, Some(ALICE)));
-    assert!(!shows_share(&state, Some("@me:example.org:LATTICE")));
+fn remote_screen_share_gets_a_tile_next_to_its_camera() {
+    let mut state = with_remotes(&[ALICE, BOB]);
+    let slot = |identity, screen| Slot {
+        identity: Some(identity),
+        screen,
+    };
+    let own = "@me:example.org:LATTICE";
+    assert_eq!(
+        order(&state),
+        vec![slot(own, false), slot(ALICE, false), slot(BOB, false)]
+    );
+
+    let _ = state.update(CallMessage::Frames(frames(vec![
+        (key(&room(), ALICE), frame(1)),
+        (screen_share_key(&room(), ALICE), frame(2)),
+    ])));
+    assert_eq!(
+        order(&state),
+        vec![
+            slot(own, false),
+            slot(ALICE, false),
+            slot(ALICE, true),
+            slot(BOB, false)
+        ]
+    );
+    let _ = state.view();
+    let _ = state.update(CallMessage::SetLayout(CallLayout::Spotlight));
+    let _ = state.view();
+
+    let _ = state.update(CallMessage::Frames(frames(vec![(
+        key(&room(), ALICE),
+        frame(1),
+    )])));
+    assert_eq!(order(&state).len(), 3);
 }
 
 fn legacy_event(room: &RoomId, state: LegacyCallState) -> Event {

@@ -51,6 +51,8 @@ w8-call-decline-failed = Couldn't decline the call.
 w8-call-layout-grid = Grid
 w8-call-layout-spotlight = Spotlight
 w8-call-pin-tile = Pin { $name }
+w8-call-your-screen = Your screen
+w8-call-screen-tile = { $name }'s screen
 
 # Screen share (8.5): the button, the picker and its errors.
 w8-call-share-screen = Share screen
