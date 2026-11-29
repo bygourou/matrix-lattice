@@ -69,8 +69,12 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
   - pilot `01a224e0-7dda-…` (`plan/pilots/perf1.md`): performance round in `lattice-w11` `ws/rel-perf`.
   - Haiku `lattice-w12` `ws/rel-flaky`: logout flakes fixed (4c4a49b); now login_pushes/watcher_pushes.
   - Haiku `lattice-w8` `ws/rel-ui2`: thread-view moderator Remove, user menu fits at 800 px, location tabs at 700 px.
-  - Haiku tester (rt-a/rt-b): screen share tile, Remove + reason, lobby 800 px, live location L3-L8 with
-    LATTICE_DRIVE_POSITION_FILE, EW->Lattice legacy call, EW sees live location (I6).
+  - sonnet `lattice-w15` `ws/rel-location`: live location position updates, Stop sharing, expiry, drive
+    restart keeps the position env.
+  - sonnet `lattice-rel-font` `ws/rel-redact-live`: live redaction shows "removed by X: reason" without restart.
+  - Re-test results (R-rel2 rows): screen share tile ok both sides, Leave at 700 px ok, EW<->Lattice call ok
+    (EW uses Element Call exclusively, so legacy 1:1 interop is still untested: needs an EW config without
+    `use_exclusively`), EW sees the beacon (I6).
 - Merged: live-check pilot's 5 branches (`d83745f`): call layout fixes, moderator Remove, MatrixRTC member
   events hidden + declined/hangup notices, live-location reason, screen-share tile. Passed live: SAS 5/5,
   search, autocorrect, lobby preview, Lattice<->EW messages/E2EE/SAS/voice call/group call.
