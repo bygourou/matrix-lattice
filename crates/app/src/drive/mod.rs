@@ -58,6 +58,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
 
     let runtime = tokio::runtime::Runtime::new()?;
     let _enter = runtime.enter();
+    platform::memory::trim_periodically();
     let (host_tx, host_rx) = mpsc::unbounded_channel();
     let fakes = host::Fakes::default();
     let registry = Arc::new(glue::CoreRegistry::new(runtime.handle().clone()));

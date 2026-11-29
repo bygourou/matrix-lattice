@@ -74,6 +74,31 @@ pub fn trim() -> bool {
     false
 }
 
+/// Seconds before the first trim (the start-up sync is done by then).
+pub const TRIM_FIRST_SECS: u64 = 30;
+
+/// Seconds between two trims.
+pub const TRIM_EVERY_SECS: u64 = 60;
+
+/// Starts a task on the current runtime that trims the allocator [`TRIM_FIRST_SECS`] seconds after
+/// the start, then every [`TRIM_EVERY_SECS`] seconds (see [`trim`]). Does nothing off glibc. Must be called inside a runtime.
+pub fn trim_periodically() {
+    if !cfg!(all(target_os = "linux", target_env = "gnu")) {
+        return;
+    }
+    tokio::spawn(async {
+        let first = tokio::time::Instant::now() + std::time::Duration::from_secs(TRIM_FIRST_SECS);
+        let mut tick =
+            tokio::time::interval_at(first, std::time::Duration::from_secs(TRIM_EVERY_SECS));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            // `malloc_trim` walks the arenas under their locks: not on a worker.
+            let _ = tokio::task::spawn_blocking(trim).await;
+        }
+    });
+}
+
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 unsafe extern "C" {
     fn mallopt(param: i32, value: i32) -> i32;

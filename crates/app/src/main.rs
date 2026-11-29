@@ -72,6 +72,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     let _enter = runtime.enter();
+    platform::memory::trim_periodically();
     let (host_tx, host_rx) = mpsc::unbounded_channel::<HostEvent>();
     if !cli.deep_links.is_empty() {
         let _ = host_tx.send(HostEvent::DeepLinks(cli.deep_links.clone()));
