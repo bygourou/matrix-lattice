@@ -746,6 +746,33 @@ impl State {
         }
     }
 
+    /// Whether the features of the mods that keep their own state are on: Autocorrect, Themes and
+    /// TextReplace.
+    pub(super) fn mod_features(&self) -> (bool, bool, bool) {
+        (
+            self.autocorrect_on(),
+            self.is_enabled(FeatureId::Themes),
+            self.is_enabled(FeatureId::TextReplace),
+        )
+    }
+
+    /// Tells the mods whose feature switched since `before` (see [`State::mod_features`]). Called
+    /// wherever the set of features changes, the optimistic toggle included: a mod that is
+    /// told only by the core's answer never hears of a switch the toggle already applied, and
+    /// stays off (the applied themes, for one, are then ignored until the next start).
+    pub(super) fn sync_mod_features(&mut self, before: (bool, bool, bool)) {
+        let now = self.mod_features();
+        if now.0 != before.0 {
+            self.autocorrect.feature_changed(now.0);
+        }
+        if now.1 != before.1 {
+            self.themes.feature_changed(now.1);
+        }
+        if now.2 != before.2 {
+            self.text_replace.feature_changed(now.2);
+        }
+    }
+
     /// Pushes the presence the features force now, when the StatusControl or the GhostMode feature
     /// was switched on or off since `status_was_on` and `ghost_was_on`.
     fn presence_feature_changed(&mut self, status_was_on: bool, ghost_was_on: bool) {
