@@ -15,7 +15,7 @@ use iced::{Element, Subscription, Task, mouse};
 use lattice_core::api::crypto::{
     CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
 };
-use lattice_core::api::rooms::{RoomsEvt, SyncStatus};
+use lattice_core::api::rooms::RoomsEvt;
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use lattice_core::api::{Command, CryptoCmd, CryptoEvt, Event, MxcUri, RequestId};
 
@@ -399,7 +399,7 @@ impl State {
                 },
             ) => self.restore_setting(key, value),
             Event::Rooms(RoomsEvt::SyncState(status)) => {
-                self.offline = matches!(status, SyncStatus::Offline | SyncStatus::Error { .. });
+                self.offline = status.is_degraded();
             }
             Event::Crypto(CryptoEvt::Status(status)) => self.crypto = Some(*status),
             _ => {}
@@ -558,6 +558,7 @@ fn drag_event(
 #[cfg(test)]
 mod tests {
     use lattice_core::api::crypto::BackupStatus;
+    use lattice_core::api::rooms::SyncStatus;
 
     use super::*;
     use crate::widgets::menu::Item;
@@ -783,6 +784,22 @@ mod tests {
         state.on_event(&Event::Rooms(RoomsEvt::SyncState(SyncStatus::Offline)));
         assert_eq!(state.banners(), vec![Banner::Offline]);
         state.on_event(&Event::Rooms(RoomsEvt::SyncState(SyncStatus::Running)));
+        assert!(state.banners().is_empty());
+    }
+
+    #[test]
+    fn stalled_sync_shows_the_offline_banner_until_it_runs_again() {
+        let mut state = State::default();
+        state.on_event(&Event::Rooms(RoomsEvt::SyncState(SyncStatus::Stalled)));
+        assert_eq!(state.banners(), vec![Banner::Offline]);
+        state.on_event(&Event::Rooms(RoomsEvt::SyncState(SyncStatus::Running)));
+        assert!(state.banners().is_empty());
+    }
+
+    #[test]
+    fn connecting_sync_shows_no_offline_banner() {
+        let mut state = State::default();
+        state.on_event(&Event::Rooms(RoomsEvt::SyncState(SyncStatus::Connecting)));
         assert!(state.banners().is_empty());
     }
 

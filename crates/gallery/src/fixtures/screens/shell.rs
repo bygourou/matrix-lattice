@@ -34,10 +34,13 @@ pub fn accounts(fixture: &str) -> Vec<AccountSummary> {
 }
 
 /// The sync state of the named fixture: `offline` is offline, `error` failed and is retried,
+/// `stalled` runs but the server stopped answering, `connecting` waits for the first answer,
 /// every other fixture is running.
 pub fn sync(fixture: &str) -> SyncStatus {
     match fixture {
         "offline" => SyncStatus::Offline,
+        "stalled" => SyncStatus::Stalled,
+        "connecting" => SyncStatus::Connecting,
         "error" => SyncStatus::Error {
             message: "sync failed: 500 from the server".to_owned(),
             retry_in_ms: Some(5_000),
