@@ -74,8 +74,11 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
   join timeouts, search re-index. UI never froze in 23 scenarios. Open: 401 on sync after slow upload shows
   nothing (maybe harness: MAS not proxied); Offline shows/clears ~30 s late (SDK retries); downloads under
   bad network untested.
-- Running: Haiku tester R-rel3 (resilience fixes, live redaction, live location); Haiku `lattice-w8`
-  `ws/rel-ui3` (redacted placeholder alignment, live-location banner colour, upload percentage).
+- 2026-11-29 ~09:20: history rewritten (D37), pushed to github.com/bygourou/matrix-lattice (private);
+  README, SECURITY, issue/PR templates; description, topics. Linux release dry run = run 46241867115
+  (Haiku watcher). CI didn't trigger on the first push: check it runs on the next push.
+  Open: upload has no cancel control (med); "replaced room" banner uses the same navy token; README needs a
+  real screenshot (a demo account with clean rooms, not alice).
 - Then: classic 1:1 call interop needs an EW config without `use_exclusively`; tag dry run; Em's manual tests.
 - Merged ~07:20: perf round (`ws/rel-perf`: backfill page = one tiles sync, link-free bodies skipped, e2e
   restart hang), all extras flakes (`ws/rel-flaky`), user menu / thread Remove / location tabs (`ws/rel-ui2`).

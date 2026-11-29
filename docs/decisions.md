@@ -107,3 +107,8 @@ decision to W9 (or ask Em).
   warning before sharing starts. (c) v1 ships without auto-update: the `updater` feature stays off in
   release bundles too (D29 amended); signed updates (minisign) come later. APP_URL is the GitHub repo.
   Before release also: font family override, a muted room does not ring, a performance round.
+- **D37** GitHub (Em, 2026-11-29): the repo is `github.com/bygourou/matrix-lattice` (private for now);
+  history rewritten to `Emy <86294972+bygourou@users.noreply.github.com>` before the first push (backup:
+  `~/lattice-backup-before-rewrite.bundle`). The lead pushes `main` only (exception to D35's never-push;
+  lanes still never push). CI and release dry runs are Linux only until Windows/macOS are enabled.
+  Branch protection and private vulnerability reporting need the repo public (or GitHub Pro).
