@@ -77,6 +77,10 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
 - 2026-11-29 ~09:20: history rewritten (D37), pushed to github.com/bygourou/matrix-lattice (private);
   README, SECURITY, issue/PR templates; description, topics. Linux release dry run = run 46241867115
   (Haiku watcher). CI didn't trigger on the first push: check it runs on the next push.
+  Security (~10:15): `tools/security` (cargo-deny, zizmor, gitleaks, unsafe grep) + weekly `security.yml` +
+  monthly Dependabot; vodozemac/ammonia/url bumped (RUSTSEC-2026-0510 reachable crash); Dependabot alerts and
+  security updates enabled. Running: README pilot `01a22666-9c35-…` (`plan/pilots/readme1.md`, steered: theme
+  from an image, compare to Em's Element Desktop Nightly) in `lattice-w8` `ws/readme`.
   Open: upload has no cancel control (med); "replaced room" banner uses the same navy token; README needs a
   real screenshot (a demo account with clean rooms, not alice).
 - Then: classic 1:1 call interop needs an EW config without `use_exclusively`; tag dry run; Em's manual tests.
