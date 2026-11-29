@@ -945,23 +945,27 @@ fn overlay(name: &str) -> Value {
 
 #[test]
 fn release_overlays_build_with_the_updater_feature() {
-    // D29: AppImage, Windows and macOS bundles enable `updater`; the base config stays without it.
+    // D29, D36: v1 Linux bundles ship without auto-update (empty overlay); Windows keeps `updater`.
+    assert!(
+        !serde_json::to_string(&overlay("linux"))
+            .unwrap_or_default()
+            .contains("updater"),
+        "linux overlay must not enable the updater (D36)"
+    );
     assert!(
         !config_text().contains("updater"),
         "packager.json must stay free of the updater feature (default and distro builds)"
     );
-    for name in ["linux", "windows"] {
-        let command = overlay(name)["beforePackagingCommand"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        assert!(
-            command.contains("-p app")
-                && command.contains("--locked")
-                && command.contains("--features updater"),
-            "{name} overlay command: {command}"
-        );
-    }
+    let command = overlay("windows")["beforePackagingCommand"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        command.contains("-p app")
+            && command.contains("--locked")
+            && command.contains("--features updater"),
+        "windows overlay command: {command}"
+    );
     // macOS builds in its own workflow step and packages the relocated copy of that binary.
     let mac = overlay("macos");
     assert!(mac["beforePackagingCommand"].is_null());
