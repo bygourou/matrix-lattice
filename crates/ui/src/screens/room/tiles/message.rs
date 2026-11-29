@@ -30,7 +30,8 @@ const BUBBLE_AVATAR: f32 = 32.0;
 
 /// Width of the sender's name column of the IRC layout, and the size of the small avatar beside
 /// the name (logical px), Element's IRC layout.
-const IRC_NAME_WIDTH: f32 = 80.0;
+/// Wide enough for a 16-character name beside the icon; longer names are truncated.
+const IRC_NAME_WIDTH: f32 = 160.0;
 const IRC_ICON: f32 = 14.0;
 
 /// The share of a bubble row a bubble may take, against the spacer on its other side (7 of 10,

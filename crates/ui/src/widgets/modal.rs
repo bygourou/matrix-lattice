@@ -201,7 +201,12 @@ fn dialog_box<'a, M: Clone + 'a>(dialog: Dialog<'a, M>, on_dismiss: Option<M>) -
     let tokens = theme::active();
     let space = tokens.space;
     let radius = tokens.radius.xl;
-    let surface = tokens.colors.bg_canvas_default;
+    // The box is opaque even in a glass theme (whose canvas is translucent): the screen behind
+    // must not show through its text. The translucent ring keeps the glass look on the edges.
+    let surface = Color {
+        a: 1.0,
+        ..tokens.colors.bg_canvas_default
+    };
     let ring = tokens.colors.alpha_gray_200;
     let shadow = tokens.shadow.raised;
 

@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use iced::widget::scrollable::{self, Scrollable};
 use iced::widget::{column, text};
 use iced::{Element, Length};
 use lattice_core::api::FeatureId;
@@ -35,7 +36,11 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .iter()
         .map(|(page, label)| Tab::new(*page, label.as_str(), None))
         .collect();
-    let bar = tabs::tabs(&items, &page, Message::SelectPage);
+    // The tab row scrolls sideways when the mods' tabs do not fit the width (small windows).
+    let bar: Element<'_, Message> = Scrollable::new(tabs::tabs(&items, &page, Message::SelectPage))
+        .direction(scrollable::Direction::Horizontal(scroll::bar()))
+        .width(Length::Fill)
+        .into();
 
     let body = match page {
         SettingsPage::Features => features_page(state, &tokens),

@@ -41,6 +41,8 @@ const RECEIPT_NAMES: usize = 5;
 const REACTION_SENDERS: usize = 5;
 /// Size of the small status icons (shield) in px.
 const ICON_SIZE: f32 = 16.0;
+/// Size of the × that cancels an upload, in px.
+const UPLOAD_CANCEL_SIZE: f32 = 14.0;
 /// Width of the bar on the left of a reply quote in px.
 const QUOTE_BAR: f32 = 2.0;
 /// Height of a reaction pill in px (Element's reaction pill).
@@ -503,9 +505,12 @@ fn uploading_row<'a>(
     let bar = progress_bar(0.0..=1.0, percent as f32 / 100.0)
         .length(Length::Fill)
         .girth(4.0);
-    let cancel = button::link(
-        &t!("w6-deco-cancel"),
+    // A × beside the bar: the core aborts the upload, and the echo leaves the timeline.
+    let cancel = icon::icon_button_labelled(
+        Icon::Close,
+        UPLOAD_CANCEL_SIZE,
         Some(wrap(Message::CancelSend(event.key.clone()))),
+        &t!("rel-uxb-upload-cancel"),
     );
     row![
         bar,
@@ -900,5 +905,56 @@ mod tests {
     fn thread_link_label_is_singular_for_one_reply() {
         assert_eq!(thread_link_label(1), "1 reply");
         assert_eq!(thread_link_label(3), "3 replies");
+    }
+
+    /// The accessible names an operation reports (as `tools/ui-dump` reads them).
+    #[derive(Default)]
+    struct Names(Vec<String>);
+
+    impl iced::advanced::widget::Operation for Names {
+        fn traverse(
+            &mut self,
+            operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation),
+        ) {
+            operate(self);
+        }
+
+        fn custom(
+            &mut self,
+            _id: Option<&iced::advanced::widget::Id>,
+            _bounds: iced::Rectangle,
+            state: &mut dyn std::any::Any,
+        ) {
+            if let Some(label) = state.downcast_ref::<crate::widgets::accessible::AccessibleLabel>()
+            {
+                self.0.push(label.0.clone());
+            }
+        }
+    }
+
+    #[test]
+    fn uploading_row_has_a_cancel_control() {
+        use iced::advanced::renderer::Headless;
+        use iced_test::runtime::user_interface::{Cache, UserInterface};
+
+        let tokens = Tokens::light();
+        let event = event_with(|event| event.send_state = Some(SendState::Sending));
+        let row =
+            send_status(&event, &SendState::Sending, Some(40), &tokens).expect("an uploading row");
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("a tiny-skia renderer");
+        let mut ui = UserInterface::build(
+            row,
+            iced::Size::new(400.0, 64.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let mut names = Names::default();
+        ui.operate(&renderer, &mut names);
+        assert!(names.0.contains(&t!("rel-uxb-upload-cancel")));
     }
 }
