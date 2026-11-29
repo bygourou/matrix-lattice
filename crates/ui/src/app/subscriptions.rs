@@ -359,6 +359,31 @@ pub(super) fn escape_shortcut(
     }
 }
 
+/// The Tab key (Shift+Tab backwards) when no widget used it: the focus moves between the fields
+/// (D24: buttons take no focus in iced 0.14, so only the fields and the other focusable widgets
+/// are reached). A widget that uses Tab (the composer, with an autocomplete row) captures it.
+pub(super) fn focus_shortcut(
+    event: iced::Event,
+    status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Tab),
+            modifiers,
+            ..
+        }) if status == iced::event::Status::Ignored
+            && !modifiers.command()
+            && !modifiers.alt() =>
+        {
+            Some(Message::FocusCycle {
+                backward: modifiers.shift(),
+            })
+        }
+        _ => None,
+    }
+}
+
 /// The keys that scroll the command help dialog (see `screens::message_dialogs::help`). Only
 /// subscribed while it is open. The press is taken whatever the widgets did with it: the list
 /// must scroll while the composer keeps the focus.

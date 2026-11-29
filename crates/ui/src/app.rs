@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::stream::{self, Stream, StreamExt};
-use iced::keyboard::{self, Key};
+use iced::keyboard::{self, Key, key::Named};
 use iced::{Element, Point, Rectangle, Size, Subscription, Task, window};
 use lattice_core::api::calls::{CallIntent, VideoFrames};
 use lattice_core::api::crypto::BackupStatus;
@@ -343,6 +343,9 @@ pub enum Message {
     CloseOverlay,
     /// An Escape key press. `captured` tells whether a widget used the key first.
     Escape { captured: bool },
+    /// A Tab press no widget used: the keyboard focus moves to the next field, or to the previous
+    /// one with Shift.
+    FocusCycle { backward: bool },
     /// A message for the image lightbox (open while `Overlay::Lightbox` is).
     Lightbox(lightbox::Message),
     /// A message for the video view (open while `Overlay::Video` is).
@@ -1380,6 +1383,13 @@ impl App {
                     }
                 }
                 Task::none()
+            }
+            Message::FocusCycle { backward } => {
+                if backward {
+                    iced::widget::operation::focus_previous()
+                } else {
+                    iced::widget::operation::focus_next()
+                }
             }
             Message::Escape { captured } => {
                 // One level per press: the open dialog, else the search, else the create form.
