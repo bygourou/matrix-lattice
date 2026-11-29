@@ -1,7 +1,7 @@
 //! The faked OS services of a drive instance.
 
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use iced::Size;
@@ -13,7 +13,10 @@ use lattice_core::shared::SharedStores;
 use platform::open::SystemOpener;
 use platform::secrets::encrypted_file::{EncryptedFileSecrets, FixedPassphrase};
 use tokio::sync::mpsc;
-use ui::host::{AccountSlotReq, AccountsPort, Host, HostEvent, WindowInit};
+use ui::host::{
+    AccountSlotReq, AccountsPort, DialogFuture, GeoPosition, Host, HostEvent, PositionError,
+    WindowInit,
+};
 
 use super::pattern;
 use crate::glue::CoreRegistry;
@@ -21,6 +24,14 @@ use crate::glue::CoreRegistry;
 /// The passphrase of the drive's secrets file (`<dir>/secrets.enc`). Dev only: the file holds
 /// throwaway test accounts, never a real one.
 const DRIVE_PASSPHRASE: &str = "lattice-drive-dev-only";
+
+/// Fixes the device position of a drive instance to `lat,lon` in degrees. Unset, the position is
+/// unsupported, as in the default host.
+const POSITION_VAR: &str = "LATTICE_DRIVE_POSITION";
+
+/// A file holding `lat,lon`, read at each call so a tester can move the position between updates.
+/// It wins over [`POSITION_VAR`] when both are set.
+const POSITION_FILE_VAR: &str = "LATTICE_DRIVE_POSITION_FILE";
 
 /// What the fakes record and what they answer from; the commands read and fill it.
 #[derive(Clone, Default)]
@@ -136,7 +147,125 @@ pub fn build(
                 .and_then(|paths| paths.into_iter().next());
             Box::pin(async move { next })
         }),
+        current_position: Arc::new(|| -> DialogFuture<Result<GeoPosition, PositionError>> {
+            Box::pin(async { position_from_env() })
+        }),
         ..Host::default()
     };
     Built { host, first }
+}
+
+/// The device position the drive host gives now, from the environment (see [`POSITION_VAR`] and
+/// [`POSITION_FILE_VAR`]).
+fn position_from_env() -> Result<GeoPosition, PositionError> {
+    let file = std::env::var_os(POSITION_FILE_VAR).map(PathBuf::from);
+    let var = std::env::var(POSITION_VAR).ok();
+    position_from(file.as_deref(), var.as_deref())
+}
+
+/// The position of `file` (its text is `lat,lon`) when given, else of `var` when given, else
+/// unsupported. A file that cannot be read, and a value that is not a place on the Earth, is
+/// unavailable.
+fn position_from(file: Option<&Path>, var: Option<&str>) -> Result<GeoPosition, PositionError> {
+    if let Some(path) = file {
+        let text = std::fs::read_to_string(path).map_err(|_| PositionError::Unavailable)?;
+        return parse_position(&text);
+    }
+    match var {
+        Some(text) => parse_position(text),
+        None => Err(PositionError::Unsupported),
+    }
+}
+
+/// Reads `lat,lon` in degrees. Anything else, or a point off the Earth, is unavailable.
+fn parse_position(text: &str) -> Result<GeoPosition, PositionError> {
+    let (lat, lon) = text
+        .trim()
+        .split_once(',')
+        .ok_or(PositionError::Unavailable)?;
+    let latitude: f64 = lat.trim().parse().map_err(|_| PositionError::Unavailable)?;
+    let longitude: f64 = lon.trim().parse().map_err(|_| PositionError::Unavailable)?;
+    if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+        return Err(PositionError::Unavailable);
+    }
+    Ok(GeoPosition {
+        latitude,
+        longitude,
+        accuracy_m: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_reads_lat_lon() {
+        let position = parse_position("48.8566,2.3522").expect("a position");
+        assert_eq!(position.latitude, 48.8566);
+        assert_eq!(position.longitude, 2.3522);
+        assert_eq!(position.accuracy_m, None);
+    }
+
+    #[test]
+    fn parse_trims_spaces_and_newlines() {
+        let position = parse_position(" -33.5 , 151.2\n").expect("a position");
+        assert_eq!(position.latitude, -33.5);
+        assert_eq!(position.longitude, 151.2);
+    }
+
+    #[test]
+    fn parse_refuses_what_is_not_a_pair() {
+        for text in ["", "48.8566", "north,east", "48.8566;2.3522"] {
+            assert_eq!(
+                parse_position(text).err(),
+                Some(PositionError::Unavailable),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_refuses_points_off_the_earth() {
+        for text in ["91,0", "-90.5,0", "0,181", "NaN,0", "0,inf"] {
+            assert_eq!(
+                parse_position(text).err(),
+                Some(PositionError::Unavailable),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn unset_position_is_unsupported() {
+        assert_eq!(
+            position_from(None, None).err(),
+            Some(PositionError::Unsupported)
+        );
+    }
+
+    #[test]
+    fn var_position_is_fixed() {
+        let position = position_from(None, Some("48.8566,2.3522")).expect("a position");
+        assert_eq!(position.latitude, 48.8566);
+        assert_eq!(position.longitude, 2.3522);
+    }
+
+    #[test]
+    fn file_position_is_read_at_each_call_and_wins() {
+        let path =
+            std::env::temp_dir().join(format!("lattice-drive-position-{}.txt", std::process::id()));
+        std::fs::write(&path, "45.0,5.0\n").expect("write the position file");
+        let first = position_from(Some(&path), Some("48.8566,2.3522")).expect("a position");
+        std::fs::write(&path, "43.6,1.44").expect("rewrite the position file");
+        let second = position_from(Some(&path), Some("48.8566,2.3522")).expect("a position");
+        std::fs::remove_file(&path).expect("remove the position file");
+        assert_eq!((first.latitude, first.longitude), (45.0, 5.0));
+        assert_eq!((second.latitude, second.longitude), (43.6, 1.44));
+        assert_eq!(
+            position_from(Some(&path), None).err(),
+            Some(PositionError::Unavailable),
+            "a missing file gives no position"
+        );
+    }
 }
