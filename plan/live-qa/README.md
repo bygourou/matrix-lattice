@@ -49,6 +49,30 @@ Run everything from the repo root. Each command prints a short reply (at most 20
 
 Every reply also lists new toasts as `toast: "..."` (the bottom-right notices).
 
+## Bad network (faultproxy)
+`tools/faultproxy` (stdlib Python) sits between the app and the homeserver and makes the network bad: latency, 5xx
+errors, TCP resets, stalls, bandwidth caps. The app uses sliding sync (`POST .../org.matrix.simplified_msc3575/sync`).
+- Start: `tools/faultproxy start` (background, port 8018 -> http://localhost:8008, idempotent; `--port`, `--upstream`).
+  Then `tools/drive start <name> --user <area>a --fresh --hs http://localhost:8018`: the sign-in types the proxy as the
+  server (checks and seeding still use localhost:8008). `.well-known`, `/versions` and `auth_metadata` are rewritten
+  so all later homeserver traffic (sync, send, media, livekit jwt) comes back through the proxy.
+- Presets: `tools/faultproxy set <preset>`, takes effect at once, no restart of the app or proxy:
+  `ok` (nothing), `slow` (2-5 s per request), `flaky` (20% 502/503/504, 3% reset), `timeout` (both sync endpoints
+  accept and never answer, the rest is normal), `down` (every connection reset), `slow-media` (20 KB/s on
+  `/_matrix/media` and `/_matrix/client/v1/media`, up and down). `set <file.json>` uses your own rules.
+  `tools/faultproxy show` prints the active rules, `status` the daemon, log: `target/faultproxy/log.txt`.
+- `target/faultproxy/rules.json` (re-read when its mtime changes; longest matching prefix wins, `""` = all paths,
+  every key of a rule is optional; `"down": true` resets everything):
+  `{"down":false,"rules":[{"prefix":"/_matrix/client/v3/sync","latency_ms":[min,max],"error_rate":0.2,`
+  `"error_status":[502,503,504],"reset_rate":0.0,"stall":false,"bandwidth_kbps":20}]}`
+  `stall` holds the request until the client closes it or the rules change (then it is handled by the new rules).
+- Bypasses the proxy: MAS (http://localhost:18080: OIDC sign-in, token refresh, account page) and the browser step
+  (`login`). The issuer in `auth_metadata` is `http://localhost:18080/` and the SDK checks it against the token
+  endpoint, so proxying MAS would need an issuer rewrite: not done. `down` therefore does not stop token refresh.
+  Livekit media (UDP/7880) is not proxied either; only the `/livekit/jwt` call is.
+- Stop: `tools/faultproxy stop` at the end, and `tools/drive stop <name> --fresh` (only your own sessions).
+  A restarted app (`tools/drive restart <name>`) keeps the proxy URL it signed in with.
+
 ## Tips
 - Run `tree` before you click, to get the exact texts and bounds.
 - Icon buttons have no text: click their centre, from the tree bounds `@x,y WxH` (centre = x+W/2, y+H/2). Labelled ones show as `label "…"`, unlabelled ones as `button (icon)`.
