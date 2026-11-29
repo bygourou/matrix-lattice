@@ -3,10 +3,23 @@ use super::*;
 #[test]
 fn core_crypto_status_reaches_the_shell_banners() {
     let mut app = App::new(None);
+    let device = account().device_id;
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
+        request: RequestId::next(),
+        account: account(),
+    })));
     feed_crypto(
         &mut app,
         crypto(DeviceVerification::Unverified, RecoveryStatus::Disabled),
     );
+    // Not decided until the saved "Later" of this device is read.
+    assert!(app.shell.banners().is_empty());
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Value {
+        request: RequestId::next(),
+        key: format!("{}{device}", screens::shell::VERIFY_SNOOZE_PREFIX),
+        level: SettingLevel::Account,
+        value: None,
+    })));
 
     assert_eq!(app.shell.banners(), vec![Banner::VerifySession]);
 }
