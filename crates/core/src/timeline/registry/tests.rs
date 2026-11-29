@@ -576,6 +576,59 @@ async fn stranger_poll_end_reopens_the_poll_in_the_list() {
     .expect("the list shows the poll open");
 }
 
+/// The display name of the sender of the first event of `list` that is a message.
+fn first_sender_name(list: &[TimelineItem]) -> Option<Option<String>> {
+    list.iter().find_map(|item| match &item.kind {
+        TimelineItemKind::Event(event) => Some(event.sender_name.clone()),
+        TimelineItemKind::Virtual(_) => None,
+    })
+}
+
+#[tokio::test]
+async fn sender_without_a_known_member_gets_its_display_name_from_the_members() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, _rx) = context(&client);
+    // The member list holds the sender, as the server returns it. Sync lazy-loads members, so
+    // the sender of an old event is not in the store when the timeline shows it.
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/_matrix/client/v3/rooms/.*/members$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": [{
+            "type": "m.room.member",
+            "event_id": "$join:localhost",
+            "sender": "@alice:localhost",
+            "state_key": "@alice:localhost",
+            "origin_server_ts": 1_700_000_000_000u64,
+            "room_id": ROOM,
+            "content": { "membership": "join", "displayname": "Alice Liddell" },
+        }] })))
+        .mount(server.server())
+        .await;
+    let reg = Registry::default();
+    let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+    subscribe(
+        &reg,
+        ListSubscription::new(ListKey::Timeline(RoomId::from(ROOM)), sink),
+        &ctx,
+    )
+    .await;
+    let ListDiff::Reset(mut list) = next_diff(&mut stream).await else {
+        panic!("expected a snapshot");
+    };
+    sync_events(&server, &client, json!([text("$hi:localhost", "hi")])).await;
+
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            if first_sender_name(&list) == Some(Some("Alice Liddell".to_owned())) {
+                return;
+            }
+            let diff = next_diff(&mut stream).await;
+            diff.apply(&mut list).expect("diff applies to the snapshot");
+        }
+    })
+    .await
+    .expect("the sender shows its display name");
+}
+
 #[tokio::test]
 async fn subscribe_sends_snapshot_then_diffs_after_sync() {
     let (server, client) = logged_in_room().await;

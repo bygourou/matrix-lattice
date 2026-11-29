@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -1137,6 +1138,8 @@ async fn produce(reg: Registry, ctx: CoreCtx, source: Source, mut sink: ListSink
         // Kept until the next re-subscribe: a stable poll is read again when it gets a response.
         let _stable_watch = checks.watch_stable();
         checks.scan(items.iter().map(|item| item.as_ref()), false);
+        let fill = ProfileFill::new(&timeline, &tasks);
+        items.iter().for_each(|item| fill.scan_item(item));
         let mut snapshot = ListDiff::Reset(
             items
                 .iter()
@@ -1157,13 +1160,65 @@ async fn produce(reg: Registry, ctx: CoreCtx, source: Source, mut sink: ListSink
             &mut run.requested,
             &own,
             strict,
-            &checks,
+            Watch {
+                checks: &checks,
+                fill: &fill,
+            },
             timeline.room(),
         )
         .await
             == Next::Stop
         {
             return;
+        }
+    }
+}
+
+/// Asks the timeline for the members of its room when an item shows a sender whose profile the
+/// SDK could not read. The SDK reads sender profiles from the member store only, and sync loads
+/// members lazily, so the sender of an older event may be missing (the row then shows the raw user
+/// id). `Timeline::fetch_members` loads the members and fills the profiles; it is asked once per
+/// subscription, and the request does nothing when the members are already synced.
+#[derive(Clone)]
+struct ProfileFill {
+    timeline: Arc<Timeline>,
+    tasks: CheckTasks,
+    asked: Arc<AtomicBool>,
+}
+
+impl ProfileFill {
+    fn new(timeline: &Arc<Timeline>, tasks: &CheckTasks) -> Self {
+        Self {
+            timeline: timeline.clone(),
+            tasks: tasks.clone(),
+            asked: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Asks for the members if `item` is an event with a sender profile that is not ready.
+    fn scan_item(&self, item: &SdkItem) {
+        let unresolved = item
+            .as_event()
+            .is_some_and(|event| !event.sender_profile().is_ready());
+        if !unresolved || self.asked.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let timeline = self.timeline.clone();
+        let mut tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
+        tasks.spawn(async move { timeline.fetch_members().await });
+    }
+
+    /// Scans the items a diff brings in.
+    fn scan_diff(&self, diff: &VectorDiff<Arc<SdkItem>>) {
+        match diff {
+            VectorDiff::Append { values } | VectorDiff::Reset { values } => {
+                values.iter().for_each(|item| self.scan_item(item));
+            }
+            VectorDiff::PushFront { value }
+            | VectorDiff::PushBack { value }
+            | VectorDiff::Insert { value, .. }
+            | VectorDiff::Set { value, .. } => self.scan_item(value),
+            _ => {}
         }
     }
 }
@@ -1190,6 +1245,13 @@ enum Next {
     Stop,
 }
 
+/// What `relay` looks at in each diff, to start the checks the SDK does not do itself.
+#[derive(Clone, Copy)]
+struct Watch<'a> {
+    checks: &'a EndChecks,
+    fill: &'a ProfileFill,
+}
+
 /// Sends the diffs of one subscription until it must restart or the list is over.
 async fn relay(
     sink: &mut ListSink<TimelineItem>,
@@ -1197,9 +1259,10 @@ async fn relay(
     focus: &mut watch::Receiver<u64>,
     own: &OwnedUserId,
     strict: bool,
-    checks: &EndChecks,
+    watch: Watch<'_>,
     room: &matrix_sdk::Room,
 ) -> Next {
+    let Watch { checks, fill } = watch;
     let mut diffs = pin!(diffs);
     loop {
         tokio::select! {
@@ -1209,6 +1272,7 @@ async fn relay(
                 };
                 for diff in batch {
                     checks.scan_diff(&diff);
+                    fill.scan_diff(&diff);
                     let mut diff = list_diff(diff, own, strict, checks.ends());
                     item::fill_redactions(room, &mut diff).await;
                     match sink.send(diff) {
