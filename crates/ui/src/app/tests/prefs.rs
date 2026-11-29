@@ -679,3 +679,23 @@ fn theme_tokens_system_follows_variant() {
     app.system_variant = Variant::Light;
     assert_eq!(app.theme_tokens(), theme::Tokens::light());
 }
+
+#[test]
+fn restart_now_tells_the_host_and_quits() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&asked);
+    let host = Host {
+        restart: Arc::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }),
+        ..Host::default()
+    };
+    let mut app = App::with_host(None, host);
+    app.user_settings.open(None);
+
+    let _ = app.update(Message::UserSettings(
+        screens::user_settings::Message::Desktop(desktop::Message::RestartNow),
+    ));
+
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

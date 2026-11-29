@@ -237,6 +237,20 @@ pub fn apply_renderer(hardware_acceleration: bool) {
     // SAFETY: the caller runs this at the start of `main`, before any other thread exists, so no
     // other thread can read or write the environment at the same time.
     unsafe { std::env::set_var(ICED_BACKEND_VAR, value) };
+    RENDERER_SET_BY_APP.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether [`apply_renderer`] set `ICED_BACKEND` in this process (and not the user).
+static RENDERER_SET_BY_APP: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The environment variable a restart must not pass on, when this process set it from the
+/// hardware-acceleration setting: the new process reads the setting again, and a value left in
+/// the environment would win over it. `None` when the user set the variable themselves.
+pub fn renderer_var_to_clear() -> Option<&'static str> {
+    RENDERER_SET_BY_APP
+        .load(std::sync::atomic::Ordering::SeqCst)
+        .then_some(ICED_BACKEND_VAR)
 }
 
 /// Path of the window state file in `config_dir`.

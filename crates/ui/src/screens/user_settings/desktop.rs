@@ -55,6 +55,9 @@ pub struct State {
     /// Whether the host has a tray icon: without one the minimise-to-tray switch is disabled
     /// and off, with a note that closing quits.
     tray: bool,
+    /// Whether the renderer of this run is the hardware one; the hardware acceleration switch
+    /// differs from it when a restart is needed. `None` until the host answers.
+    renderer_hardware: Option<bool>,
     /// The dictionaries as the host reported them; `None` until the host answers.
     dictionaries: Option<SpellLanguages>,
     /// The spell check languages array.
@@ -143,6 +146,8 @@ pub struct DesktopHost {
     pub autostart: Result<AutostartState, String>,
     /// The dictionaries of the system and the ones loaded now.
     pub languages: SpellLanguages,
+    /// Whether the renderer of this run is the hardware one (see `Host::hardware_acceleration`).
+    pub hardware_acceleration: bool,
     /// Whether the host has a tray icon.
     pub tray: bool,
 }
@@ -164,6 +169,8 @@ pub enum Message {
     ProxyEdit(String),
     /// Saves the proxy field: an empty field removes the proxy.
     ProxySave,
+    /// Restarts the app now, to apply the renderer or the proxy.
+    RestartNow,
 }
 
 impl Default for State {
@@ -225,6 +232,7 @@ impl State {
             autostart_written: false,
             autostart_failed: false,
             tray: false,
+            renderer_hardware: None,
             dictionaries: None,
             languages: Languages::default(),
             proxy: Proxy::default(),
@@ -425,6 +433,7 @@ impl State {
                 self.proxy.invalid = None;
             }
             Message::ProxySave => self.save_proxy(outbox),
+            Message::RestartNow => intents.push(Intent::RestartApp),
         }
     }
 
@@ -478,6 +487,7 @@ impl State {
             }
         }
         self.tray = host.tray;
+        self.renderer_hardware = Some(host.hardware_acceleration);
         self.dictionaries = Some(host.languages);
     }
 
@@ -658,6 +668,12 @@ impl State {
         self.tray
     }
 
+    /// Whether the hardware acceleration switch asks for another renderer than the running one.
+    fn renderer_restart_needed(&self) -> bool {
+        self.renderer_hardware
+            .is_some_and(|running| running != self.shown_of(HARDWARE_ACCELERATION))
+    }
+
     /// Whether the languages are shown: the spell check is on.
     fn languages_shown(&self) -> bool {
         self.shown_of(SPELL_CHECK)
@@ -707,11 +723,13 @@ impl State {
             ));
         }
         content.push(switch(&self.items[2]));
-        content.push(line(
-            &tokens,
-            tokens.colors.text_secondary,
-            t!("w11-desktop-restart-hint", brand = brand::APP_NAME),
-        ));
+        // The renderer is chosen when the window opens: only a new process applies this switch.
+        if self.renderer_restart_needed() {
+            content.extend(restart_offer(
+                &tokens,
+                t!("w11-desktop-hardware-restart", brand = brand::APP_NAME),
+            ));
+        }
 
         content.push(heading(&tokens, t!("w11-desktop-group-spell")));
         content.push(switch(&self.items[3]));
@@ -759,9 +777,8 @@ impl State {
             save.into(),
         ];
         if self.proxy.saved {
-            items.push(line(
+            items.extend(restart_offer(
                 tokens,
-                tokens.colors.text_secondary,
                 t!("w11-desktop-proxy-restart", brand = brand::APP_NAME),
             ));
         }
@@ -806,6 +823,14 @@ impl State {
             })
             .collect()
     }
+}
+
+/// A note that a setting applies when the app restarts, with the button that restarts it now.
+fn restart_offer<'a>(tokens: &theme::Tokens, note: String) -> Vec<Element<'a, Message>> {
+    vec![
+        line(tokens, tokens.colors.text_secondary, note),
+        button::secondary(&t!("rel-restart-now"), Some(Message::RestartNow)).into(),
+    ]
 }
 
 /// The label of a bool switch.
@@ -885,6 +910,7 @@ mod tests {
         DesktopHost {
             autostart,
             tray,
+            hardware_acceleration: true,
             languages: SpellLanguages {
                 available: available.iter().map(|tag| (*tag).to_owned()).collect(),
                 active: active.iter().map(|tag| (*tag).to_owned()).collect(),
@@ -1345,6 +1371,66 @@ mod tests {
         state.update(Message::ProxySave, &mut outbox, &mut Vec::new());
 
         assert!(outbox.is_empty(), "{outbox:?}");
+    }
+
+    #[test]
+    fn hardware_acceleration_asks_for_a_restart_only_when_it_differs_from_the_running_renderer() {
+        let mut state = loaded(
+            false,
+            None,
+            host(Ok(AutostartState::Disabled), true, &[], &[]),
+        );
+        assert!(
+            !state.renderer_restart_needed(),
+            "the stored value is the running one"
+        );
+
+        let mut outbox = Vec::new();
+        state.update(
+            Message::Toggle(HARDWARE_ACCELERATION, false),
+            &mut outbox,
+            &mut Vec::new(),
+        );
+        assert!(state.renderer_restart_needed(), "the renderer would change");
+
+        state.update(
+            Message::Toggle(HARDWARE_ACCELERATION, true),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        // Back to the running value (the first write is still in flight: the switch is refused).
+        assert!(state.renderer_restart_needed());
+    }
+
+    #[test]
+    fn other_switches_never_ask_for_a_restart() {
+        let mut state = loaded(
+            false,
+            None,
+            host(Ok(AutostartState::Disabled), true, &[], &[]),
+        );
+        for setting in [START_MINIMISED, MINIMISE_TO_TRAY, SPELL_CHECK] {
+            state.update(
+                Message::Toggle(setting, !setting.default),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            );
+        }
+        assert!(!state.renderer_restart_needed());
+    }
+
+    #[test]
+    fn nothing_is_asked_before_the_host_tells_the_running_renderer() {
+        let state = State::new();
+        assert!(!state.renderer_restart_needed());
+    }
+
+    #[test]
+    fn restart_now_asks_the_app_to_restart() {
+        let mut state = State::new();
+        let mut intents = Vec::new();
+        state.update(Message::RestartNow, &mut Vec::new(), &mut intents);
+        assert_eq!(intents, [Intent::RestartApp]);
     }
 
     #[test]

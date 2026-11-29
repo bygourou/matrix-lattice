@@ -37,11 +37,12 @@ fn main() -> anyhow::Result<()> {
     // The renderer is an environment variable that iced reads when the window opens. Changing the
     // environment is only sound while no other thread exists: this runs before the logs start
     // theirs, and before the runtime.
-    platform::window::apply_renderer(lattice_core::settings::read_device_bool(
+    let hardware_acceleration = lattice_core::settings::read_device_bool(
         &paths.data_dir,
         HARDWARE_ACCELERATION.key,
         HARDWARE_ACCELERATION.default,
-    ));
+    );
+    platform::window::apply_renderer(hardware_acceleration);
     let _log_guard = platform::logging::init(&paths.log_dir)?;
 
     let runtime = tokio::runtime::Runtime::new()?;
@@ -104,8 +105,9 @@ fn main() -> anyhow::Result<()> {
     if let Err(err) = ui::i18n::set_language(&start_language) {
         tracing::warn!(%err, "cannot start in the chosen language");
     }
-    // A proxy is applied when the Matrix clients are built: a change needs a restart. Core ignores
-    // a value it cannot use.
+    // A proxy is applied when the Matrix clients are built: the SDK cannot change the HTTP client of
+    // a built client, so a change needs a restart (Settings > Desktop offers Restart now). Core
+    // ignores a value it cannot use.
     let proxy = lattice_core::settings::read_device_value(&paths.data_dir, PROXY_URL)
         .and_then(|value| value.as_str().map(str::to_owned));
     // The system font of Appearance, for the first frame (a change applies live afterwards). Off,
@@ -218,10 +220,18 @@ fn main() -> anyhow::Result<()> {
     let (read_autostart, write_autostart) =
         glue::autostart(cli.profile.as_deref(), cli.profile_dir.is_some());
 
+    // Set by Restart now (a setting only a new process applies): the app starts again after it
+    // has shut down.
+    let restart = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let host = Host {
         accounts: Some(glue::accounts_port(Arc::clone(&registry), template)),
         window: glue::window_init(&initial, start_hidden),
         system_font,
+        hardware_acceleration,
+        restart: {
+            let restart = Arc::clone(&restart);
+            Arc::new(move || restart.store(true, std::sync::atomic::Ordering::SeqCst))
+        },
         events: Mutex::new(Some(host_rx)),
         on_geometry: Arc::new(move |geometry| {
             state_tx.send_modify(|state| glue::apply_geometry(state, geometry));
@@ -267,6 +277,13 @@ fn main() -> anyhow::Result<()> {
         tracing::warn!(%err, "cannot save the window state");
     }
     drop(instance);
+    // A restart asked by the user starts the same app again, with the guard gone for the same
+    // reason as after an update.
+    if restart.load(std::sync::atomic::Ordering::SeqCst)
+        && let Err(err) = platform::restart::relaunch()
+    {
+        tracing::warn!(%err, "cannot restart the app");
+    }
     // The new version starts only now: the guard is gone, so it does not hand its launch to this
     // process, and the shutdown is done.
     #[cfg(feature = "updater")]

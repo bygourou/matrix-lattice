@@ -90,7 +90,7 @@ struct Search {
     stats_request: Option<RequestId>,
     /// The deletion of the index, while it is in flight.
     reset: Option<RequestId>,
-    /// The index is deleted at the next start.
+    /// The index is deleted when the app starts again.
     restart_required: bool,
     /// The deletion was refused.
     reset_failed: bool,
@@ -184,6 +184,9 @@ pub enum Message {
     CancelDecline,
     /// Accepts every invite, or declines them once confirmed.
     Bulk(BulkAction),
+    /// Restarts the app now, so that the index is deleted. The tab list turns it into
+    /// `Intent::RestartApp`: the tab itself has nothing to do.
+    RestartNow,
 }
 
 /// What the bulk options do to every invite.
@@ -326,6 +329,7 @@ impl State {
             Message::AskDecline => self.ask_decline(),
             Message::CancelDecline => self.decline_confirming = false,
             Message::Bulk(action) => self.bulk(action, outbox),
+            Message::RestartNow => {}
             Message::Invites(message) => self.invite_rules.update(message, outbox),
         }
     }
@@ -463,11 +467,17 @@ impl State {
                     total = total.to_string(),
                 ),
             )),
-            SearchView::Unreadable if search.restart_required => items.push(line(
-                tokens,
-                tokens.colors.text_secondary,
-                t!("w11-security-search-restart"),
-            )),
+            // The index is open in this process: the files go when the app starts again.
+            SearchView::Unreadable if search.restart_required => {
+                items.push(line(
+                    tokens,
+                    tokens.colors.text_secondary,
+                    t!("w11-security-search-restart", brand = brand::APP_NAME),
+                ));
+                items.push(
+                    button::secondary(&t!("rel-restart-now"), Some(Message::RestartNow)).into(),
+                );
+            }
             SearchView::Unreadable => {
                 items.push(line(
                     tokens,
