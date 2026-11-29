@@ -390,6 +390,7 @@ impl App {
             if self.overlay.is_none() && !self.message_dialogs.help_is_open() {
                 subs.push(iced::event::listen_with(global_shortcut));
             }
+            subs.push(iced::event::listen_with(focus_shortcut));
             subs.push(iced::event::listen_with(user_activity));
             subs.push(iced::time::every(PRESENCE_TICK).map(|_| Message::PresenceTick));
             // The position beacons run only while the user shares a live location.

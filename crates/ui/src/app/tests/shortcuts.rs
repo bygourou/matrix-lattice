@@ -738,3 +738,46 @@ async fn early_events_are_not_lost() {
     let next = tokio::time::timeout(WAIT, stream.next()).await.unwrap();
     assert!(matches!(next, Some(Message::Core(..))), "got {next:?}");
 }
+
+fn tab_press(modifiers: keyboard::Modifiers) -> iced::Event {
+    iced::Event::Keyboard(keyboard::Event::KeyPressed {
+        key: keyboard::Key::Named(keyboard::key::Named::Tab),
+        modified_key: keyboard::Key::Named(keyboard::key::Named::Tab),
+        physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+        ),
+        location: keyboard::Location::Standard,
+        modifiers,
+        text: None,
+        repeat: false,
+    })
+}
+
+#[test]
+fn tab_moves_focus_unless_a_widget_captured_it() {
+    let window = iced::window::Id::unique();
+    assert!(matches!(
+        focus_shortcut(
+            tab_press(keyboard::Modifiers::empty()),
+            iced::event::Status::Ignored,
+            window
+        ),
+        Some(Message::FocusCycle { backward: false })
+    ));
+    assert!(matches!(
+        focus_shortcut(
+            tab_press(keyboard::Modifiers::SHIFT),
+            iced::event::Status::Ignored,
+            window
+        ),
+        Some(Message::FocusCycle { backward: true })
+    ));
+    assert!(
+        focus_shortcut(
+            tab_press(keyboard::Modifiers::empty()),
+            iced::event::Status::Captured,
+            window
+        )
+        .is_none()
+    );
+}
