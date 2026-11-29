@@ -17,6 +17,7 @@ mod test_support;
 mod trust;
 mod utd;
 mod verification;
+mod wake;
 
 pub use backup::encryption_settings;
 pub(crate) use dehydration::on_device_setting;
