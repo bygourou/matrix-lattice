@@ -69,13 +69,12 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
   - pilot `01a224b6-b0c1-…` (`plan/pilots/live-rel1.md`): re-checks, 16.8, 16.9f; fixes in `lattice-w8`
     `ws/rel-live-<n>`; its testers write `plan/live-qa/*.md` on main (uncommitted until it commits them).
   - pilot `01a224e0-7dda-…` (`plan/pilots/perf1.md`): performance round in `lattice-w11` `ws/rel-perf`.
-  - Haiku `lattice-w15` `ws/rel-prep`: release.yml without updater, GStreamer plugin set per D36, CHANGELOG.
   - Haiku `lattice-w12` `ws/rel-flaky`: the flaky tests (T13 + 3 logout/mute).
-  - sonnet-implementer `lattice-rel-font` `ws/rel-oidc`: re-sign-in stuck on "Go to your browser".
-- Then: version number (ask Em), tag dry run, Em's manual tests. Left low: threads C-14/C-16, undisclosed
+- Merged since: release prep (no updater, D36 plugin set, CHANGELOG), version 1.0.0 (`55914d5`, Em), OIDC
+  re-sign-in = harness bug (drive replayed the old URL; fixed in drive_client.py), http revocation WARN quiet.
+  Small UX: user menu "Sign out" needs scrolling at 800 px height.
+- Then: tag dry run (release.yml on CI), Em's manual tests. Left low: threads C-14/C-16, undisclosed
   poll tallies, pre-device UTD, space hierarchy snapshot, BackupProgress UI.
-- Mods C8: re-sign-in blocked by MAS "Too many password checks" (test server); after a successful browser
-  login the app stayed on "Go to your browser" - possible Lattice OIDC bug, unconfirmed.
 - Still open: screen share tile (needs a live run), search 300-char blank area (unreproduced), mods C2/C6
   (need a LanguageTool key) and C8 (`login modsa` refused 3x); pre-device UTD; space hierarchy snapshot
   (core design call); undisclosed poll tallies; threads C-14, C-16; BackupProgress has no UI consumer.
