@@ -15,6 +15,9 @@ Run everything from the repo root. Each command prints a short reply (at most 20
   Starting with `--user <other>` on another account's data is refused: add `--fresh`.
 - `--fresh`: `tools/drive start <name> --user alice --fresh` wipes the instance first (a new device, a sign-in).
   `tools/drive stop <name> --fresh` stops and wipes it: use it to clean up at the end.
+- Location: the headless app has no position by default. Start with
+  `LATTICE_DRIVE_POSITION_FILE=/tmp/<name>.pos tools/drive start <name> ...` and write `lat,lon` to that file
+  (read at each update, so rewriting it moves you), or `LATTICE_DRIVE_POSITION=48.85,2.35` for a fixed one.
 - Always stop your sessions at the end, even after a failure (`stop --fresh` when the data is not needed).
 
 ## Commands (`tools/drive <name> <cmd>`)
