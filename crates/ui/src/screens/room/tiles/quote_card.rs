@@ -27,7 +27,7 @@ use crate::screens::extras::{event_links, streamer};
 use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::button;
-use crate::widgets::rich_text::find_urls;
+use crate::widgets::rich_text::{find_urls, may_hold_url};
 
 /// Most quotes asked to the core at a time. The others wait their turn.
 const MAX_IN_FLIGHT: usize = 4;
@@ -88,6 +88,9 @@ pub struct Quotes {
     into_encrypted: bool,
     /// The events each message links to, by message.
     rows: HashMap<TimelineItemId, Vec<Target>>,
+    /// The fingerprint of the body each row was read from: a row is read again only when its
+    /// body changed, not on each diff of the timeline.
+    prints: HashMap<TimelineItemId, u64>,
     /// The messages with links, from the top of the timeline down.
     order: Vec<TimelineItemId>,
     /// What is known about each event asked.
@@ -117,11 +120,24 @@ impl Quotes {
     /// Takes the rows of `items` and sets whether the cards are on. The events not asked yet
     /// are asked when they are on.
     pub fn sync(&mut self, items: &[TimelineItem], on: bool) {
-        self.rows.clear();
+        let mut before = std::mem::take(&mut self.rows);
+        let mut before_prints = std::mem::take(&mut self.prints);
         self.order.clear();
         for item in items {
-            let targets = targets_of(item);
+            // Most rows link to nothing: a byte scan skips them.
+            let Some(body) = super::link_preview::body_of(item)
+                .filter(|body| may_hold_url(body) || body.contains("matrix:"))
+            else {
+                continue;
+            };
+            let print = super::link_preview::body_print(body);
+            let kept = match (before.remove(&item.id), before_prints.remove(&item.id)) {
+                (Some(targets), Some(old)) if old == print => Some(targets),
+                _ => None,
+            };
+            let targets = kept.unwrap_or_else(|| targets_of(item));
             if !targets.is_empty() {
+                self.prints.insert(item.id.clone(), print);
                 self.order.push(item.id.clone());
                 self.rows.insert(item.id.clone(), targets);
             }
@@ -157,6 +173,7 @@ impl Quotes {
     pub fn clear_room(&mut self) {
         self.enabled = false;
         self.rows.clear();
+        self.prints.clear();
         self.order.clear();
         self.drop_asks();
     }
@@ -504,8 +521,10 @@ fn targets_of(item: &TimelineItem) -> Vec<Target> {
     for url in find_urls(&message.body) {
         push_link(&mut out, &url);
     }
-    for uri in matrix_uris(&message.body) {
-        push_link(&mut out, uri);
+    if message.body.contains("matrix:") {
+        for uri in matrix_uris(&message.body) {
+            push_link(&mut out, uri);
+        }
     }
     out
 }

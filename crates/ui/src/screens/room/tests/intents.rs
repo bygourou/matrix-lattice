@@ -649,3 +649,32 @@ fn accept_of_a_verification_request_tile_queues_the_intent() {
     )));
     assert_eq!(state.take_intents(), [Intent::AcceptVerification(flow)]);
 }
+
+#[test]
+fn a_batch_of_diffs_gives_the_same_list_as_the_diffs_one_by_one() {
+    let diffs = || {
+        vec![
+            ListDiff::Reset(vec![message_item("$b")]),
+            ListDiff::PushFront(message_item("$a")),
+            ListDiff::PushBack(message_item("$c")),
+        ]
+    };
+    let ids = |state: &State| -> Vec<String> {
+        state
+            .list
+            .items()
+            .iter()
+            .map(|item| item.id.0.clone())
+            .collect()
+    };
+    let mut one_by_one = State::default();
+    one_by_one.open(joined("!design:lattice.test"));
+    for diff in diffs() {
+        let _ = one_by_one.on_diff(diff);
+    }
+    let mut batch = State::default();
+    batch.open(joined("!design:lattice.test"));
+    let _ = batch.on_diffs(diffs());
+    assert_eq!(ids(&batch), ids(&one_by_one));
+    assert_eq!(ids(&batch).len(), 3);
+}

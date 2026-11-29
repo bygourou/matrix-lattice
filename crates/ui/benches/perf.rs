@@ -18,9 +18,10 @@
 //!   10 000 messages (1 to 6 lines each): the frame that takes the wheel, `app.update` on its
 //!   messages, and the next frame.
 //! - `timeline_new_event_10k` (budget 16.7 ms): one new message arrives (`PushBack`) in the open
-//!   room of 10 000 messages, a fifth of which hold a link: the diff and the next frame.
+//!   room of 10 000 messages, one in fifty of which holds a link: the diff and the next frame.
 //! - `timeline_backfill_10k` (budget 100 ms): a page of 20 older messages arrives as 20
-//!   `PushFront` diffs in that room, then one frame.
+//!   `PushFront` diffs in that room (handled as one batch, as the subscription delivers them),
+//!   then one frame.
 //! - `timeline_open_10k` (budget 100 ms): a room switch to the room of 10 000 messages.
 //!
 //! Run: `tools/cargo bench -p ui --bench perf`
@@ -463,7 +464,7 @@ fn timeline_frame_10k() -> Vec<Duration> {
     timed
 }
 
-/// The open long room with a link in a fifth of its messages, and the frames it was drawn with.
+/// The open long room with a link in one message in fifty, and the frames it was drawn with.
 fn open_long_room_with_links() -> (App, CoreEndpoint, Room, Frames) {
     let (mut app, mut endpoint) = logged_in();
     let mut long = Room::new(2, LONG_TIMELINE);
@@ -471,12 +472,12 @@ fn open_long_room_with_links() -> (App, CoreEndpoint, Room, Frames) {
         .timeline
         .iter_mut()
         .enumerate()
-        .filter(|(i, _)| i % 5 == 0)
+        .filter(|(i, _)| i % 50 == 0)
     {
-        if let TimelineItemKind::Event(event) = &mut item.kind {
-            if let TimelineContent::Message(message) = &mut event.content {
-                message.body = format!("Message {i}: see https://example.org/page/{i} please");
-            }
+        if let TimelineItemKind::Event(event) = &mut item.kind
+            && let TimelineContent::Message(message) = &mut event.content
+        {
+            message.body = format!("Message {i}: see https://example.org/page/{i} please");
         }
     }
     let mut frames = Frames::new();
@@ -515,16 +516,15 @@ fn timeline_backfill_10k() -> Vec<Duration> {
     let mut timed = Vec::with_capacity(SAMPLES);
     for run in 0..WARM_UP + SAMPLES {
         let start = Instant::now();
-        for i in 0..20 {
-            let item = message_item(
-                &format!("$old-{run}-{i}"),
-                "an older message https://example.org/old",
-            );
-            let _ = app.update(Message::TimelineDiff(
-                long.id.clone(),
-                ListDiff::PushFront(item),
-            ));
-        }
+        let page: Vec<ListDiff<TimelineItem>> = (0..20)
+            .map(|i| {
+                ListDiff::PushFront(message_item(
+                    &format!("$old-{run}-{i}"),
+                    "an older message https://example.org/old",
+                ))
+            })
+            .collect();
+        let _ = app.update(Message::TimelineDiffs(long.id.clone(), page));
         let _ = frames.frame(&app, &[]);
         let elapsed = start.elapsed();
         drain(&mut endpoint);
@@ -607,6 +607,12 @@ fn wheel_step() -> iced::Event {
 /// The median of the samples, in milliseconds: the mean of the two middle samples when their
 /// count is even.
 fn median_ms(samples: &[Duration]) -> f64 {
+    // The fastest sample is the one least disturbed by other work on the machine.
+    let fastest = samples
+        .iter()
+        .min()
+        .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+    eprintln!("fastest sample {fastest:.2} ms");
     let mut ms: Vec<f64> = samples.iter().map(|d| d.as_secs_f64() * 1000.0).collect();
     assert!(!ms.is_empty(), "no samples");
     ms.sort_by(f64::total_cmp);

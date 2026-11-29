@@ -1026,9 +1026,26 @@ fn split_links(text: &str) -> Vec<(&str, Option<String>)> {
     runs
 }
 
+/// Whether `text` may hold a plain-text URL: one byte scan, without the word-by-word parse. Most
+/// bodies hold none, and the timeline asks for the links of every row on each diff.
+pub(crate) fn may_hold_url(text: &str) -> bool {
+    text.as_bytes()
+        .windows(4)
+        .any(|window| window.eq_ignore_ascii_case(b"www.") || window.eq_ignore_ascii_case(b"http"))
+}
+
 /// The hrefs of the URLs in `text`, in order, as [`split_links`] finds them (`www.` gets
 /// `https://`). The link previews use it, so a body and its previews agree on what a link is.
 pub(crate) fn find_urls(text: &str) -> Vec<String> {
+    // Most bodies hold no link: one byte scan tells so, without the word-by-word parse. The
+    // timeline asks for the links of every row on each diff.
+    let has_prefix = text
+        .as_bytes()
+        .windows(4)
+        .any(|window| window.eq_ignore_ascii_case(b"www.") || window.eq_ignore_ascii_case(b"http"));
+    if !has_prefix {
+        return Vec::new();
+    }
     split_links(text)
         .into_iter()
         .filter_map(|(_, href)| href)
@@ -2169,6 +2186,17 @@ mod tests {
         assert_eq!(out[1].0, "https://x.org/a");
         assert_eq!(out[1].6.as_deref(), Some("https://x.org/a"));
         assert_eq!(out[2].0, "> ok");
+    }
+
+    #[test]
+    fn may_hold_url_rules_out_bodies_without_a_prefix_and_keeps_every_case() {
+        assert!(!may_hold_url(""));
+        assert!(!may_hold_url("htt"));
+        assert!(!may_hold_url("no link here, only words"));
+        assert!(may_hold_url("see HTTPS://X.ORG"));
+        assert!(may_hold_url("Www.x.org"));
+        assert!(may_hold_url("é http://x.org"));
+        assert!(find_urls("plain text").is_empty());
     }
 
     #[test]

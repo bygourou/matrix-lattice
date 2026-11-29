@@ -308,6 +308,9 @@ pub enum Message {
     /// A diff of a room's timeline stream, with the room it belongs to. The app drops it unless
     /// that room is the open, joined one.
     TimelineDiff(RoomId, ListDiff<TimelineItem>),
+    /// Diffs of a room's timeline stream that arrived together, in order. Handled like the same
+    /// diffs one by one, with one pass over the list for all of them.
+    TimelineDiffs(RoomId, Vec<ListDiff<TimelineItem>>),
     /// A diff of the event list of a thread, with the room and the root it belongs to. The app
     /// drops it unless that thread is the open one.
     ThreadDiff(RoomId, EventId, ListDiff<TimelineItem>),
@@ -1302,6 +1305,16 @@ impl App {
                 if self.room.timeline_room() == Some(&room) {
                     self.want_avatars(list_avatars(&diff));
                     self.room.on_diff(diff).map(Message::Room)
+                } else {
+                    Task::none()
+                }
+            }
+            Message::TimelineDiffs(room, diffs) => {
+                if self.room.timeline_room() == Some(&room) {
+                    for diff in &diffs {
+                        self.want_avatars(list_avatars(diff));
+                    }
+                    self.room.on_diffs(diffs).map(Message::Room)
                 } else {
                     Task::none()
                 }
