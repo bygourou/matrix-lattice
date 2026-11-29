@@ -198,6 +198,7 @@ pub fn live_view<'a>(
     header: String,
     status: String,
     live: bool,
+    on_stop: Option<Message>,
     latest_geo_uri: Option<&str>,
     map: Option<MapPicture>,
     tokens: &Tokens,
@@ -226,14 +227,17 @@ pub fn live_view<'a>(
                 .align_y(Alignment::Start)
                 .into()
         };
-    column![
+    let mut tile = column![
         text(header)
             .size(tokens.font.size_body_sm)
             .color(colors.text_secondary),
         body
     ]
-    .spacing(tokens.space.x1)
-    .into()
+    .spacing(tokens.space.x1);
+    if let Some(stop) = on_stop {
+        tile = tile.push(button::link(&t!("rel-loc-stop"), Some(stop)));
+    }
+    tile.into()
 }
 
 /// The map picture of `place`: the tile (or a blank box while it loads), the pin at the place,

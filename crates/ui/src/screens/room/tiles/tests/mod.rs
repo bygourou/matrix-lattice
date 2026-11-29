@@ -1089,3 +1089,75 @@ fn pending_redaction_veil_is_the_canvas_half_transparent() {
     assert_eq!(veil.a, PENDING_REDACTION_VEIL);
     assert!(veil.a > 0.0 && veil.a < 1.0);
 }
+
+fn live_info(live: bool, started_ms: u64, timeout_ms: u64) -> LiveLocationInfo {
+    LiveLocationInfo {
+        live,
+        description: None,
+        started_ms,
+        timeout_ms,
+        latest_geo_uri: None,
+        latest_ms: None,
+    }
+}
+
+fn live_row(id: &str, info: LiveLocationInfo) -> TimelineItem {
+    item_with_id(
+        id,
+        "@a:x",
+        None,
+        TimelineContent::Message(MessageContent {
+            body: "Live location".into(),
+            formatted_html: None,
+            kind: MessageKind::LiveLocation(info),
+        }),
+    )
+}
+
+#[test]
+fn live_at_needs_the_flag_and_the_time_before_the_end() {
+    let info = live_info(true, 1_000, 60_000);
+    assert!(live_at(&info, 1_000));
+    assert!(live_at(&info, 60_999));
+    assert!(!live_at(&info, 61_000), "the end itself is over");
+    assert!(!live_at(&info, 90_000));
+    assert!(!live_at(&live_info(false, 1_000, 60_000), 2_000));
+}
+
+#[test]
+fn live_status_is_ended_once_the_timeout_passed_though_the_flag_is_live() {
+    let info = live_info(true, 1_000, 60_000);
+    assert_ne!(live_status(&info, false, 2_000), t!("w10-live-ended"));
+    assert_eq!(live_status(&info, false, 61_000), t!("w10-live-ended"));
+}
+
+#[test]
+fn sync_tracks_the_ends_of_the_live_locations_that_run() {
+    let now = now_ms();
+    let mut state = State::default();
+    let rows = vec![
+        live_row("running", live_info(true, now, 60_000)),
+        live_row(
+            "expired",
+            live_info(true, now.saturating_sub(120_000), 60_000),
+        ),
+        live_row("stopped", live_info(false, now, 60_000)),
+        text_row("text", "hello"),
+    ];
+    let _ = state.sync(&rows, &room());
+    assert_eq!(state.live_ends, vec![now + 60_000]);
+}
+
+#[test]
+fn live_tick_runs_only_while_a_live_location_runs_and_trims_the_ended() {
+    let mut state = State {
+        live_ends: vec![now_ms() + 3_600_000, now_ms().saturating_sub(1)],
+        ..State::default()
+    };
+    let _ = state.update(Message::LiveTick);
+    assert_eq!(state.live_ends.len(), 1, "the ended one is dropped");
+    let _ = state.update(Message::LiveTick);
+    state.live_ends.clear();
+    let _ = state.sync(&[text_row("text", "hello")], &room());
+    assert!(state.live_ends.is_empty());
+}

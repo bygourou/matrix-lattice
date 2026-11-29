@@ -71,9 +71,11 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         "locations" | "locations_map" | "locations_map_loading" | "locations_map_failed" => {
             locations()
         }
-        "live_location_active" | "live_location_ended" | "live_location_loading" => {
-            live_locations(name)
-        }
+        "live_location_active"
+        | "live_location_ended"
+        | "live_location_loading"
+        | "live_location_own"
+        | "live_location_expired" => live_locations(name),
         "custom_emoji" => custom_emoji(),
         "blur_media" => blur_media(),
         "poll_disclosed"
@@ -294,31 +296,46 @@ fn locations() -> Vec<TimelineItem> {
 }
 
 /// The live location of Alice of the `live_location_*` fixtures: an hour-long share that runs
-/// (`active`, with its latest position), that ended (`ended`, with its last position), or that
-/// has no position yet (`loading`).
+/// (`active`, with its latest position), that ended (`ended`, with its last position), that has
+/// no position yet (`loading`), that is the user's own and runs (`own`, with a Stop), or whose
+/// `live` flag is still set but whose hour has passed (`expired`, drawn as ended).
 fn live_locations(name: &str) -> Vec<TimelineItem> {
     let (live, latest) = match name {
         "live_location_ended" => (false, Some("geo:48.85660,2.35220")),
         "live_location_loading" => (true, None),
         _ => (true, Some("geo:48.85660,2.35220")),
     };
-    vec![
-        day("day-1"),
-        message_kind(
-            "live-location",
-            "@alice:example.org",
-            Some("Alice"),
-            "Alice started sharing her live location",
-            MessageKind::LiveLocation(LiveLocationInfo {
-                live,
-                description: None,
-                started_ms: DAY_MS,
-                timeout_ms: 3_600_000,
-                latest_geo_uri: latest.map(str::to_owned),
-                latest_ms: latest.map(|_| DAY_MS),
-            }),
-        ),
-    ]
+    // A running share started a minute ago; an expired one two hours ago. The clock decides.
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(DAY_MS, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(DAY_MS)
+        });
+    let started_ms = match name {
+        "live_location_ended" => DAY_MS,
+        "live_location_expired" => now_ms.saturating_sub(7_200_000),
+        _ => now_ms.saturating_sub(60_000),
+    };
+    let row = message_kind(
+        "live-location",
+        "@alice:example.org",
+        Some("Alice"),
+        "Alice started sharing her live location",
+        MessageKind::LiveLocation(LiveLocationInfo {
+            live,
+            description: None,
+            started_ms,
+            timeout_ms: 3_600_000,
+            latest_geo_uri: latest.map(str::to_owned),
+            latest_ms: latest.map(|_| started_ms),
+        }),
+    );
+    let row = if name == "live_location_own" {
+        own(row)
+    } else {
+        row
+    };
+    vec![day("day-1"), row]
 }
 
 /// An `mxc://` reference to `name`, with no encryption info.

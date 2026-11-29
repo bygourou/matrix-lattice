@@ -112,6 +112,9 @@ impl State {
                 self.date_entry = None;
                 Task::none()
             }
+            Message::Tile(tiles::Message::StopLiveLocation) => {
+                self.update(Message::StopLiveLocation)
+            }
             Message::Tile(m) => self.tiles.update(m).map(Message::Tile),
             Message::Action(m) => {
                 let pin_room = match &m {
