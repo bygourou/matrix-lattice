@@ -56,3 +56,6 @@ R8 | BUG(med) | steps: try 3 (fresh start, same users): e2sa Verify on @e2sb; e2
 Bug notes (re-check):
 - R4 (med): SAS on the third try cancelled instead of reaching the emoji step. Caveat: I clicked e2rb's Accept on the newest card twice, and that card list still had two older "Accept" cards from tries 1-2 that were never cleared after completion. It is unclear whether the double accept or the stale cards caused the cancel; a clean retry on a fresh pair is needed to settle it.
 - R5 (note): once, e2rb saw "e2ra and e2rc are typing…" a few seconds after e2ra had cleared its composer. Not reproduced: a second clear cleared the indicator on b and c within ~1 s. Not counted.
+
+Re-check Commit fe7593f   Date: 2026-11-29   Tester: rc1-qa (Claude, claude-haiku-5-5)   Sessions: rc1-a (rc1a), rc1-b (rc1b; --fresh before tries 2-5)
+R2 | ok | steps: DM rc1a-rc1b; try n: rc1-a Room info > 2 members > rc1b > Verify; rc1-b Accept (once); both "Compare emoji"; both "They match" | expected: emoji step within seconds on both, both verified | got: 5/5 tries reached "Compare emoji" on both and "You have verified" on both. Verify click to emoji: try 1 ~16 s, try 2 ~10 s (approx.), try 3 8 s, try 4 9 s, try 5 9 s; no stall | shot: -

@@ -23,3 +23,6 @@ C10 | ok | steps: bob: send "findme qa" in General; alice: search "findme" | exp
 - Used fresh users searcha / searchb (not alice/bob) and sessions search-a / search-b, as instructed. General was not used.
 - The seeded messages were made by the testers in their own private room "search-qa" (created by searcha, invited searchb, accepted): "search-1 polish ok", "search-2 Hello from searcha" (searcha), "search-3 findme qa" (searchb). Checks that named alice, General or "Hello from alice" were run with these equivalents.
 - Stopped both sessions with `stop --fresh` at the end.
+
+Re-check Commit fe7593f   Date: 2026-11-29   Tester: rc1-qa (Claude, claude-haiku-5-5)   Sessions: rc1-a (rc1a), rc1-b (rc1b)
+R4 | ok | steps: rc1-a: Ctrl+K, typed "rc1-r4 hello": clicked "Search messages for “rc1-r4 hello”" → message panel "No messages found". Then Ctrl+K, 300-char query (rc1-r4- + 293 x): switcher showed the "Search messages for …" entry and "No results", no blank area; clicked the entry → "No messages found"; closed, opened the room; UI responsive | expected: entry shown and working; 300 chars: no blank area, no crash, UI usable | got: as expected, no crash; the earlier blank-area issue (C4) did not reproduce | shot: target/drive/rc1-a/shots/014-r4-300chars.png

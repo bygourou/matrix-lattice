@@ -14,3 +14,20 @@ C8 | ok | steps: tools/drive stop location-b (plain stop); a: open and cancel th
 - C1 (low): the "Drop a Pin" tab has no map, and the dialog shows neither a map nor a "no map is configured" message. Coordinates have to be typed. Steps note: the README coordinate 1215,768 hits "Schedule" in this layout; the Attachment button (1182,769) leads to Location.
 - C4 (low): at 700 px width the "My live location" tab is clipped at the dialog's right edge; no visible scroll affordance.
 - C7 (SKIP): no map tile is rendered, so the check can't be run as written. Re-run once a map tile exists and the timeline overflows.
+
+# Live QA: location, live share (rc4)
+Date: 2026-11-29   Commit: fe7593f   Tester: rc4-live-qa
+Sessions: rc4-a (--user rc4a --fresh), rc4-b (--user rc4b --fresh); room `rc4-qa` (private, created by rc4a, invited rc4b, accepted)
+L1 | ok | steps: a: Attachment 1182,769 > Location; Place "48.85660, 2.35220"; Share location; b: find "rc4-1 pin" | expected: static location sent; other side sees it | got: b sees "Location rc4-1 pin at geo:48.8566,2.3522", "48.85660, 2.35220", "Open in map". Pin drop not run: no map configured (SKIP for that part) | shot: target/drive/rc4-b/shots/001-L1-bob.png
+L2 | BUG(med) | steps: a: Location > "My live location"; read the warning; pick duration; click "Share for 15 minutes" | expected: Element's labs warning before start; duration choice; sharing starts | got: warning shown before start (Element wording, D36b ok); durations 15 minutes / 1 hour / 8 hours; the click does nothing: no start, no error, no toast; dialog shows "Location not available" | shot: target/drive/rc4-a/shots/001-L2-warning.png
+L3 | SKIP | steps: none (no share started) | expected: b sees the live-location message/beacon | got: L2 never started a share | shot: -
+L4 | SKIP | steps: none (no share started) | expected: move a's position; b sees beacon update | got: no move control in the dialog; position comes from GeoClue2 (crates/platform/src/geolocation/linux.rs); GeoClue2 is inactive on this machine, no fixed-position override found | shot: -
+L5 | SKIP | steps: none (no share started) | expected: stop sharing from a; b sees it ended | got: nothing to stop | shot: -
+L6 | SKIP | steps: none (no share started) | expected: shortest duration expires on both sides | got: shortest is 15 minutes (> 5 min, so not waited); and no share started | shot: -
+L7 | ok | steps: a: open Location dialog; b: click "Open in map" on the pin message | expected: UI says what is missing; nothing breaks | got: dialog text: "No map is configured, so there is no map to pick from. Type the coordinates or paste a map link."; b's Open in map: no pane, toast or notification; no crash | shot: target/drive/rc4-b/shots/002-L7-bob-open-map.png
+L8 | SKIP | steps: none (no share running) | expected: restart mid-share; share resumes or stops cleanly | got: no share was running; restart not run | shot: -
+
+## Bug notes (rc4)
+- L2 (med): "Share for 15 minutes" does nothing and gives no feedback. Dialog shows "Location not available" (GeoClue2 on the system bus is inactive, so there is no position). The cause is environmental here, but the silent failure is the bug: the user should get an error such as "Location not available" when the button is pressed. Workaround: none on this machine. Not retried with a started GeoClue; the machine's services were left alone.
+- L7: the pin message's "Open in map" works without crash, but there is no in-app feedback that no map is configured. The dialog text does explain it.
+- Not run: L3-L6 and L8 depend on L2 starting a share.
