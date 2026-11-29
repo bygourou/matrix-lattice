@@ -53,7 +53,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 base=$root/target/drive
-bin=$root/target/debug/lattice
+bin=${LATTICE_DRIVE_BIN:-$root/target/debug/lattice}   # LATTICE_DRIVE_BIN: another build (e.g. target/release/lattice, README numbers)
 hs=http://localhost:8008
 hs_typed=   # --hs <url>: what the sign-in types as the server (default: $hs); checks still use $hs
 [ -n "${HTTP_PROXY:-}" ] && export NO_PROXY= no_proxy=
