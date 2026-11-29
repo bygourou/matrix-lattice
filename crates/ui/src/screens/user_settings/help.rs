@@ -282,7 +282,7 @@ mod tests {
                 [
                     Command::Session(SessionCmd::OpenUrl { url: first }),
                     Command::Session(SessionCmd::OpenUrl { url: second }),
-                ] if first == brand::APP_URL && second == "https://github.com/jere344/matrix-lattice/issues"
+                ] if first == brand::APP_URL && second == "https://github.com/bygourou/matrix-lattice/issues"
             ),
             "{sent:?}"
         );

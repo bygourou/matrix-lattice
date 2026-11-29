@@ -426,7 +426,7 @@ Not granted: the session or system bus as a whole, the home directory, the host,
 - **Spellcheck.** `platform/src/spellcheck/linux.rs` searches the host's `/usr/share/hunspell` and
   similar. The runtime may not have dictionaries; the user's data directory is still searched. Not verified.
 - **Metainfo.** No screenshots (Flathub requires them). No `url homepage`: the repository has no git
-  remote, and `brand::APP_URL` (`https://github.com/jere344/matrix-lattice`) can be used once Em
+  remote, and `brand::APP_URL` (`https://github.com/bygourou/matrix-lattice`) can be used once Em
   confirms it. No `developer` element: no name was chosen. `appstreamcli validate --no-net` reports
   `url-homepage-missing` and `developer-info-missing` (exit status 3 because of these two warnings).
 - **`cargo-sources.json`** is not in `.gitignore`. Adding it is outside this change.
