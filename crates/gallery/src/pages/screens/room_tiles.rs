@@ -58,7 +58,9 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `_streamer` variants (the streamer mode on: the names are masked),
 /// `live_location_active` (a live share that runs, with its latest position and "Live until"),
 /// `live_location_ended` (the share is over: its last position and "Live location ended") and
-/// `live_location_loading` (a live share that runs, with no position yet), `blur_media` (the Blur
+/// `live_location_loading` (a live share that runs, with no position yet), `live_location_own`
+/// (the user's own running share, with a Stop), `live_location_expired` (the `live` flag is set but
+/// the hour has passed: drawn as ended), `blur_media` (the Blur
 /// media mod on: a picture and a sticker show "Click to show", the text does not).
 pub fn page() -> Page {
     Page {
@@ -94,6 +96,8 @@ pub fn page() -> Page {
             "live_location_active",
             "live_location_ended",
             "live_location_loading",
+            "live_location_own",
+            "live_location_expired",
             "poll_disclosed",
             "poll_disclosed_voted",
             "poll_undisclosed",
@@ -651,6 +655,25 @@ mod tests {
             assert!(out.contains(expected), "{expected} missing in:\n{out}");
         }
         assert!(!out.contains("Loading live location"), "{out}");
+    }
+
+    #[test]
+    fn live_location_expired_is_drawn_as_ended_though_the_flag_is_live() {
+        let out = dump("live_location_expired");
+        assert!(out.contains("Live location ended"), "{out}");
+        assert!(!out.contains("Live until"), "{out}");
+        assert!(!out.contains("Loading live location"), "{out}");
+    }
+
+    #[test]
+    fn live_location_own_has_a_stop_and_another_sender_has_none() {
+        let own = dump("live_location_own");
+        assert!(own.contains("Live until"), "{own}");
+        assert!(own.contains("Stop sharing"), "{own}");
+        let other = dump("live_location_active");
+        assert!(!other.contains("Stop sharing"), "{other}");
+        let ended = dump("live_location_expired");
+        assert!(!ended.contains("Stop sharing"), "{ended}");
     }
 
     #[test]

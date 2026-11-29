@@ -1,8 +1,16 @@
 //! Locations (F53): sharing a pinned location, in the room or in a thread. Live locations
 //! (MSC3489): starting and stopping a share, and sending its position beacons.
 
-use matrix_sdk::BeaconError;
+use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use matrix_sdk::config::RequestConfig;
+use matrix_sdk::ruma::OwnedEventId;
+use matrix_sdk::ruma::events::beacon::BeaconEventContent;
+use matrix_sdk::ruma::events::beacon_info::BeaconInfoEventContent;
 use matrix_sdk::ruma::events::location::AssetType;
+use matrix_sdk::{BeaconError, Room};
 
 use crate::api::timeline::{LiveLocationError, TimelineEvt};
 use crate::api::{Area, ErrorKind, Event, EventId, RequestId, RoomId};
@@ -185,16 +193,87 @@ fn live_room(ctx: &CoreCtx, room: &RoomId) -> Result<matrix_sdk::Room, LiveLocat
     client.get_room(&id).ok_or(LiveLocationError::RoomNotFound)
 }
 
+/// A live share this core started: the `beacon_info` event the beacons relate to, and its
+/// content (start time and timeout), which the stop reuses.
+///
+/// The SDK reads the user's own `beacon_info` from its store, which only a sync fills. A beacon
+/// or a stop right after the start would find nothing and be refused as not live, so the core
+/// keeps what the start answered with.
+#[derive(Debug, Clone)]
+struct Started {
+    event_id: OwnedEventId,
+    content: BeaconInfoEventContent,
+}
+
+/// The live shares this core started, one per room. A share started in an earlier run is not
+/// here: the SDK finds its `beacon_info` in its store (it was synced long ago).
+#[derive(Debug, Default)]
+pub(super) struct LiveShares {
+    started: Mutex<HashMap<String, Started>>,
+}
+
+impl LiveShares {
+    /// The share started in `room`, if this core started one.
+    fn get(&self, room: &RoomId) -> Option<Started> {
+        let started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+        started.get(room.as_str()).cloned()
+    }
+
+    /// Keeps `share` as the share of `room`.
+    fn set(&self, room: &RoomId, share: Started) {
+        let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+        started.insert(room.as_str().to_owned(), share);
+    }
+
+    /// Forgets the share of `room`, and returns it.
+    fn take(&self, room: &RoomId) -> Option<Started> {
+        let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+        started.remove(room.as_str())
+    }
+}
+
 /// Starts the user's live share in `room`, for a clamped duration.
 async fn start_share(
+    shares: &LiveShares,
     ctx: &CoreCtx,
     room: &RoomId,
     duration_ms: u64,
     description: Option<String>,
 ) -> Result<(), LiveLocationError> {
     let sdk_room = live_room(ctx, room)?;
+    let content = BeaconInfoEventContent::new(
+        clean_description(description),
+        Duration::from_millis(clamp_duration(duration_ms)),
+        true,
+        None,
+    );
+    let response = sdk_room
+        .send_state_event_for_key(sdk_room.own_user_id(), content.clone())
+        .await
+        .map_err(failed)?;
+    shares.set(
+        room,
+        Started {
+            event_id: response.event_id,
+            content,
+        },
+    );
+    Ok(())
+}
+
+/// Sends a beacon for the share `started`, or `NotLive` once it is stopped or past its timeout.
+async fn send_started_beacon(
+    sdk_room: &Room,
+    started: &Started,
+    geo_uri: String,
+) -> Result<(), LiveLocationError> {
+    if !started.content.is_live() {
+        return Err(LiveLocationError::NotLive);
+    }
+    let content = BeaconEventContent::new(started.event_id.clone(), geo_uri, None);
     sdk_room
-        .start_live_location_share(clamp_duration(duration_ms), clean_description(description))
+        .send(content)
+        .with_request_config(RequestConfig::new().retry_limit(6))
         .await
         .map(|_| ())
         .map_err(failed)
@@ -202,6 +281,7 @@ async fn start_share(
 
 /// Sends one beacon of the user's live share in `room`, after checking the position.
 async fn beacon(
+    shares: &LiveShares,
     ctx: &CoreCtx,
     room: &RoomId,
     latitude: f64,
@@ -210,18 +290,54 @@ async fn beacon(
 ) -> Result<(), LiveLocationError> {
     let geo_uri = beacon_geo_uri(latitude, longitude, accuracy_m)?;
     let sdk_room = live_room(ctx, room)?;
-    beacon_answer(sdk_room.send_location_beacon(geo_uri).await.map(|_| ()))
+    match shares.get(room) {
+        Some(started) => {
+            let answer = send_started_beacon(&sdk_room, &started, geo_uri).await;
+            if answer == Err(LiveLocationError::NotLive) {
+                shares.take(room);
+            }
+            answer
+        }
+        // A share of an earlier run: its `beacon_info` is in the store.
+        None => beacon_answer(sdk_room.send_location_beacon(geo_uri).await.map(|_| ())),
+    }
+}
+
+/// Stops the user's live share in `room`: a new `beacon_info` with `live: false`. Stopping when
+/// nothing is shared is success. A failed send keeps the share, so the stop can be tried again.
+async fn stop_share(
+    shares: &LiveShares,
+    ctx: &CoreCtx,
+    room: &RoomId,
+) -> Result<(), LiveLocationError> {
+    let sdk_room = live_room(ctx, room)?;
+    let Some(started) = shares.take(room) else {
+        return stop_answer(sdk_room.stop_live_location_share().await.map(|_| ()));
+    };
+    let mut content = started.content.clone();
+    content.stop();
+    match sdk_room
+        .send_state_event_for_key(sdk_room.own_user_id(), content)
+        .await
+    {
+        Ok(_) => Ok(()),
+        Err(err) => {
+            shares.set(room, started);
+            Err(failed(err))
+        }
+    }
 }
 
 /// Handles `TimelineCmd::StartLiveLocation`: answers `LiveLocationAnswer`.
 pub(super) async fn start_live(
+    shares: &LiveShares,
     request: RequestId,
     room: RoomId,
     duration_ms: u64,
     description: Option<String>,
     ctx: &CoreCtx,
 ) {
-    let result = start_share(ctx, &room, duration_ms, description).await;
+    let result = start_share(shares, ctx, &room, duration_ms, description).await;
     ctx.emit(Event::Timeline(TimelineEvt::LiveLocationAnswer {
         request,
         result,
@@ -229,11 +345,13 @@ pub(super) async fn start_live(
 }
 
 /// Handles `TimelineCmd::StopLiveLocation`: answers `LiveLocationAnswer`.
-pub(super) async fn stop_live(request: RequestId, room: RoomId, ctx: &CoreCtx) {
-    let result = match live_room(ctx, &room) {
-        Ok(sdk_room) => stop_answer(sdk_room.stop_live_location_share().await.map(|_| ())),
-        Err(err) => Err(err),
-    };
+pub(super) async fn stop_live(
+    shares: &LiveShares,
+    request: RequestId,
+    room: RoomId,
+    ctx: &CoreCtx,
+) {
+    let result = stop_share(shares, ctx, &room).await;
     ctx.emit(Event::Timeline(TimelineEvt::LiveLocationAnswer {
         request,
         result,
@@ -242,6 +360,7 @@ pub(super) async fn stop_live(request: RequestId, room: RoomId, ctx: &CoreCtx) {
 
 /// Handles `TimelineCmd::SendBeacon`: answers `LiveLocationAnswer`.
 pub(super) async fn send_beacon(
+    shares: &LiveShares,
     request: RequestId,
     room: RoomId,
     latitude: f64,
@@ -249,7 +368,7 @@ pub(super) async fn send_beacon(
     accuracy_m: Option<f64>,
     ctx: &CoreCtx,
 ) {
-    let result = beacon(ctx, &room, latitude, longitude, accuracy_m).await;
+    let result = beacon(shares, ctx, &room, latitude, longitude, accuracy_m).await;
     ctx.emit(Event::Timeline(TimelineEvt::LiveLocationAnswer {
         request,
         result,
@@ -455,6 +574,112 @@ mod tests {
             let answer = answer_of(&mut rx, request).await;
             assert_eq!(refusal(&answer), reason);
         }
+    }
+
+    /// Mounts the state send of the `beacon_info` and the room send of a beacon: the capture of
+    /// the beacon the server receives. The state event is not synced back into the client.
+    async fn mount_share(
+        server: &MatrixMockServer,
+        own: &OwnedUserId,
+    ) -> tokio::sync::oneshot::Receiver<Raw<AnySyncTimelineEvent>> {
+        server
+            .mock_room_send_state()
+            .ok(event_id!("$info:localhost"))
+            .mount()
+            .await;
+        mount_send(server, own, event_id!("$beacon:localhost")).await
+    }
+
+    #[tokio::test]
+    async fn beacon_right_after_start_reaches_the_server_before_the_state_syncs() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let own = client.user_id().expect("logged in").to_owned();
+        let sent = mount_share(&server, &own).await;
+        let room = RoomId::from(ROOM);
+        let shares = LiveShares::default();
+
+        start_share(&shares, &ctx, &room, 600_000, None)
+            .await
+            .expect("the share starts");
+        // No sync ran: the client does not know its own `beacon_info` yet.
+        beacon(&shares, &ctx, &room, 48.8566, 2.3522, None)
+            .await
+            .expect("the first beacon is accepted");
+
+        let event = sent_json(sent).await;
+        assert_eq!(event["type"], "org.matrix.msc3672.beacon");
+        assert_eq!(
+            event["content"]["m.relates_to"]["event_id"],
+            "$info:localhost"
+        );
+        assert_eq!(event["content"]["m.relates_to"]["rel_type"], "m.reference");
+    }
+
+    #[tokio::test]
+    async fn beacon_without_a_share_is_not_live() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let answer = beacon(
+            &LiveShares::default(),
+            &ctx,
+            &RoomId::from(ROOM),
+            1.0,
+            2.0,
+            None,
+        )
+        .await;
+        assert_eq!(answer, Err(LiveLocationError::NotLive));
+    }
+
+    /// The bodies of the state events the server received, oldest first.
+    async fn state_bodies(server: &MatrixMockServer) -> Vec<Value> {
+        server
+            .server()
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|request| request.url.path().contains("/state/"))
+            .filter_map(|request| serde_json::from_slice(&request.body).ok())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn stop_right_after_start_sends_beacon_info_with_live_false() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        server
+            .mock_room_send_state()
+            .ok(event_id!("$info:localhost"))
+            .mount()
+            .await;
+        let room = RoomId::from(ROOM);
+        let shares = LiveShares::default();
+
+        start_share(&shares, &ctx, &room, 600_000, Some("Walk".to_owned()))
+            .await
+            .expect("the share starts");
+        // No sync ran: the stop works from what the share sent, not from the client's store.
+        assert_eq!(stop_share(&shares, &ctx, &room).await, Ok(()));
+
+        let bodies = state_bodies(&server).await;
+        assert_eq!(bodies.len(), 2, "{bodies:?}");
+        assert_eq!(bodies[0]["live"], true);
+        assert_eq!(bodies[1]["live"], false);
+        assert_eq!(bodies[1]["description"], "Walk");
+        assert_eq!(bodies[1]["timeout"], 600_000);
+        assert_eq!(
+            bodies[1]["org.matrix.msc3488.ts"], bodies[0]["org.matrix.msc3488.ts"],
+            "the stop keeps the start time"
+        );
+        // Stopping again is success and sends nothing; no beacon goes out any more.
+        assert_eq!(stop_share(&shares, &ctx, &room).await, Ok(()));
+        assert_eq!(state_bodies(&server).await.len(), 2);
+        assert_eq!(
+            beacon(&shares, &ctx, &room, 1.0, 2.0, None).await,
+            Err(LiveLocationError::NotLive)
+        );
     }
 
     #[test]

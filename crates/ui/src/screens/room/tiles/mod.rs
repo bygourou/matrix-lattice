@@ -148,6 +148,9 @@ pub struct State {
     /// When the frame clock last ticked: the animations move on by the time since. `None` while
     /// no animation moves.
     motion_clock: Option<Instant>,
+    /// When each live location of the room that still runs ends, in milliseconds since the Unix
+    /// epoch. Set by `sync`, trimmed by the clock tick, which stops when it is empty.
+    live_ends: Vec<u64>,
 }
 
 /// The step of the clock of the animated pictures: the shortest GIF frame (20 ms), so that no
@@ -184,10 +187,24 @@ fn is_permalink(url: &str) -> bool {
     url.starts_with("https://matrix.to/") || url.starts_with("matrix:")
 }
 
-/// The status line of a live location: `Live until 14:07` while it runs, `Live location ended`
-/// once it is over. The end is the start plus the timeout, shown in the local time zone.
-fn live_status(info: &LiveLocationInfo, twelve_hour: bool) -> String {
-    if !info.live {
+/// How often a tile of a running live location checks its end against the clock.
+const LIVE_TICK: Duration = Duration::from_secs(5);
+
+/// When a live location ends: its start plus its timeout, in milliseconds since the Unix epoch.
+fn live_end_ms(info: &LiveLocationInfo) -> u64 {
+    info.started_ms.saturating_add(info.timeout_ms)
+}
+
+/// Whether a live location still runs at `now_ms`: not stopped, and before its start plus its
+/// timeout. The core's `live` is true at the moment the row was built, so the clock decides too.
+fn live_at(info: &LiveLocationInfo, now_ms: u64) -> bool {
+    info.live && now_ms < live_end_ms(info)
+}
+
+/// The status line of a live location at `now_ms`: `Live until 14:07` while it runs, `Live
+/// location ended` once it is over. The end is shown in the local time zone.
+fn live_status(info: &LiveLocationInfo, twelve_hour: bool, now_ms: u64) -> String {
+    if !live_at(info, now_ms) {
         return t!("w10-live-ended");
     }
     let clock = if twelve_hour {
@@ -195,11 +212,30 @@ fn live_status(info: &LiveLocationInfo, twelve_hour: bool) -> String {
     } else {
         ClockFormat::H24
     };
-    let end = info.started_ms.saturating_add(info.timeout_ms);
+    let end = live_end_ms(info);
     t!(
         "w10-live-until",
         time = timeline_time(end, &local_zone(), clock).as_str()
     )
+}
+
+/// The ends of the live locations of `items` that still run at `now_ms`.
+fn live_ends(items: &[TimelineItem], now_ms: u64) -> Vec<u64> {
+    items
+        .iter()
+        .filter_map(|item| {
+            let TimelineItemKind::Event(event) = &item.kind else {
+                return None;
+            };
+            let TimelineContent::Message(message) = &event.content else {
+                return None;
+            };
+            match &message.kind {
+                MessageKind::LiveLocation(info) if live_at(info, now_ms) => Some(live_end_ms(info)),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 /// Whether the account settings hide `item` from the timeline (element-web's shouldHideEvent):
@@ -313,6 +349,10 @@ pub enum Message {
     RevealMedia(TimelineItemId),
     /// A frame of the clock that moves the animated pictures on, at this time.
     Frame(Instant),
+    /// The clock of the live locations that run: their tiles are drawn again against the time.
+    LiveTick,
+    /// The Stop button of the user's own live location: the room view stops the share.
+    StopLiveLocation,
     /// The inline player of the video of this message is opened, or failed to open.
     InlineOpened(TimelineItemId, Result<SharedPlayer, String>),
 }

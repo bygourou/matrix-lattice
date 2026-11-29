@@ -418,7 +418,7 @@ impl App {
                 Task::none()
             }
             Intent::StopLiveLocation(room) => {
-                self.live_shares.stop(&room);
+                self.live_shares.stop_any(&room);
                 Task::none()
             }
         }

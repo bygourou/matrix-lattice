@@ -36,6 +36,8 @@ pub struct TimelineHandler {
     registry: registry::Registry,
     /// The open poll-history walks, resumed by `GetPollHistory { from }`.
     poll_cursors: poll::PollCursors,
+    /// The live location shares started by this account.
+    live_shares: location::LiveShares,
 }
 
 impl AreaHandler for TimelineHandler {
@@ -154,9 +156,19 @@ impl AreaHandler for TimelineHandler {
                 room,
                 duration_ms,
                 description,
-            } => location::start_live(request, room, duration_ms, description, ctx).await,
+            } => {
+                location::start_live(
+                    &self.live_shares,
+                    request,
+                    room,
+                    duration_ms,
+                    description,
+                    ctx,
+                )
+                .await
+            }
             TimelineCmd::StopLiveLocation { request, room } => {
-                location::stop_live(request, room, ctx).await
+                location::stop_live(&self.live_shares, request, room, ctx).await
             }
             TimelineCmd::SendBeacon {
                 request,
@@ -164,7 +176,18 @@ impl AreaHandler for TimelineHandler {
                 latitude,
                 longitude,
                 accuracy_m,
-            } => location::send_beacon(request, room, latitude, longitude, accuracy_m, ctx).await,
+            } => {
+                location::send_beacon(
+                    &self.live_shares,
+                    request,
+                    room,
+                    latitude,
+                    longitude,
+                    accuracy_m,
+                    ctx,
+                )
+                .await
+            }
             TimelineCmd::SendPoll {
                 request,
                 room,

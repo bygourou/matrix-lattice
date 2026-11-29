@@ -390,6 +390,21 @@ mod tests {
     }
 
     #[test]
+    fn tile_stop_logs_the_stop_intent() {
+        let mut page = build("sharing");
+        let _ = page.take_log();
+        page.update(&PageMsg::new(Msg::Room(RoomMessage::Tile(
+            tiles::Message::StopLiveLocation,
+        ))));
+        let log = page.take_log();
+        assert!(
+            log.iter()
+                .any(|line| line.starts_with("intent: StopLiveLocation(")),
+            "{log:?}"
+        );
+    }
+
+    #[test]
     fn sharing_stop_logs_the_stop_intent() {
         let mut page = build("sharing");
         let _ = page.take_log();

@@ -83,6 +83,12 @@ impl State {
                 }
             }
             Message::Frame(now) => self.frame(now),
+            Message::LiveTick => {
+                let now = now_ms();
+                self.live_ends.retain(|end| *end > now);
+            }
+            // The room view takes the stop before it reaches the tiles.
+            Message::StopLiveLocation => {}
             Message::InlineOpened(id, result) => self.media.inline_opened(&id, result),
         }
         Task::none()
@@ -127,6 +133,7 @@ impl State {
         self.outbox.extend(self.emoji.want(reaction_emoji(items)));
         self.outbox
             .extend(self.maps.sync(items.iter().filter_map(map::location_uri)));
+        self.live_ends = live_ends(items, now_ms());
         self.rich.sync(items)
     }
 
@@ -327,11 +334,18 @@ impl State {
     /// The frame clock of the animated pictures: runs while one moves, `Subscription::none()`
     /// otherwise.
     pub fn subscription(&self) -> Subscription<Message> {
-        if self.media.wants_ticks() {
+        let motion = if self.media.wants_ticks() {
             iced::time::every(MOTION_TICK).map(Message::Frame)
         } else {
             Subscription::none()
-        }
+        };
+        // A live location that runs ends by the clock, not by an event: the tiles are drawn again.
+        let live = if self.live_ends.is_empty() {
+            Subscription::none()
+        } else {
+            iced::time::every(LIVE_TICK).map(|_| Message::LiveTick)
+        };
+        Subscription::batch([motion, live])
     }
 
     /// Brings the motion of the pictures in line with the pointer and the screen (see

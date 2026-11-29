@@ -9,7 +9,8 @@
 #                                              with --user, sign in as that user (see below), unless
 #                                              the instance already restored its session (then nothing).
 #                                              --fresh wipes the instance first (no saved session)
-#   tools/drive restart <name> [start options] stop, then start again with the data kept
+#   tools/drive restart <name> [start options] stop, then start again with the data kept (and the
+#                                              LATTICE_DRIVE_POSITION[_FILE] the instance was started with)
 #   tools/drive stop <name>|--all [--fresh]    stop instances (--fresh also wipes their data)
 #   tools/drive ls                             running instances
 #   tools/drive <name> <cmd> [args]            one command, below; the reply is at most 20 lines
@@ -122,7 +123,7 @@ case "${1:-}" in
       [ -d "$d" ] && find "$d" -mindepth 1 -maxdepth 1 ! -name 'log*' -exec rm -rf {} +
     fi
     [ -d "$d" ] && find "$d" -mindepth 1 -maxdepth 1 ! -name data ! -name cache ! -name 'secrets.enc*' \
-      ! -name shots ! -name user ! -name 'log*' -exec rm -rf {} +
+      ! -name shots ! -name user ! -name 'log*' ! -name 'position*' -exec rm -rf {} +
     if ! curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1; then
       (cd testing && ./setup.sh >/dev/null 2>&1 && docker compose up -d >/dev/null 2>&1)
       for _ in $(seq 1 90); do curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1 && break; sleep 1; done
@@ -147,6 +148,22 @@ case "${1:-}" in
     fi
     mkdir -p "$d"
     [ -n "$user" ] && echo "$user" > "$d/user"
+    # The position of the headless app: LATTICE_DRIVE_POSITION_FILE (read at each update) or
+    # LATTICE_DRIVE_POSITION (fixed). A start that gets one records it in <dir>/position*, and a start
+    # (so a restart) that gets none reuses the recorded one. The file path is made absolute.
+    if [ -n "${LATTICE_DRIVE_POSITION_FILE:-}" ]; then
+      rm -f "$d/position"
+      (cd "$root" && realpath -m -- "$LATTICE_DRIVE_POSITION_FILE") > "$d/position_file"
+    elif [ -n "${LATTICE_DRIVE_POSITION:-}" ]; then
+      rm -f "$d/position_file"
+      printf '%s\n' "$LATTICE_DRIVE_POSITION" > "$d/position"
+    fi
+    unset LATTICE_DRIVE_POSITION LATTICE_DRIVE_POSITION_FILE
+    if [ -s "$d/position_file" ]; then
+      export LATTICE_DRIVE_POSITION_FILE; LATTICE_DRIVE_POSITION_FILE=$(cat "$d/position_file")
+    elif [ -s "$d/position" ]; then
+      export LATTICE_DRIVE_POSITION; LATTICE_DRIVE_POSITION=$(cat "$d/position")
+    fi
     # No browser: every opener the `open` crate tries is a shim that records the URL in <dir>/opened
     # (`tools/drive <name> login` finishes the OIDC sign-in with it).
     mkdir -p "$d/bin"

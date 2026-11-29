@@ -175,7 +175,11 @@ impl State {
             ),
             MessageKind::Image(_) => self.picture_or_label(item, event, tokens),
             MessageKind::LiveLocation(info) => {
-                let status = live_status(info, self.prefs.twelve_hour_timestamps);
+                let now = now_ms();
+                let status = live_status(info, self.prefs.twelve_hour_timestamps, now);
+                let live = live_at(info, now);
+                // Only the sharer can stop the share, and only while it runs.
+                let on_stop = (live && event.is_own).then_some(Message::StopLiveLocation);
                 let name = event
                     .sender_name
                     .clone()
@@ -186,7 +190,8 @@ impl State {
                 location::live_view(
                     header,
                     status,
-                    info.live,
+                    live,
+                    on_stop,
                     latest,
                     latest.and_then(|geo_uri| self.maps.picture(geo_uri)),
                     tokens,

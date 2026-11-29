@@ -191,6 +191,19 @@ impl LiveShares {
         true
     }
 
+    /// Asks the core to end the user's live share in `room`, whether or not this run started it
+    /// (the Stop of a tile: a share from before a restart is still live on the server). The core
+    /// answers `Ok` when nothing is shared.
+    pub fn stop_any(&mut self, room: &RoomId) {
+        self.shares.retain(|share| &share.room != room);
+        self.forget_ask_if_idle();
+        self.outbox
+            .push(Command::Timeline(TimelineCmd::StopLiveLocation {
+                request: RequestId::next(),
+                room: room.clone(),
+            }));
+    }
+
     /// Forgets the share of `room` once the user is no longer in it (left, kicked or banned
     /// elsewhere): nothing is sent, as the room is no longer joined.
     pub fn leave(&mut self, room: &RoomId) {
@@ -235,9 +248,20 @@ impl LiveShares {
         }));
     }
 
-    /// Drops the shares that ended by `now`, and the ask when no share remains.
+    /// Drops the shares that ended by `now`, and the ask when no share remains. Each ended share
+    /// is stopped on the server too: a new `beacon_info` with `live: false`.
     fn drop_ended(&mut self, now: Instant) {
-        self.shares.retain(|share| now < share.ends);
+        let (kept, ended): (Vec<Share>, Vec<Share>) = std::mem::take(&mut self.shares)
+            .into_iter()
+            .partition(|share| now < share.ends);
+        self.shares = kept;
+        for share in ended {
+            self.outbox
+                .push(Command::Timeline(TimelineCmd::StopLiveLocation {
+                    request: RequestId::next(),
+                    room: share.room,
+                }));
+        }
         self.forget_ask_if_idle();
     }
 
@@ -313,6 +337,47 @@ mod tests {
         assert!(shares.tick(now + Duration::from_secs(59)).is_some());
         assert!(shares.tick(now + Duration::from_secs(60)).is_none());
         assert!(!shares.is_active());
+    }
+
+    fn stops(outbox: &[Command]) -> Vec<String> {
+        outbox
+            .iter()
+            .filter_map(|cmd| match cmd {
+                Command::Timeline(TimelineCmd::StopLiveLocation { room, .. }) => {
+                    Some(room.as_str().to_owned())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn expiry_stops_the_share_on_the_server_once() {
+        let mut shares = LiveShares::default();
+        let now = Instant::now();
+        shares.start(start("!a:x", 60_000), now);
+        shares.start(start("!b:x", 120_000), now);
+        shares.take_outbox();
+        let first = shares.tick(now + Duration::from_secs(59)).expect("an ask");
+        assert!(stops(&shares.take_outbox()).is_empty());
+        shares.on_position(first, Ok(position()), now + Duration::from_secs(59));
+        shares.take_outbox();
+        let ask = shares.tick(now + Duration::from_secs(60)).expect("b runs");
+        assert_eq!(stops(&shares.take_outbox()), vec!["!a:x".to_owned()]);
+        shares.on_position(ask, Ok(position()), now + Duration::from_secs(61));
+        assert_eq!(beacons(&shares.take_outbox()), 1);
+        assert!(shares.tick(now + Duration::from_secs(120)).is_none());
+        assert_eq!(stops(&shares.take_outbox()), vec!["!b:x".to_owned()]);
+        assert!(shares.tick(now + Duration::from_secs(121)).is_none());
+        assert!(stops(&shares.take_outbox()).is_empty());
+    }
+
+    #[test]
+    fn stop_any_sends_a_stop_for_a_share_this_run_did_not_start() {
+        let mut shares = LiveShares::default();
+        assert!(!shares.stop(&room("!a:x")));
+        shares.stop_any(&room("!a:x"));
+        assert_eq!(stops(&shares.take_outbox()), vec!["!a:x".to_owned()]);
     }
 
     #[test]
@@ -449,7 +514,7 @@ mod tests {
         shares.take_outbox();
         let ask = shares.tick(now + Duration::from_secs(59)).expect("an ask");
         shares.on_position(ask, Ok(position()), now + Duration::from_secs(60));
-        assert!(shares.take_outbox().is_empty());
+        assert_eq!(beacons(&shares.take_outbox()), 0);
         assert!(!shares.is_active());
     }
 
