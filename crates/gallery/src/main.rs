@@ -5,6 +5,8 @@
 //!
 //! `--theme` picks the active tokens (`light`, `dark`, `light-hc`, `dark-hc`; default
 //! `light`), for the windowed gallery and the headless modes. `--dark` is `--theme dark`.
+//! `--font-scale F` scales the text of the tokens (a factor, e.g. `1.5`, as the largest
+//! Appearance size), so the layout can be checked at large text.
 //!
 //! Headless modes, for agents (no window, no network), need `--page`:
 //! - `--dump [--script <file>] [--max-lines N]`: prints the widget tree, or the transcript of
@@ -160,7 +162,7 @@ fn view(state: &Gallery) -> Element<'_, Message> {
 
 const USAGE: &str = "usage: gallery [--page <name>] [--fixture <name>] \
 [--theme light|dark|light-hc|dark-hc] [--dump [--max-lines N] | --shot <path>] [--script <file>] \
-[--size WxH]";
+[--size WxH] [--font-scale F]";
 
 /// The theme the gallery renders with: its tokens become the active ones, for the windowed
 /// gallery and the headless modes alike.
@@ -209,6 +211,8 @@ struct Cli {
     max_lines: Option<usize>,
     /// `--size WxH`: the headless window size (default 800 wide, as tall as the content).
     size: Option<iced::Size>,
+    /// `--font-scale F`: the text scale of the tokens (default 1.0).
+    font_scale: Option<f32>,
 }
 
 /// Parses `WxH` (for example `1920x1080`) into a window size.
@@ -258,6 +262,17 @@ impl Cli {
                 "--size" => {
                     let value = args.next().ok_or_else(|| anyhow!("--size needs WxH"))?;
                     cli.size = Some(parse_size(&value)?);
+                }
+                "--font-scale" => {
+                    let value = args
+                        .next()
+                        .ok_or_else(|| anyhow!("--font-scale needs a factor"))?;
+                    let scale: f32 = value
+                        .parse()
+                        .ok()
+                        .filter(|scale: &f32| scale.is_finite() && *scale > 0.0)
+                        .ok_or_else(|| anyhow!("--font-scale needs a factor > 0, got `{value}`"))?;
+                    cli.font_scale = Some(scale);
                 }
                 "--max-lines" => {
                     let value = args
@@ -328,7 +343,11 @@ fn resolve(pages: &[Page], name: &str, fixture: Option<&str>) -> anyhow::Result<
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse(std::env::args().skip(1))?;
-    ui::theme::set_active(cli.theme.tokens());
+    let tokens = cli.theme.tokens();
+    ui::theme::set_active(match cli.font_scale {
+        Some(scale) => tokens.scaled(scale),
+        None => tokens,
+    });
     if let Some(size) = cli.size {
         harness::set_window(size);
     }
@@ -473,6 +492,14 @@ mod tests {
             panic!("uncapped dump refused");
         };
         assert_eq!(uncapped.max_lines, Some(0));
+    }
+
+    #[test]
+    fn font_scale_takes_a_positive_factor() {
+        let cli = parse(&["--page", "a", "--font-scale", "1.5"]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cli.font_scale, Some(1.5));
+        assert!(parse(&["--page", "a", "--font-scale", "0"]).is_err());
+        assert!(parse(&["--page", "a", "--font-scale", "big"]).is_err());
     }
 
     #[test]
