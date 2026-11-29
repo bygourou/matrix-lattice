@@ -22,7 +22,7 @@ use crate::theme::Tokens;
 use crate::widgets::button;
 use crate::widgets::icon::{Icon, icon_button_labelled};
 use crate::widgets::media::image::{ImageView, Message as ImageMessage};
-use crate::widgets::rich_text::find_urls;
+use crate::widgets::rich_text::{find_urls, may_hold_url};
 
 /// Cards drawn per message before the user shows the others.
 const VISIBLE_CARDS: usize = 2;
@@ -72,6 +72,9 @@ pub struct Previews {
     enabled: bool,
     /// The links of each message, in order, without duplicates.
     rows: HashMap<TimelineItemId, Vec<String>>,
+    /// The fingerprint of the body each row with links was read from: the row is read again
+    /// only when its body changed (an edit), not on each diff of the timeline.
+    prints: HashMap<TimelineItemId, u64>,
     /// What is known about each link asked.
     entries: HashMap<String, Entry>,
     /// The fetch in flight, by request.
@@ -114,13 +117,27 @@ impl Previews {
     /// Takes the rows of `items` and sets whether previews are on. The links not asked yet are
     /// asked when they are on.
     pub fn sync(&mut self, items: &[TimelineItem], on: bool) {
-        let rows: HashMap<TimelineItemId, Vec<String>> = items
-            .iter()
-            .filter_map(|item| {
-                let links = links_of(item);
-                (!links.is_empty()).then(|| (item.id.clone(), links))
-            })
-            .collect();
+        let mut before = std::mem::take(&mut self.rows);
+        let mut before_prints = std::mem::take(&mut self.prints);
+        let mut prints: HashMap<TimelineItemId, u64> = HashMap::new();
+        let mut rows: HashMap<TimelineItemId, Vec<String>> = HashMap::new();
+        for item in items {
+            // Most rows hold no link: a byte scan skips them.
+            let Some(body) = body_of(item).filter(|body| may_hold_url(body)) else {
+                continue;
+            };
+            let print = body_print(body);
+            let kept = match (before.remove(&item.id), before_prints.remove(&item.id)) {
+                (Some(links), Some(old)) if old == print => Some(links),
+                _ => None,
+            };
+            let links = kept.unwrap_or_else(|| links_of(item));
+            if !links.is_empty() {
+                prints.insert(item.id.clone(), print);
+                rows.insert(item.id.clone(), links);
+            }
+        }
+        self.prints = prints;
         self.closed.retain(|id| rows.contains_key(id));
         self.expanded.retain(|id| rows.contains_key(id));
         self.rows = rows;
@@ -139,6 +156,7 @@ impl Previews {
     pub fn clear_room(&mut self) {
         self.enabled = false;
         self.rows.clear();
+        self.prints.clear();
         self.expanded.clear();
         self.closed.clear();
     }
@@ -432,6 +450,32 @@ fn has_content(preview: &UrlPreview) -> bool {
     preview.title.is_some() || preview.description.is_some() || preview.image.is_some()
 }
 
+/// A fingerprint of a body. A row of one id with the same fingerprint has the same links.
+pub(super) fn body_print(body: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    body.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The body of a text, notice or emote message; `None` for the other rows.
+pub(super) fn body_of(item: &TimelineItem) -> Option<&str> {
+    let TimelineItemKind::Event(event) = &item.kind else {
+        return None;
+    };
+    match &event.content {
+        TimelineContent::Message(message)
+            if matches!(
+                message.kind,
+                MessageKind::Text | MessageKind::Notice | MessageKind::Emote
+            ) =>
+        {
+            Some(message.body.as_str())
+        }
+        _ => None,
+    }
+}
+
 /// The links of a text, notice or emote message, in order and without duplicates. Nothing for
 /// the other rows, and for a body that holds no link.
 fn links_of(item: &TimelineItem) -> Vec<String> {
@@ -565,6 +609,32 @@ mod tests {
             links_in("<https://a.example/b>"),
             vec!["https://a.example/b"]
         );
+    }
+
+    #[test]
+    fn an_edited_body_is_read_again_and_an_unchanged_one_keeps_its_links() {
+        let mut previews = Previews::default();
+        previews.sync(&[text_item("a", "see https://a.example/x")], true);
+        assert_eq!(
+            previews.rows.get(&id("a")),
+            Some(&vec!["https://a.example/x".to_owned()])
+        );
+        // Same id, same body: the links stay.
+        previews.sync(&[text_item("a", "see https://a.example/x")], true);
+        assert_eq!(
+            previews.rows.get(&id("a")),
+            Some(&vec!["https://a.example/x".to_owned()])
+        );
+        // Same id, edited body: the new links.
+        previews.sync(&[text_item("a", "now https://b.example/y")], true);
+        assert_eq!(
+            previews.rows.get(&id("a")),
+            Some(&vec!["https://b.example/y".to_owned()])
+        );
+        // Edited to no link: the row is gone.
+        previews.sync(&[text_item("a", "no link")], true);
+        assert!(previews.rows.is_empty());
+        assert!(previews.prints.is_empty());
     }
 
     #[test]

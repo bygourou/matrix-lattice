@@ -201,3 +201,24 @@ async fn cold_start_and_idle_memory_with_500_rooms() {
         verdict(sort_ms <= NAME_SORT_BUDGET_MS)
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "diag"]
+async fn diag_restart_plain() {
+    let device = Device::logged_in(5).await;
+    let _device = device.restart().await;
+    println!("DIAG restart_plain ok");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "diag"]
+async fn diag_restart_rooms() {
+    let mut device = Device::logged_in(4).await;
+    create_rooms(&mut device, 40).await;
+    let mut seeded = device.core.subscribe_list::<RoomSummary>(ListKey::RoomList);
+    let mut seeded_rooms = Vec::new();
+    show_rooms(&device, &mut seeded, &mut seeded_rooms, 40).await;
+    drop(seeded);
+    let _device = device.restart().await;
+    println!("DIAG restart_rooms ok");
+}

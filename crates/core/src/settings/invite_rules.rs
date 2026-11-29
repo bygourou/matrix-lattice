@@ -299,6 +299,10 @@ async fn read_local(client: &Client) -> Result<Rules, SettingsError> {
 /// Follows the logged-in client: attaches the echo handler to each client, and drops it when
 /// the client changes (logout). Ends when the core is gone.
 async fn run(sync: Arc<InviteSync>, ctx: CoreCtx) {
+    // The handler of the attachment holds `sync`, and `sync` holds the attachment: the task
+    // must detach it whenever it ends, an abort at core stop included, or the handler keeps
+    // the context (and the core's event sender) alive.
+    let _detach = DetachOnDrop(Arc::clone(&sync));
     let mut changes = ctx.client_changes();
     loop {
         let current = changes.borrow_and_update().clone();
@@ -307,6 +311,21 @@ async fn run(sync: Arc<InviteSync>, ctx: CoreCtx) {
         if changes.changed().await.is_err() {
             return;
         }
+    }
+}
+
+/// Drops the attached echo handler of its [`InviteSync`] when the sync task ends.
+struct DetachOnDrop(Arc<InviteSync>);
+
+impl Drop for DetachOnDrop {
+    fn drop(&mut self) {
+        let attached = self
+            .0
+            .attached
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(attached);
     }
 }
 

@@ -6,6 +6,7 @@
 //! A plain body with a URL in it is parsed too, so that the URL is a link. An emote is parsed as
 //! `* name` and its body, so its links and pills work as in any message.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -21,7 +22,7 @@ use super::Message;
 use super::message;
 use super::state;
 use crate::theme::Tokens;
-use crate::widgets::rich_text::{Doc, Look, Target, parse, rich_text_with_look};
+use crate::widgets::rich_text::{Doc, Look, Target, may_hold_url, parse, rich_text_with_look};
 
 /// The parsed documents of the messages, the spoilers the user revealed, and the parses in
 /// progress.
@@ -44,32 +45,47 @@ impl Cache {
     /// as plain text until its new source is parsed. A source that is already parsed cancels a
     /// parse still in progress for an earlier one, so that a late answer for it is dropped.
     pub fn sync(&mut self, items: &[TimelineItem]) -> Task<Message> {
-        let live: HashSet<&TimelineItemId> = items.iter().map(|item| &item.id).collect();
-        self.docs.retain(|id, _| live.contains(id));
-        self.pending.retain(|id, _| live.contains(id));
-        self.revealed.retain(|id, _| live.contains(id));
-        self.flipped.retain(|id, _| live.contains(id));
+        // Most timelines hold nothing to forget: the set of the rows is built only when needed.
+        if !(self.docs.is_empty()
+            && self.pending.is_empty()
+            && self.revealed.is_empty()
+            && self.flipped.is_empty())
+        {
+            let live: HashSet<&TimelineItemId> = items.iter().map(|item| &item.id).collect();
+            self.docs.retain(|id, _| live.contains(id));
+            self.pending.retain(|id, _| live.contains(id));
+            self.revealed.retain(|id, _| live.contains(id));
+            self.flipped.retain(|id, _| live.contains(id));
+        }
         let mut tasks = Vec::new();
         for item in items {
             let source = source(item);
-            let stale = self
-                .docs
-                .get(&item.id)
-                .is_some_and(|(seen, _)| source.as_ref() != Some(seen));
+            let stale = !self.docs.is_empty()
+                && self
+                    .docs
+                    .get(&item.id)
+                    .is_some_and(|(seen, _)| source.as_deref() != Some(seen.as_str()));
             if stale {
                 self.docs.remove(&item.id);
             }
             let Some(html) = source else {
-                self.pending.remove(&item.id);
+                if !self.pending.is_empty() {
+                    self.pending.remove(&item.id);
+                }
                 continue;
             };
             if self.docs.contains_key(&item.id) {
                 self.pending.remove(&item.id);
                 continue;
             }
-            if self.pending.get(&item.id).is_some_and(|seen| *seen == html) {
+            if self
+                .pending
+                .get(&item.id)
+                .is_some_and(|seen| seen.as_str() == &*html)
+            {
                 continue;
             }
+            let html = html.into_owned();
             self.pending.insert(item.id.clone(), html.clone());
             let id = item.id.clone();
             let answer = html.clone();
@@ -139,7 +155,7 @@ async fn parse_off_thread(source: String) -> Option<Arc<Doc>> {
 /// The HTML a row is parsed from, and keyed by: the formatted body of a text, notice or emote,
 /// or its escaped plain body when that holds a URL. An emote is `* name ` and its body. `None`
 /// for the other rows, and for a plain body without a URL: it is drawn as it is.
-pub fn source(item: &TimelineItem) -> Option<String> {
+pub fn source(item: &TimelineItem) -> Option<Cow<'_, str>> {
     let TimelineItemKind::Event(event) = &item.kind else {
         return None;
     };
@@ -148,8 +164,8 @@ pub fn source(item: &TimelineItem) -> Option<String> {
     };
     match &message.kind {
         MessageKind::Text | MessageKind::Notice => match &message.formatted_html {
-            Some(html) => Some(html.clone()),
-            None => plain_html(&message.body),
+            Some(html) => Some(Cow::Borrowed(html.as_str())),
+            None => plain_html(&message.body).map(Cow::Owned),
         },
         MessageKind::Emote => {
             let body = match &message.formatted_html {
@@ -157,7 +173,7 @@ pub fn source(item: &TimelineItem) -> Option<String> {
                 None => plain_html(&message.body)?,
             };
             let name = escape(&state::name(event, &event.sender));
-            Some(format!("* {name} {body}"))
+            Some(Cow::Owned(format!("* {name} {body}")))
         }
         _ => None,
     }
@@ -193,10 +209,17 @@ fn plain_line(line: &str) -> String {
 
 /// Whether `text` holds a web URL, the scheme or the `www.` prefix in any case.
 fn has_url(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    ["http://", "https://", "www."]
-        .iter()
-        .any(|needle| lower.contains(needle))
+    // Without a copy of the text: this runs for every row on each diff of the timeline, so a
+    // cheap scan rules the rows without a URL out first.
+    if !may_hold_url(text) {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    ["http://", "https://", "www."].iter().any(|needle| {
+        bytes
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+    })
 }
 
 /// `text` with the characters that are special in HTML escaped.

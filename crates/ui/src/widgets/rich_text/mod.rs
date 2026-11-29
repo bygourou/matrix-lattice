@@ -20,6 +20,6 @@ mod view;
 pub use flow::Look;
 pub use highlight::prewarm;
 pub use model::{Block, Doc, Inline, PillKind, Segment, Style, Token};
-pub(crate) use parse::find_urls;
 pub use parse::parse;
+pub(crate) use parse::{find_urls, may_hold_url};
 pub use view::{Target, plain_selectable, rich_text, rich_text_with_emoji, rich_text_with_look};

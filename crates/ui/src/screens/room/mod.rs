@@ -734,32 +734,45 @@ impl State {
     /// Applies one diff of the open room's timeline stream. Diffs are ignored while no joined
     /// room is open.
     pub fn on_diff(&mut self, diff: ListDiff<TimelineItem>) -> Task<Message> {
+        self.on_diffs(vec![diff])
+    }
+
+    /// Applies diffs of the open room's timeline stream that arrived together (a backfill page is
+    /// many diffs). The tiles read the whole list, so they are synced once for the batch, not once
+    /// per diff. Diffs are ignored while no joined room is open.
+    pub fn on_diffs(&mut self, diffs: Vec<ListDiff<TimelineItem>>) -> Task<Message> {
         let Some(room) = self.timeline_room().cloned() else {
             return Task::none();
         };
-        let reset = matches!(diff, ListDiff::Reset(_));
-        let tombstoned = carries_tombstone(&diff);
-        let pins_changed =
-            carries_state(&diff, |change| matches!(change, StateChange::PinnedEvents));
-        let levels_changed =
-            carries_state(&diff, |change| matches!(change, StateChange::PowerLevels));
-        let effect = live_effect(
-            &diff,
-            self.prefs.show_chat_effects,
-            motion::reduced_motion(),
-        );
-        if let Some(kind) = effect {
-            self.effects_started += 1;
-            self.chat_effect = Some(effects::Trigger {
-                id: self.effects_started,
-                kind,
-            });
+        let mut tombstoned = false;
+        let mut pins_changed = false;
+        let mut levels_changed = false;
+        let mut tasks = Vec::with_capacity(diffs.len() * 2);
+        for diff in diffs {
+            let reset = matches!(diff, ListDiff::Reset(_));
+            tombstoned |= carries_tombstone(&diff);
+            pins_changed |=
+                carries_state(&diff, |change| matches!(change, StateChange::PinnedEvents));
+            levels_changed |=
+                carries_state(&diff, |change| matches!(change, StateChange::PowerLevels));
+            let effect = live_effect(
+                &diff,
+                self.prefs.show_chat_effects,
+                motion::reduced_motion(),
+            );
+            if let Some(kind) = effect {
+                self.effects_started += 1;
+                self.chat_effect = Some(effects::Trigger {
+                    id: self.effects_started,
+                    kind,
+                });
+            }
+            tasks.push(self.list.apply_diff_task(diff).map(Message::Timeline));
+            if reset {
+                self.forget_unloaded_jump();
+            }
+            tasks.push(self.land_jump());
         }
-        let task = self.list.apply_diff_task(diff).map(Message::Timeline);
-        if reset {
-            self.forget_unloaded_jump();
-        }
-        let landed = self.land_jump();
         let tiles = self.tiles.sync(self.list.items(), &room).map(Message::Tile);
         if pins_changed {
             self.request_pinned(room.clone());
@@ -771,7 +784,7 @@ impl State {
             self.request_successor(room);
         }
         self.refresh_derived();
-        Task::batch([self.after_list_change(Task::batch([task, landed])), tiles])
+        Task::batch([self.after_list_change(Task::batch(tasks)), tiles])
     }
 
     /// Asks the core which room replaced `room`, answered by [`RoomsEvt::Successor`].

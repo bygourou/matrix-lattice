@@ -157,13 +157,24 @@ impl Hash for TimelineSource {
     }
 }
 
+/// The most timeline diffs handled as one batch.
+const TIMELINE_BATCH: usize = 64;
+
 /// Builder for the timeline subscription (`run_with` needs a fn taking the data).
 pub(super) fn timeline_sub(source: &TimelineSource) -> impl Stream<Item = Message> + use<> {
     let room = source.room.clone();
     source
         .core
         .subscribe_list::<TimelineItem>(ListKey::Timeline(source.room.clone()))
-        .map(move |diff| Message::TimelineDiff(room.clone(), diff))
+        // The diffs that are already waiting (a backfill page) are handled as one batch.
+        .ready_chunks(TIMELINE_BATCH)
+        .map(move |mut diffs| {
+            if diffs.len() == 1 {
+                Message::TimelineDiff(room.clone(), diffs.remove(0))
+            } else {
+                Message::TimelineDiffs(room.clone(), diffs)
+            }
+        })
 }
 
 /// The core handle and the open room as the input of the member list subscription (the people
