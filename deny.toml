@@ -1,0 +1,113 @@
+# cargo-deny policy (tools/security runs it; CI job `security` runs the same command).
+# One tool, four checks: RustSec advisories, licences (D25: AGPL-3.0-or-later), banned crates,
+# allowed sources. Config reference: https://embarkstudios.github.io/cargo-deny/
+#
+# Every ignore below names the crate and version it applies to, why it does not hurt us, and
+# what removes it. Re-read them when Cargo.lock changes; an ignore that no longer matches
+# anything is reported as a warning by `cargo deny` (advisory-not-detected).
+
+[graph]
+# What we ship (D36): Linux, Windows, macOS (both architectures). Checking all three keeps a
+# Windows-only or macOS-only dependency from escaping the audit.
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+]
+# Optional features (calls, camera, screen-capture, updater, video...) are shipped or may be
+# turned on later: audit them all.
+all-features = true
+
+[advisories]
+# The advisory database is fetched by `cargo deny fetch` (tools/security does it).
+yanked = "deny"
+# Unmaintained: only crates our workspace depends on directly (the ones we can replace). Transitive
+# unmaintained crates (yaml-rust, paste, bincode 1, ttf-parser, rustybuzz, zvariant, anymap2...) are
+# listed by `tools/security --all`; a real vulnerability in any crate, direct or not, always fails.
+unmaintained = "workspace"
+ignore = [
+  # --- Not reachable, fix needs an upstream bump (ask W9 to retry at each matrix-sdk/iced update) ---
+  { id = "RUSTSEC-2026-0253", reason = "2026-11-29: lru 0.16.4 (iced's cryoglyph glyph cache, tantivy). Unsound only if a cached KEY's Drop panics inside LruCache::pop(); our keys are plain data (glyph ids, tantivy segment keys) and nothing in our code touches lru. Fixed in lru >= 0.18.2, but cryoglyph and tantivy require ^0.16: gone with the next iced / matrix-sdk-search bump." },
+  { id = "RUSTSEC-2026-0459", reason = "2026-11-29: libsqlite3-sys 0.38.2 (bundled SQLCipher, rusqlite 0.40.2 via matrix-sdk-sqlite). Needs an attacker to put a crafted database + mismatching -wal file in the user's own data directory, i.e. local write access to the profile, which already breaks the store. Fixed in libsqlite3-sys >= 0.39.0, which needs rusqlite >= 0.41: follows the matrix-sdk bump (Cargo.toml says the two must match)." },
+  { id = "RUSTSEC-2026-0543", reason = "2026-11-29: chrono 0.4.45 is unmaintained, not vulnerable (a direct dependency of ui and hack, and of matrix-sdk-ui, livekit, oauth2). Swapping it for jiff/time in ui is a refactor with no security gain today; revisit if upstream chrono gets a real advisory." },
+  { id = "RUSTSEC-2026-0588", reason = "2026-11-29: ruma-identifiers-validation 0.9.5, only through wysiwyg 2.37.9 -> matrix_mentions -> ruma-common 0.13.0 (git tag in Cargo.toml). mxc_uri::validate panics on a >249-byte server name; wysiwyg only builds and parses user/room mention links typed by the local user and never validates mxc:// URIs from the network. Our other copy (0.14.0, via matrix-sdk) is patched. Gone when wysiwyg moves to a newer ruma." },
+  { id = "RUSTSEC-2026-0589", reason = "2026-11-29: same copy and same path as RUSTSEC-2026-0588: key_id::validate (key IDs with a >255-byte non-ASCII algorithm) is never fed network data by wysiwyg." },
+  # Not ignored on purpose (fixed by `cargo update -p <crate>`, lockfile only): vodozemac
+  # RUSTSEC-2026-0445/0451/0510 (0510 is reachable: remote device keys), ammonia
+  # RUSTSEC-2026-0533 (chat export HTML), url RUSTSEC-2026-0592.
+]
+
+[licenses]
+# D25: Lattice is AGPL-3.0-or-later; every dependency must be compatible with it. For `A OR B`
+# expressions one allowed side is enough.
+confidence-threshold = 0.9
+allow = [
+  "AGPL-3.0-or-later", # our own crates
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "0BSD",
+  "Unlicense",
+  "CC0-1.0",
+  "BSL-1.0",
+  "Unicode-3.0",
+  # MPL-2.0 (symphonia, matrix-sdk helper crates, spellbook...): file-level copyleft; MPL 2.0
+  # section 3.3 allows combining with AGPL, and we ship the source.
+  "MPL-2.0",
+  # IJG (mozjpeg, only in the IJG AND Zlib AND BSD-3-Clause combination): GPL-compatible.
+  "IJG",
+]
+# Deliberately not allowed: GPL-2.0-only, GPL-3.0-only (no or-later), LGPL, SSPL, BUSL,
+# "zlib-acknowledgement", any licence without an SPDX id. If one shows up, it fails the
+# job and Em decides (D25).
+exceptions = []
+
+# imbl (MPL-2.0+) uses the deprecated "+" suffix, meaning "or later".
+[[licenses.clarify]]
+crate = "imbl"
+expression = "MPL-2.0"
+license-files = []
+
+[[licenses.clarify]]
+crate = "imbl-sized-chunks"
+expression = "MPL-2.0"
+license-files = []
+
+[bans]
+# Two versions of most crates coexist in a 1200-crate tree (reqwest 0.12/0.13, rand, syn...):
+# that is build time, not risk, so no blanket warning. The crates below are the ones where a
+# second copy means one of them is probably unpatched, or two TLS/crypto stacks ship.
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true # workspace members reference each other by path
+
+deny = [
+  # TLS is rustls only (no system OpenSSL to ship or patch on Windows/macOS/Flatpak).
+  { crate = "openssl" },
+  { crate = "openssl-sys" },
+  { crate = "native-tls" },
+  # One copy only of: crypto/TLS stack, the SQLite store, the HTML sanitiser, the Olm library.
+  { crate = "vodozemac", deny-multiple-versions = true },
+  { crate = "ring", deny-multiple-versions = true },
+  { crate = "rustls", deny-multiple-versions = true },
+  { crate = "rustls-webpki", deny-multiple-versions = true },
+  { crate = "aws-lc-sys", deny-multiple-versions = true },
+  { crate = "rusqlite", deny-multiple-versions = true },
+  { crate = "libsqlite3-sys", deny-multiple-versions = true },
+  { crate = "ammonia", deny-multiple-versions = true },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The only git dependency: the rich-text editor, pinned by tag in Cargo.toml and by commit in
+# Cargo.lock (matrix-org, not on crates.io).
+allow-git = ["https://github.com/matrix-org/matrix-rich-text-editor"]

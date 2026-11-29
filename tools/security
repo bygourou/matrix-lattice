@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# One command for every security check (CONTRIBUTING.md "Security checks"); the `security`
+# workflow (.github/workflows/security.yml) runs this same script.
+#   1 deps     cargo deny: RustSec advisories + yanked, licences (D25), bans, sources  (deny.toml)
+#   2 actions  zizmor: unpinned actions, token permissions, injection in .github/       (.github/zizmor.yml)
+#   3 secrets  gitleaks over the whole git history                                      (.gitleaks.toml)
+#   4 unsafe   no `unsafe` and no `unsafe_code = "allow"` outside crates/platform
+# Usage: tools/security [--all]
+#   --all  also list the transitive unmaintained crates (informational, never fails).
+# Output: one line per check; details of a failure follow, the full log is in target/security/.
+# Exit: 0 all green, 1 a check failed, 2 a tool is missing or could not be installed.
+# Tools: found in PATH or in ~/.cache/lattice-security/bin; missing ones are downloaded there
+# (Linux x86_64 only), version pinned and sha256 checked. Other systems: install the versions below
+# yourself (brew install cargo-deny zizmor gitleaks, or the vendors' release pages).
+# No cargo build runs; cargo deny only reads the lockfile (the first run downloads ~1.8 GB of crate
+# sources into ~/.cargo/registry, like any build, ~1 min).
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+# Pins. Bump a version and its hash together; hashes are of the Linux x86_64 archives.
+# cargo-deny: from the .sha256 file next to the release. gitleaks: from gitleaks_<v>_checksums.txt.
+# zizmor publishes no checksum file: its hash was computed on download (2026-11-29).
+DENY_V=0.22.2;     DENY_SHA=9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf
+ZIZMOR_V=1.33.1;   ZIZMOR_SHA=3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+GITLEAKS_V=8.30.1; GITLEAKS_SHA=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+
+bindir="${XDG_CACHE_HOME:-$HOME/.cache}/lattice-security/bin"
+logdir=target/security
+mkdir -p "$bindir" "$logdir"
+export PATH="$bindir:$PATH"
+
+all=0
+case "${1:-}" in
+  "") ;;
+  --all) all=1 ;;
+  *) echo "usage: tools/security [--all]"; exit 2 ;;
+esac
+
+# fetch <binary> <url> <sha256> <path of the binary inside the archive>
+fetch() {
+  local bin=$1 url=$2 sha=$3 member=$4 tmp
+  command -v "$bin" >/dev/null 2>&1 && return 0
+  if [ "$(uname -s)-$(uname -m)" != "Linux-x86_64" ]; then
+    echo "tools/security: $bin not found; install it (Linux x86_64 only auto-installs): $url" >&2
+    return 1
+  fi
+  tmp=$(mktemp -d) || return 1
+  echo "tools/security: downloading $bin (pinned, sha256 checked)" >&2
+  if ! curl -fsSL --retry 3 -o "$tmp/a.tgz" "$url"; then echo "tools/security: download of $url failed" >&2; rm -rf "$tmp"; return 1; fi
+  if [ "$(sha256sum "$tmp/a.tgz" | cut -d' ' -f1)" != "$sha" ]; then
+    echo "tools/security: sha256 mismatch for $url: refusing to run it" >&2; rm -rf "$tmp"; return 1
+  fi
+  tar -xzf "$tmp/a.tgz" -C "$tmp" "$member" && install -m755 "$tmp/$member" "$bindir/$bin"
+  local rc=$?; rm -rf "$tmp"; return $rc
+}
+fetch cargo-deny "https://github.com/EmbarkStudios/cargo-deny/releases/download/$DENY_V/cargo-deny-$DENY_V-x86_64-unknown-linux-musl.tar.gz" "$DENY_SHA" "cargo-deny-$DENY_V-x86_64-unknown-linux-musl/cargo-deny" || exit 2
+fetch zizmor "https://github.com/zizmorcore/zizmor/releases/download/v$ZIZMOR_V/zizmor-x86_64-unknown-linux-gnu.tar.gz" "$ZIZMOR_SHA" zizmor || exit 2
+fetch gitleaks "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_V/gitleaks_${GITLEAKS_V}_linux_x64.tar.gz" "$GITLEAKS_SHA" gitleaks || exit 2
+
+status=0
+report() { # report <name> <rc> <ok message> ; failure details come from the caller
+  if [ "$2" = 0 ]; then printf '%-8s ok    %s\n' "$1" "$3"; else printf '%-8s FAIL  %s\n' "$1" "$3"; status=1; fi
+}
+
+# 1. dependencies
+cargo deny --locked --format json check >"$logdir/deny.jsonl" 2>"$logdir/deny.err"; rc=$?
+summary=$(python3 -I - "$logdir/deny.err" <<'EOF'
+import json, sys
+seen, lines = set(), []
+for raw in open(sys.argv[1]):
+    try: d = json.loads(raw)
+    except ValueError: continue
+    f = d.get("fields", {})
+    if d.get("type") == "diagnostic" and f.get("severity") in ("error", "warning"):
+        k = (f.get("graphs") or [{}])[0].get("Krate", {})
+        adv = (f.get("advisory") or {}).get("id", "")
+        what = adv or f.get("code", "")
+        row = f"{f['severity']}: {k.get('name', '?')} {k.get('version', '')} {what} {f.get('message', '')[:60]}".strip()
+        if row not in seen:
+            seen.add(row); lines.append(row)
+errors = [l for l in lines if l.startswith("error")]
+print(f"{len(errors)} error(s), {len(lines) - len(errors)} warning(s)")
+for l in lines[:12]: print("         " + l)
+if len(lines) > 12: print(f"         ... {len(lines) - 12} more in target/security/deny.err")
+EOF
+)
+if [ "$rc" = 0 ]; then
+  warns=$(printf '%s\n' "$summary" | head -1)
+  report deps 0 "advisories, licences, bans, sources ($warns)"
+else
+  report deps 1 "$(printf '%s\n' "$summary" | head -1)"; printf '%s\n' "$summary" | tail -n +2
+fi
+if [ "$all" = 1 ]; then
+  sed 's/^unmaintained = .*/unmaintained = "all"/' deny.toml >"$logdir/deny-all.toml"
+  cargo deny --locked --config "$logdir/deny-all.toml" check advisories 2>&1 \
+    | grep -E '^(error|warning)\[(unmaintained|unsound)\]' | sed -E 's/^(error|warning)\[[a-z]+\]: /         info: /' | sort -u
+fi
+
+# 2. GitHub Actions workflows
+zizmor --offline --min-severity low --format plain .github >"$logdir/zizmor.log" 2>&1; rc=$?
+if [ "$rc" = 0 ]; then report actions 0 "workflows pinned, read-only tokens, no injection"
+else
+  report actions 1 "$(grep -cE '^(error|warning)\[' "$logdir/zizmor.log") finding(s)"
+  grep -E '^(error|warning)\[|^\s+--> ' "$logdir/zizmor.log" | paste - - | sed 's/  */ /g; s/^/         /' | head -10
+fi
+
+# 3. secrets in history
+gitleaks git --no-banner --redact -c .gitleaks.toml . >"$logdir/gitleaks.log" 2>&1; rc=$?
+if [ "$rc" = 0 ]; then report secrets 0 "$(grep -oE '[0-9]+ commits scanned' "$logdir/gitleaks.log"), no leaks"
+else
+  report secrets 1 "$(grep -oE 'leaks found: [0-9]+' "$logdir/gitleaks.log")"
+  grep -E '^(RuleID|File|Commit):' "$logdir/gitleaks.log" | paste - - - | sed 's/  */ /g; s/^/         /' | head -10
+fi
+
+# 4. unsafe code outside the platform crate (the compiler lint is `deny` workspace-wide)
+bad=$(grep -rnE '\bunsafe[[:space:]]*(\{|fn |impl|trait|extern)|unsafe_code[[:space:]]*=[[:space:]]*"allow"|allow\(unsafe_code\)' \
+        crates --include=*.rs --include=Cargo.toml 2>/dev/null | grep -v '^crates/platform/' || true)
+if [ -z "$bad" ]; then
+  n=$(grep -rcE '\bunsafe[[:space:]]*(\{|fn |impl|trait|extern)' crates/platform --include=*.rs | awk -F: '{s+=$2} END {print s+0}')
+  report unsafe 0 "none outside crates/platform ($n blocks there, FFI only)"
+else
+  report unsafe 1 "outside crates/platform:"; printf '%s\n' "$bad" | head -10 | sed 's/^/         /'
+fi
+exit $status
