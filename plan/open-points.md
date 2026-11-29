@@ -15,7 +15,12 @@ streamer masking, narrow room header), W8 8.2b, 8.3, 8.4, 8.5 (8.6 optional, ope
 
 ## Decisions needed from Em
 - Scheduled send (client-side, only fires while the app runs?).
-- APP_URL; GStreamer codec licensing; live-location warning wording; minisign-verify before an update channel.
+- GStreamer codecs in the installers (proposed: no GPL/patent plugins, H.264 via the OS decoders); live-location
+  warning wording (proposed: Element's); auto-update for v1 (proposed: none, updater stays dormant). APP_URL is the
+  GitHub repo (settled, Em 2026-11-29).
+
+## Before release (Em, 2026-11-29)
+- Font family override (Appearance); a muted room must not ring for calls; a performance round.
 
 ## Known gaps
 - Calls: a muted room still rings; ring after a gappy sync ends only at expiry (<= 120 s); laptop sleep > 20 s drops membership. 8.2a: NS/AEC/AGC always on (livekit 0.10 desktop has no software toggle, no setting); audio device choice in memory only; device `None` mid-call keeps the current device; listing devices outside a call opens the ADM; participant change detection untested (feature-gated, needs a LiveKit seam).
