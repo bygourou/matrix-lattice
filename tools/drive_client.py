@@ -38,6 +38,11 @@ def browser_login(path: str, args: list) -> int:
             lines = open(opened).read().split()
             if lines:
                 url = lines[-1]
+                # Consume it: a later sign-in must wait for the app's new URL, not replay this one
+                # (its loopback port is closed once the flow ends).
+                with open(opened + ".used", "a") as used:
+                    used.write("\n".join(lines) + "\n")
+                os.remove(opened)
                 break
         time.sleep(0.2)
     if url is None:
@@ -74,7 +79,10 @@ def browser_login(path: str, args: list) -> int:
             return 1
         status, location, body = fetch(url, form)
         if not location:
-            print(f"ERR the server refused the sign-in of {user} (wrong password?)")
+            if re.search(r"too many|rate.?limit", body, re.I):
+                print(f"ERR the server rate-limited the sign-in of {user}: wait a few minutes or use a fresh user")
+            else:
+                print(f"ERR the server refused the sign-in of {user} (wrong password?)")
             return 1
         url = urllib.parse.urljoin(url, location).split("#")[0]
         if urllib.parse.urlparse(url).hostname == "127.0.0.1":
