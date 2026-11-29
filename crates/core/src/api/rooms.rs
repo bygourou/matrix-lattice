@@ -1188,8 +1188,14 @@ pub struct NotificationEntry {
 pub enum SyncStatus {
     /// Not started, or stopped.
     Idle,
-    /// Syncing normally.
+    /// Syncing normally: the server answered recently.
     Running,
+    /// Started, but the server has not answered yet (the first sync of this run, which can
+    /// take long on a slow server or a big account). Not an error.
+    Connecting,
+    /// Running, but the server stopped answering: no sync response for a while. Recovers to
+    /// [`SyncStatus::Running`] with the next response.
+    Stalled,
     /// The network is unreachable; retrying.
     Offline,
     /// Sync failed; it is retried after a backoff of `retry_in_ms` (if a retry is planned).
@@ -1199,6 +1205,15 @@ pub enum SyncStatus {
         /// Delay before the next attempt.
         retry_in_ms: Option<u64>,
     },
+}
+
+impl SyncStatus {
+    /// The server cannot be reached or does not answer ([`SyncStatus::Stalled`],
+    /// [`SyncStatus::Offline`], [`SyncStatus::Error`]): what arrives from it may be stale.
+    #[must_use]
+    pub fn is_degraded(&self) -> bool {
+        matches!(self, Self::Stalled | Self::Offline | Self::Error { .. })
+    }
 }
 
 /// The user's membership of a room.

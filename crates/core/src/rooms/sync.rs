@@ -8,9 +8,10 @@ use std::time::Duration;
 use futures_util::{Stream, StreamExt};
 use matrix_sdk::Client;
 use matrix_sdk::ruma::{OwnedRoomId, RoomId as SdkRoomId};
+use matrix_sdk_ui::room_list_service::State as RoomListState;
 use matrix_sdk_ui::sync_service::{State, SyncService};
 use tokio::sync::watch;
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, sleep_until};
 
 use super::{RoomsError, RoomsState};
 use crate::api::rooms::SyncStatus;
@@ -25,6 +26,10 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// [`INITIAL_BACKOFF`]. Shorter runs do not reset the backoff, because `start()` reports
 /// `Running` at once, before the first failure of a retry loop shows up.
 const STABLE_AFTER: Duration = Duration::from_secs(60);
+/// No sync response for this long is a stall. The server answers an idle long poll after 30 s
+/// (the SDK's poll timeout, which `SyncService` does not let us change), so the margin covers a
+/// slow network without flagging a healthy idle server.
+const STALL_AFTER: Duration = Duration::from_secs(40);
 
 /// Builds and starts the `SyncService` and publishes its state as `RoomsEvt::SyncState`.
 pub(super) async fn start(state: &RoomsState, ctx: &CoreCtx) {
@@ -131,57 +136,203 @@ pub(super) async fn watch_client(
     }
 }
 
-/// Publishes every state of `service` until `stop` replaces it in `state.sync`. After an
-/// error it waits, then starts the service again.
+/// What the sync service reports, reduced to what the status needs.
+#[derive(Debug, Clone, PartialEq)]
+enum Phase {
+    Idle,
+    Running,
+    Offline,
+    Error(String),
+}
+
+fn phase(state: State) -> Phase {
+    match state {
+        State::Idle | State::Terminated => Phase::Idle,
+        State::Running => Phase::Running,
+        State::Offline => Phase::Offline,
+        State::Error(err) => Phase::Error(err.to_string()),
+    }
+}
+
+/// Publishes every state of `service` until `stop` replaces it in `state.sync`, and watches the
+/// sync responses (see [`run_status`]). After an error it waits, then starts the service again.
 async fn watch_states(
     service: Arc<SyncService>,
-    mut states: impl Stream<Item = State> + Unpin,
+    states: impl Stream<Item = State> + Unpin,
     mut current: watch::Receiver<Option<Arc<SyncService>>>,
     ctx: CoreCtx,
 ) {
+    let phases = states.map(phase);
+    let beats = responses(&service);
+    let gone = replaced(&mut current, &service);
+    let restart = || {
+        let service = Arc::clone(&service);
+        async move { service.start().await }
+    };
+    run_status(
+        phases,
+        beats,
+        gone,
+        restart,
+        |status| publish(&ctx, status),
+        STALL_AFTER,
+    )
+    .await;
+}
+
+/// One item per successful sync response. The room list service sets its state after every
+/// response (also an empty one, also when the state stays `Running`), and its subscriber wakes
+/// on each set. The failure states are no response, and `Init` is the state before the first.
+fn responses(service: &SyncService) -> impl Stream<Item = ()> + Unpin + use<> {
+    let states = service.room_list_service().state();
+    Box::pin(states.filter_map(|state| {
+        std::future::ready(
+            matches!(
+                state,
+                RoomListState::SettingUp | RoomListState::Recovering | RoomListState::Running
+            )
+            .then_some(()),
+        )
+    }))
+}
+
+/// Turns the service phases and the sync responses into published [`SyncStatus`]es:
+/// the phases as they come, plus `Connecting` until the first response and `Stalled` when
+/// `stall_after` passes after a response (or after a restart) without the next. Runs until
+/// `gone` resolves. After an error it waits, then calls `restart`.
+async fn run_status<R: Future<Output = ()>>(
+    mut phases: impl Stream<Item = Phase> + Unpin,
+    mut beats: impl Stream<Item = ()> + Unpin,
+    gone: impl Future<Output = ()>,
+    restart: impl Fn() -> R,
+    emit: impl Fn(SyncStatus),
+    stall_after: Duration,
+) {
+    tokio::pin!(gone);
     let mut backoff = INITIAL_BACKOFF;
     let mut running_since = None;
+    let mut health = Health::new(stall_after);
+    let mut beats_open = true;
     loop {
-        // Biased: once `stop` has replaced the service, its Idle state must not be published here.
-        let state = tokio::select! {
+        let deadline = health.deadline;
+        // Biased: once `stop` has replaced the service, its Idle state must not be published
+        // here. A phase comes before a response: `Running` is set before the request is sent.
+        let status = tokio::select! {
             biased;
-            () = replaced(&mut current, &service) => return,
-            next = states.next() => match next {
-                Some(state) => state,
+            () = &mut gone => return,
+            next = phases.next() => match next {
+                Some(phase) => match phase {
+                    Phase::Idle => Some(health.down(SyncStatus::Idle)),
+                    Phase::Running => {
+                        running_since = Some(Instant::now());
+                        health.running(Instant::now())
+                    }
+                    Phase::Offline => Some(health.down(SyncStatus::Offline)),
+                    Phase::Error(message) => {
+                        if running_since
+                            .take()
+                            .is_some_and(|since: Instant| since.elapsed() >= STABLE_AFTER)
+                        {
+                            backoff = INITIAL_BACKOFF;
+                        }
+                        let delay = backoff;
+                        backoff = next_backoff(delay);
+                        emit(health.down(SyncStatus::Error {
+                            message,
+                            retry_in_ms: Some(
+                                u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+                            ),
+                        }));
+                        tokio::select! {
+                            biased;
+                            () = &mut gone => return,
+                            () = sleep(delay) => {}
+                        }
+                        restart().await;
+                        None
+                    }
+                },
                 None => return,
             },
+            beat = beats.next(), if beats_open => {
+                if beat.is_none() {
+                    beats_open = false;
+                }
+                health.beat(Instant::now())
+            }
+            () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
+                health.stalled()
+            }
         };
-        match state {
-            State::Idle | State::Terminated => publish(&ctx, SyncStatus::Idle),
-            State::Running => {
-                running_since = Some(Instant::now());
-                publish(&ctx, SyncStatus::Running);
-            }
-            State::Offline => publish(&ctx, SyncStatus::Offline),
-            State::Error(err) => {
-                if running_since
-                    .take()
-                    .is_some_and(|since: Instant| since.elapsed() >= STABLE_AFTER)
-                {
-                    backoff = INITIAL_BACKOFF;
-                }
-                let delay = backoff;
-                backoff = next_backoff(delay);
-                publish(
-                    &ctx,
-                    SyncStatus::Error {
-                        message: err.to_string(),
-                        retry_in_ms: Some(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX)),
-                    },
-                );
-                tokio::select! {
-                    biased;
-                    () = replaced(&mut current, &service) => return,
-                    () = sleep(delay) => {}
-                }
-                service.start().await;
-            }
+        if let Some(status) = status {
+            emit(status);
         }
+    }
+}
+
+/// What the sync responses say about the connection, as the status to publish.
+struct Health {
+    stall_after: Duration,
+    /// A response arrived since the watcher started.
+    responded: bool,
+    /// The last status published, to publish a change only.
+    last: Option<SyncStatus>,
+    /// When the stall is reported, if no response comes before: `stall_after` after the last
+    /// response, or after the service (re)started once it has responded.
+    deadline: Option<Instant>,
+}
+
+impl Health {
+    fn new(stall_after: Duration) -> Self {
+        Self {
+            stall_after,
+            responded: false,
+            last: None,
+            deadline: None,
+        }
+    }
+
+    /// Publishes `status` unless it is the last one published.
+    fn show(&mut self, status: SyncStatus) -> Option<SyncStatus> {
+        if self.last.as_ref() == Some(&status) {
+            return None;
+        }
+        self.last = Some(status.clone());
+        Some(status)
+    }
+
+    /// The service is running. A degraded status stays until a response proves the way back.
+    fn running(&mut self, now: Instant) -> Option<SyncStatus> {
+        self.deadline = self.responded.then(|| now + self.stall_after);
+        if self.last.as_ref().is_some_and(SyncStatus::is_degraded) {
+            return None;
+        }
+        self.show(if self.responded {
+            SyncStatus::Running
+        } else {
+            SyncStatus::Connecting
+        })
+    }
+
+    /// A sync response arrived.
+    fn beat(&mut self, now: Instant) -> Option<SyncStatus> {
+        self.responded = true;
+        self.deadline = Some(now + self.stall_after);
+        self.show(SyncStatus::Running)
+    }
+
+    /// No response for `stall_after`.
+    fn stalled(&mut self) -> Option<SyncStatus> {
+        self.deadline = None;
+        self.show(SyncStatus::Stalled)
+    }
+
+    /// The service stopped, went offline or failed: `status` replaces whatever was shown, and
+    /// no stall is reported until it runs again.
+    fn down(&mut self, status: SyncStatus) -> SyncStatus {
+        self.deadline = None;
+        self.last = Some(status.clone());
+        status
     }
 }
 
@@ -270,6 +421,171 @@ mod tests {
                 .collect();
 
         assert_eq!(delays, [1, 2, 4, 8, 16, 32, 60, 60]);
+    }
+
+    /// The inputs and outputs of a [`run_status`] task driven by hand.
+    struct Harness {
+        phases: tokio::sync::mpsc::UnboundedSender<Phase>,
+        beats: tokio::sync::mpsc::UnboundedSender<()>,
+        statuses: tokio::sync::mpsc::UnboundedReceiver<SyncStatus>,
+        restarts: Arc<std::sync::atomic::AtomicUsize>,
+        gone: Option<tokio::sync::oneshot::Sender<()>>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    fn from_channel<T: Send + 'static>(
+        rx: tokio::sync::mpsc::UnboundedReceiver<T>,
+    ) -> impl Stream<Item = T> + Unpin {
+        Box::pin(futures_util::stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|item| (item, rx))
+        }))
+    }
+
+    fn harness() -> Harness {
+        let (phases, phases_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (beats, beats_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (out, statuses) = tokio::sync::mpsc::unbounded_channel();
+        let (gone, gone_rx) = tokio::sync::oneshot::channel::<()>();
+        let restarts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&restarts);
+        let task = tokio::spawn(run_status(
+            from_channel(phases_rx),
+            from_channel(beats_rx),
+            async move {
+                let _ = gone_rx.await;
+            },
+            move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                std::future::ready(())
+            },
+            move |status| {
+                let _ = out.send(status);
+            },
+            STALL_AFTER,
+        ));
+        Harness {
+            phases,
+            beats,
+            statuses,
+            restarts,
+            gone: Some(gone),
+            task,
+        }
+    }
+
+    impl Harness {
+        /// The next status. With paused time, the clock jumps to it when everything idles.
+        async fn next(&mut self) -> SyncStatus {
+            self.statuses.recv().await.expect("status")
+        }
+
+        /// Lets the task run, then reports whether it published something.
+        async fn quiet(&mut self) -> bool {
+            for _ in 0..8 {
+                tokio::task::yield_now().await;
+            }
+            self.statuses.try_recv().is_err()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stall_is_published_after_the_silence_and_cleared_by_the_next_response() {
+        let mut h = harness();
+
+        h.phases.send(Phase::Running).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Connecting);
+        h.beats.send(()).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Running);
+
+        // A response inside the window moves the deadline, and publishes nothing.
+        tokio::time::advance(STALL_AFTER - Duration::from_secs(1)).await;
+        h.beats.send(()).unwrap();
+        assert!(h.quiet().await);
+
+        let silent_since = Instant::now();
+        assert_eq!(h.next().await, SyncStatus::Stalled);
+        assert_eq!(silent_since.elapsed(), STALL_AFTER);
+        // Reported once, not again.
+        tokio::time::advance(STALL_AFTER * 3).await;
+        assert!(h.quiet().await);
+
+        h.beats.send(()).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Running);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_stall_before_the_first_response_only_connecting() {
+        let mut h = harness();
+
+        h.phases.send(Phase::Running).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Connecting);
+        tokio::time::advance(STALL_AFTER * 10).await;
+
+        // A slow first sync is not an outage: still waiting, nothing more published.
+        assert!(h.quiet().await);
+        h.beats.send(()).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Running);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn error_restarts_after_the_backoff_and_degraded_stays_until_a_response() {
+        let mut h = harness();
+        h.phases.send(Phase::Running).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Connecting);
+        h.beats.send(()).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Running);
+
+        h.phases.send(Phase::Error("boom".to_owned())).unwrap();
+        let failed = Instant::now();
+        assert_eq!(
+            h.next().await,
+            SyncStatus::Error {
+                message: "boom".to_owned(),
+                retry_in_ms: Some(1_000),
+            }
+        );
+        // The restart waits for the backoff, and the idle watchdog does not fire meanwhile.
+        tokio::time::advance(INITIAL_BACKOFF + Duration::from_millis(1)).await;
+        assert!(h.quiet().await);
+        assert!(failed.elapsed() >= INITIAL_BACKOFF);
+        assert_eq!(h.restarts.load(Ordering::SeqCst), 1);
+
+        // Running again says nothing about the server: the error stays shown.
+        h.phases.send(Phase::Running).unwrap();
+        assert!(h.quiet().await);
+        h.beats.send(()).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Running);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_ends_the_watch_without_a_late_status() {
+        let mut h = harness();
+        h.phases.send(Phase::Running).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Connecting);
+        h.beats.send(()).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Running);
+
+        drop(h.gone.take());
+        (&mut h.task).await.unwrap();
+        tokio::time::advance(STALL_AFTER * 2).await;
+
+        assert!(h.quiet().await);
+    }
+
+    #[test]
+    fn degraded_statuses_are_the_unreachable_ones() {
+        assert!(SyncStatus::Stalled.is_degraded());
+        assert!(SyncStatus::Offline.is_degraded());
+        assert!(
+            SyncStatus::Error {
+                message: String::new(),
+                retry_in_ms: None
+            }
+            .is_degraded()
+        );
+        assert!(!SyncStatus::Running.is_degraded());
+        assert!(!SyncStatus::Connecting.is_degraded());
+        assert!(!SyncStatus::Idle.is_degraded());
     }
 
     #[test]
