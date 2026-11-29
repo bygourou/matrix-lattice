@@ -65,16 +65,17 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
   (codecs, location warning, no auto-update in v1: release.yml still enables `updater`, turn it off in 9.8).
 - main = `20b6435`+: merged font family override (applies at next start), muted room no ring, redactor
   name, stale Accept cards. `tools/merge-lane` now tolerates tester reports left uncommitted on main.
-- Running (2026-11-29 ~04:00):
-  - pilot `01a224e0-7dda-…` (`plan/pilots/perf1.md`): performance round in `lattice-w11` `ws/rel-perf`.
-  - Haiku `lattice-w12` `ws/rel-flaky`: logout flakes fixed (4c4a49b); now login_pushes/watcher_pushes.
-  - Haiku `lattice-w8` `ws/rel-ui2`: thread-view moderator Remove, user menu fits at 800 px, location tabs at 700 px.
-  - sonnet `lattice-w15` `ws/rel-location`: live location position updates, Stop sharing, expiry, drive
-    restart keeps the position env.
-  - sonnet `lattice-rel-font` `ws/rel-redact-live`: live redaction shows "removed by X: reason" without restart.
-  - Re-test results (R-rel2 rows): screen share tile ok both sides, Leave at 700 px ok, EW<->Lattice call ok
-    (EW uses Element Call exclusively, so legacy 1:1 interop is still untested: needs an EW config without
-    `use_exclusively`), EW sees the beacon (I6).
+- Running (2026-11-29 ~07:30, after a 5-hour quota stop at 04:30):
+  - sonnet `lattice-w15` `ws/rel-location`: live location updates, Stop sharing, expiry, drive restart env.
+  - sonnet `lattice-rel-font` `ws/rel-redact-live`: live redaction shows "removed by X: reason".
+  - pilot `01a225f6-cdac-…` (`plan/pilots/resilience1.md`, Em's request): fault proxy `tools/faultproxy`
+    (`lattice-w11` `ws/rel-faults`), testers in `plan/live-qa/resilience.md`, fixes `lattice-w12`
+    `ws/rel-res-<n>` (based on ws/rel-faults: merge ws/rel-faults first).
+- Merged ~07:20: perf round (`ws/rel-perf`: backfill page = one tiles sync, link-free bodies skipped, e2e
+  restart hang), all extras flakes (`ws/rel-flaky`), user menu / thread Remove / location tabs (`ws/rel-ui2`).
+  Perf left (file:line in the pilot report, perf1 session): 10k-room new event ~17 ms (tiles/update.rs:121,362),
+  call video frame copy (call/mod.rs:477), composer draft save copies attachments (composer/mod.rs:848),
+  search resends whole list (search/mod.rs:525).
 - Merged: live-check pilot's 5 branches (`d83745f`): call layout fixes, moderator Remove, MatrixRTC member
   events hidden + declined/hangup notices, live-location reason, screen-share tile. Passed live: SAS 5/5,
   search, autocorrect, lobby preview, Lattice<->EW messages/E2EE/SAS/voice call/group call.
