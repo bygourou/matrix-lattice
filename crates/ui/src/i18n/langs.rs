@@ -31,6 +31,7 @@ pub struct Language {
 
 /// The English sources. The pseudo-locale is a transform of these, not a copy of files.
 const ENGLISH: &[(&str, &str)] = &[
+    ("rel.ftl", include_str!("../../../../i18n/en/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/en/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/en/w6.ftl")),
     ("w8.ftl", include_str!("../../../../i18n/en/w8.ftl")),
@@ -136,6 +137,7 @@ const FI: &[(&str, &str)] = &[
 ];
 
 const FR: &[(&str, &str)] = &[
+    ("rel.ftl", include_str!("../../../../i18n/fr/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/fr/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/fr/w6.ftl")),
     ("w8.ftl", include_str!("../../../../i18n/fr/w8.ftl")),
