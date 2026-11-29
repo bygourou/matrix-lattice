@@ -1596,6 +1596,8 @@ pub fn application(
     host: Host,
 ) -> iced::Application<impl iced::Program<Theme = iced::Theme>> {
     let settings = window_settings(&host.window);
+    // The text family is fixed before any text is drawn (see `theme::fonts::set_text_family`).
+    theme::fonts::set_text_family(host.system_font.as_deref());
     let host = Mutex::new(Some(host));
     iced::application(
         move || {
@@ -1623,7 +1625,7 @@ fn app_settings() -> iced::Settings {
     iced::Settings {
         id: Some(brand::APP_ID.to_owned()),
         fonts: theme::fonts::bundled(),
-        default_font: theme::fonts::SANS,
+        default_font: theme::fonts::text_font(),
         ..iced::Settings::default()
     }
 }

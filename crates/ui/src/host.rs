@@ -304,6 +304,10 @@ pub struct Host {
     pub accounts: Option<AccountsPort>,
     /// Window settings read at start-up.
     pub window: WindowInit,
+    /// The system font family the whole app renders with, read at start-up (Appearance, "Use a
+    /// system font"). `None` for the bundled font. Read before the window opens: a change applies
+    /// on the next start.
+    pub system_font: Option<String>,
     /// Host events (tray, second instance). Taken once by the subscription.
     pub events: Mutex<Option<mpsc::UnboundedReceiver<HostEvent>>>,
     /// Called on every move or resize of the main window.
@@ -444,6 +448,7 @@ impl Default for Host {
                 maximised: false,
                 start_hidden: false,
             },
+            system_font: None,
             events: Mutex::new(None),
             on_geometry: Arc::new(|_| {}),
             on_unread: Arc::new(|_, _| {}),
