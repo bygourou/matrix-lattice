@@ -67,8 +67,8 @@ errors, TCP resets, stalls, bandwidth caps. The app uses sliding sync (`POST ...
   `"error_status":[502,503,504],"reset_rate":0.0,"stall":false,"bandwidth_kbps":20}]}`
   `stall` holds the request until the client closes it or the rules change (then it is handled by the new rules).
 - Bypasses the proxy: MAS (http://localhost:18080: OIDC sign-in, token refresh, account page) and the browser step
-  (`login`). The issuer in `auth_metadata` is `http://localhost:18080/` and the SDK checks it against the token
-  endpoint, so proxying MAS would need an issuer rewrite: not done. `down` therefore does not stop token refresh.
+  (`login`). The issuer in `auth_metadata` is `http://localhost:18080/` and is also baked into the tokens and
+  the registered client, so proxying MAS means an issuer rewrite (OIDC mismatch risk): not done. `down` therefore does not stop token refresh.
   Livekit media (UDP/7880) is not proxied either; only the `/livekit/jwt` call is.
 - Stop: `tools/faultproxy stop` at the end, and `tools/drive stop <name> --fresh` (only your own sessions).
   A restarted app (`tools/drive restart <name>`) keeps the proxy URL it signed in with.
