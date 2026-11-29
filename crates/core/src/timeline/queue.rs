@@ -1,7 +1,12 @@
 //! Send queue: retry and cancel of local echoes (W3.2b), and the watch on queue errors.
 
-use matrix_sdk::send_queue::SendHandle;
+use std::collections::HashMap;
+use std::time::Duration;
+
+use matrix_sdk::ruma::OwnedRoomId;
+use matrix_sdk::send_queue::{RoomSendQueueUpdate, SendHandle, SendQueueUpdate};
 use tokio::sync::broadcast::error::RecvError;
+use tokio::task::JoinSet;
 
 use crate::api::timeline::{EventKey, TimelineEvt};
 use crate::api::{Area, ErrorKind, Event, RequestId, RoomId};
@@ -55,9 +60,29 @@ pub(super) fn start(ctx: &CoreCtx) {
     ctx.replace_task("timeline.queue_client", task.abort_handle());
 }
 
-/// Starts reporting the client's send queue errors: each one disables the queue, so each
-/// emits `SendQueue { enabled: false }`. Registered under `timeline.queue_errors`; a later
-/// call replaces the watch. Does nothing without a logged-in client.
+/// Delay before the first automatic re-enable of a room's queue after a recoverable error.
+#[cfg(not(test))]
+const RETRY_BASE: Duration = Duration::from_secs(2);
+#[cfg(test)]
+const RETRY_BASE: Duration = Duration::from_millis(20);
+/// Longest delay between two automatic re-enables of the same room.
+const RETRY_MAX: Duration = Duration::from_secs(15);
+
+/// Delay before the re-enable that follows the `failures`-th recoverable error in a row.
+fn retry_delay(failures: u32) -> Duration {
+    RETRY_BASE
+        .saturating_mul(1 << failures.saturating_sub(1).min(8))
+        .min(RETRY_MAX)
+}
+
+/// Starts reporting the client's send queue errors: each one disables the room's queue, so each
+/// emits `SendQueue { enabled: false }`. A recoverable error (network down, 5xx, 429) leaves the
+/// echoes queued but the SDK does not send them again until the queue is re-enabled: this watch
+/// re-enables it after a growing delay, so messages sent while offline go out by themselves once
+/// the server answers again. The delay restarts after a successful send. An unrecoverable error
+/// wedges its echo: that one waits for the user's Retry. Registered under
+/// `timeline.queue_errors`; a later call replaces the watch. Does nothing without a logged-in
+/// client.
 pub(super) async fn start_error_watch(ctx: &CoreCtx) {
     let Some(client) = ctx.client() else {
         // Logged out: the previous account's watch must not outlive it.
@@ -65,22 +90,67 @@ pub(super) async fn start_error_watch(ctx: &CoreCtx) {
         return;
     };
     let mut errors = client.send_queue().subscribe_errors();
+    let mut updates = client.send_queue().subscribe();
     let watch_ctx = ctx.clone();
     let task = tokio::spawn(async move {
+        // Recoverable errors in a row, per room. The pending re-enables end with this task.
+        let mut failures: HashMap<OwnedRoomId, u32> = HashMap::new();
+        let mut reenables = JoinSet::new();
         loop {
-            match errors.recv().await {
-                Ok(error) => watch_ctx.emit(Event::Timeline(TimelineEvt::SendQueue {
-                    room: RoomId::from(error.room_id.to_string()),
-                    enabled: false,
-                })),
-                Err(RecvError::Lagged(missed)) => {
-                    tracing::warn!(missed, "send queue errors were missed");
-                }
-                Err(RecvError::Closed) => break,
+            tokio::select! {
+                error = errors.recv() => match error {
+                    Ok(error) => {
+                        let room = RoomId::from(error.room_id.to_string());
+                        watch_ctx.emit(Event::Timeline(TimelineEvt::SendQueue {
+                            room: room.clone(),
+                            enabled: false,
+                        }));
+                        if error.is_recoverable {
+                            let count = failures.entry(error.room_id.clone()).or_insert(0);
+                            *count = count.saturating_add(1);
+                            let delay = retry_delay(*count);
+                            let client = client.clone();
+                            let ctx = watch_ctx.clone();
+                            reenables.spawn(async move {
+                                tokio::time::sleep(delay).await;
+                                reenable(&ctx, &client, &error.room_id, room);
+                            });
+                        }
+                    }
+                    Err(RecvError::Lagged(missed)) => {
+                        tracing::warn!(missed, "send queue errors were missed");
+                    }
+                    Err(RecvError::Closed) => break,
+                },
+                update = updates.recv() => match update {
+                    Ok(SendQueueUpdate {
+                        room_id,
+                        update: RoomSendQueueUpdate::SentEvent { .. },
+                    }) => {
+                        failures.remove(&room_id);
+                    }
+                    Ok(_) => {}
+                    Err(RecvError::Lagged(_)) => failures.clear(),
+                    Err(RecvError::Closed) => break,
+                },
+                Some(_) = reenables.join_next(), if !reenables.is_empty() => {}
             }
         }
     });
     ctx.replace_task("timeline.queue_errors", task.abort_handle());
+}
+
+/// Turns the queue of `room_id` back on, which sends its waiting echoes again, in order.
+fn reenable(ctx: &CoreCtx, client: &matrix_sdk::Client, room_id: &OwnedRoomId, room: RoomId) {
+    let Some(sdk_room) = client.get_room(room_id) else {
+        return;
+    };
+    tracing::info!(room = %room_id, "re-enabling the send queue after a recoverable error");
+    sdk_room.send_queue().set_enabled(true);
+    ctx.emit(Event::Timeline(TimelineEvt::SendQueue {
+        room,
+        enabled: true,
+    }));
 }
 
 /// The SDK room of `room`, for its own send queue.
@@ -155,7 +225,7 @@ async fn abort_echo(
 mod tests {
     use std::pin::pin;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
     use futures_util::StreamExt;
@@ -488,6 +558,84 @@ mod tests {
                 enabled: false,
             })),
             "the queue error was not reported for its room"
+        );
+    }
+
+    /// The homeserver is down: a 5xx, which the SDK treats as recoverable.
+    fn unavailable() -> ResponseTemplate {
+        ResponseTemplate::new(503)
+            .set_body_json(json!({ "errcode": "M_UNKNOWN", "error": "server down" }))
+    }
+
+    #[tokio::test]
+    async fn queued_messages_go_out_once_the_server_is_back() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        server.mock_room_state_encryption().plain().mount().await;
+        // The server is down until the test flips `up`; `delivered` counts accepted sends.
+        let up = Arc::new(AtomicBool::new(false));
+        let delivered = Arc::new(AtomicUsize::new(0));
+        let (is_up, count) = (up.clone(), delivered.clone());
+        server
+            .mock_room_send()
+            .respond_with(move |_: &Request| {
+                if is_up.load(Ordering::SeqCst) {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    sent()
+                } else {
+                    unavailable()
+                }
+            })
+            .mount()
+            .await;
+        start_error_watch(&ctx).await;
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        for body in ["first", "second"] {
+            send::handle(
+                &reg,
+                send::NewText {
+                    request: RequestId::next(),
+                    room: room.clone(),
+                    body: body.to_owned(),
+                    format: TextFormat::Plain,
+                    kind: TextKind::Text,
+                    emoticons: Vec::new(),
+                },
+                &ctx,
+            )
+            .await;
+        }
+        // The first send fails for good (after the SDK's own retries): the queue stops.
+        let stopped = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(
+                evt,
+                Event::Timeline(TimelineEvt::SendQueue { enabled: false, .. })
+            )
+        })
+        .await;
+        assert!(stopped.is_some(), "the queue never stopped");
+        assert_eq!(delivered.load(Ordering::SeqCst), 0);
+
+        // The server comes back. Nobody clicks Retry.
+        up.store(true, Ordering::SeqCst);
+
+        let timeline = registry::current(&reg, &ctx, &room).await.unwrap();
+        let both_sent = |items: &[Arc<TimelineItem>]| {
+            let states = local_states(items);
+            states.len() == 2
+                && states
+                    .iter()
+                    .all(|state| matches!(state, EventSendState::Sent { .. }))
+        };
+        assert!(
+            wait_for(&timeline, both_sent).await,
+            "the queued messages were not sent again by themselves"
+        );
+        assert_eq!(
+            delivered.load(Ordering::SeqCst),
+            2,
+            "each message must be sent exactly once"
         );
     }
 
