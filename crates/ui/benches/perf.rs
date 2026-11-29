@@ -17,6 +17,10 @@
 //! - `timeline_frame_10k` (budget 16.7 ms, 60 fps): one wheel step down the open room of
 //!   10 000 messages (1 to 6 lines each): the frame that takes the wheel, `app.update` on its
 //!   messages, and the next frame.
+//! - `timeline_new_event_10k` (budget 16.7 ms): one new message arrives (`PushBack`) in the open
+//!   room of 10 000 messages, a fifth of which hold a link: the diff and the next frame.
+//! - `timeline_backfill_10k` (budget 100 ms): a page of 20 older messages arrives as 20
+//!   `PushFront` diffs in that room, then one frame.
 //! - `timeline_open_10k` (budget 100 ms): a room switch to the room of 10 000 messages.
 //!
 //! Run: `tools/cargo bench -p ui --bench perf`
@@ -102,9 +106,21 @@ fn main() {
         median_ms: median_ms(&timeline_open_10k()),
         budget_ms: OPEN_10K_BUDGET_MS,
     };
+    let arrive = Budget {
+        name: "timeline_new_event_10k",
+        median_ms: median_ms(&timeline_new_event_10k()),
+        budget_ms: FRAME_BUDGET_MS,
+    };
+    let backfill = Budget {
+        name: "timeline_backfill_10k",
+        median_ms: median_ms(&timeline_backfill_10k()),
+        budget_ms: OPEN_10K_BUDGET_MS,
+    };
     room_switch.print();
     frame.print();
     open.print();
+    arrive.print();
+    backfill.print();
 }
 
 /// The commands the app sent to the core so far are dropped: only the answers matter here.
@@ -436,6 +452,78 @@ fn timeline_frame_10k() -> Vec<Duration> {
         );
         for message in messages {
             let _ = app.update(message);
+        }
+        let _ = frames.frame(&app, &[]);
+        let elapsed = start.elapsed();
+        drain(&mut endpoint);
+        if run >= WARM_UP {
+            timed.push(elapsed);
+        }
+    }
+    timed
+}
+
+/// The open long room with a link in a fifth of its messages, and the frames it was drawn with.
+fn open_long_room_with_links() -> (App, CoreEndpoint, Room, Frames) {
+    let (mut app, mut endpoint) = logged_in();
+    let mut long = Room::new(2, LONG_TIMELINE);
+    for (i, item) in long
+        .timeline
+        .iter_mut()
+        .enumerate()
+        .filter(|(i, _)| i % 5 == 0)
+    {
+        if let TimelineItemKind::Event(event) = &mut item.kind {
+            if let TimelineContent::Message(message) = &mut event.content {
+                message.body = format!("Message {i}: see https://example.org/page/{i} please");
+            }
+        }
+    }
+    let mut frames = Frames::new();
+    let _ = open_room(&mut app, &mut endpoint, &long, &mut frames);
+    (app, endpoint, long, frames)
+}
+
+/// One new message at the end of the open room of 10 000 messages: the diff and the next frame.
+fn timeline_new_event_10k() -> Vec<Duration> {
+    let (mut app, mut endpoint, long, mut frames) = open_long_room_with_links();
+    let mut timed = Vec::with_capacity(SAMPLES);
+    for run in 0..WARM_UP + SAMPLES {
+        let item = message_item(
+            &format!("$new-{run}"),
+            "a new message https://example.org/new",
+        );
+        let start = Instant::now();
+        let _ = app.update(Message::TimelineDiff(
+            long.id.clone(),
+            ListDiff::PushBack(item),
+        ));
+        let _ = frames.frame(&app, &[]);
+        let elapsed = start.elapsed();
+        drain(&mut endpoint);
+        if run >= WARM_UP {
+            timed.push(elapsed);
+        }
+    }
+    timed
+}
+
+/// A page of 20 older messages at the start of the open room of 10 000 messages, one `PushFront`
+/// each, then the next frame.
+fn timeline_backfill_10k() -> Vec<Duration> {
+    let (mut app, mut endpoint, long, mut frames) = open_long_room_with_links();
+    let mut timed = Vec::with_capacity(SAMPLES);
+    for run in 0..WARM_UP + SAMPLES {
+        let start = Instant::now();
+        for i in 0..20 {
+            let item = message_item(
+                &format!("$old-{run}-{i}"),
+                "an older message https://example.org/old",
+            );
+            let _ = app.update(Message::TimelineDiff(
+                long.id.clone(),
+                ListDiff::PushFront(item),
+            ));
         }
         let _ = frames.frame(&app, &[]);
         let elapsed = start.elapsed();
