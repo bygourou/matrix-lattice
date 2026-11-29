@@ -1,13 +1,14 @@
 //! SDK timeline item → `api::timeline::TimelineItem` (W3.1, messages and media; reactions,
 //! receipts and send state included). State events come from `state.rs` (W3.9).
 
+use matrix_sdk::Room;
 use matrix_sdk::ruma::events::room::ImageInfo as SdkImageInfo;
 use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::events::room::message::{
     AudioMessageEventContent, FormattedBody, MessageFormat, MessageType, VideoMessageEventContent,
 };
 use matrix_sdk::ruma::events::sticker::StickerMediaSource;
-use matrix_sdk::ruma::{UInt, UserId as SdkUserId};
+use matrix_sdk::ruma::{EventId as SdkEventId, UInt, UserId as SdkUserId};
 use matrix_sdk_base::crypto::types::events::UtdCause;
 use matrix_sdk_ui::timeline::{
     EmbeddedEvent, EncryptedMessage, EventSendState, EventTimelineItem, InReplyToDetails,
@@ -24,7 +25,7 @@ use crate::api::timeline::{
     TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem,
     VoiceInfo,
 };
-use crate::api::{EventId, MxcUri, UserId};
+use crate::api::{EventId, ListDiff, MxcUri, UserId};
 use crate::crypto::classify_utd;
 
 use super::poll;
@@ -138,6 +139,57 @@ fn redaction_to_vm(event: &EventTimelineItem) -> Option<Redaction> {
         .ok()
         .flatten()?;
     redaction_from_unsigned(&unsigned)
+}
+
+/// Fills `redaction` of the redacted remote events of `diff` that have none. The SDK drops the
+/// JSON of an event it redacts live (`RemoteEventTimelineItem::redact`, matrix-sdk-ui
+/// `event_item/remote.rs`), so `event_to_vm` finds no `unsigned.redacted_because` then. The room's
+/// event cache redacts its copy with `apply_redaction` (matrix-sdk-base `room_info.rs`), which
+/// keeps the redaction event in `unsigned.redacted_because`: that copy is read back here.
+/// A local echo (`redaction_pending`) is left alone, the event cache does not know it yet.
+pub(super) async fn fill_redactions(room: &Room, diff: &mut ListDiff<TimelineItem>) {
+    let items: Vec<&mut TimelineItem> = match diff {
+        ListDiff::Append(values) | ListDiff::Reset(values) => values.iter_mut().collect(),
+        ListDiff::PushFront(value)
+        | ListDiff::PushBack(value)
+        | ListDiff::Insert { value, .. }
+        | ListDiff::Set { value, .. } => vec![value],
+        _ => return,
+    };
+    let mut cache = None;
+    for item in items {
+        let TimelineItemKind::Event(event) = &mut item.kind else {
+            continue;
+        };
+        let EventKey::Remote(id) = &event.key else {
+            continue;
+        };
+        if !matches!(event.content, TimelineContent::Redacted)
+            || event.redaction.is_some()
+            || event.redaction_pending
+        {
+            continue;
+        }
+        if cache.is_none() {
+            cache = room.event_cache().await.ok();
+        }
+        let Some((cache, _handles)) = &cache else {
+            return;
+        };
+        let Ok(sdk_id) = <&SdkEventId>::try_from(id.as_str()) else {
+            continue;
+        };
+        let found = cache.find_event(sdk_id).await.ok().flatten();
+        event.redaction = found
+            .and_then(|found| {
+                found
+                    .raw()
+                    .get_field::<serde_json::Value>("unsigned")
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|unsigned| redaction_from_unsigned(&unsigned));
+    }
 }
 
 /// The redaction in an `unsigned` object: its sender, and its reason when it is not empty.
