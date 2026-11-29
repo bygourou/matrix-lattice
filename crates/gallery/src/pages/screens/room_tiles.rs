@@ -187,7 +187,11 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
         };
         let doc = Arc::new(parse(&html));
         let id = item.id.clone();
-        let _ = state.update(tiles::Message::Parsed { id, html, doc });
+        let _ = state.update(tiles::Message::Parsed {
+            id,
+            html: html.into_owned(),
+            doc,
+        });
     }
     answer_emoji(&mut state);
     if fixture == "locations_map" {
