@@ -75,6 +75,9 @@ enum Step {
     Restoring,
     /// The login form, or the server picker over it.
     Login,
+    /// A browser login started, the browser not opened yet: the server is being reached (it can
+    /// take long on a slow one). Shows "Connecting…" and Cancel.
+    Connecting,
     /// A browser login: waiting for the user, or the browser did not open and `url` is shown.
     Browser { url: Option<String> },
     /// The session was soft-logged-out: the password signs the same device in again.
@@ -232,7 +235,7 @@ impl State {
                         },
                         request,
                     );
-                    self.step = Step::Browser { url: None };
+                    self.step = Step::Connecting;
                 }
             }
             Message::Oidc => self.oidc_login(false),
@@ -284,7 +287,7 @@ impl State {
             Step::Register => self.register_submit(),
             Step::RegisterStage(stage) => self.stage_submit(&stage),
             Step::Forgot(stage) => self.forgot_submit(stage),
-            Step::Restoring | Step::Browser { .. } | Step::Qr(_) => {}
+            Step::Restoring | Step::Connecting | Step::Browser { .. } | Step::Qr(_) => {}
         }
     }
 
@@ -322,7 +325,7 @@ impl State {
                 },
                 request,
             );
-            self.step = Step::Browser { url: None };
+            self.step = Step::Connecting;
         }
     }
 
@@ -402,7 +405,7 @@ impl State {
     /// Whether a browser login or a QR sign-in runs, and its cancel is not sent yet.
     fn login_running(&self) -> bool {
         match &self.step {
-            Step::Browser { .. } => self.pending.is_some(),
+            Step::Connecting | Step::Browser { .. } => self.pending.is_some(),
             Step::Qr(stage) => self.pending.is_some() && *stage != QrStage::Cancelling,
             _ => false,
         }
@@ -601,7 +604,7 @@ impl State {
         self.confirm.clear();
         match self.step {
             Step::Restoring => self.show_login(),
-            Step::Browser { .. } => self.step = Step::Login,
+            Step::Connecting | Step::Browser { .. } => self.step = Step::Login,
             Step::Qr(_) => {
                 self.qr_reset();
                 self.step = Step::Login;
@@ -760,6 +763,7 @@ impl fmt::Debug for Step {
         match self {
             Step::Restoring => f.write_str("Restoring"),
             Step::Login => f.write_str("Login"),
+            Step::Connecting => f.write_str("Connecting"),
             Step::Browser { url } => f.debug_struct("Browser").field("url", url).finish(),
             Step::SoftLogout { account } => f
                 .debug_struct("SoftLogout")
@@ -1086,7 +1090,65 @@ mod tests {
             }
             other => panic!("expected an SSO login, got {other:?}"),
         }
+        assert_eq!(state.step, Step::Connecting);
+    }
+
+    #[test]
+    fn browser_login_shows_connecting_until_the_browser_wait() {
+        let mut state = at_login(info(
+            vec![LoginFlow::Password],
+            Some("https://auth.example.org"),
+        ));
+        let _ = state.update(Message::Oidc);
+        let login = sent_request(&mut state);
+        assert_eq!(state.step, Step::Connecting);
+        assert!(state.login_running());
+
+        state.on_event(&Event::Session(SessionEvt::LoginWaitingForBrowser {
+            request: login,
+        }));
         assert_eq!(state.step, Step::Browser { url: None });
+    }
+
+    #[test]
+    fn cancel_while_connecting_cancels_the_login_and_returns_to_the_form() {
+        let mut state = at_login(info(
+            vec![LoginFlow::Password],
+            Some("https://auth.example.org"),
+        ));
+        let _ = state.update(Message::Oidc);
+        let login = sent_request(&mut state);
+
+        let _ = state.update(Message::CancelBrowser);
+        assert_eq!(
+            state.take_outbox(),
+            vec![Command::Session(SessionCmd::CancelLogin { login })]
+        );
+        state.on_event(&Event::Session(SessionEvt::LoginCancelled {
+            request: login,
+        }));
+        assert_eq!(state.step, Step::Login);
+        assert_eq!(state.pending, None);
+    }
+
+    #[test]
+    fn picker_continue_shows_the_check_until_the_answer() {
+        let mut state = at_login(password_and_sso());
+        let _ = state.update(Message::OpenPicker);
+        let _ = state.update(Message::PickerChanged("slow.example.org".to_owned()));
+        let _ = state.update(Message::PickerSubmit);
+        let request = sent_request(&mut state);
+        assert_eq!(state.picker_request(), Some(request));
+
+        // Cancel closes the picker; the late answer changes nothing.
+        let before = state.info.clone();
+        let _ = state.update(Message::PickerCancel);
+        state.on_event(&Event::Session(SessionEvt::ServerInfo {
+            request,
+            info: info(vec![LoginFlow::Password], None),
+        }));
+        assert!(state.picker.is_none());
+        assert_eq!(state.info, before);
     }
 
     #[test]

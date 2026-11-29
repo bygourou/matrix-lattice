@@ -34,8 +34,8 @@ pub fn info(fixture: &str) -> ServerInfo {
                 },
             ],
         ),
-        "login_oidc" | "qr_waiting" | "qr_code" | "qr_check_code" | "qr_approval"
-        | "qr_unsupported" => (
+        "login_oidc" | "connecting" | "qr_waiting" | "qr_code" | "qr_check_code"
+        | "qr_approval" | "qr_unsupported" => (
             HOMESERVER.to_owned(),
             Some("https://account.matrix.org".to_owned()),
             vec![LoginFlow::Password],

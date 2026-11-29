@@ -20,7 +20,8 @@ const OWN_USER: &str = "@em:example.org";
 const OWN_NAME: &str = "Em";
 
 /// The page, with fixtures `default` (running, every crypto step done), `offline` (the sync
-/// is offline), `error` (the sync failed), `verify` (this device is not verified), `recovery`
+/// is offline), `error` (the sync failed), `stalled` (the server stopped answering: same bar),
+/// `connecting` (waiting for the first answer: no bar), `verify` (this device is not verified), `recovery`
 /// (recovery is not set up), `right_panel_open` (the right panel is open), `toasts` (three
 /// toasts), `user_menu_open` (the user menu is open) and `user_menu_accounts` (the user menu open
 /// over three accounts: the one shown, one with unread messages, one with a highlight; "Add account"
@@ -32,6 +33,8 @@ pub fn page() -> Page {
             "default",
             "offline",
             "error",
+            "stalled",
+            "connecting",
             "verify",
             "recovery",
             "right_panel_open",
@@ -163,6 +166,18 @@ mod tests {
     fn error_shows_the_offline_banner() {
         let out = dump("error");
         assert!(out.contains("Offline"), "{out}");
+    }
+
+    #[test]
+    fn stalled_shows_the_offline_banner() {
+        let out = dump("stalled");
+        assert!(out.contains("Offline"), "{out}");
+    }
+
+    #[test]
+    fn connecting_shows_no_offline_banner() {
+        let out = dump("connecting");
+        assert!(!out.contains("Offline"), "{out}");
     }
 
     #[test]

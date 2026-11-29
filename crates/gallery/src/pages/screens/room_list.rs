@@ -4,7 +4,7 @@
 //! `lattice_core::api` data; no network.
 
 use iced::{Element, Point};
-use lattice_core::api::rooms::{RoomListFilter, RoomsCmd};
+use lattice_core::api::rooms::{RoomListFilter, RoomsCmd, SyncStatus};
 use lattice_core::api::{Area, Command, ErrorKind, Event, ListDiff, RoomId, RoomsEvt};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
@@ -18,7 +18,9 @@ use crate::registry::{Page, PageMsg, PageView};
 /// The page, with fixtures `default`, `selected` (the second row selected), `filtered` (the
 /// Unread chip selected), `context_menu` (the context menu open on the first row),
 /// `leave_confirm` (the leave confirmation open on the first row), `long` (500 rows, to check
-/// that only the visible rows are drawn), `empty` (no rows), `streamer` (the default rows with
+/// that only the visible rows are drawn), `empty` (no rows), `syncing` (no rows yet, the first
+/// sync response is awaited: spinner and "Syncing…"), `syncing_cached` (rows from the cache while
+/// the sync connects: no placeholder), `streamer` (the default rows with
 /// the Streamer mode on: no names, no avatars, no previews), and the "Add to space" dialog of the
 /// first row: `space_picker` (loaded), `space_picker_move` ("Move to space", the list's space
 /// left out), `space_picker_loading`, `space_picker_empty` (no space to add to) and
@@ -34,6 +36,8 @@ pub fn page() -> Page {
             "leave_confirm",
             "long",
             "empty",
+            "syncing",
+            "syncing_cached",
             "streamer",
             "space_picker",
             "space_picker_move",
@@ -53,6 +57,9 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     let rooms = fixtures::rooms(fixture);
     let first = rooms.first().map(|room| room.id.clone());
     let _ = state.on_diff(ListDiff::Reset(rooms));
+    if matches!(fixture, "syncing" | "syncing_cached") {
+        state.on_event(&Event::Rooms(RoomsEvt::SyncState(SyncStatus::Connecting)));
+    }
     if fixture == "selected" {
         let _ = state.update(Message::SelectNext);
         let _ = state.update(Message::SelectNext);
@@ -295,6 +302,25 @@ mod tests {
         let out = dump("long");
         assert!(out.contains("Room 0"), "{out}");
         assert!(!out.contains("Room 499"), "{out}");
+    }
+
+    #[test]
+    fn syncing_empty_list_says_syncing() {
+        let out = dump("syncing");
+        assert!(out.contains("Syncing…"), "{out}");
+    }
+
+    #[test]
+    fn syncing_with_cached_rooms_keeps_the_rows_and_no_placeholder() {
+        let out = dump("syncing_cached");
+        assert!(out.contains("Alice Martin"), "{out}");
+        assert!(!out.contains("Syncing…"), "{out}");
+    }
+
+    #[test]
+    fn empty_list_says_nothing_once_sync_runs() {
+        let out = dump("empty");
+        assert!(!out.contains("Syncing…"), "{out}");
     }
 
     #[test]

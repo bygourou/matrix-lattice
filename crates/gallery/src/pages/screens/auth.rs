@@ -16,6 +16,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// The page, with fixtures `restoring` (the saved session is being looked up), `login`,
 /// `login_long`, `login_oidc`, `login_empty`, `login_sso`, `login_offline` (the server cannot
 /// be reached), `login_error` (wrong credentials), `picker` (the server picker is open),
+/// `picker_busy` (the server check is slow: the button says "Connecting…"), `connecting` (Continue
+/// pressed on an OIDC server, the browser not open yet: "Connecting…" and Cancel),
 /// `browser` (waiting for the browser), `browser_failed` (the URL to copy), the sign-in hint
 /// `login_hint_empty` (nothing typed), `login_hint_username` (the username only) and
 /// `login_hint_password` (the password only),
@@ -46,6 +48,8 @@ pub fn page() -> Page {
             "login_hint_username",
             "login_hint_password",
             "picker",
+            "picker_busy",
+            "connecting",
             "browser",
             "browser_failed",
             "soft_logout",
@@ -122,6 +126,12 @@ fn steps(fixture: &str) -> Vec<Message> {
             Message::OpenPicker,
             Message::PickerChanged(GALLERY_SERVER.to_owned()),
         ],
+        "picker_busy" => vec![
+            Message::OpenPicker,
+            Message::PickerChanged(GALLERY_SERVER.to_owned()),
+            Message::PickerSubmit,
+        ],
+        "connecting" => vec![Message::Oidc],
         "browser" | "browser_failed" => vec![Message::Sso(None)],
         "register" => vec![Message::OpenRegister],
         "register_mismatch" => register_form("other"),
@@ -190,6 +200,10 @@ fn answer(command: &Command, fixture: &str) -> Option<Event> {
             _ => SessionEvt::LoginRequired { request: *request },
         },
         Command::Session(SessionCmd::FetchServerInfo { request, server }) => {
+            // The slow server: the check of the typed server never answers.
+            if fixture == "picker_busy" && server.contains(GALLERY_SERVER) {
+                return None;
+            }
             if fixture == "login_offline" || server.contains(UNREACHABLE_SERVER) {
                 return Some(failure(*request, fixtures::unreachable()));
             }
@@ -204,6 +218,10 @@ fn answer(command: &Command, fixture: &str) -> Option<Event> {
         Command::Session(
             SessionCmd::LoginSso { request, .. } | SessionCmd::LoginOidc { request, .. },
         ) => {
+            // The slow server: the browser is not ready yet.
+            if fixture == "connecting" {
+                return None;
+            }
             if fixture == "browser_failed" {
                 SessionEvt::LoginBrowserOpenFailed {
                     request: *request,
@@ -460,6 +478,33 @@ mod tests {
     fn offline_server_shows_the_network_error() {
         let out = dump("login_offline");
         assert!(out.contains("Can't reach the server."), "{out}");
+    }
+
+    #[test]
+    fn continue_on_a_slow_server_shows_connecting_and_cancel() {
+        let out = dump("connecting");
+        for wanted in ["Connecting…", "Cancel"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+        assert!(!out.contains("Go to your browser"), "{out}");
+    }
+
+    #[test]
+    fn cancel_while_connecting_returns_to_the_form() {
+        let out = scripted("connecting", "click \"Cancel\"\n");
+        assert!(out.contains("msg: CancelBrowser"), "{out}");
+        assert!(out.contains("CancelLogin"), "{out}");
+        let after = out.rsplit("CancelLogin").next().unwrap_or_default();
+        assert!(after.contains("Continue"), "{out}");
+        assert!(!after.contains("Connecting…"), "{out}");
+    }
+
+    #[test]
+    fn slow_server_check_shows_connecting_on_the_picker_button() {
+        let out = dump("picker_busy");
+        for wanted in ["Checking the server…", "Connecting…", "Cancel"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
     }
 
     #[test]

@@ -116,6 +116,15 @@ impl State {
                 tracing::debug!("the read marker could not be loaded");
                 Task::none()
             }
+            // The server cannot say that a typing user stopped: while it is unreachable the line
+            // would stay forever. The next typing event from the server brings it back.
+            Event::Rooms(RoomsEvt::SyncState(status))
+                if status.is_degraded() && !self.typing.is_empty() =>
+            {
+                self.typing.clear();
+                self.refresh_derived();
+                Task::none()
+            }
             Event::Timeline(TimelineEvt::Typing { room, users })
                 if self.current() == Some(room) =>
             {

@@ -103,6 +103,27 @@ fn typing_line_hidden_when_typing_display_off() {
 }
 
 #[test]
+fn typing_line_clears_when_the_server_stops_answering() {
+    use lattice_core::api::rooms::SyncStatus;
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let _ = state.on_event(&Event::Timeline(TimelineEvt::Typing {
+        room: RoomId::from("!design:lattice.test"),
+        users: vec![UserId::from("@bob:lattice.test")],
+    }));
+    assert!(state.typing_line_text().is_some());
+
+    let _ = state.on_event(&Event::Rooms(RoomsEvt::SyncState(SyncStatus::Running)));
+    assert!(
+        state.typing_line_text().is_some(),
+        "a healthy sync keeps it"
+    );
+
+    let _ = state.on_event(&Event::Rooms(RoomsEvt::SyncState(SyncStatus::Stalled)));
+    assert!(state.typing_line_text().is_none());
+}
+
+#[test]
 fn typing_line_masks_the_names_in_streamer_mode() {
     use crate::widgets::avatar::set_streamer_mode;
     let mut state = State::default();
