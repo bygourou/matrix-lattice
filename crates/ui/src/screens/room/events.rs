@@ -5,6 +5,9 @@ impl State {
     /// a jump asks for.
     pub(super) fn on_own_event(&mut self, event: &Event) -> Task<Message> {
         self.invite.on_event(event);
+        if let Event::Crypto(evt) = event {
+            self.tiles.on_crypto(evt);
+        }
         match event {
             Event::Timeline(TimelineEvt::ImagePacks { request, packs, .. })
                 if Some(*request) == self.names_request =>

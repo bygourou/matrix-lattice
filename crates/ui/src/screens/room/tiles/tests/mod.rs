@@ -5,6 +5,7 @@ use lattice_core::api::timeline::{
 };
 use std::path::PathBuf;
 
+use lattice_core::api::rooms::{Member, MemberState};
 use lattice_core::api::{Area, ErrorKind, MediaCmd, MediaEvt, MxcUri, RequestId, UserId};
 
 use super::testing::{item, item_with_id};
@@ -400,18 +401,18 @@ fn notice_text_dispatches_the_non_message_contents() {
         }),
     );
     assert_eq!(
-        notice_text(event_of(&unsupported)),
+        notice_text(event_of(&unsupported), &HashMap::new()),
         Some((t!("w6-tile-unsupported"), Some("m.custom".to_owned())))
     );
     assert_eq!(
-        notice_text(event_of(&invalid)),
+        notice_text(event_of(&invalid), &HashMap::new()),
         Some((t!("w6-tile-unsupported"), Some("m.broken".to_owned())))
     );
     assert_eq!(
-        notice_text(event_of(&utd)),
+        notice_text(event_of(&utd), &HashMap::new()),
         Some((t!("w6-tile-utd"), Some("no key".to_owned())))
     );
-    assert_eq!(notice_text(event_of(&text_message)), None);
+    assert_eq!(notice_text(event_of(&text_message), &HashMap::new()), None);
 }
 
 /// A redacted row of `sender`, removed by `by` (with its name and reason, when known).
@@ -431,7 +432,7 @@ fn removed(sender: &str, by: Option<(&str, Option<&str>, Option<&str>)>) -> Time
 
 #[test]
 fn redacted_line_follows_element_wording() {
-    let line = |row: &TimelineItem| notice_text(event_of(row));
+    let line = |row: &TimelineItem| notice_text(event_of(row), &HashMap::new());
     let deleted = Some(("Message deleted".to_owned(), None));
     // No redaction known, or the sender removed it without a reason: plain "Message deleted".
     assert_eq!(line(&removed("@a:x", None)), deleted);
@@ -452,6 +453,48 @@ fn redacted_line_follows_element_wording() {
     assert_eq!(
         line(&removed("@a:x", Some(("@a:x", None, Some("oops"))))),
         Some(("Message removed by @a:x: oops".to_owned(), None))
+    );
+}
+
+#[test]
+fn redacted_line_names_the_redactor_from_the_members() {
+    let names = HashMap::from([("@mod:x".to_owned(), "Mod Name".to_owned())]);
+    let line = |row: &TimelineItem| notice_text(event_of(row), &names);
+    // A member's name replaces the ID, with and without a reason.
+    assert_eq!(
+        line(&removed("@a:x", Some(("@mod:x", None, Some("spam"))))),
+        Some(("Message removed by Mod Name: spam".to_owned(), None))
+    );
+    assert_eq!(
+        line(&removed("@a:x", Some(("@mod:x", None, None)))),
+        Some(("Message removed by Mod Name".to_owned(), None))
+    );
+    // A name the redaction carries wins over the members.
+    assert_eq!(
+        line(&removed("@a:x", Some(("@mod:x", Some("Carried"), None)))),
+        Some(("Message removed by Carried".to_owned(), None))
+    );
+    // Not a member: the ID, as before.
+    assert_eq!(
+        line(&removed("@a:x", Some(("@gone:x", None, None)))),
+        Some(("Message removed by @gone:x".to_owned(), None))
+    );
+}
+
+#[test]
+fn set_member_names_keeps_the_members_with_a_display_name() {
+    let member = |id: &str, name: Option<&str>| Member {
+        id: UserId::from(id),
+        display_name: name.map(str::to_owned),
+        avatar: None,
+        power_level: 0,
+        state: MemberState::Joined,
+    };
+    let mut state = State::default();
+    state.set_member_names(&[member("@mod:x", Some("Mod Name")), member("@b:x", None)]);
+    assert_eq!(
+        state.member_names,
+        HashMap::from([("@mod:x".to_owned(), "Mod Name".to_owned())])
     );
 }
 

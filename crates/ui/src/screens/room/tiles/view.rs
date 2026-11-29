@@ -1,13 +1,18 @@
 use iced::widget::column;
 
+use super::request::{Card, Ended};
 use super::*;
 
 /// The msgtype of an in-room verification request.
 const VERIFICATION_REQUEST: &str = "m.key.verification.request";
 
-/// An in-room verification request: its text, and Accept while it is someone else's. The
-/// verification screen ignores an Accept of a request it does not hold (ended or answered).
-fn verification_request<'a>(event: &EventItem, tokens: &Tokens) -> Element<'a, Message> {
+/// An in-room verification request: its text, then what its state offers (see `request::Card`):
+/// Accept while it is pending, its final state once it is not.
+fn verification_request<'a>(
+    event: &EventItem,
+    card: Card,
+    tokens: &Tokens,
+) -> Element<'a, Message> {
     let from = event
         .sender_name
         .clone()
@@ -18,15 +23,26 @@ fn verification_request<'a>(event: &EventItem, tokens: &Tokens) -> Element<'a, M
             .color(tokens.colors.text_primary)
     ]
     .spacing(tokens.space.x1);
-    if let (false, EventKey::Remote(id)) = (event.is_own, &event.key) {
-        let flow = lattice_core::api::crypto::VerificationFlow {
-            user: event.sender.clone(),
-            flow_id: id.as_str().to_owned(),
-        };
-        tile = tile.push(button::primary(
-            &t!("w6-room-accept"),
-            Some(Message::AcceptVerification(flow)),
-        ));
+    match card {
+        Card::Accept(flow) => {
+            tile = tile.push(button::primary(
+                &t!("w6-room-accept"),
+                Some(Message::AcceptVerification(flow)),
+            ));
+        }
+        Card::Ended(ended) => {
+            let line = match ended {
+                Ended::Verified => t!("rel-fix-verify-done"),
+                Ended::Cancelled => t!("rel-fix-verify-cancelled"),
+                Ended::Closed => t!("rel-fix-verify-closed"),
+            };
+            tile = tile.push(
+                text(line)
+                    .size(tokens.font.size_body_sm)
+                    .color(tokens.colors.text_secondary),
+            );
+        }
+        Card::Nothing => {}
     }
     tile.into()
 }
@@ -79,7 +95,7 @@ impl State {
         ctx: &ExtCtx<'a>,
         tokens: &Tokens,
     ) -> Element<'a, app::Message> {
-        let main = match notice_text(event) {
+        let main = match notice_text(event, &self.member_names) {
             Some((line, detail)) if is_state(event) => state::view(line, detail, tokens),
             Some((line, detail)) => notice::view(line, detail, tokens),
             None => {
@@ -249,7 +265,7 @@ impl State {
                 tokens,
             ),
             MessageKind::Other { msgtype } if msgtype == VERIFICATION_REQUEST => {
-                verification_request(event, tokens)
+                verification_request(event, self.requests.card(event), tokens)
             }
             MessageKind::Other { .. } => plain_body(event, tokens),
         }
