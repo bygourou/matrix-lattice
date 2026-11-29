@@ -178,6 +178,7 @@ fn step_body<'a>(state: &'a State, tokens: &Tokens) -> Element<'a, Message> {
             Some(picker) => picker_view(picker, tokens),
             None => login(state, tokens),
         },
+        Step::Connecting => connecting(tokens),
         Step::Browser { url } => browser(url.as_deref(), tokens),
         Step::SoftLogout { account } => soft_logout(state, account, tokens),
         Step::Register => register_form(state, tokens),
@@ -483,7 +484,12 @@ fn picker_view<'a>(picker: &'a Picker, tokens: &Tokens) -> Element<'a, Message> 
     let actions = row![
         button::secondary(&t!("auth-cancel"), Some(Message::PickerCancel)),
         button::primary(
-            &t!("auth-continue"),
+            // The button itself says the check runs.
+            &if busy {
+                t!("rel-res-connecting")
+            } else {
+                t!("auth-continue")
+            },
             (!busy && !blank).then_some(Message::PickerSubmit),
         ),
     ]
@@ -499,6 +505,25 @@ fn picker_view<'a>(picker: &'a Picker, tokens: &Tokens) -> Element<'a, Message> 
     items.extend(error_line(picker.error.as_ref(), Form::Login));
     items.push(actions.into());
     column(items).spacing(tokens.space.x4).into()
+}
+
+/// The page between Continue and the browser wait: "Connecting…" with a spinner, and Cancel.
+fn connecting<'a>(tokens: &Tokens) -> Element<'a, Message> {
+    column![
+        heading(tokens, t!("auth-title")),
+        row![
+            spinner_static(tokens.space.x4),
+            line(
+                tokens,
+                tokens.colors.text_secondary,
+                t!("rel-res-connecting")
+            ),
+        ]
+        .spacing(tokens.space.x2),
+        button::tertiary(&t!("auth-cancel"), Some(Message::CancelBrowser)),
+    ]
+    .spacing(tokens.space.x4)
+    .into()
 }
 
 /// The browser wait, or, when the browser did not open, the URL to copy by hand. Cancel
