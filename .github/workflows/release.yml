@@ -9,6 +9,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      all_platforms:
+        description: "Also build Windows and macOS (off: Linux only, Em 2026-11-29)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -64,6 +69,7 @@ jobs:
             target/packages/*.tar.gz
 
   windows:
+    if: github.event_name == 'push' || inputs.all_platforms
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -113,6 +119,7 @@ jobs:
             target/packages/*.msi
 
   macos:
+    if: github.event_name == 'push' || inputs.all_platforms
     # Apple Silicon (arm64) only: macos-15 is the arm64 image. No Intel build.
     runs-on: macos-15
     steps:
