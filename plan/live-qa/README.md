@@ -70,6 +70,8 @@ errors, TCP resets, stalls, bandwidth caps. The app uses sliding sync (`POST ...
   (`login`). The issuer in `auth_metadata` is `http://localhost:18080/` and is also baked into the tokens and
   the registered client, so proxying MAS means an issuer rewrite (OIDC mismatch risk): not done. `down` therefore does not stop token refresh.
   Livekit media (UDP/7880) is not proxied either; only the `/livekit/jwt` call is.
+- Several testers at once: each uses its own proxy, `export FAULTPROXY_NAME=<name>` (state in `target/faultproxy/<name>/`)
+  and `--port <own port>` on `start` (the rules are per proxy, so presets do not collide). Use the same env var for `set`/`stop`.
 - Stop: `tools/faultproxy stop` at the end, and `tools/drive stop <name> --fresh` (only your own sessions).
   A restarted app (`tools/drive restart <name>`) keeps the proxy URL it signed in with.
 
