@@ -11,8 +11,10 @@ use wiremock::{Mock, ResponseTemplate};
 
 use super::super::TimelineHandler;
 use super::*;
-use crate::api::timeline::{EventKey, TextFormat, TextKind, TimelineCmd};
-use crate::api::{LIST_CAPACITY, ListStream, list_channel};
+use crate::api::timeline::{
+    EventKey, TextFormat, TextKind, TimelineCmd, TimelineContent, TimelineItemKind,
+};
+use crate::api::{LIST_CAPACITY, ListStream, UserId, list_channel};
 use crate::ctx::AreaHandler;
 use crate::test_util::{self, await_event};
 
@@ -487,6 +489,91 @@ async fn subscribe_sends_snapshot_then_diffs_after_sync() {
         })
         .await
         .expect("message arrives as a diff");
+}
+
+/// Syncs `events` into `ROOM` with a mock that is removed again once the sync is done, so a
+/// later sync can deliver other events.
+async fn sync_once_scoped(server: &MatrixMockServer, client: &Client, events: Value) {
+    static BATCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(10);
+    let batch = BATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let guard = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "next_batch": format!("s{batch}"),
+            "rooms": { "join": { ROOM: {
+                "timeline": { "events": events, "limited": false, "prev_batch": "t1" },
+                "state": { "events": [] }
+            } } }
+        })))
+        .mount_as_scoped(server.server())
+        .await;
+    client
+        .sync_once(Default::default())
+        .await
+        .expect("sync succeeds");
+    drop(guard);
+}
+
+/// A redaction that a sync delivers while the list is open names its sender and its reason.
+#[tokio::test]
+async fn live_redaction_keeps_its_sender_and_reason() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+    subscribe(
+        &reg,
+        ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+        &ctx,
+    )
+    .await;
+    let ListDiff::Reset(mut list) = next_diff(&mut stream).await else {
+        panic!("expected a snapshot");
+    };
+    sync_once_scoped(&server, &client, json!([text("$gone:localhost", "spam")])).await;
+    sync_once_scoped(
+        &server,
+        &client,
+        json!([{
+            "type": "m.room.redaction",
+            "event_id": "$red:localhost",
+            "sender": "@bob:localhost",
+            "origin_server_ts": 1_700_000_000_500u64,
+            "redacts": "$gone:localhost",
+            "content": { "redacts": "$gone:localhost", "reason": "spam reason" }
+        }]),
+    )
+    .await;
+
+    let redacted = |list: &[TimelineItem]| {
+        list.iter().find_map(|item| match &item.kind {
+            TimelineItemKind::Event(event)
+                if event.key == EventKey::Remote(EventId::from("$gone:localhost"))
+                    && matches!(event.content, TimelineContent::Redacted) =>
+            {
+                Some((**event).clone())
+            }
+            _ => None,
+        })
+    };
+    let event = tokio::time::timeout(TIMEOUT, async {
+        loop {
+            if let Some(event) = redacted(&list) {
+                return event;
+            }
+            let diff = next_diff(&mut stream).await;
+            diff.apply(&mut list).expect("diff applies to the list");
+        }
+    })
+    .await
+    .expect("the message is redacted in the list");
+
+    let redaction = event
+        .redaction
+        .expect("the live redaction names its author");
+    assert_eq!(redaction.by, UserId::from("@bob:localhost".to_owned()));
+    assert_eq!(redaction.reason.as_deref(), Some("spam reason"));
 }
 
 #[tokio::test]

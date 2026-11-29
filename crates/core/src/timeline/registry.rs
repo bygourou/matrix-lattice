@@ -1132,15 +1132,32 @@ async fn produce(reg: Registry, ctx: CoreCtx, source: Source, mut sink: ListSink
         // `_timeline` stays alive for the whole relay: the diff stream ends with it.
         let checks = EndChecks::new(&reg, &key, timeline.room().clone(), &tasks);
         checks.scan(items.iter().map(|item| item.as_ref()), false);
-        let snapshot = items
-            .iter()
-            .map(|item| item::to_vm_strict(item, &own, strict, checks.ends()))
-            .collect();
+        let mut snapshot = ListDiff::Reset(
+            items
+                .iter()
+                .map(|item| item::to_vm_strict(item, &own, strict, checks.ends()))
+                .collect(),
+        );
+        item::fill_redactions(timeline.room(), &mut snapshot).await;
+        let ListDiff::Reset(snapshot) = snapshot else {
+            return;
+        };
         if sink.reset(snapshot).await == SinkState::Closed {
             return;
         }
         run.applied.send_replace(generation);
-        if relay(&mut sink, diffs, &mut run.requested, &own, strict, &checks).await == Next::Stop {
+        if relay(
+            &mut sink,
+            diffs,
+            &mut run.requested,
+            &own,
+            strict,
+            &checks,
+            timeline.room(),
+        )
+        .await
+            == Next::Stop
+        {
             return;
         }
     }
@@ -1176,6 +1193,7 @@ async fn relay(
     own: &OwnedUserId,
     strict: bool,
     checks: &EndChecks,
+    room: &matrix_sdk::Room,
 ) -> Next {
     let mut diffs = pin!(diffs);
     loop {
@@ -1186,7 +1204,9 @@ async fn relay(
                 };
                 for diff in batch {
                     checks.scan_diff(&diff);
-                    match sink.send(list_diff(diff, own, strict, checks.ends())) {
+                    let mut diff = list_diff(diff, own, strict, checks.ends());
+                    item::fill_redactions(room, &mut diff).await;
+                    match sink.send(diff) {
                         SinkState::Sent => {}
                         // The sink's snapshot could not be taken from `items()`: it would
                         // already hold the diffs still queued here. A fresh subscription
