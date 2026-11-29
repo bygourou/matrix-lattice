@@ -63,6 +63,8 @@ pub fn view<'a, M: Clone + 'a>(
     on_search: M,
     on_info: M,
 ) -> Element<'a, M> {
+    // `responsive` fills both axes by default: pin the height, or the header takes half of the
+    // room pane next to the (Fill) timeline and the timeline is squeezed into the lower half.
     responsive(move |size| {
         bar(
             room,
@@ -74,6 +76,8 @@ pub fn view<'a, M: Clone + 'a>(
             on_info.clone(),
         )
     })
+    .width(Length::Fill)
+    .height(Length::Fixed(HEADER_HEIGHT))
     .into()
 }
 
