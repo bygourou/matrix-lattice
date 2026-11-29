@@ -9,6 +9,8 @@
 #   tools/pi-session status <id>     running / idle, and the session file
 #   tools/pi-session result <id> [N] last N lines (default 30) of the last assistant message
 #   tools/pi-session send <id> <text>  a follow-up prompt (queued after the current turn)
+#   tools/pi-session steer <id> <file> a steering message, delivered after the current tool call
+#   (steer_subagent does not reach these sessions: use this)
 # Env: PI_WEB_URL (default: read from ~/.pi/agent/pi-web-run/*.json).
 set -euo pipefail
 url=${PI_WEB_URL:-$(jq -r .url "$(ls -t ~/.pi/agent/pi-web-run/*.json | head -1)")}
@@ -51,5 +53,9 @@ case "$cmd" in
     id=${1:?id}; text=${2:?text}
     curl -fsS -X POST "$url/api/agent/$id" -H 'Content-Type: application/json' \
       -d "$(jq -n --arg m "$text" '{type:"prompt", message:$m, streamingBehavior:"followUp"}')" | jq -c '{success, error}' ;;
-  *) sed -n 2,13p "$0"; exit 2 ;;
+  steer)
+    id=${1:?id}; file=${2:?message file}
+    curl -fsS -X POST "$url/api/agent/$id" -H 'Content-Type: application/json' \
+      -d "$(jq -n --rawfile m "$file" '{type:"prompt", message:$m, streamingBehavior:"steer"}')" | jq -c '{success, error}' ;;
+  *) sed -n 2,15p "$0"; exit 2 ;;
 esac
