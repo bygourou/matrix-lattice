@@ -69,9 +69,14 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
   - Merged ~08:30: live location (beacons relate to the share core started; Stop on own tile; expiry
     ticks; drive restart keeps the position env) - 16.8 ticked; live redaction reason (event cache).
     Small: the "removed" placeholder sits outside the bubble column; live-location bar background colour.
-  - pilot `01a225f6-cdac-…` (`plan/pilots/resilience1.md`, Em's request): fault proxy `tools/faultproxy`
-    (`lattice-w11` `ws/rel-faults`), testers in `plan/live-qa/resilience.md`, fixes `lattice-w12`
-    `ws/rel-res-<n>` (based on ws/rel-faults: merge ws/rel-faults first).
+- Merged ~09:00 (`780570e`): resilience pilot: `tools/faultproxy` + `tools/drive --hs` (README), send queue
+  re-enabled after outages (2-15 s backoff), stalled-sync state + sign-in "Connecting…" + "Syncing…", call
+  join timeouts, search re-index. UI never froze in 23 scenarios. Open: 401 on sync after slow upload shows
+  nothing (maybe harness: MAS not proxied); Offline shows/clears ~30 s late (SDK retries); downloads under
+  bad network untested.
+- Running: Haiku tester R-rel3 (resilience fixes, live redaction, live location); Haiku `lattice-w8`
+  `ws/rel-ui3` (redacted placeholder alignment, live-location banner colour, upload percentage).
+- Then: classic 1:1 call interop needs an EW config without `use_exclusively`; tag dry run; Em's manual tests.
 - Merged ~07:20: perf round (`ws/rel-perf`: backfill page = one tiles sync, link-free bodies skipped, e2e
   restart hang), all extras flakes (`ws/rel-flaky`), user menu / thread Remove / location tabs (`ws/rel-ui2`).
   Perf left (file:line in the pilot report, perf1 session): 10k-room new event ~17 ms (tiles/update.rs:121,362),
