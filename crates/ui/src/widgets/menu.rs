@@ -107,12 +107,34 @@ pub enum Item<M> {
 #[derive(Clone)]
 pub struct Menu<M> {
     items: Vec<Item<M>>,
+    /// Whether the list may grow to the window's height instead of [`MAX_HEIGHT`].
+    fit_window: bool,
 }
 
 impl<M> Menu<M> {
     /// A menu of `items`, in order.
     pub fn new(items: Vec<Item<M>>) -> Self {
-        Self { items }
+        Self {
+            items,
+            fit_window: false,
+        }
+    }
+
+    /// Lets the list grow to the window's height before it scrolls, instead of [`MAX_HEIGHT`].
+    /// For a menu whose last entries must stay in view on a short window (the user menu).
+    pub fn fit_window(mut self) -> Self {
+        self.fit_window = true;
+        self
+    }
+
+    /// The largest size of the list: the menu width, and the height above which it scrolls
+    /// (`None`: the window's height).
+    fn max_size(&self) -> Option<Size> {
+        if self.fit_window {
+            None
+        } else {
+            Some(MENU_SIZE)
+        }
     }
 
     /// The entries of the menu.
@@ -358,13 +380,14 @@ pub fn menu_button<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let open = open && enabled;
     let trigger = trigger.on_press_maybe(enabled.then(|| on_toggle(!open)));
+    let max = items.max_size();
     Element::new(Popover {
         base: trigger.into(),
         list: list_or_space(open, items),
         open: open.then_some(Anchor::Trigger),
         dismiss: on_toggle(false),
         on_open: None,
-        max: Some(MENU_SIZE),
+        max,
         align: Align::Start,
         close_on_release: true,
     })
@@ -962,6 +985,18 @@ mod tests {
     #[test]
     fn menu_item_height_is_36() {
         assert_eq!(ITEM_HEIGHT, 36.0);
+    }
+
+    #[test]
+    fn menus_scroll_at_max_height_unless_they_fit_the_window() {
+        let plain: Menu<()> = Menu::new(Vec::new());
+        assert_eq!(plain.max_size(), Some(MENU_SIZE));
+        let fitted: Menu<()> = Menu::new(Vec::new()).fit_window();
+        assert_eq!(
+            fitted.max_size(),
+            None,
+            "the window bounds the list instead"
+        );
     }
 
     #[test]

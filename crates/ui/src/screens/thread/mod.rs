@@ -12,7 +12,9 @@ use lattice_core::api::media::MediaRef;
 use lattice_core::api::timeline::{
     EventItem, EventKey, ImagePack, TimelineCmd, TimelineEvt, TimelineItem, TimelineItemKind,
 };
-use lattice_core::api::{Command, Event, EventId, ListDiff, RequestId, RoomId, UserId};
+use lattice_core::api::{
+    Command, Event, EventId, ListDiff, RequestId, RoomId, RoomsCmd, RoomsEvt, UserId,
+};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
@@ -63,6 +65,9 @@ pub struct State {
     reaction_recent: Vec<String>,
     /// The backwards pagination in flight.
     paginate: Option<RequestId>,
+    /// The power levels of the open room asked for, so the menu offers Remove on the others'
+    /// replies when we may redact them.
+    permissions_request: Option<RequestId>,
     /// The last pagination failed.
     failed: bool,
     /// The first pagination of the thread answered: an empty thread is then empty, not loading.
@@ -92,6 +97,7 @@ impl Default for State {
             picker_emoji: tiles::Emoji::default(),
             reaction_recent: Vec::new(),
             paginate: None,
+            permissions_request: None,
             failed: false,
             loaded: false,
             send_read_receipts: DisplayPrefs::default().send_read_receipts,
@@ -195,8 +201,17 @@ impl State {
                 root: root.clone(),
                 num_events: PAGE_SIZE,
             }));
+        self.request_permissions(room.clone());
         self.room = Some(room);
         self.root = Some(root);
+    }
+
+    /// Asks the core for our power levels in `room`, answered by [`RoomsEvt::Permissions`].
+    fn request_permissions(&mut self, room: RoomId) {
+        let request = RequestId::next();
+        self.permissions_request = Some(request);
+        self.outbox
+            .push(Command::Rooms(RoomsCmd::GetPermissions { request, room }));
     }
 
     /// Closes the thread: forgets its room, root, rows and requests. Dropping the list
@@ -295,6 +310,20 @@ impl State {
                 self.paginate = None;
                 self.failed = true;
                 self.list.finish_edge(Edge::Start);
+            }
+            Event::Rooms(RoomsEvt::Permissions {
+                request,
+                permissions,
+            }) if Some(*request) == self.permissions_request => {
+                self.permissions_request = None;
+                let can_redact = permissions.own_level >= permissions.defaults.redact;
+                self.actions.set_can_redact(can_redact);
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if Some(*request) == self.permissions_request => {
+                self.permissions_request = None;
             }
             Event::Timeline(TimelineEvt::ImagePacks { request, packs, .. })
                 if Some(*request) == self.packs_request =>
@@ -487,9 +516,11 @@ impl State {
         self.list = virtual_list::State::timeline(Vec::new());
         self.tiles.clear();
         self.actions.forget_room();
+        self.actions.set_can_redact(false);
         self.reaction_picker = None;
         self.packs_request = None;
         self.paginate = None;
+        self.permissions_request = None;
         self.failed = false;
         self.loaded = false;
         self.marked = None;
@@ -1181,6 +1212,63 @@ mod tests {
                 thread: Some(root("$root")),
             })]
         );
+    }
+
+    /// The power levels of `room` for a user at `own_level`, redacting from `redact`.
+    fn permissions_event(request: RequestId, own_level: i64, redact: i64) -> Event {
+        Event::Rooms(RoomsEvt::Permissions {
+            request,
+            permissions: lattice_core::api::rooms::Permissions {
+                room: thread_room(),
+                defaults: lattice_core::api::rooms::PowerDefaults {
+                    users_default: 0,
+                    events_default: 0,
+                    state_default: 50,
+                    ban: 50,
+                    kick: 50,
+                    invite: 0,
+                    redact,
+                },
+                events: Vec::new(),
+                users: Vec::new(),
+                own_level,
+            },
+        })
+    }
+
+    #[test]
+    fn opening_a_thread_asks_for_our_power_levels_and_applies_them() {
+        let mut state = State::default();
+        state.open(thread_room(), root("$root"));
+        let request = state
+            .take_outbox()
+            .into_iter()
+            .find_map(|command| match command {
+                Command::Rooms(RoomsCmd::GetPermissions { request, .. }) => Some(request),
+                _ => None,
+            })
+            .expect("a GetPermissions command");
+        assert!(
+            !state.actions.can_redact(),
+            "no moderation before the answer"
+        );
+        let _ = state.on_event(&permissions_event(request, 50, 50));
+        assert!(
+            state.actions.can_redact(),
+            "a moderator may remove others' replies"
+        );
+        // A newer open of the thread asks again; a plain member gets no Remove on others.
+        state.open(thread_room(), root("$second"));
+        let request = state
+            .take_outbox()
+            .into_iter()
+            .find_map(|command| match command {
+                Command::Rooms(RoomsCmd::GetPermissions { request, .. }) => Some(request),
+                _ => None,
+            })
+            .expect("a GetPermissions command");
+        let _ = state.on_event(&permissions_event(request, 0, 50));
+        assert!(!state.actions.can_redact());
     }
 
     #[test]

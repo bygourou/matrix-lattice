@@ -220,7 +220,7 @@ pub(super) fn user_menu<'a>(
     let items = user_menu_items(user_id, name, &accounts, extra_items);
     tooltip::tooltip(
         accessible::labelled(
-            menu::menu_button(trigger, Menu::new(items), open, true, |open| {
+            menu::menu_button(trigger, Menu::new(items).fit_window(), open, true, |open| {
                 app::Message::Shell(Message::UserMenu(open))
             }),
             &label,

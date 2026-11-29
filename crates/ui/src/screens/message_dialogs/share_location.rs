@@ -13,8 +13,7 @@
 //! form filled in. A place is read as `lat, lon`, as a `geo:` URI, or as an OpenStreetMap or
 //! Google Maps link.
 
-use iced::widget::scrollable::{self, Scrollable};
-use iced::widget::{Space, column, row, text};
+use iced::widget::{Space, column, responsive, row, text};
 use iced::{Element, Length};
 use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
 use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
@@ -23,11 +22,13 @@ use url::Url;
 use crate::host::{GeoPosition, PositionError};
 use crate::screens::room::tiles::location::{Coordinates, parse_geo_uri};
 use crate::t;
-use crate::theme;
+use crate::theme::{self, Tokens};
 use crate::widgets::button;
 use crate::widgets::error_text::error_text;
-use crate::widgets::scroll;
 use crate::widgets::text_field::text_field;
+
+/// Average width of a label glyph, in em, to estimate whether the ways fit side by side.
+const GLYPH_EM: f32 = 0.6;
 
 /// Reads a place typed by the user: `lat, lon`, a `geo:` URI, or an OpenStreetMap or Google Maps
 /// link. `None` when the text is none of these, or when the place is not on the Earth.
@@ -506,33 +507,43 @@ impl State {
     }
 
     /// The ways to share, as buttons: the selected one is primary. Live is left out in a thread.
+    /// The ways sit side by side when their labels fit the dialog, and stack otherwise, so none
+    /// is clipped at a narrow width.
     fn choices_view(&self, sending: bool) -> Element<'_, Message> {
+        responsive(move |size| self.choice_options(sending, size.width)).into()
+    }
+
+    /// The ways to share at `width`: side by side when they fit, else one per line.
+    fn choice_options(&self, sending: bool, width: f32) -> Element<'_, Message> {
         let tokens = theme::active();
-        let mut options = row![
-            option_button(
-                &t!("w10-location-type-pin"),
-                self.choice == Choice::Pin,
-                (!sending).then_some(Message::ChoiceSelected(Choice::Pin)),
-            ),
-            option_button(
-                &t!("w10-location-type-own"),
-                self.choice == Choice::Own,
-                (!sending).then_some(Message::ChoiceSelected(Choice::Own)),
-            ),
-        ]
-        .spacing(tokens.space.x2);
+        let mut ways = vec![
+            (Choice::Pin, t!("w10-location-type-pin")),
+            (Choice::Own, t!("w10-location-type-own")),
+        ];
         if self.offers_live() {
-            options = options.push(option_button(
-                &t!("w10-location-type-live"),
-                self.choice == Choice::Live,
-                (!sending).then_some(Message::ChoiceSelected(Choice::Live)),
-            ));
+            ways.push((Choice::Live, t!("w10-location-type-live")));
         }
-        // Narrow dialogs scroll the ways sideways rather than clip the last one.
-        Scrollable::new(options)
-            .direction(scrollable::Direction::Horizontal(scroll::bar()))
-            .width(Length::Fill)
-            .into()
+        let labels: Vec<&str> = ways.iter().map(|(_, label)| label.as_str()).collect();
+        let side_by_side = choices_fit_row(&labels, width, &tokens);
+        let options: Vec<Element<'_, Message>> = ways
+            .iter()
+            .map(|(way, label)| {
+                option_button(
+                    label,
+                    self.choice == *way,
+                    (!sending).then_some(Message::ChoiceSelected(*way)),
+                    !side_by_side,
+                )
+            })
+            .collect();
+        if side_by_side {
+            row(options).spacing(tokens.space.x2).into()
+        } else {
+            column(options)
+                .spacing(tokens.space.x2)
+                .width(Length::Fill)
+                .into()
+        }
     }
 
     /// The place field of the pin way.
@@ -619,6 +630,7 @@ impl State {
                 &label,
                 self.duration == duration,
                 (!sending).then_some(Message::DurationSelected(duration)),
+                false,
             ));
         }
         let note = text(t!("w10-location-live-note")).color(colors.text_secondary);
@@ -717,12 +729,31 @@ fn option_button<'a, M: Clone + 'a>(
     label: &str,
     selected: bool,
     on_press: Option<M>,
+    full_width: bool,
 ) -> Element<'a, M> {
-    if selected {
-        button::primary(label, on_press).into()
+    let kind = if selected {
+        button::Kind::Primary
     } else {
-        button::secondary(label, on_press).into()
+        button::Kind::Secondary
+    };
+    if full_width {
+        button::wide(kind, label, on_press, button::Size::Medium).into()
+    } else {
+        button::sized(kind, label, on_press, button::Size::Medium).into()
     }
+}
+
+/// Whether the ways with `labels` fit side by side in `width` px: each label at about
+/// [`GLYPH_EM`] em per glyph, with its side padding, and the gaps between the buttons.
+fn choices_fit_row(labels: &[&str], width: f32, tokens: &Tokens) -> bool {
+    let glyph = tokens.font.size_body_md * GLYPH_EM;
+    let side = 2.0 * tokens.space.x4;
+    let gaps = tokens.space.x2 * labels.len().saturating_sub(1) as f32;
+    let needed: f32 = labels
+        .iter()
+        .map(|label| label.chars().count() as f32 * glyph + side)
+        .sum();
+    needed + gaps <= width
 }
 
 /// Whether the device position can be asked again after `error`: not when this build cannot read
@@ -1357,5 +1388,14 @@ mod tests {
             }
         );
         assert!(!start.contains("48.8566"), "{start}");
+    }
+
+    #[test]
+    fn the_three_ways_stack_when_they_do_not_fit_a_narrow_dialog() {
+        let tokens = theme::active();
+        let labels = ["Drop a Pin", "My current location", "My live location"];
+        // A narrow dialog (a 700 px window) leaves too little for three ways in a row.
+        assert!(!choices_fit_row(&labels, 400.0, &tokens));
+        assert!(choices_fit_row(&labels, 900.0, &tokens));
     }
 }
