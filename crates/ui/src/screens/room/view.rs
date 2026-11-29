@@ -165,7 +165,7 @@ pub(super) fn live_share_bar<'a>(banner: live_share::Banner) -> Element<'a, app:
 /// The banner of a room that an upgrade replaced: its text and the link to the new room.
 pub(super) fn replaced_banner<'a>() -> Element<'a, app::Message> {
     let tokens = theme::active();
-    let background = tokens.colors.bg_info_subtle;
+    let background = tokens.colors.bg_subtle_primary;
     container(
         row![
             text(t!("w11-room-replaced"))
