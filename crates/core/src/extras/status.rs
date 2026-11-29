@@ -273,6 +273,7 @@ mod tests {
         let handler = ExtrasHandler::default();
         handler.start(&ctx);
         ctx.set_client(Some(client));
+        features::warm_account_store(&handler.state, &ctx).await;
 
         let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
             matches!(
@@ -418,6 +419,7 @@ mod tests {
         let handler = ExtrasHandler::default();
         handler.start(&ctx);
         ctx.set_client(Some(client));
+        features::warm_account_store(&handler.state, &ctx).await;
 
         // The status push comes after the room list sections push, in the same burst: once the
         // sections push is seen, the burst is queued and any status push is among it.

@@ -747,6 +747,7 @@ mod tests {
         handler.start(&ctx);
 
         ctx.set_client(Some(server.client_builder().build().await));
+        crate::extras::features::warm_account_store(&handler.state, &ctx).await;
 
         let deleted = await_event(&mut rx, Duration::from_secs(5), |evt| {
             matches!(

@@ -58,5 +58,3 @@ Audited against the code; everything else in those files was done.
 - **Parity audit** (9.7): go through the element-web settings tabs and features once M3 items land.
 - **Encrypted-file secret store** uses PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305, not argon2 (deliberate deviation).
 - **Process:** merge train, contract arbitration (`plan/contract-requests/README.md`; open: `w8-1` camera port) and harness upkeep are continuous W9 duties.
-
-- Flaky under load (W13 T13, not fixed): core `login_pushes_*` and `watcher_pushes_*` tests in `extras` (features, logger, saved, status, sections, pinned, gif, hidden, subscriptions, text_replace) time out their login push. The store open (SQLCipher) sits inside the 5 s await. Fix as `features::warm_account_store` (test helper): open the store before the await. The `logout_pushes_*` tests are fixed this way.

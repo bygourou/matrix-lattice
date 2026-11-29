@@ -672,6 +672,7 @@ mod tests {
         handler.start(&ctx);
 
         ctx.set_client(Some(server.client_builder().build().await));
+        warm_account_store(&handler.state, &ctx).await;
 
         let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
             matches!(
@@ -698,6 +699,7 @@ mod tests {
         handler.start(&ctx);
 
         ctx.set_client(Some(server.client_builder().build().await));
+        warm_account_store(&handler.state, &ctx).await;
 
         let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
             matches!(evt, Event::Extras(ExtrasEvt::Themes { request: None, .. }))
@@ -729,6 +731,7 @@ mod tests {
         let handler = ExtrasHandler::default();
         handler.start(&ctx);
         ctx.set_client(Some(server.client_builder().build().await));
+        warm_account_store(&handler.state, &ctx).await;
         next_login_limits(&mut rx).await;
         let set = RequestId::next();
 

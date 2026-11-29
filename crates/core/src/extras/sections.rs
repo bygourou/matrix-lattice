@@ -230,6 +230,7 @@ mod tests {
         let handler = ExtrasHandler::default();
         handler.start(&ctx);
         ctx.set_client(Some(client));
+        crate::extras::features::warm_account_store(&handler.state, &ctx).await;
 
         let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
             matches!(
