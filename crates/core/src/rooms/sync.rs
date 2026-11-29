@@ -11,7 +11,7 @@ use matrix_sdk::ruma::{OwnedRoomId, RoomId as SdkRoomId};
 use matrix_sdk_ui::room_list_service::State as RoomListState;
 use matrix_sdk_ui::sync_service::{State, SyncService};
 use tokio::sync::watch;
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::{Instant, sleep_until};
 
 use super::{RoomsError, RoomsState};
 use crate::api::rooms::SyncStatus;
@@ -30,6 +30,13 @@ const STABLE_AFTER: Duration = Duration::from_secs(60);
 /// (the SDK's poll timeout, which `SyncService` does not let us change), so the margin covers a
 /// slow network without flagging a healthy idle server.
 const STALL_AFTER: Duration = Duration::from_secs(40);
+/// A failure of the sync service (an error, or offline) is shown only when no response has
+/// come this long after the first failure: the service restarts at once, and one slow or failed
+/// request on a loaded machine is answered by the next one. A real outage shows this much later.
+const CONFIRM_AFTER: Duration = Duration::from_secs(10);
+/// The stall timer firing this much later than it was set means the core's own runtime was
+/// starved (a heavy build on the same machine): a response may be queued behind the timer.
+const LATE_TIMER: Duration = Duration::from_secs(2);
 
 /// Builds and starts the `SyncService` and publishes its state as `RoomsEvt::SyncState`.
 pub(super) async fn start(state: &RoomsState, ctx: &CoreCtx) {
@@ -198,8 +205,10 @@ fn responses(service: &SyncService) -> impl Stream<Item = ()> + Unpin + use<> {
 
 /// Turns the service phases and the sync responses into published [`SyncStatus`]es:
 /// the phases as they come, plus `Connecting` until the first response and `Stalled` when
-/// `stall_after` passes after a response (or after a restart) without the next. Runs until
-/// `gone` resolves. After an error it waits, then calls `restart`.
+/// `stall_after` passes after a response (or after a restart) without the next. A failure
+/// (error or offline) is published only once it lasted [`CONFIRM_AFTER`] without a response (see
+/// [`Health::suspect`]). Runs until `gone` resolves. After an error it waits, then calls
+/// `restart`.
 async fn run_status<R: Future<Output = ()>>(
     mut phases: impl Stream<Item = Phase> + Unpin,
     mut beats: impl Stream<Item = ()> + Unpin,
@@ -211,10 +220,12 @@ async fn run_status<R: Future<Output = ()>>(
     tokio::pin!(gone);
     let mut backoff = INITIAL_BACKOFF;
     let mut running_since = None;
+    let mut restart_at: Option<Instant> = None;
     let mut health = Health::new(stall_after);
     let mut beats_open = true;
     loop {
         let deadline = health.deadline;
+        let confirm = health.confirm_at();
         // Biased: once `stop` has replaced the service, its Idle state must not be published
         // here. A phase comes before a response: `Running` is set before the request is sent.
         let status = tokio::select! {
@@ -222,12 +233,15 @@ async fn run_status<R: Future<Output = ()>>(
             () = &mut gone => return,
             next = phases.next() => match next {
                 Some(phase) => match phase {
-                    Phase::Idle => Some(health.down(SyncStatus::Idle)),
+                    Phase::Idle => {
+                        restart_at = None;
+                        Some(health.down(SyncStatus::Idle))
+                    }
                     Phase::Running => {
                         running_since = Some(Instant::now());
                         health.running(Instant::now())
                     }
-                    Phase::Offline => Some(health.down(SyncStatus::Offline)),
+                    Phase::Offline => health.suspect(SyncStatus::Offline, Instant::now()),
                     Phase::Error(message) => {
                         if running_since
                             .take()
@@ -237,19 +251,16 @@ async fn run_status<R: Future<Output = ()>>(
                         }
                         let delay = backoff;
                         backoff = next_backoff(delay);
-                        emit(health.down(SyncStatus::Error {
-                            message,
-                            retry_in_ms: Some(
-                                u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
-                            ),
-                        }));
-                        tokio::select! {
-                            biased;
-                            () = &mut gone => return,
-                            () = sleep(delay) => {}
-                        }
-                        restart().await;
-                        None
+                        restart_at = Some(Instant::now() + delay);
+                        health.suspect(
+                            SyncStatus::Error {
+                                message,
+                                retry_in_ms: Some(
+                                    u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+                                ),
+                            },
+                            Instant::now(),
+                        )
                     }
                 },
                 None => return,
@@ -261,7 +272,15 @@ async fn run_status<R: Future<Output = ()>>(
                 health.beat(Instant::now())
             }
             () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
-                health.stalled()
+                health.stalled(Instant::now())
+            }
+            () = sleep_until(confirm.unwrap_or_else(Instant::now)), if confirm.is_some() => {
+                health.confirm()
+            }
+            () = sleep_until(restart_at.unwrap_or_else(Instant::now)), if restart_at.is_some() => {
+                restart_at = None;
+                restart().await;
+                None
             }
         };
         if let Some(status) = status {
@@ -280,6 +299,11 @@ struct Health {
     /// When the stall is reported, if no response comes before: `stall_after` after the last
     /// response, or after the service (re)started once it has responded.
     deadline: Option<Instant>,
+    /// The stall timer was found late once since the last response, and given one more window.
+    deferred: bool,
+    /// A failure not published yet: the latest status of it, and when the first one was seen. It
+    /// is published at `since + CONFIRM_AFTER`, unless a response comes first.
+    suspected: Option<(SyncStatus, Instant)>,
 }
 
 impl Health {
@@ -289,6 +313,8 @@ impl Health {
             responded: false,
             last: None,
             deadline: None,
+            deferred: false,
+            suspected: None,
         }
     }
 
@@ -314,23 +340,66 @@ impl Health {
         })
     }
 
-    /// A sync response arrived.
+    /// A sync response arrived: the server answers, so any failure not published yet was
+    /// transient and is forgotten.
     fn beat(&mut self, now: Instant) -> Option<SyncStatus> {
         self.responded = true;
+        self.deferred = false;
+        self.suspected = None;
         self.deadline = Some(now + self.stall_after);
         self.show(SyncStatus::Running)
     }
 
-    /// No response for `stall_after`.
-    fn stalled(&mut self) -> Option<SyncStatus> {
+    /// No response for `stall_after`. A timer that fires long after its deadline says the
+    /// runtime was starved, not the server silent: a response may be waiting behind the timer,
+    /// so the stall is judged once more after [`CONFIRM_AFTER`], and published only then.
+    fn stalled(&mut self, now: Instant) -> Option<SyncStatus> {
+        let late = self
+            .deadline
+            .is_some_and(|deadline| now.saturating_duration_since(deadline) > LATE_TIMER);
+        if late && !self.deferred {
+            self.deferred = true;
+            self.deadline = Some(now + CONFIRM_AFTER);
+            return None;
+        }
         self.deadline = None;
         self.show(SyncStatus::Stalled)
     }
 
-    /// The service stopped, went offline or failed: `status` replaces whatever was shown, and
-    /// no stall is reported until it runs again.
+    /// The service failed or went offline. Nothing is published yet: the service restarts, and
+    /// the next response shows the failure was one request's. The failure is published by
+    /// [`Health::confirm`] when it lasted [`CONFIRM_AFTER`] from the first one (a later failure
+    /// of the retries does not restart the count, or a real outage would never show). When a
+    /// failure is already shown, the new one replaces it at once. No stall is reported meanwhile.
+    fn suspect(&mut self, status: SyncStatus, now: Instant) -> Option<SyncStatus> {
+        self.deadline = None;
+        if self.last.as_ref().is_some_and(SyncStatus::is_degraded) {
+            self.suspected = None;
+            return self.show(status);
+        }
+        let since = self.suspected.as_ref().map_or(now, |(_, since)| *since);
+        self.suspected = Some((status, since));
+        None
+    }
+
+    /// When the failure suspected is published, if no response comes before.
+    fn confirm_at(&self) -> Option<Instant> {
+        self.suspected
+            .as_ref()
+            .map(|(_, since)| *since + CONFIRM_AFTER)
+    }
+
+    /// The failure suspected lasted: publishes it.
+    fn confirm(&mut self) -> Option<SyncStatus> {
+        let (status, _) = self.suspected.take()?;
+        self.show(status)
+    }
+
+    /// The service stopped: `status` replaces whatever was shown, and nothing pending is
+    /// published, nor any stall reported, until it runs again.
     fn down(&mut self, status: SyncStatus) -> SyncStatus {
         self.deadline = None;
+        self.suspected = None;
         self.last = Some(status.clone());
         status
     }
@@ -537,6 +606,17 @@ mod tests {
 
         h.phases.send(Phase::Error("boom".to_owned())).unwrap();
         let failed = Instant::now();
+        assert!(h.quiet().await);
+        // The restart waits for the backoff, and the idle watchdog does not fire meanwhile.
+        tokio::time::advance(INITIAL_BACKOFF + Duration::from_millis(1)).await;
+        assert!(h.quiet().await);
+        assert!(failed.elapsed() >= INITIAL_BACKOFF);
+        assert_eq!(h.restarts.load(Ordering::SeqCst), 1);
+
+        // Running again says nothing about the server: the failure is not cleared by it.
+        h.phases.send(Phase::Running).unwrap();
+        assert!(h.quiet().await);
+        // No response for CONFIRM_AFTER since the first failure: the outage is real.
         assert_eq!(
             h.next().await,
             SyncStatus::Error {
@@ -544,17 +624,97 @@ mod tests {
                 retry_in_ms: Some(1_000),
             }
         );
-        // The restart waits for the backoff, and the idle watchdog does not fire meanwhile.
-        tokio::time::advance(INITIAL_BACKOFF + Duration::from_millis(1)).await;
-        assert!(h.quiet().await);
-        assert!(failed.elapsed() >= INITIAL_BACKOFF);
-        assert_eq!(h.restarts.load(Ordering::SeqCst), 1);
-
-        // Running again says nothing about the server: the error stays shown.
-        h.phases.send(Phase::Running).unwrap();
-        assert!(h.quiet().await);
+        assert_eq!(failed.elapsed(), CONFIRM_AFTER);
         h.beats.send(()).unwrap();
         assert_eq!(h.next().await, SyncStatus::Running);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failure_answered_in_time_is_never_published() {
+        let mut h = harness();
+        h.phases.send(Phase::Running).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Connecting);
+        h.beats.send(()).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Running);
+
+        // One failed request: the service restarts and the next response comes.
+        h.phases.send(Phase::Error("timeout".to_owned())).unwrap();
+        assert!(h.quiet().await);
+        tokio::time::advance(INITIAL_BACKOFF + Duration::from_millis(1)).await;
+        h.phases.send(Phase::Running).unwrap();
+        tokio::time::advance(CONFIRM_AFTER - Duration::from_secs(2)).await;
+        assert!(h.quiet().await);
+        h.beats.send(()).unwrap();
+        assert!(h.quiet().await);
+
+        // The failure is forgotten: it is not published later, nor does it hide a new one.
+        tokio::time::advance(CONFIRM_AFTER * 2).await;
+        h.beats.send(()).unwrap();
+        assert!(h.quiet().await);
+        h.phases.send(Phase::Offline).unwrap();
+        let failed = Instant::now();
+        assert!(h.quiet().await);
+        assert_eq!(h.next().await, SyncStatus::Offline);
+        assert_eq!(failed.elapsed(), CONFIRM_AFTER);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn repeated_failures_of_a_real_outage_are_published_once_from_the_first() {
+        let mut h = harness();
+        h.phases.send(Phase::Running).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Connecting);
+        h.beats.send(()).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Running);
+
+        let first = Instant::now();
+        h.phases.send(Phase::Error("down".to_owned())).unwrap();
+        assert!(h.quiet().await);
+        // Each retry runs and fails again: the count does not start over.
+        for _ in 0..3 {
+            tokio::time::advance(Duration::from_secs(2)).await;
+            h.phases.send(Phase::Running).unwrap();
+            h.phases.send(Phase::Error("down".to_owned())).unwrap();
+            assert!(h.quiet().await);
+        }
+        assert!(matches!(h.next().await, SyncStatus::Error { .. }));
+        assert_eq!(first.elapsed(), CONFIRM_AFTER);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_timer_found_late_is_a_starved_runtime_not_a_stall() {
+        let mut h = harness();
+        h.phases.send(Phase::Running).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Connecting);
+        h.beats.send(()).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Running);
+
+        // The runtime did not run for a minute (the clock jumps): the stall timer wakes up late,
+        // with a response possibly queued behind it. Nothing is published, a response clears it.
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(h.quiet().await);
+        h.beats.send(()).unwrap();
+        assert!(h.quiet().await);
+        tokio::time::advance(STALL_AFTER - Duration::from_secs(1)).await;
+        assert!(h.quiet().await);
+
+        // A timer on time still reports a silence.
+        let silent_since = Instant::now();
+        assert_eq!(h.next().await, SyncStatus::Stalled);
+        assert_eq!(silent_since.elapsed(), Duration::from_secs(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_timer_without_a_response_still_ends_in_a_stall() {
+        let mut h = harness();
+        h.phases.send(Phase::Running).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Connecting);
+        h.beats.send(()).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Running);
+
+        tokio::time::advance(Duration::from_secs(60)).await;
+        let late = Instant::now();
+        assert_eq!(h.next().await, SyncStatus::Stalled);
+        assert_eq!(late.elapsed(), CONFIRM_AFTER);
     }
 
     #[tokio::test(start_paused = true)]
