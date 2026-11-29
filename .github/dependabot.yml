@@ -1,0 +1,31 @@
+# Dependabot version updates: one grouped pull request per ecosystem per month, so it does not
+# flood a one-person project or burn the free Actions minutes (each PR runs CI).
+# Security alerts and security updates are separate switches in the repo settings (free on private
+# repos): Settings > Code security > Dependabot alerts / Dependabot security updates.
+version: 2
+updates:
+  # Cargo.lock only: Cargo.toml is W9's (exact pins, D26 hack crate), so no manifest edits.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    versioning-strategy: lockfile-only
+    # Skip releases younger than a week: most hijacked/yanked releases are caught in that time.
+    # Security updates ignore the cooldown.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    groups:
+      cargo-lock:
+        patterns: ["*"]
+  # Keeps the commit-SHA pins of the actions (and their `# vX` comments) current.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    groups:
+      actions:
+        patterns: ["*"]

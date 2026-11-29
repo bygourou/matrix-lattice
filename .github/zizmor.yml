@@ -1,0 +1,11 @@
+# zizmor policy (tools/security and the `security` workflow run it offline on .github/).
+rules:
+  cache-poisoning:
+    ignore:
+      # 2026-11-29: release.yml restores sccache and the cargo-packager binary from the Actions
+      # cache while it builds release artifacts. A tag run reads caches saved by the default
+      # branch, which only pushes by maintainers write; poisoning needs write access to the repo
+      # already. Without the cache a cold build of ~1200 crates (~10 min on a fast machine, per OS)
+      # eats the limited Actions minutes. Revisit when the repo is public with outside
+      # contributors: then drop SCCACHE_GHA_ENABLED and the actions/cache steps from release.yml.
+      - release.yml

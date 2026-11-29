@@ -1,0 +1,14 @@
+# gitleaks policy (tools/security runs `gitleaks git`: every commit, not just the tree).
+# Default rules plus the allowlist below. Add an entry only for a verified false positive, with
+# the date and why.
+title = "Lattice"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "2026-11-29: `sender_key` in Matrix event fixtures of the timeline tests is a public Curve25519 key of a fake event, not a credential (commits b016dbfa, a4633f52, 76c93b3e)."
+condition = "AND"
+paths = ['''crates/core/src/timeline/(actions|item|item/tests)\.rs''']
+regexTarget = "match"
+regexes = ['''sender_key"?\s*[:=]\s*"[A-Za-z0-9+/_-]{8,}"''']

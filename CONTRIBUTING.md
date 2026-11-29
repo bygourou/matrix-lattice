@@ -65,3 +65,23 @@ the OS features, so OS code is linted even if your machine can't build it.
 ## Checking your work
 
 Use `tools/check -p <crate>` (see `docs/testing.md`), not bare `cargo test`.
+
+## Security checks
+
+`tools/security` runs everything in about 20 s (the first run downloads the pinned tools into
+`~/.cache/lattice-security/bin` and the crate sources, ~1 min): `cargo deny` (RustSec advisories,
+yanked crates, licences against AGPL-3.0-or-later (D25), banned crates, allowed sources:
+`deny.toml`), `zizmor` (the workflows in `.github/`), `gitleaks` (every commit) and a check that
+`unsafe` stays in `crates/platform`. It prints one line per check and exits 1 if one fails;
+`--all` also lists unmaintained transitive crates. The `Security` workflow runs the same script on
+Cargo.lock/workflow changes and every Monday.
+
+- Run it before you change `Cargo.lock` or `.github/`, and before a release.
+- An advisory is fixed by a lockfile update (`cargo update -p <crate>`, W9) or, if it can't reach
+  us, ignored in `deny.toml` with the date, the crate and version, and why. No bare ignores.
+- A new licence that `deny.toml` rejects goes to Em: the allow list is the D25 decision.
+- Third-party actions are pinned by commit SHA with a `# vX` comment; Dependabot bumps them monthly.
+- Not covered by any scanner: the GStreamer installers (`packaging/gstreamer.json`) and the libwebrtc
+  binary that `webrtc-sys` downloads at build time. At each release, read the GStreamer security
+  advisories (<https://gstreamer.freedesktop.org/security/>) against the pinned version, and
+  bump `livekit` when LiveKit ships a newer libwebrtc.

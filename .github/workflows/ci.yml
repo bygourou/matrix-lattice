@@ -6,6 +6,10 @@ on:
     branches: [main]
   pull_request:
 
+# Read-only token for every job; nothing here writes to the repo.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -20,7 +24,9 @@ jobs:
   fmt:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - run: rustup show active-toolchain
       - run: cargo fmt --all --check
       - name: Translations are up to date (docs/rules/ui.md)
@@ -35,8 +41,10 @@ jobs:
         os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
       # Every OS: the app's default features (audio, video, D28) need system libraries.
       # Windows/macOS branches of the script are untested until CI runs there.
       - name: Build dependencies (CONTRIBUTING.md)
@@ -58,8 +66,10 @@ jobs:
   perf:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
       - name: Linux build dependencies (CONTRIBUTING.md)
         run: tools/install-deps
       - name: UI budgets

@@ -1,0 +1,36 @@
+# Security checks: the same `tools/security` a developer runs locally (deny.toml, .gitleaks.toml,
+# .github/zizmor.yml). Linux only, no Rust build, ~2 min: dependencies (RustSec advisories, yanked
+# crates, licences vs AGPL-3.0-or-later, bans, sources), workflow audit, secrets in history, unsafe.
+# Runs on a weekly schedule too, so a new advisory shows up without any commit. Not part of ci.yml
+# on purpose: a new advisory must not turn every PR red, and it must not cost a full build.
+name: Security
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.lock, deny.toml, .gitleaks.toml, .github/**, tools/security]
+  pull_request:
+    paths: [Cargo.lock, deny.toml, .gitleaks.toml, .github/**, tools/security]
+  schedule:
+    - cron: "17 5 * * 1" # Mondays 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # gitleaks scans the whole history
+          persist-credentials: false
+      - run: rustup show active-toolchain
+      - name: tools/security
+        run: tools/security --all

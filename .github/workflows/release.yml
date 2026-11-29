@@ -33,8 +33,10 @@ jobs:
       # linuxdeploy (AppImage) is an AppImage itself; Ubuntu 24.04 has no FUSE 2 by default.
       APPIMAGE_EXTRACT_AND_RUN: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
       - name: Linux build dependencies (CONTRIBUTING.md)
         run: tools/install-deps
       - run: rustup show active-toolchain
@@ -48,7 +50,7 @@ jobs:
           }
       - name: Restore cargo-packager
         id: packager-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cargo/bin/cargo-packager*
           key: cargo-packager-${{ env.CARGO_PACKAGER_VERSION }}-${{ runner.os }}-${{ runner.arch }}
@@ -59,7 +61,7 @@ jobs:
       - name: Package
         shell: pwsh
         run: cargo packager -c packaging/packager.json --formats deb,appimage,pacman --release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: packages-linux
           if-no-files-found: error
@@ -72,8 +74,10 @@ jobs:
     if: github.event_name == 'push' || inputs.all_platforms
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
       - run: rustup show active-toolchain
       - name: Check the tag against packager.json
         if: startsWith(github.ref, 'refs/tags/v')
@@ -85,7 +89,7 @@ jobs:
           }
       - name: Restore cargo-packager
         id: packager-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cargo/bin/cargo-packager*
           key: cargo-packager-${{ env.CARGO_PACKAGER_VERSION }}-${{ runner.os }}-${{ runner.arch }}
@@ -110,7 +114,7 @@ jobs:
         run: cargo packager -c packaging/packager.json --formats nsis,wix --release
       - name: Check the installers carry GStreamer
         run: python -I packaging/tools/check_bundle.py windows target/packages
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: packages-windows
           if-no-files-found: error
@@ -123,8 +127,10 @@ jobs:
     # Apple Silicon (arm64) only: macos-15 is the arm64 image. No Intel build.
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
       - run: rustup show active-toolchain
       - name: Check the tag against packager.json
         if: startsWith(github.ref, 'refs/tags/v')
@@ -136,7 +142,7 @@ jobs:
           }
       - name: Restore cargo-packager
         id: packager-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cargo/bin/cargo-packager*
           key: cargo-packager-${{ env.CARGO_PACKAGER_VERSION }}-${{ runner.os }}-${{ runner.arch }}
@@ -212,7 +218,7 @@ jobs:
         run: |
           if [ -n "$APPLE_SIGNING_IDENTITY" ]; then signed=--signed; else signed=; fi
           python3 -I packaging/tools/check_bundle.py macos target/packages $signed
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: packages-macos
           if-no-files-found: error
@@ -225,14 +231,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: packages-*
           path: packages
           merge-multiple: true
-      # Exact tag, not pinned to a commit SHA: check the release notes before bumping it.
+      # Pinned to the commit of v3.0.3; Dependabot bumps it (check the release notes first).
       - name: Create the draft release
-        uses: softprops/action-gh-release@v3.0.3
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           draft: true
           fail_on_unmatched_files: true

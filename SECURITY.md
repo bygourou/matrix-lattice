@@ -19,3 +19,17 @@ ship the fixed SDK quickly.
 ## Supported versions
 
 Only the latest release gets security fixes.
+
+## How we watch our dependencies
+
+- `tools/security` (CI: the `Security` workflow, on dependency changes and every Monday) checks the
+  whole Cargo.lock against the RustSec advisory database, rejects yanked crates, licences that
+  don't fit AGPL-3.0-or-later, crates from unknown registries or git hosts, and a second copy of
+  the crypto, TLS, SQLite and HTML-sanitiser crates. It also scans every commit for secrets and
+  audits the GitHub Actions workflows (third-party actions are pinned by commit).
+- Dependabot opens one grouped pull request a month for Cargo.lock and one for the actions
+  (`.github/dependabot.yml`).
+- Advisories that cannot be fixed yet, and why they don't reach Lattice, are listed with a date in
+  `deny.toml`.
+- GStreamer (bundled in the Windows and macOS installers) and libwebrtc are native libraries that
+  Cargo advisories don't cover: they are checked by hand at each release (CONTRIBUTING.md).
