@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use matrix_sdk::authentication::oauth::OAuthError;
+use matrix_sdk::authentication::oauth::error::OAuthTokenRevocationError;
 use matrix_sdk::{AuthSession, Client};
 
 use crate::api::session::{Account, Password};
@@ -272,10 +274,25 @@ async fn erase_at_logout_or_warn(ctx: &CoreCtx, user_id: &str, backoff: &[Durati
     }
 }
 
-/// Logs a client out on the server, giving up after [`SERVER_LOGOUT_TIMEOUT`]. Failures are logged.
+/// Whether a failed OAuth logout was refused locally because the provider's revocation endpoint is
+/// plain http (a local test server): the SDK never sends the request then, so nothing can be done
+/// about it and it is no fault of the session.
+pub(super) fn is_insecure_revocation(err: &matrix_sdk::Error) -> bool {
+    matches!(
+        err,
+        matrix_sdk::Error::OAuth(oauth)
+            if matches!(**oauth, OAuthError::Logout(OAuthTokenRevocationError::Url(_)))
+    )
+}
+
+/// Logs a client out on the server, giving up after [`SERVER_LOGOUT_TIMEOUT`]. Failures are logged
+/// (at debug level when the provider's revocation endpoint is http, see [`is_insecure_revocation`]).
 pub(super) async fn revoke(client: &Client) {
     match tokio::time::timeout(SERVER_LOGOUT_TIMEOUT, client.logout()).await {
         Ok(Ok(())) => {}
+        Ok(Err(err)) if is_insecure_revocation(&err) => {
+            tracing::debug!(error = %err, "server logout skipped: the revocation endpoint is not https");
+        }
         Ok(Err(err)) => tracing::warn!(error = %err, "server logout failed"),
         Err(_) => tracing::warn!("server logout timed out"),
     }

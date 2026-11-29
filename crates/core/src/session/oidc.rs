@@ -503,6 +503,77 @@ mod tests {
         assert!(dir.path().join("data").join("accounts.json").exists());
     }
 
+    /// Runs one browser login on `handler` and waits for its `LoggedIn`.
+    async fn oidc_login_once(
+        handler: &SessionHandler,
+        ctx: &CoreCtx,
+        rx: &mut broadcast::Receiver<Event>,
+        opener: &RecordingOpener,
+        server: &MatrixMockServer,
+    ) {
+        let request = RequestId::next();
+        let seen = opener.opened().len();
+        tokio::join!(handler.handle(oidc_cmd(request, server), ctx), async {
+            let waiting = await_event(rx, TIMEOUT, waiting_for_browser(request)).await;
+            assert!(waiting.is_some(), "no waiting event");
+            // The page of this login, not one left by an earlier login.
+            let opened = opener.opened();
+            assert_eq!(opened.len(), seen + 1);
+            finish_in_browser(&opened[seen], &[("code", "abc")]).await;
+        });
+        let got = await_event(rx, TIMEOUT, logged_in(request)).await;
+        assert!(got.is_some(), "no LoggedIn event");
+    }
+
+    #[tokio::test]
+    async fn login_oidc_again_after_logout_logs_in() {
+        let server = server_with_oidc().await;
+        let dir = tempfile::tempdir().unwrap();
+        let opener = Arc::new(RecordingOpener::default());
+        let (ctx, mut rx) = ctx_with_opener(dir.path(), opener.clone());
+        let handler = SessionHandler::default();
+        oidc_login_once(&handler, &ctx, &mut rx, &opener, &server).await;
+        let request = RequestId::next();
+
+        handler.handle(SessionCmd::Logout { request }, &ctx).await;
+        let out = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Session(SessionEvt::LoggedOut { .. }))
+        })
+        .await;
+        assert!(out.is_some(), "no LoggedOut event");
+        assert!(ctx.client().is_none());
+
+        oidc_login_once(&handler, &ctx, &mut rx, &opener, &server).await;
+        assert!(ctx.client().is_some());
+    }
+
+    #[tokio::test]
+    async fn logout_after_oidc_login_treats_http_revocation_endpoint_as_harmless() {
+        // The mock provider is http: the SDK refuses to revoke on it, before any request.
+        let server = server_with_oidc().await;
+        let dir = tempfile::tempdir().unwrap();
+        let opener = Arc::new(RecordingOpener::default());
+        let (ctx, mut rx) = ctx_with_opener(dir.path(), opener.clone());
+        let handler = SessionHandler::default();
+        oidc_login_once(&handler, &ctx, &mut rx, &opener, &server).await;
+        let client = ctx.client().expect("signed in");
+
+        let err = client.logout().await.expect_err("http revocation");
+
+        assert!(login::is_insecure_revocation(&err), "{err:?}");
+        // The sign-out itself still completes and erases the account.
+        handler
+            .handle(
+                SessionCmd::Logout {
+                    request: RequestId::next(),
+                },
+                &ctx,
+            )
+            .await;
+        assert!(ctx.client().is_none());
+        assert!(store::load_all(&ctx).await.unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn login_oidc_sign_up_asks_the_provider_for_account_creation() {
         let server = server_with_oidc().await;
