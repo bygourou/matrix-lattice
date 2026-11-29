@@ -1,0 +1,543 @@
+#!/usr/bin/env python3
+"""faultproxy: a reverse proxy that makes the test homeserver's network bad (stdlib only).
+
+Lattice (or anything) talks to http://localhost:8018; the proxy forwards to the homeserver at
+http://localhost:8008 and injects latency, errors, resets, stalls and bandwidth caps according to
+target/faultproxy/rules.json (re-read whenever its mtime changes: edit it, or `set <preset>`).
+
+Usage (from anywhere; paths are relative to the repo root):
+  tools/faultproxy start [--port 8018] [--upstream http://localhost:8008]
+                                   background daemon, pid file, idempotent
+  tools/faultproxy stop            stop the daemon
+  tools/faultproxy status          running or not, port, upstream, active rules
+  tools/faultproxy set <preset|file.json>
+                                   presets: ok slow flaky timeout down slow-media
+  tools/faultproxy show            print the active rules.json
+  tools/faultproxy serve ...       run in the foreground (what `start` launches)
+
+rules.json:
+  {"down": false,
+   "rules": [{"prefix": "/_matrix/client/v3/sync",   # request path prefix; "" matches all
+              "latency_ms": [min, max],               # sleep uniform(min,max) before forwarding
+              "error_rate": 0.2,                      # fraction answered with an error status...
+              "error_status": [502, 503, 504],        # ...picked at random (JSON errcode body)
+              "reset_rate": 0.0,                      # fraction closed with a TCP reset (RST)
+              "stall": false,                         # read the request, never answer (until the
+                                                      # client closes or the rules change)
+              "bandwidth_kbps": 20}]}                 # cap, KB/s, request body and response body
+  "down": true resets every connection (all paths). The longest matching prefix wins (only that one
+  rule applies). All keys of a rule are optional. Discovery responses (/.well-known/matrix/client,
+  /_matrix/client/versions, auth_metadata) get http://localhost:8008 rewritten to the proxy origin,
+  so the client's later homeserver traffic comes back here. MAS (localhost:18080: OIDC sign-in and
+  token refresh) is NOT proxied.
+Log: target/faultproxy/log.txt (one line per request, with the injected fault).
+"""
+import json
+import os
+import random
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+from http.client import HTTPConnection, HTTPException
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DIR = os.path.join(ROOT, "target", "faultproxy")
+RULES = os.path.join(DIR, "rules.json")
+PID = os.path.join(DIR, "pid")
+STATE = os.path.join(DIR, "state.json")
+LOG = os.path.join(DIR, "log.txt")
+DEFAULT_PORT = 8018
+DEFAULT_UPSTREAM = "http://localhost:8008"
+
+PRESETS = {
+    "ok": {"down": False, "rules": []},
+    "slow": {"down": False, "rules": [{"prefix": "", "latency_ms": [2000, 5000]}]},
+    "flaky": {"down": False, "rules": [
+        {"prefix": "", "error_rate": 0.2, "error_status": [502, 503, 504], "reset_rate": 0.03}]},
+    # Long-poll /sync (and sliding sync) never answers; everything else is normal.
+    "timeout": {"down": False, "rules": [
+        {"prefix": "/_matrix/client/v3/sync", "stall": True},
+        {"prefix": "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync", "stall": True}]},
+    "down": {"down": True, "rules": []},
+    # Media paths the SDK uses: /_matrix/media/{v3,v1}/{upload,create,download,thumbnail,...} (also
+    # the resumable upload PUT) and the authenticated /_matrix/client/v1/media/{download,thumbnail}.
+    "slow-media": {"down": False, "rules": [
+        {"prefix": "/_matrix/media", "bandwidth_kbps": 20},
+        {"prefix": "/_matrix/client/v1/media", "bandwidth_kbps": 20}]},
+}
+
+HOP = {"connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization",
+       "te", "trailer", "transfer-encoding", "upgrade"}
+# Small JSON discovery endpoints whose bodies get the upstream origin rewritten.
+DISCOVERY = ("/.well-known/matrix/client", "/_matrix/client/versions",
+             "/_matrix/client/v1/auth_metadata",
+             "/_matrix/client/unstable/org.matrix.msc2965/auth_metadata",
+             "/_matrix/client/unstable/org.matrix.msc2965/auth_issuer",
+             "/_matrix/client/v3/capabilities")
+
+
+# ---------------------------------------------------------------- serving
+
+class Rules:
+    """rules.json, reloaded when its mtime changes (a bad file keeps the previous rules)."""
+
+    def __init__(self, path, log):
+        self.path, self.log = path, log
+        self.lock = threading.Lock()
+        self.sig = None
+        self.data = {"down": False, "rules": []}
+        self.version = 0
+
+    def get(self):
+        try:
+            st = os.stat(self.path)
+            sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = None
+        with self.lock:
+            if sig != self.sig:
+                self.sig = sig
+                if sig is None:
+                    self.data = {"down": False, "rules": []}
+                else:
+                    try:
+                        with open(self.path) as f:
+                            d = json.load(f)
+                        if not isinstance(d, dict) or not isinstance(d.get("rules", []), list):
+                            raise ValueError("expected {\"down\":..,\"rules\":[..]}")
+                        self.data = d
+                        self.log("rules reloaded: down=%s, %d rule(s)"
+                                 % (bool(d.get("down")), len(d.get("rules", []))))
+                    except (OSError, ValueError) as e:
+                        self.log("rules.json invalid, keeping the previous ones: %s" % e)
+                self.version += 1
+            return self.data, self.version
+
+    def match(self, path):
+        d, ver = self.get()
+        best = None
+        for r in d.get("rules", []):
+            if not isinstance(r, dict):
+                continue
+            p = r.get("prefix", "")
+            if path.startswith(p) and (best is None or len(p) > len(best.get("prefix", ""))):
+                best = r
+        return bool(d.get("down")), best, ver
+
+
+class Proxy(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128
+
+    def __init__(self, addr, upstream, rules, log):
+        super().__init__(addr, Handler)
+        u = urlsplit(upstream)
+        self.up_host, self.up_port = u.hostname, u.port or 80
+        self.up_netloc = u.netloc
+        self.up_origin = "%s://%s" % (u.scheme, u.netloc)
+        self.rules, self.log = rules, log
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "faultproxy"
+
+    def log_message(self, *a):  # replaced by our own log lines
+        pass
+
+    # --- helpers
+    def reset(self):
+        """Close with a TCP RST (SO_LINGER 0)."""
+        self.close_connection = True
+        try:
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            self.rfile.close()  # drop the makefile ref so close() really closes
+            self.connection.close()
+        except OSError:
+            pass
+
+    def client_gone(self):
+        try:
+            r, _, _ = select.select([self.connection], [], [], 0)
+            return bool(r) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except OSError:
+            return True
+
+    def throttle(self, n, kbps):
+        if kbps and kbps > 0:
+            time.sleep(n / (kbps * 1024.0))
+
+    def read_exact(self, n, kbps):
+        out, step = [], max(512, int((kbps or 0) * 1024 / 10)) if kbps else 1 << 16
+        while n > 0:
+            b = self.rfile.read(min(step, n))
+            if not b:
+                raise ConnectionError("client closed during body")
+            out.append(b)
+            n -= len(b)
+            self.throttle(len(b), kbps)
+        return b"".join(out)
+
+    def read_body(self, kbps):
+        te = (self.headers.get("Transfer-Encoding") or "").lower()
+        if "chunked" in te:
+            out = []
+            while True:
+                line = self.rfile.readline(1 << 16).split(b";")[0].strip()
+                size = int(line or b"0", 16)
+                if size == 0:
+                    while self.rfile.readline(1 << 16).strip():  # trailers
+                        pass
+                    break
+                out.append(self.read_exact(size, kbps))
+                self.rfile.readline()
+            return b"".join(out)
+        n = int(self.headers.get("Content-Length") or 0)
+        return self.read_exact(n, kbps) if n else b""
+
+    def send_error_json(self, status, text):
+        body = json.dumps({"errcode": "M_UNKNOWN", "error": text}).encode()
+        self.send_response_only(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def note(self, fault, status="-", t0=None):
+        dt = "" if t0 is None else " %.0fms" % ((time.time() - t0) * 1000)
+        self.server.log("%s %s %s%s%s" % (self.command, self.path.split("?")[0], status, dt,
+                                         " [%s]" % fault if fault else ""))
+
+    # --- request handling
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except (ConnectionError, TimeoutError, BrokenPipeError):
+            self.close_connection = True
+
+    def do_any(self):
+        t0 = time.time()
+        path = self.path.split("?")[0]
+        down, rule, ver = self.server.rules.match(path)
+        if down:
+            self.note("down: reset", t0=t0)
+            return self.reset()
+        # stall: accept, read the request, never answer (until the client closes or rules change).
+        body = None  # set when the request body was already read (stall)
+        while rule and rule.get("stall"):
+            if body is None:
+                try:
+                    body = self.read_body(rule.get("bandwidth_kbps"))
+                except (ConnectionError, ValueError):
+                    return self.reset()
+            self.note("stall start")
+            while self.server.rules.get()[1] == ver:
+                if self.client_gone():
+                    self.note("stall: client closed", t0=t0)
+                    return self.reset()
+                time.sleep(0.25)
+            down, rule, ver = self.server.rules.match(path)
+            if down:
+                self.note("down after stall: reset", t0=t0)
+                return self.reset()
+            self.note("stall released (rules changed)")
+        rule = rule or {}
+        lat = rule.get("latency_ms")
+        if lat:
+            lo, hi = (lat[0], lat[-1]) if isinstance(lat, list) else (lat, lat)
+            time.sleep(random.uniform(lo, hi) / 1000.0)
+        kbps = rule.get("bandwidth_kbps")
+        roll = random.random()
+        reset_rate = float(rule.get("reset_rate") or 0)
+        err_rate = float(rule.get("error_rate") or 0)
+        if roll < reset_rate:
+            self.note("reset", t0=t0)
+            return self.reset()
+        if roll < reset_rate + err_rate:
+            try:
+                body = body if body is not None else self.read_body(None)
+            except (ConnectionError, ValueError):
+                return self.reset()
+            st = int(random.choice(rule.get("error_status") or [502, 503, 504]))
+            self.send_error_json(st, "faultproxy: injected %d" % st)
+            return self.note("error", st, t0)
+        try:
+            body = body if body is not None else self.read_body(kbps)
+        except (ConnectionError, ValueError):
+            return self.reset()
+        self.forward(path, body, kbps, t0, bool(lat or kbps))
+
+    def forward(self, path, body, kbps, t0, shaped):
+        srv = self.server
+        origin = self.headers.get("Host") or "127.0.0.1:%d" % srv.server_address[1]
+        hdrs = {k: v for k, v in self.headers.items()
+                if k.lower() not in HOP and k.lower() not in ("host", "content-length")}
+        hdrs["Host"] = srv.up_netloc
+        discovery = path in DISCOVERY
+        if discovery:
+            hdrs["Accept-Encoding"] = "identity"
+        if body or self.command in ("POST", "PUT", "PATCH"):
+            hdrs["Content-Length"] = str(len(body))
+        conn = HTTPConnection(srv.up_host, srv.up_port, timeout=600)
+        try:
+            conn.request(self.command, self.path, body=body or None, headers=hdrs)
+            resp = conn.getresponse()
+        except (OSError, HTTPException) as e:
+            conn.close()
+            self.send_error_json(502, "faultproxy: upstream unreachable: %s" % e)
+            return self.note("upstream error", 502, t0)
+        try:
+            self.relay(resp, discovery, origin, kbps)
+            self.note("shaped" if shaped else "", resp.status, t0)
+        except (OSError, HTTPException):
+            self.close_connection = True
+            self.note("aborted mid-response", resp.status, t0)
+        finally:
+            conn.close()
+
+    def relay(self, resp, discovery, origin, kbps):
+        status = resp.status
+        nobody = self.command == "HEAD" or status in (204, 304) or status < 200
+        rewritten = None
+        if discovery and not nobody and "json" in (resp.getheader("Content-Type") or ""):
+            raw = resp.read()
+            rewritten = raw.replace(self.server.up_origin.encode(), ("http://%s" % origin).encode())
+        length = resp.getheader("Content-Length")
+        chunked = rewritten is None and length is None and not nobody
+        self.send_response_only(status, resp.reason)
+        for k, v in resp.getheaders():
+            if k.lower() in HOP or k.lower() == "content-length":
+                continue
+            self.send_header(k, v)
+        if rewritten is not None:
+            self.send_header("Content-Length", str(len(rewritten)))
+        elif length is not None:
+            self.send_header("Content-Length", length)
+        elif chunked:
+            self.send_header("Transfer-Encoding", "chunked")
+        elif not nobody:
+            self.close_connection = True
+        self.end_headers()
+        if nobody:
+            return
+        if rewritten is not None:
+            self.write_throttled(rewritten, kbps, False)
+            return
+        while True:
+            data = resp.read1(1 << 16)  # returns as soon as something arrives (long-poll, streams)
+            if not data:
+                break
+            self.write_throttled(data, kbps, chunked)
+        if chunked:
+            self.wfile.write(b"0\r\n\r\n")
+
+    def write_throttled(self, data, kbps, chunked):
+        step = max(512, int(kbps * 1024 / 10)) if kbps else len(data) or 1
+        for i in range(0, len(data), step):
+            part = data[i:i + step]
+            self.wfile.write(b"%x\r\n%s\r\n" % (len(part), part) if chunked else part)
+            self.throttle(len(part), kbps)
+
+    do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = do_any
+
+
+def serve(port, upstream):
+    os.makedirs(DIR, exist_ok=True)
+    lock = threading.Lock()
+
+    def log(msg):
+        line = "%s %s\n" % (time.strftime("%H:%M:%S"), msg)
+        with lock:
+            try:
+                if os.path.exists(LOG) and os.path.getsize(LOG) > 5_000_000:
+                    os.replace(LOG, LOG + ".1")
+                with open(LOG, "a") as f:
+                    f.write(line)
+            except OSError:
+                pass
+
+    rules = Rules(RULES, log)
+    if not os.path.exists(RULES):
+        write_rules(PRESETS["ok"])
+    srv = Proxy(("127.0.0.1", port), upstream, rules, log)
+    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=srv.shutdown).start())
+    log("listening on 127.0.0.1:%d -> %s" % (port, upstream))
+    try:
+        srv.serve_forever()
+    finally:
+        srv.server_close()
+        log("stopped")
+
+
+# ---------------------------------------------------------------- CLI
+
+def write_rules(data):
+    os.makedirs(DIR, exist_ok=True)
+    tmp = RULES + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, RULES)
+
+
+def running():
+    try:
+        pid = int(open(PID).read().strip())
+        os.kill(pid, 0)
+        with open("/proc/%d/stat" % pid) as f:  # not a zombie
+            if f.read().rsplit(")", 1)[1].split()[0] == "Z":
+                return None
+        return pid
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def state():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def port_open(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def parse_opts(args):
+    port, upstream = DEFAULT_PORT, DEFAULT_UPSTREAM
+    it = iter(args)
+    for a in it:
+        if a == "--port":
+            port = int(next(it, ""))
+        elif a == "--upstream":
+            upstream = next(it, "").rstrip("/")
+        else:
+            sys.exit("ERR unknown option %s" % a)
+    return port, upstream
+
+
+def summary():
+    try:
+        d = json.load(open(RULES))
+    except (OSError, ValueError):
+        return "no rules.json (ok)"
+    if d.get("down"):
+        return "DOWN (all connections reset)"
+    rs = d.get("rules", [])
+    return "ok (no rules)" if not rs else "; ".join(
+        "%r %s" % (r.get("prefix", ""), ",".join("%s=%s" % kv for kv in r.items() if kv[0] != "prefix"))
+        for r in rs)
+
+
+def main(argv):
+    cmd = argv[0] if argv else ""
+    if cmd == "serve":
+        port, upstream = parse_opts(argv[1:])
+        return serve(port, upstream)
+    if cmd == "start":
+        port, upstream = parse_opts(argv[1:])
+        pid = running()
+        if pid:
+            st = state()
+            note = ""
+            if (st.get("port"), st.get("upstream")) != (port, upstream):
+                note = " (settings differ from the request: stop first to change them)"
+            print("already running: pid %d, 127.0.0.1:%s -> %s%s"
+                  % (pid, st.get("port"), st.get("upstream"), note))
+            return 0
+        if port_open(port):
+            sys.exit("ERR port %d is already in use" % port)
+        os.makedirs(DIR, exist_ok=True)
+        if not os.path.exists(RULES):
+            write_rules(PRESETS["ok"])
+        out = open(os.path.join(DIR, "daemon.log"), "a")
+        p = subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "serve",
+                              "--port", str(port), "--upstream", upstream],
+                             stdout=out, stderr=out, stdin=subprocess.DEVNULL,
+                             start_new_session=True)
+        for _ in range(50):
+            if port_open(port):
+                break
+            if p.poll() is not None:
+                sys.exit("ERR faultproxy exited at start (see target/faultproxy/daemon.log)")
+            time.sleep(0.1)
+        else:
+            sys.exit("ERR no listener after 5 s (see target/faultproxy/daemon.log)")
+        with open(PID, "w") as f:
+            f.write(str(p.pid))
+        with open(STATE, "w") as f:
+            json.dump({"port": port, "upstream": upstream}, f)
+        print("started: pid %d, http://localhost:%d -> %s, rules: %s" % (p.pid, port, upstream, summary()))
+        return 0
+    if cmd == "stop":
+        pid = running()
+        if not pid:
+            print("not running")
+        else:
+            os.kill(pid, signal.SIGTERM)
+            for _ in range(50):
+                if not running():
+                    break
+                time.sleep(0.1)
+            else:
+                os.kill(pid, signal.SIGKILL)
+            print("stopped")
+        for f in (PID, STATE):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        return 0
+    if cmd == "status":
+        pid = running()
+        if not pid:
+            print("not running")
+            return 1
+        st = state()
+        print("running: pid %d, http://localhost:%s -> %s\nrules: %s"
+              % (pid, st.get("port"), st.get("upstream"), summary()))
+        return 0
+    if cmd == "set":
+        if len(argv) != 2:
+            sys.exit("usage: tools/faultproxy set <%s|file.json>" % "|".join(PRESETS))
+        name = argv[1]
+        if name in PRESETS:
+            data = PRESETS[name]
+        else:
+            try:
+                with open(name) as f:
+                    data = json.load(f)
+                if not isinstance(data, dict):
+                    raise ValueError("not a JSON object")
+            except (OSError, ValueError) as e:
+                sys.exit("ERR %s: not a preset (%s) and not a valid JSON file (%s)"
+                         % (name, " ".join(PRESETS), e))
+        write_rules(data)
+        print("rules: %s%s" % (summary(), "" if running() else "   (proxy not running)"))
+        return 0
+    if cmd == "show":
+        try:
+            sys.stdout.write(open(RULES).read())
+        except OSError:
+            print(json.dumps(PRESETS["ok"]))
+        return 0
+    print(__doc__.split("rules.json:")[0].strip())
+    return 0 if cmd in ("", "-h", "--help") else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

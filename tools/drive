@@ -3,12 +3,14 @@
 #
 # Usage:
 #   tools/drive build                          build the app with the drive feature (once)
-#   tools/drive start <name> [--user alice|bob|<new>] [--size WxH] [--no-login] [--fresh]
+#   tools/drive start <name> [--user alice|bob|<new>] [--size WxH] [--no-login] [--fresh] [--hs <url>]
 #                                              start testing/ if needed (seeds it once if
 #                                              #general:localhost is missing), launch an instance;
 #                                              with --user, sign in as that user (see below), unless
 #                                              the instance already restored its session (then nothing).
-#                                              --fresh wipes the instance first (no saved session)
+#                                              --fresh wipes the instance first (no saved session);
+#                                              --hs <url> types that server at sign-in (e.g. the faultproxy,
+#                                              http://localhost:8018) instead of http://localhost:8008
 #   tools/drive restart <name> [start options] stop, then start again with the data kept
 #   tools/drive stop <name>|--all [--fresh]    stop instances (--fresh also wipes their data)
 #   tools/drive ls                             running instances
@@ -52,6 +54,7 @@ root=$PWD
 base=$root/target/drive
 bin=$root/target/debug/lattice
 hs=http://localhost:8008
+hs_typed=   # --hs <url>: what the sign-in types as the server (default: $hs); checks still use $hs
 [ -n "${HTTP_PROXY:-}" ] && export NO_PROXY= no_proxy=
 
 die() { echo "ERR $*" >&2; exit 1; }
@@ -95,7 +98,7 @@ case "${1:-}" in
     exec "$root/tools/drive" start "$name" "$@"
     ;;
   start)
-    [ $# -ge 2 ] || die "usage: tools/drive start <name> [--user alice|bob|<new>] [--size WxH] [--no-login] [--fresh]"
+    [ $# -ge 2 ] || die "usage: tools/drive start <name> [--user alice|bob|<new>] [--size WxH] [--no-login] [--fresh] [--hs <url>]"
     name=$2; shift 2
     user=; size=1280x800; no_login=0; fresh=0
     while [ $# -gt 0 ]; do
@@ -104,6 +107,7 @@ case "${1:-}" in
         --size) size=${2:-}; shift 2 ;;
         --no-login) no_login=1; shift ;;
         --fresh) fresh=1; shift ;;
+        --hs) hs_typed=${2:-}; [ -n "$hs_typed" ] || die "--hs needs a url"; shift 2 ;;
         *) die "unknown option $1" ;;
       esac
     done
@@ -192,7 +196,7 @@ case "${1:-}" in
       step click "Edit"
       step click "#input"
       step key a ctrl
-      step type "$hs"
+      step type "${hs_typed:-$hs}"
       step click "Continue"
       step wait "Homeserver" 30
       step click "Continue"
