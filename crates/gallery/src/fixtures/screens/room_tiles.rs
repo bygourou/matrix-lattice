@@ -57,6 +57,7 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         "utd" => utd(),
         "redacted" => redacted(),
         "redacted_removed" => redacted_removed(),
+        "redacted_irc" | "redacted_bubble" | "redacted_compact" => redacted_layouts(),
         "long" => long(),
         "room_tiles_prefs_hidden" => prefs_hidden(),
         "room_tiles_twelve_hour_always" => twelve_hour_always(),
@@ -712,6 +713,34 @@ fn redacted() -> Vec<TimelineItem> {
             TimelineContent::Redacted,
         ),
         message("after", "@alice:example.org", Some("Alice"), "Never mind"),
+    ]
+}
+
+/// The rows of the redacted layout fixtures (`redacted_irc`, `redacted_bubble`,
+/// `redacted_compact`): a message, a deleted one of its run, a message of Bob's and a deleted
+/// one of the user's own. Each placeholder must line up with the bodies around it.
+fn redacted_layouts() -> Vec<TimelineItem> {
+    vec![
+        day("day-1"),
+        message(
+            "first",
+            "@alice:example.org",
+            Some("Alice"),
+            "First of a run",
+        ),
+        event(
+            "gone-alice",
+            "@alice:example.org",
+            Some("Alice"),
+            TimelineContent::Redacted,
+        ),
+        message("bob", "@bob:example.org", Some("Bob"), "Hello from Bob"),
+        own(event(
+            "gone-mine",
+            "@me:example.org",
+            Some("Me"),
+            TimelineContent::Redacted,
+        )),
     ]
 }
 

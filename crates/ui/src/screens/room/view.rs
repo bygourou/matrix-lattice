@@ -133,7 +133,7 @@ pub(super) fn carries_state(
 /// The bar of the live share the user runs in the open room: its line, and a button to stop it.
 pub(super) fn live_share_bar<'a>(banner: live_share::Banner) -> Element<'a, app::Message> {
     let tokens = theme::active();
-    let background = tokens.colors.bg_info_subtle;
+    let background = tokens.colors.bg_subtle_primary;
     let line = if banner.error {
         t!("w10-live-error")
     } else {
