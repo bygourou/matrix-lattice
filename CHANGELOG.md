@@ -1,0 +1,86 @@
+# Changelog
+
+All notable changes to Lattice are documented in this file.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased - v1.0.0]
+
+The first release of Lattice, a native Matrix client for Windows, macOS and Linux. It has no
+Electron and no web view.
+
+### Messaging
+
+- Send, edit, reply to, react to, redact and forward messages, with read receipts and typing indicators.
+- Threads, and a threads centre that lists unread threads across all your rooms.
+- Scheduled messages, sent at a time you choose.
+- Rich-text composer: bold, italics, strikethrough, inline code, quotes, links, lists, code blocks and mention pills.
+- Slash commands, drafts, polls, static location sharing and link previews.
+- Voice messages, and an in-app player for video and audio.
+- Image lightbox with rotation, and edit history for edited messages.
+- Media upload as composer chips (thumbnail, caption, remove), with progress and cancel while sending.
+- GIF picker with search.
+- Message layouts: group, IRC and bubble, with a compact option.
+- Mark as unread, mark all as read, and mute a room for a set time.
+- Save a message, message logger, and blur media until you choose to show it.
+- Anonymise uploads by removing their metadata (EXIF) before sending.
+- Text replace and autocorrect while you type.
+
+### Rooms & spaces
+
+- Browse spaces as a hierarchy; add and remove rooms in a space; explore and join public rooms.
+- Create rooms and start direct chats.
+- Room list with sections, favourites, hidden rooms, A–Z sorting and chips for filters.
+- Move a room into a space from its context menu.
+- Jump to an event or to a date in the timeline.
+- Room settings for roles, bans and invites, room upgrade, and sharing a room.
+- Invite rules (Settings › Security): choose who may invite you.
+
+### End-to-end encryption
+
+- Encrypted rooms with device verification.
+- Key backup, recovery key, key export and import, and reset of your identity.
+- Dehydrated devices, so a new session can receive keys.
+- Local search over your encrypted messages.
+- Local data is stored encrypted; keys are kept in the system keyring where one is available.
+
+### Calls
+
+- Voice and video calls in rooms, compatible with Element Call.
+- Calls are end-to-end encrypted, with per-participant keys.
+- Camera and screen share (a monitor or a window).
+- Call lobby to choose microphone, speaker and camera before joining.
+- Call banner in the room with Join, and an incoming-call toast with Join and Decline.
+- Ringtone for a direct-message call.
+- Spotlight layout with pinning, and a picture-in-picture card while you browse other rooms.
+
+### Customisation and mods
+
+- Theme engine: an ordered stack of colour overrides, themes built from an image, and import of
+  colour variables from a CSS theme.
+- High-contrast theme; layout and density options under Appearance.
+- Settings use the same keys as Element and sync through your account.
+- Native extras, each switched on in the Features tab and off by default:
+  hide room, pin rooms, room list sections, status control, streamer mode (masks names and topics),
+  mute for a time, text replace, clean URLs, blur media, and a bug report (rageshake).
+- Proxy and certificate settings.
+
+### Multi-account
+
+- Sign in to several accounts at once and switch between them from the user menu.
+- Add an account without signing out the others.
+- One unread badge for all accounts, and notifications that name their account.
+
+### Platform
+
+- Installers for Windows (setup `.exe` and `.msi`), macOS (Apple Silicon, `.dmg`) and Linux
+  (AppImage, `.deb`, pacman, Flatpak).
+- Desktop notifications, and links that open in Lattice (`matrix:` and `lattice:`).
+- A system tray icon on Linux (not in the Flatpak build).
+- Interface in English and French.
+
+### Notes for v1
+
+- Not included, by design: widgets and integration managers, Jitsi, the sticker picker and analytics.
+- No automatic updates. Download new versions from the release page.
+- Screen readers do not read the interface yet; the toolkit has no accessibility support.
+- Some controls cannot be reached with the Tab key yet.

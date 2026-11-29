@@ -82,7 +82,7 @@ decision to W9 (or ask Em).
   (no check without `update_manifest_url` + `update_pubkey`; never under Flatpak/Snap/distro
   packages). Release builds of the AppImage/Windows/macOS bundles enable `--features updater`
   (M7). Before the first public channel: signed manifest + proxy-aware download need
-  `minisign-verify` as a direct dependency (W9, 2026-11-20).
+  `minisign-verify` as a direct dependency (W9, 2026-11-20) (superseded in part by D36: off in v1 release bundles).
 - **D30** Attachments go through the SDK send queue (`SendAttachment::use_send_queue`, experimental in
   matrix-sdk-ui 0.19.1), since `4ce8043` (W3): it is the only timeline path with upload progress and a
   `SendHandle::abort` cancel, and it gives the local echo. Recheck on each SDK bump (W9, 2026-11-27).

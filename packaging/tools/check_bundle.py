@@ -9,9 +9,15 @@ lib/gstreamer-1.0 and at least one plugin. macOS: GStreamer.framework in Content
 no dependency on /Library/Frameworks left in the binary, and (with --signed) `codesign --verify
 --deep --strict`.
 """
+import re
 import subprocess
 import sys
 from pathlib import Path
+
+# D36: plugins that must not ship (gst-libav, ugly, GPL or patent-encumbered), and their libraries.
+FORBIDDEN = ("gstlibav", "gstx264", "gstmpeg2dec", "gsta52dec", "gstasf", "gstrealmedia", "gstcdio",
+             "gstdvdlpcmdec", "gstdvdsub", "gstdvdread", "gstsid", "gstopenh264")
+FORBIDDEN_LIBS = re.compile(r"(lib)?(avcodec|avformat|avutil|avfilter|avdevice|swresample|swscale|x264|x265|openh264)[-.]\d")
 
 
 def windows(folder):
@@ -23,6 +29,11 @@ def windows(folder):
         for needle in ("libgstreamer-1.0-0.dll", "lib/gstreamer-1.0/", "gstcoreelements.dll", "gstplayback.dll"):
             if needle not in listing:
                 sys.exit(f"{package.name}: '{needle}' not in the installer")
+        for name in FORBIDDEN:
+            if f"{name}.dll" in listing:
+                sys.exit(f"{package.name}: forbidden plugin {name}.dll is in the installer (D36)")
+        if FORBIDDEN_LIBS.search(listing):
+            sys.exit(f"{package.name}: a forbidden codec library (ffmpeg, x264/x265, openh264) is in the installer (D36)")
         print(f"ok {package.name}")
 
 
@@ -34,6 +45,9 @@ def macos(folder):
     fw = app / "Contents" / "Frameworks" / "GStreamer.framework"
     if not fw.is_dir():
         sys.exit(f"{fw} is missing")
+    for item in fw.rglob("*"):
+        if any(f"{name}." in item.name for name in FORBIDDEN) or FORBIDDEN_LIBS.search(item.name):
+            sys.exit(f"{item.name} is in the app (D36: forbidden plugin or codec library)")
     binaries = [p for p in (app / "Contents" / "MacOS").iterdir() if p.is_file()]
     for binary in binaries:
         deps = subprocess.run(["otool", "-L", str(binary)], check=True, capture_output=True, text=True).stdout
