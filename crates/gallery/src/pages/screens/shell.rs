@@ -5,7 +5,9 @@
 
 use iced::Element;
 use iced::widget::text;
-use lattice_core::api::{CryptoEvt, Event, RoomsEvt};
+use lattice_core::api::{
+    CryptoEvt, Event, RequestId, RoomsEvt, SessionEvt, SettingLevel, SettingsEvt,
+};
 use ui::app;
 use ui::app::accounts::AccountSummary;
 use ui::screens::shell::{AccountsMenu, Message, Panes, State};
@@ -53,6 +55,20 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     let _ = state.take_outbox();
     state.on_event(&Event::Rooms(RoomsEvt::SyncState(fixtures::sync(fixture))));
     state.on_event(&Event::Crypto(CryptoEvt::Status(fixtures::crypto(fixture))));
+    // A restored session whose "Verify this device" was never snoozed: the banner decides.
+    let account = crate::fixtures::screens::auth::account();
+    let snooze_key = format!("lattice_verify_device_later.{}", account.device_id.as_str());
+    state.on_event(&Event::Session(SessionEvt::Restored {
+        request: RequestId::next(),
+        account,
+    }));
+    state.on_event(&Event::Settings(SettingsEvt::Value {
+        request: RequestId::next(),
+        key: snooze_key,
+        level: SettingLevel::Account,
+        value: None,
+    }));
+    let _ = state.take_outbox();
     if fixture == "right_panel_open" {
         let _ = state.update(Message::ToggleRightPanel);
     }
