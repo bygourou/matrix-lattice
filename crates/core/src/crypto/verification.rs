@@ -21,7 +21,7 @@ use crate::api::{Area, DeviceId, ErrorKind, Event, RequestId, UserId};
 use crate::ctx::CoreCtx;
 
 use super::CryptoError;
-use super::{qr, sas};
+use super::{qr, sas, wake};
 
 /// In-room requests older than this are history (replayed by the first sync), not a dialog.
 const MAX_REQUEST_AGE: Duration = Duration::from_secs(10 * 60);
@@ -350,6 +350,8 @@ fn track(ctx: &CoreCtx, trackers: &Arc<Trackers>, request: VerificationRequest) 
         other_device: other_device(&request, &state),
     }));
     let mut last = None;
+    // Whatever the SDK answered on its own to this state leaves now, not at the next poll.
+    wake::flush_soon(ctx);
     match follow(ctx, &flow, state, &mut last) {
         Step::Continue => {}
         Step::Over => return trackers.remove(&flow),
@@ -365,6 +367,7 @@ fn track(ctx: &CoreCtx, trackers: &Arc<Trackers>, request: VerificationRequest) 
                 _ = client_changes.changed() => break,
                 state = changes.next() => {
                     let Some(state) = state else { break };
+                    wake::flush_soon(&ctx);
                     match follow(&ctx, &flow, state, &mut last) {
                         Step::Continue => {}
                         Step::Over => {
@@ -919,6 +922,54 @@ mod tests {
                     phase: VerificationPhase::Requested,
                 }),
             ]
+        );
+    }
+
+    /// The paths of the `sendToDevice` requests the server received so far.
+    async fn wake_paths(server: &MatrixMockServer) -> Vec<String> {
+        let received = server
+            .server()
+            .received_requests()
+            .await
+            .unwrap_or_default();
+        received
+            .iter()
+            .map(|request| request.url.path().to_owned())
+            .filter(|path| path.contains("/sendToDevice/"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn tracked_request_wakes_the_encryption_sync() {
+        let server = MatrixMockServer::new().await;
+        server.mock_crypto_endpoints_preset().await;
+        let (alice, _bob) = server.set_up_alice_and_bob_for_encryption().await;
+        server.mock_send_to_device().ok().mount().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, _rx) = ctx_with_client(dir.path(), Some(alice.clone()));
+        let flows = Flows::default();
+        watch(&flows, &ctx).await;
+
+        sync_with(
+            &server,
+            &alice,
+            vec![],
+            vec![room_request(BOB, "$fresh", ms_ago(Duration::ZERO))],
+        )
+        .await;
+
+        // The wake-up is sent by a spawned task: poll for it (5 s at most).
+        let mut paths = wake_paths(&server).await;
+        for _ in 0..500 {
+            if !paths.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            paths = wake_paths(&server).await;
+        }
+        assert!(
+            paths.iter().any(|path| path.contains(".sync_wake/")),
+            "no wake-up sent, got {paths:?}"
         );
     }
 

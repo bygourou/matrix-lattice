@@ -12,7 +12,7 @@ use crate::api::crypto::{CryptoEvt, SasEmoji, VerificationFlow, VerificationPhas
 use crate::api::{Area, ErrorKind, Event};
 use crate::ctx::CoreCtx;
 
-use super::CryptoError;
+use super::{CryptoError, wake};
 
 /// The account and device a client runs as: what decides whether a SAS task still belongs to it.
 type ClientIdent = (OwnedUserId, OwnedDeviceId);
@@ -26,6 +26,8 @@ pub(super) fn track(ctx: &CoreCtx, flow: VerificationFlow, sas: SasVerification)
     let mut client_changes = ctx.client_changes();
     let owner = client_changes.borrow().as_ref().and_then(client_ident);
     let changes = sas.changes();
+    // Whatever the SDK answered on its own to this state leaves now, not at the next poll.
+    wake::flush_soon(&ctx);
     if emit_state(&ctx, &flow, &sas.state()) {
         return;
     }
@@ -41,6 +43,7 @@ pub(super) fn track(ctx: &CoreCtx, flow: VerificationFlow, sas: SasVerification)
                 }
                 state = changes.next() => {
                     let Some(state) = state else { break };
+                    wake::flush_soon(&ctx);
                     if emit_state(&ctx, &flow, &state) {
                         break;
                     }
