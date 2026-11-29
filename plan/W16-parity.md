@@ -10,7 +10,7 @@ Format: `plan/FORMAT.md`. One brief per item (explorer outline → haiku impleme
 - [x] 16.5 Rich-text toolbar: lists, code blocks, mention pills (finish 5.7). Done: Enter/Tab list keys, Ctrl+E code, link dialog, pills in rich mode, gallery `rich_lists`/`rich_link`; plain body still tag-stripped, see contract request w16-1.
 - [x] 16.6 Compact layout (Appearance › layout; timeline density). Done: device toggle `useCompactLayout` (Modern only), Modern tiles honour it; font family override still missing.
 - [x] 16.7 Custom emoji in chat effects. Done: an effect keeps its plain trigger emoji (other clients start the effect from it) and sends the custom emoji of its text as images; a reaction whose custom emoji is not loaded shows the pack's `:shortcode:` (the room's packs are asked on open).
-- [ ] 16.8 Live location against the local Synapse (fix what breaks)
+- [x] 16.8 Live location against the local Synapse (fix what breaks): `ws/rel-location` (2026-11-29), checked live
 - [x] 16.9 Legacy 1:1 VoIP (8.6), live interop pending (steps a–e done; f needs Element Web via tools/drive): use LiveKit's `libwebrtc` (already in the `calls` tree via `livekit::webrtc`),
   drop `dep:webrtc` from `voip-legacy` (W9 Cargo change). Steps, one brief each: a) `calls/legacy/` event model
   (ruma `call::*`, replace the unsupported arm `timeline/item.rs:255`); b) signalling state machine (call_id,

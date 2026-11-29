@@ -66,8 +66,9 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
 - main = `20b6435`+: merged font family override (applies at next start), muted room no ring, redactor
   name, stale Accept cards. `tools/merge-lane` now tolerates tester reports left uncommitted on main.
 - Running (2026-11-29 ~07:30, after a 5-hour quota stop at 04:30):
-  - sonnet `lattice-w15` `ws/rel-location`: live location updates, Stop sharing, expiry, drive restart env.
-  - sonnet `lattice-rel-font` `ws/rel-redact-live`: live redaction shows "removed by X: reason".
+  - Merged ~08:30: live location (beacons relate to the share core started; Stop on own tile; expiry
+    ticks; drive restart keeps the position env) - 16.8 ticked; live redaction reason (event cache).
+    Small: the "removed" placeholder sits outside the bubble column; live-location bar background colour.
   - pilot `01a225f6-cdac-…` (`plan/pilots/resilience1.md`, Em's request): fault proxy `tools/faultproxy`
     (`lattice-w11` `ws/rel-faults`), testers in `plan/live-qa/resilience.md`, fixes `lattice-w12`
     `ws/rel-res-<n>` (based on ws/rel-faults: merge ws/rel-faults first).
