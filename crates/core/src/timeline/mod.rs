@@ -21,6 +21,7 @@ mod registry;
 pub(crate) mod room_lists;
 pub(crate) mod sanitize;
 mod send;
+mod stable_poll;
 mod state;
 pub(crate) mod taps;
 mod thread;

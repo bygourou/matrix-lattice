@@ -880,7 +880,10 @@ async fn build_focused(
     } else {
         builder.event_filter(|event, rules| {
             let event_type = event.event_type().to_string();
-            (default_event_filter(event, rules) || shows_call_outcome(&event_type))
+            // The SDK drops a stable poll start: it is let through, and `stable_poll` shows it.
+            (default_event_filter(event, rules)
+                || shows_call_outcome(&event_type)
+                || super::stable_poll::is_new_start(event))
                 && !hides_call_signalling(&event_type)
         })
     };
@@ -1131,6 +1134,8 @@ async fn produce(reg: Registry, ctx: CoreCtx, source: Source, mut sink: ListSink
         };
         // `_timeline` stays alive for the whole relay: the diff stream ends with it.
         let checks = EndChecks::new(&reg, &key, timeline.room().clone(), &tasks);
+        // Kept until the next re-subscribe: a stable poll is read again when it gets a response.
+        let _stable_watch = checks.watch_stable();
         checks.scan(items.iter().map(|item| item.as_ref()), false);
         let mut snapshot = ListDiff::Reset(
             items

@@ -954,6 +954,27 @@ fn preview_text_reads_messages_and_poll_questions_only() {
     let raw: Raw<AnySyncTimelineEvent> = Raw::new(&poll).expect("raw").cast_unchecked();
     assert_eq!(preview_text(&raw), Some("Lunch?".to_owned()));
 
+    let stable = json!({
+        "type": "m.poll.start",
+        "event_id": "$stable:example.org",
+        "sender": "@alice:example.org",
+        "origin_server_ts": 1,
+        "content": {
+            "m.poll": {
+                "question": {"m.text": [{"body": "Dinner?"}]},
+                "kind": "m.disclosed",
+                "max_selections": 1,
+                "answers": [
+                    {"m.id": "0", "m.text": [{"body": "Pizza"}]},
+                    {"m.id": "1", "m.text": [{"body": "Soup"}]}
+                ]
+            },
+            "m.text": [{"body": "Dinner?\n1. Pizza\n2. Soup"}]
+        }
+    });
+    let raw: Raw<AnySyncTimelineEvent> = Raw::new(&stable).expect("raw").cast_unchecked();
+    assert_eq!(preview_text(&raw), Some("Dinner?".to_owned()));
+
     let state = json!({
         "type": "m.room.topic",
         "event_id": "$event:example.org",

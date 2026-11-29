@@ -636,7 +636,7 @@ struct Scan {
 }
 
 /// The question text of a stable poll: its plain text, else its first text representation.
-fn text_of(block: &TextContentBlock) -> String {
+pub(super) fn text_of(block: &TextContentBlock) -> String {
     block
         .find_plain()
         .or_else(|| block.first().map(|text| text.body.as_str()))
