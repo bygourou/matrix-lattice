@@ -841,14 +841,25 @@ async fn build(
     build_focused(sdk_room, focus, utd, show_hidden).await
 }
 
-/// Whether `event_type` is legacy call signalling that the timeline hides, as Element does: the
-/// candidates, the answer selection and the renegotiation. They are not content, and each would
-/// otherwise show an unsupported line.
+/// Whether `event_type` is call signalling that the timeline hides, as Element does: the legacy
+/// candidates, the answer selection and the renegotiation, and the MatrixRTC membership of a
+/// call. They are not content, and each would otherwise show an unsupported line or a "changed the
+/// room settings" line.
 fn hides_call_signalling(event_type: &str) -> bool {
     matches!(
         event_type,
-        "m.call.candidates" | "m.call.select_answer" | "m.call.negotiate"
+        "m.call.candidates"
+            | "m.call.select_answer"
+            | "m.call.negotiate"
+            | "org.matrix.msc3401.call.member"
+            | "org.matrix.msc4143.rtc.member"
     )
+}
+
+/// Whether `event_type` is a legacy call outcome the SDK hides by default (a decline, or an end
+/// with or without a timeout). The timeline keeps it so that it shows as a call notice.
+fn shows_call_outcome(event_type: &str) -> bool {
+    matches!(event_type, "m.call.reject" | "m.call.hangup")
 }
 
 /// Builds a timeline of `sdk_room` with the SDK focus `focus`. Undecryptable events are
@@ -868,8 +879,9 @@ async fn build_focused(
         builder.event_filter(|_event, _rules| true)
     } else {
         builder.event_filter(|event, rules| {
-            default_event_filter(event, rules)
-                && !hides_call_signalling(&event.event_type().to_string())
+            let event_type = event.event_type().to_string();
+            (default_event_filter(event, rules) || shows_call_outcome(&event_type))
+                && !hides_call_signalling(&event_type)
         })
     };
     let timeline = builder.build().await?;

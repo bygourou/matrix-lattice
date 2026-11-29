@@ -1593,6 +1593,26 @@ fn legacy_call_signalling_is_hidden_and_the_invite_is_not() {
 }
 
 #[test]
+fn matrixrtc_membership_is_hidden_and_the_notification_is_not() {
+    use super::hides_call_signalling;
+    assert!(hides_call_signalling("org.matrix.msc3401.call.member"));
+    assert!(hides_call_signalling("org.matrix.msc4143.rtc.member"));
+    assert!(!hides_call_signalling(
+        "org.matrix.msc4075.rtc.notification"
+    ));
+}
+
+#[test]
+fn legacy_call_outcomes_are_kept_and_the_invite_needs_no_help() {
+    use super::shows_call_outcome;
+    assert!(shows_call_outcome("m.call.reject"));
+    assert!(shows_call_outcome("m.call.hangup"));
+    assert!(!shows_call_outcome("m.call.answer"));
+    assert!(!shows_call_outcome("m.call.candidates"));
+    assert!(!shows_call_outcome("org.matrix.msc3401.call.member"));
+}
+
+#[test]
 fn watched_rooms_are_the_rooms_with_a_running_timeline_list() {
     let dir = tempfile::tempdir().unwrap();
     let (events, _rx) = broadcast::channel(4);
