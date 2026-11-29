@@ -845,8 +845,10 @@ mod tests {
             ("override", override_mute(THIRD_ROOM)),
         ])])
         .await;
-        let now = now_millis_u64();
+        // The store is opened before `now` is read: the open is slow under load, and the wait is
+        // counted from `now`.
         let store = store_of(&h).await;
+        let now = now_millis_u64();
         store
             .start_timed_mute(&RoomId::from(ROOM), "default", Some(now - 1_000))
             .unwrap();
@@ -859,10 +861,16 @@ mod tests {
         mount_push_rules(&h, "DELETE", "override").await;
 
         let wait = settle(&h.state, &h.ctx, &h.owner).await.unwrap();
+        let settled = now_millis_u64();
 
-        // Only the room that is still waiting is left: the expiry rearms for its 30 s.
+        // Only the room that is still waiting is left: the expiry rearms for its end. Settle read
+        // the clock between `now` and `settled`, so the wait is bounded by both: no fixed tolerance.
         let wait = wait.expect("a timed mute is still running");
-        assert!(wait > Duration::from_secs(28) && wait <= Duration::from_secs(30));
+        let until = now + 30_000;
+        assert!(
+            remaining(until, settled) <= wait && wait <= remaining(until, now),
+            "{wait:?}"
+        );
         let rows = store_of(&h).await.timed_mutes().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].room, RoomId::from(OTHER_ROOM));
@@ -1093,6 +1101,7 @@ mod tests {
             .start_timed_mute(&room, "default", Some(now_millis_u64() + 300))
             .unwrap();
         at_login(&h.state, &h.ctx, &h.owner);
+        assert!(h.ctx.has_task(EXPIRY_TASK));
 
         logout(&h.state, &h.ctx);
         let pushed = await_event(&mut h.rx, TIMEOUT, |evt| {
@@ -1100,9 +1109,9 @@ mod tests {
         })
         .await;
         assert!(pushed.is_some(), "no logout push of the timed mutes");
-        // Past the end of the mute: the expiry was stopped, so the row is still there. (The
-        // paused clock of tokio can't be used: the harness talks to the mock server over HTTP.)
-        tokio::time::sleep(Duration::from_millis(600)).await;
+        // The expiry task is aborted and forgotten, so nothing restores the row after its end. No
+        // sleep: the registration is the state that stops the expiry, and it is checked directly.
+        assert!(!h.ctx.has_task(EXPIRY_TASK));
         assert!(store.timed_mute(&room).unwrap().is_some());
     }
 

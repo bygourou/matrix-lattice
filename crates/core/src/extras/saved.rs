@@ -467,6 +467,7 @@ mod tests {
         let handler = ExtrasHandler::default();
         handler.start(&ctx);
         ctx.set_client(Some(client));
+        features::warm_account_store(&handler.state, &ctx).await;
         // The watcher pushes the login state first: the saved message is there.
         let login = await_event(&mut rx, Duration::from_secs(5), |evt| {
             matches!(

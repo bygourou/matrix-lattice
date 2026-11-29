@@ -370,6 +370,12 @@ impl CoreCtx {
         }
     }
 
+    /// Whether a task is registered under `key` (tests: a logout must forget its task).
+    #[cfg(test)]
+    pub(crate) fn has_task(&self, key: &'static str) -> bool {
+        self.tasks().contains_key(&key)
+    }
+
     fn tasks(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, AbortHandle>> {
         // A panic while holding this lock leaves the map consistent: recover it.
         self.inner
