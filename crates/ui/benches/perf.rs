@@ -336,6 +336,14 @@ fn logged_in() -> (App, CoreEndpoint) {
     );
     assert_eq!(app.screen, Screen::Shell, "the session is up");
 
+    // The features are read (none on): names are shown, not hidden as unknown.
+    feed(
+        &mut app,
+        Event::Extras(lattice_core::api::extras::ExtrasEvt::Features {
+            request: None,
+            enabled: Vec::new(),
+        }),
+    );
     let rooms: Vec<RoomSummary> = (0..ROOMS)
         .map(|index| Room::new(index, 0).summary())
         .collect();
