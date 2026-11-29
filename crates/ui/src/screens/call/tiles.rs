@@ -1,7 +1,8 @@
 //! The tiles of the in-call view: one per device in the call, this device first. The grid shows
 //! them all in `ceil(sqrt(n))` columns; the spotlight shows the focused one large, the others in a
 //! strip below it. A tile shows the video when there is one (the screen share of the focused device
-//! in the spotlight, else its camera), else the avatar.
+//! in the spotlight, else its camera), else the avatar. A device that shares its screen (this one
+//! included) has a second tile for the share, right after its camera tile.
 
 use iced::widget::image::Handle;
 use iced::widget::scrollable::{self, Scrollable};
@@ -25,7 +26,7 @@ const STRIP_TILE_WIDTH: f32 = 160.0;
 pub fn grid<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, CallMessage> {
     let tiles: Vec<Element<'a, CallMessage>> = order(state)
         .into_iter()
-        .map(|identity| tile_for(state, identity, tokens, shows_share(state, identity)))
+        .map(|slot| slot_tile(state, slot, tokens))
         .collect();
     let columns = columns_for(tiles.len());
     let gap = tokens.space.x2;
@@ -63,17 +64,13 @@ pub fn spotlight<'a>(state: &'a CallScreen, tokens: &Tokens) -> Element<'a, Call
     ];
     let cells: Vec<Element<'a, CallMessage>> = order(state)
         .into_iter()
-        .filter(|identity| *identity != focus.as_deref())
-        .map(|identity| {
-            container(tile_for(
-                state,
-                identity,
-                tokens,
-                shows_share(state, identity),
-            ))
-            .width(Length::Fixed(STRIP_TILE_WIDTH))
-            .height(Length::Fixed(STRIP_HEIGHT))
-            .into()
+        // The stage already shows the share of the focus.
+        .filter(|slot| slot.identity != focus.as_deref())
+        .map(|slot| {
+            container(slot_tile(state, slot, tokens))
+                .width(Length::Fixed(STRIP_TILE_WIDTH))
+                .height(Length::Fixed(STRIP_HEIGHT))
+                .into()
         })
         .collect();
     if !cells.is_empty() {
@@ -123,15 +120,29 @@ pub fn spotlight_focus(state: &CallScreen) -> Option<String> {
         .or_else(|| own.map(str::to_owned))
 }
 
-/// Whether the tile of `identity` shows its screen share rather than its camera: this device's own
-/// tile while this device shares its screen. Remote tiles keep their camera outside the spotlight.
-pub(super) fn shows_share(state: &CallScreen, identity: Option<&str>) -> bool {
-    state.local.screen_sharing && identity.is_some() && identity == state.own_identity.as_deref()
+/// One tile of the grid or of the strip: the camera of a device, or its screen share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Slot<'a> {
+    /// The LiveKit identity of the device (`None`: this device, while its identity is not set).
+    pub(super) identity: Option<&'a str>,
+    /// Whether this is the screen share of the device rather than its camera.
+    pub(super) screen: bool,
 }
 
-/// The devices of the grid and of the strip: this device first (`None` while its identity is not
-/// set), then the remote participants by identity. This device is never listed twice.
-fn order(state: &CallScreen) -> Vec<Option<&str>> {
+/// Whether the device `identity` has a screen share frame: a screen track is published (this device)
+/// or subscribed (a remote one). The tile goes with the frame when the track goes.
+fn has_share(state: &CallScreen, identity: Option<&str>) -> bool {
+    identity.is_some_and(|identity| {
+        state.video.keys().any(|key| {
+            key.source == VideoSource::Screenshare && key.participant.as_str() == identity
+        })
+    })
+}
+
+/// The tiles of the grid and of the strip: this device first (`None` while its identity is not
+/// set), then the remote participants by identity; after the camera tile of a device that shares its
+/// screen comes its share tile. This device is never listed twice.
+pub(super) fn order(state: &CallScreen) -> Vec<Slot<'_>> {
     let own = state.own_identity.as_deref();
     std::iter::once(own)
         .chain(
@@ -142,7 +153,67 @@ fn order(state: &CallScreen) -> Vec<Option<&str>> {
                 .filter(|identity| Some(*identity) != own)
                 .map(Some),
         )
+        .flat_map(|identity| {
+            let camera = Slot {
+                identity,
+                screen: false,
+            };
+            let share = has_share(state, identity).then_some(Slot {
+                identity,
+                screen: true,
+            });
+            std::iter::once(camera).chain(share)
+        })
         .collect()
+}
+
+/// The tile of `slot`: a device's camera tile (pins it), or its share tile.
+fn slot_tile<'a>(
+    state: &'a CallScreen,
+    slot: Slot<'a>,
+    tokens: &Tokens,
+) -> Element<'a, CallMessage> {
+    if slot.screen {
+        share_tile(state, slot.identity, tokens)
+    } else {
+        tile_for(state, slot.identity, tokens, false)
+    }
+}
+
+/// The tile of the screen share of `identity`: the shared picture, named "Your screen" for this
+/// device and "<name>'s screen" for a remote one. Not muted, never speaking, no pin press.
+fn share_tile<'a>(
+    state: &'a CallScreen,
+    identity: Option<&str>,
+    tokens: &Tokens,
+) -> Element<'a, CallMessage> {
+    let who = person(state, identity);
+    let own = identity.is_none() || identity == state.own_identity.as_deref();
+    let name = if own {
+        t!("w8-call-your-screen")
+    } else {
+        t!("w8-call-screen-tile", name = who.name.as_str())
+    };
+    tile(
+        tokens,
+        screen_frame(state, identity),
+        &who.id,
+        &name,
+        false,
+        false,
+    )
+}
+
+/// The newest screen share frame of the device `key`, and nothing else (no camera fallback).
+fn screen_frame<'a>(state: &'a CallScreen, key: Option<&str>) -> Option<&'a Handle> {
+    let key = key?;
+    state
+        .video
+        .iter()
+        .find(|(frame, _)| {
+            frame.source == VideoSource::Screenshare && frame.participant.as_str() == key
+        })
+        .map(|(_, handle)| handle)
 }
 
 /// The number of columns of a grid of `count` tiles: the square root, rounded up.
