@@ -13,6 +13,7 @@ pub mod dialogs;
 pub mod geolocation;
 pub mod instance;
 pub mod logging;
+pub mod memory;
 pub mod menu;
 pub mod notifications;
 pub mod open;

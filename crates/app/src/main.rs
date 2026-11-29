@@ -27,6 +27,8 @@ use ui::host::{Host, HostEvent};
 use ui::screens::user_settings::desktop;
 
 fn main() -> anyhow::Result<()> {
+    // Allocator arenas and worker threads: before any thread starts (see `platform::memory`).
+    platform::memory::apply();
     #[cfg(all(feature = "drive", unix))]
     if let Some(options) = drive::options(&std::env::args().skip(1).collect::<Vec<_>>()) {
         return drive::run(options);
