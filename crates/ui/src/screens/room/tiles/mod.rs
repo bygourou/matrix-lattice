@@ -669,13 +669,14 @@ fn indent<'a, M: 'a>(_tokens: &Tokens) -> Element<'a, M> {
         .into()
 }
 
-/// Whether `event` is a membership, profile or state event: a one-line state row.
+/// Whether `event` is a membership, profile, state or call event: a one-line state row.
 fn is_state(event: &EventItem) -> bool {
     matches!(
         event.content,
         TimelineContent::Membership(_)
             | TimelineContent::ProfileChange(_)
             | TimelineContent::State(_)
+            | TimelineContent::Call { .. }
     )
 }
 
