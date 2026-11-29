@@ -101,3 +101,9 @@ decision to W9 (or ask Em).
   pills), compact layout, custom emoji in chat effects, live location checked on a real server, legacy 1:1 VoIP
   (8.6). No welcome/onboarding tour. Upload confirm stays out (D31).
 - **D35** Process (Em, 2026-11-28): ownership hook and lists removed (one lead schedules lanes); any edit method allowed; implementers commit on their own ws/ branch, only the lead merges into main; reviewer pass only for risky changes (data loss, crypto, concurrency, persistence); generated translations are not committed in lanes (tools/merge-lane regenerates them).
+- **D36** Release v1 (Em, 2026-11-29). (a) Windows/macOS installers bundle only freely licensed GStreamer
+  plugins (no gst-libav/ugly, nothing GPL or patent-encumbered); H.264/AAC play through the OS decoders
+  (Media Foundation, VideoToolbox); Linux uses the Flatpak runtime. (b) Live location shows Element's
+  warning before sharing starts. (c) v1 ships without auto-update: the `updater` feature stays off in
+  release bundles too (D29 amended); signed updates (minisign) come later. APP_URL is the GitHub repo.
+  Before release also: font family override, a muted room does not ring, a performance round.

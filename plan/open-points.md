@@ -15,9 +15,7 @@ streamer masking, narrow room header), W8 8.2b, 8.3, 8.4, 8.5 (8.6 optional, ope
 
 ## Decisions needed from Em
 - Scheduled send (client-side, only fires while the app runs?).
-- GStreamer codecs in the installers (proposed: no GPL/patent plugins, H.264 via the OS decoders); live-location
-  warning wording (proposed: Element's); auto-update for v1 (proposed: none, updater stays dormant). APP_URL is the
-  GitHub repo (settled, Em 2026-11-29).
+- None open (D36 settled codecs, location warning, auto-update, APP_URL).
 
 ## Before release (Em, 2026-11-29)
 - Font family override (Appearance); a muted room must not ring for calls; a performance round.
