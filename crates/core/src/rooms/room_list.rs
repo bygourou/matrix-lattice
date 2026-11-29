@@ -551,17 +551,29 @@ fn last_message(latest: &LatestEventValue) -> Option<String> {
 }
 
 /// The text a room list shows for `raw`: the plain body of an original `m.room.message`,
-/// the question of an original poll start, and `None` for any other event.
+/// the question of an original poll start (stable or unstable), and `None` for any other event.
 fn preview_text(raw: &Raw<AnySyncTimelineEvent>) -> Option<String> {
     match raw.deserialize().ok()? {
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
             SyncMessageLikeEvent::Original(event),
         )) => Some(event.content.body().to_owned()),
+        AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::PollStart(
+            SyncMessageLikeEvent::Original(event),
+        )) => Some(poll_question(&event.content.poll.question.text)),
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::UnstablePollStart(
             SyncMessageLikeEvent::Original(event),
         )) => Some(event.content.poll_start().question.text.clone()),
         _ => None,
     }
+}
+
+/// The question of a stable poll: its plain text, else its first text representation.
+fn poll_question(block: &matrix_sdk::ruma::events::message::TextContentBlock) -> String {
+    block
+        .find_plain()
+        .or_else(|| block.first().map(|text| text.body.as_str()))
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// Maps the SDK room state to the contract's membership.

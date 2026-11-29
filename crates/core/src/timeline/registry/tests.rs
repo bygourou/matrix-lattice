@@ -367,6 +367,140 @@ fn poll_ended(list: &[TimelineItem]) -> Option<bool> {
     })
 }
 
+/// Syncs `events` into `ROOM` once, with a mock that is removed afterwards, so the next call
+/// delivers its own events.
+async fn sync_more(server: &MatrixMockServer, client: &Client, events: Value) {
+    let guard = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "next_batch": format!("s{}", events),
+            "rooms": { "join": { ROOM: {
+                "timeline": { "events": events, "limited": false },
+                "state": { "events": [] }
+            } } }
+        })))
+        .mount_as_scoped(server.server())
+        .await;
+    client
+        .sync_once(Default::default())
+        .await
+        .expect("sync succeeds");
+    drop(guard);
+}
+
+/// A stable poll start by alice.
+fn stable_poll_start() -> Value {
+    json!({
+        "type": "m.poll.start",
+        "event_id": "$poll:localhost",
+        "sender": "@alice:localhost",
+        "origin_server_ts": 1_700_000_000_000u64,
+        "content": {
+            "m.poll": {
+                "question": { "m.text": [{ "body": "Lunch?" }] },
+                "kind": "m.disclosed",
+                "max_selections": 1,
+                "answers": [
+                    { "m.id": "0", "m.text": [{ "body": "Pizza" }] },
+                    { "m.id": "1", "m.text": [{ "body": "Soup" }] }
+                ]
+            },
+            "m.text": [{ "body": "Lunch?\n1. Pizza\n2. Soup" }]
+        }
+    })
+}
+
+/// A stable response of bob to the stable poll.
+fn stable_vote(answer: &str) -> Value {
+    json!({
+        "type": "m.poll.response",
+        "event_id": "$vote:localhost",
+        "sender": "@bob:localhost",
+        "origin_server_ts": 1_700_000_000_001u64,
+        "content": {
+            "m.selections": [answer],
+            "m.relates_to": { "rel_type": "m.reference", "event_id": "$poll:localhost" }
+        }
+    })
+}
+
+/// The first poll of `list`.
+fn first_poll(list: &[TimelineItem]) -> Option<crate::api::timeline::Poll> {
+    list.iter().find_map(|item| match &item.kind {
+        TimelineItemKind::Event(event) => match &event.content {
+            TimelineContent::Poll(poll) => Some(poll.clone()),
+            _ => None,
+        },
+        TimelineItemKind::Virtual(_) => None,
+    })
+}
+
+#[tokio::test]
+async fn stable_poll_is_shown_and_tallied_in_the_list() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+    subscribe(
+        &reg,
+        ListSubscription::new(ListKey::Timeline(RoomId::from(ROOM)), sink),
+        &ctx,
+    )
+    .await;
+    let ListDiff::Reset(mut list) = next_diff(&mut stream).await else {
+        panic!("expected a snapshot");
+    };
+
+    // The server holds no vote when the poll arrives, and bob's vote once it is sent.
+    let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = reads.clone();
+    Mock::given(method("GET"))
+        .and(path_regex(r"/_matrix/client/.*/rooms/[^/]+/relations/"))
+        .respond_with(move |_: &wiremock::Request| {
+            let first = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+            let chunk = if first {
+                vec![]
+            } else {
+                vec![stable_vote("1")]
+            };
+            ResponseTemplate::new(200).set_body_json(json!({
+                "chunk": chunk, "prev_batch": null, "next_batch": null,
+            }))
+        })
+        .mount(server.server())
+        .await;
+
+    sync_more(&server, &client, json!([stable_poll_start()])).await;
+    tokio::time::timeout(TIMEOUT, async {
+        while first_poll(&list).is_none() {
+            let diff = next_diff(&mut stream).await;
+            diff.apply(&mut list).expect("diff applies to the snapshot");
+        }
+    })
+    .await
+    .expect("the stable poll is shown");
+    let shown = first_poll(&list).expect("a poll");
+    assert_eq!(shown.question, "Lunch?");
+    assert_eq!(shown.answers.len(), 2);
+
+    // A stable response arrives: the poll is read again and shows the vote.
+    sync_more(&server, &client, json!([stable_vote("1")])).await;
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            if first_poll(&list).is_some_and(|poll| poll.total_votes == 1) {
+                return;
+            }
+            let diff = next_diff(&mut stream).await;
+            diff.apply(&mut list).expect("diff applies to the snapshot");
+        }
+    })
+    .await
+    .expect("the list shows the vote");
+    let tallied = first_poll(&list).expect("a poll");
+    assert_eq!(tallied.answers[1].votes, 1);
+    assert!(!tallied.ended);
+}
+
 #[tokio::test]
 async fn stranger_poll_end_reopens_the_poll_in_the_list() {
     let (server, client) = logged_in_room().await;
@@ -440,6 +574,59 @@ async fn stranger_poll_end_reopens_the_poll_in_the_list() {
     })
     .await
     .expect("the list shows the poll open");
+}
+
+/// The display name of the sender of the first event of `list` that is a message.
+fn first_sender_name(list: &[TimelineItem]) -> Option<Option<String>> {
+    list.iter().find_map(|item| match &item.kind {
+        TimelineItemKind::Event(event) => Some(event.sender_name.clone()),
+        TimelineItemKind::Virtual(_) => None,
+    })
+}
+
+#[tokio::test]
+async fn sender_without_a_known_member_gets_its_display_name_from_the_members() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, _rx) = context(&client);
+    // The member list holds the sender, as the server returns it. Sync lazy-loads members, so
+    // the sender of an old event is not in the store when the timeline shows it.
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/_matrix/client/v3/rooms/.*/members$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": [{
+            "type": "m.room.member",
+            "event_id": "$join:localhost",
+            "sender": "@alice:localhost",
+            "state_key": "@alice:localhost",
+            "origin_server_ts": 1_700_000_000_000u64,
+            "room_id": ROOM,
+            "content": { "membership": "join", "displayname": "Alice Liddell" },
+        }] })))
+        .mount(server.server())
+        .await;
+    let reg = Registry::default();
+    let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+    subscribe(
+        &reg,
+        ListSubscription::new(ListKey::Timeline(RoomId::from(ROOM)), sink),
+        &ctx,
+    )
+    .await;
+    let ListDiff::Reset(mut list) = next_diff(&mut stream).await else {
+        panic!("expected a snapshot");
+    };
+    sync_events(&server, &client, json!([text("$hi:localhost", "hi")])).await;
+
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            if first_sender_name(&list) == Some(Some("Alice Liddell".to_owned())) {
+                return;
+            }
+            let diff = next_diff(&mut stream).await;
+            diff.apply(&mut list).expect("diff applies to the snapshot");
+        }
+    })
+    .await
+    .expect("the sender shows its display name");
 }
 
 #[tokio::test]

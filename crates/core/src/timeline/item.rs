@@ -89,8 +89,9 @@ fn event_to_vm(
         .event_id()
         .and_then(|id| ends.verdict(id))
         .unwrap_or(true);
-    let content_vm =
-        call_line(event).unwrap_or_else(|| content_to_vm_with(content, Some(own_user), end_valid));
+    let content_vm = call_line(event)
+        .or_else(|| super::stable_poll::line(event, own_user, ends))
+        .unwrap_or_else(|| content_to_vm_with(content, Some(own_user), end_valid));
     // Only a redacted event has a redaction to read: the others skip the lookup.
     let redaction = matches!(content_vm, TimelineContent::Redacted)
         .then(|| redaction_to_vm(event))

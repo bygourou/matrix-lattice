@@ -159,6 +159,30 @@ async fn read_page(
     })
 }
 
+/// Every relation of `poll` that is a reference, as the server holds them, read page by page.
+/// Undecryptable ones are left out.
+pub(super) async fn read_all(
+    room: &Room,
+    poll: &SdkEventId,
+) -> Result<Vec<Raw<AnySyncTimelineEvent>>, CheckError> {
+    let mut events = Vec::new();
+    let mut from = None;
+    for _ in 0..MAX_PAGES {
+        let page = read_page(room, poll, from.take()).await?;
+        events.extend(
+            page.chunk
+                .iter()
+                .filter(|kind| !kind.is_utd())
+                .map(|kind| kind.raw().clone()),
+        );
+        match page.next {
+            Some(token) => from = Some(token),
+            None => return Ok(events),
+        }
+    }
+    Err(CheckError::TooManyPages)
+}
+
 /// Whether the ends of `poll`, sent by `creator`, close it, as the server holds them.
 async fn server_verdict(
     room: &Room,
@@ -197,10 +221,12 @@ pub(super) struct PollEnds(Arc<Mutex<Book>>);
 
 /// The verdicts, and the checks dropped unsettled per poll.
 #[derive(Debug, Default)]
-struct Book {
+pub(super) struct Book {
     checks: HashMap<OwnedEventId, Check>,
     /// How many checks of each poll were dropped unsettled.
     dropped: HashMap<OwnedEventId, u32>,
+    /// The stable polls and their tallies (see `stable_poll`).
+    pub(super) stable: super::stable_poll::Entries,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -212,7 +238,7 @@ enum Check {
 }
 
 impl PollEnds {
-    fn book(&self) -> MutexGuard<'_, Book> {
+    pub(super) fn book(&self) -> MutexGuard<'_, Book> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -358,6 +384,22 @@ impl EndChecks {
         &self.ends
     }
 
+    /// The room of the list.
+    pub(super) fn room(&self) -> &Room {
+        &self.room
+    }
+
+    /// Asks the list to open its timeline again.
+    pub(super) fn restart(&self) {
+        self.reg.restart(&self.key);
+    }
+
+    /// Runs `task` as one of the checks of the list.
+    pub(super) fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
+        let mut tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
+        tasks.spawn(task);
+    }
+
     /// Starts the check of each poll in `items` that its SDK view says ended and that has no
     /// verdict. With `recheck`, a poll whose verdict refuses the end is checked again too.
     pub(super) fn scan<'a>(&self, items: impl IntoIterator<Item = &'a SdkItem>, recheck: bool) {
@@ -368,6 +410,7 @@ impl EndChecks {
             let Some(event) = item.as_event() else {
                 continue;
             };
+            self.track_stable(event, &mut tasks);
             let Some(poll) = event.event_id() else {
                 continue;
             };
