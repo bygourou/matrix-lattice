@@ -543,6 +543,46 @@ fn menu_offers_forward_source_report_for_others() {
     );
 }
 
+/// The menu of `event` in a room where we may (`can_redact`) or may not redact others' events.
+fn menu_as(event: &EventItem, can_redact: bool) -> Vec<MenuEntry> {
+    let mut state = State::default();
+    state.set_can_redact(can_redact);
+    state.actions_of(event).menu
+}
+
+#[test]
+fn moderator_sees_remove_and_report_on_others_messages() {
+    let menu = menu_as(&other_message(), true);
+    assert!(menu.contains(&MenuEntry::Remove));
+    assert!(menu.contains(&MenuEntry::Report));
+    let remove = menu.iter().position(|entry| *entry == MenuEntry::Remove);
+    let report = menu.iter().position(|entry| *entry == MenuEntry::Report);
+    assert!(remove < report, "Remove comes before Report: {menu:?}");
+}
+
+#[test]
+fn non_moderator_sees_report_only_on_others_messages() {
+    let menu = menu_as(&other_message(), false);
+    assert!(!menu.contains(&MenuEntry::Remove));
+    assert!(menu.contains(&MenuEntry::Report));
+}
+
+#[test]
+fn own_message_has_remove_for_moderator_and_non_moderator() {
+    for can_redact in [true, false] {
+        let menu = menu_as(&own_message(), can_redact);
+        assert_eq!(menu.iter().filter(|e| **e == MenuEntry::Remove).count(), 1);
+        assert!(!menu.contains(&MenuEntry::Report));
+    }
+}
+
+#[test]
+fn moderator_gets_no_remove_on_local_echo_or_redacted() {
+    assert!(!menu_as(&local_failed(), true).contains(&MenuEntry::Remove));
+    let redacted = remote("$redacted", TimelineContent::Redacted, false);
+    assert_eq!(menu_as(&redacted, true), Vec::<MenuEntry>::new());
+}
+
 #[test]
 fn own_message_has_no_report() {
     let actions = actions_for(&own_message());
