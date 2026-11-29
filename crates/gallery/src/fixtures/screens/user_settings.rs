@@ -16,7 +16,9 @@ use lattice_core::api::settings::{
 };
 use lattice_core::api::{DeviceId, MxcUri, RoomId, UserId};
 use serde_json::{Value, json};
-use ui::screens::user_settings::appearance::{FONT_SCALE_KEY, HIGH_CONTRAST_KEY, THEME_KEY};
+use ui::screens::user_settings::appearance::{
+    FONT_SCALE_KEY, HIGH_CONTRAST_KEY, SYSTEM_FONT_KEY, THEME_KEY, USE_SYSTEM_FONT_KEY,
+};
 use ui::widgets::time::now_ms;
 
 /// The own user of the fixtures.
@@ -61,21 +63,27 @@ pub fn many_threepids() -> Vec<Threepid> {
 }
 
 /// The stored appearance settings of the fixtures, by key: the defaults, or with `dark` the dark
-/// look of `appearance_dark` (dark theme, high contrast, text at 125 %).
-pub fn appearance_values(dark: bool) -> [(&'static str, Value); 3] {
-    if dark {
-        [
+/// look of `appearance_dark` (dark theme, high contrast, text at 125 %). With `system_font` the
+/// system font switch is on and the font named (`appearance_system_font`).
+pub fn appearance_values(dark: bool, system_font: bool) -> Vec<(&'static str, Value)> {
+    let mut values = if dark {
+        vec![
             (THEME_KEY, json!("dark")),
             (HIGH_CONTRAST_KEY, json!(true)),
             (FONT_SCALE_KEY, json!(1.25)),
         ]
     } else {
-        [
+        vec![
             (THEME_KEY, json!("system")),
             (HIGH_CONTRAST_KEY, json!(false)),
             (FONT_SCALE_KEY, json!(1.0)),
         ]
+    };
+    if system_font {
+        values.push((USE_SYSTEM_FONT_KEY, json!(true)));
+        values.push((SYSTEM_FONT_KEY, json!("Atkinson Hyperlegible")));
     }
+    values
 }
 
 /// The stored Account settings of the Preferences and Sidebar fixtures: the keys that differ from

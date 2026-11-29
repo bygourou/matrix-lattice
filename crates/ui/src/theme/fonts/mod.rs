@@ -7,6 +7,7 @@
 //! `w5-emoji-attribution` (`i18n/en/w5.ftl`) is required wherever the fonts ship.
 
 use std::borrow::Cow;
+use std::sync::OnceLock;
 
 use iced::Font;
 use iced::font::{Family, Weight};
@@ -50,10 +51,41 @@ pub fn bundled() -> Vec<Cow<'static, [u8]>> {
     .collect()
 }
 
-/// Inter at `weight` (regular, medium, semibold or bold are bundled).
-pub const fn weight(weight: Weight) -> Font {
+/// The text family chosen at start-up (the system font of Appearance). Unset means the bundled Inter.
+static TEXT_FAMILY: OnceLock<&'static str> = OnceLock::new();
+
+/// Sets the text family from the start-up settings, once, before the window opens. A blank name
+/// keeps the bundled font. The name is kept for the whole run: it is read before any text is
+/// drawn, and a change takes effect on the next start. An unknown family is not an error: the
+/// text system falls back to another face.
+pub fn set_text_family(name: Option<&str>) {
+    let Some(name) = chosen_family(name) else {
+        return;
+    };
+    // A second call keeps the first name: the family is fixed for the run.
+    let _ = TEXT_FAMILY.set(Box::leak(name.to_owned().into_boxed_str()));
+}
+
+/// The family a stored name asks for: the trimmed name, `None` when it is blank.
+fn chosen_family(name: Option<&str>) -> Option<&str> {
+    name.map(str::trim).filter(|name| !name.is_empty())
+}
+
+/// The family of the text: the system font chosen at start-up, else Inter.
+fn text_family() -> &'static str {
+    TEXT_FAMILY.get().copied().unwrap_or(SANS_NAME)
+}
+
+/// The default font of the app: the text family, which every text without its own font uses.
+pub fn text_font() -> Font {
+    Font::with_name(text_family())
+}
+
+/// The text family at `weight` (regular, medium, semibold or bold are bundled for Inter; a system
+/// font draws the weights it has).
+pub fn weight(weight: Weight) -> Font {
     Font {
-        family: Family::Name(SANS_NAME),
+        family: Family::Name(text_family()),
         weight,
         ..Font::DEFAULT
     }
@@ -123,5 +155,24 @@ mod tests {
                 .any(|(families, _, _)| families.iter().any(|f| f == EMOJI_NAME)),
             "Twemoji Mozilla not found"
         );
+    }
+
+    #[test]
+    fn chosen_family_is_trimmed_and_blank_means_bundled() {
+        assert_eq!(chosen_family(None), None);
+        assert_eq!(chosen_family(Some("")), None);
+        assert_eq!(chosen_family(Some("  \t ")), None);
+        assert_eq!(
+            chosen_family(Some("  Atkinson Hyperlegible ")),
+            Some("Atkinson Hyperlegible")
+        );
+    }
+
+    #[test]
+    fn text_font_is_the_bundled_default_until_a_family_is_set() {
+        // Nothing in the tests sets the family (it is fixed once, at start-up).
+        assert_eq!(text_family(), SANS_NAME);
+        assert_eq!(weight(Weight::Semibold).family, Family::Name(SANS_NAME));
+        assert_eq!(text_font().family, Family::Name(SANS_NAME));
     }
 }

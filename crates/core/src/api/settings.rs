@@ -125,6 +125,9 @@ bool_settings! {
     /// Device level, Element's key: the compact Modern layout (tighter rows, smaller avatars, the
     /// time on the name line). Only the Modern layout uses it.
     USE_COMPACT_LAYOUT = "useCompactLayout", false;
+    /// Device level, Element's key: render the whole app with the system font named by
+    /// [`SYSTEM_FONT`]. Read before the window opens, so a change applies on the next start.
+    USE_SYSTEM_FONT = "useSystemFont", false;
     /// Device level, Element's key: show the tray icon and hide the window to it on close.
     MINIMISE_TO_TRAY = "Electron.showTrayIcon", true;
     /// Device level, Element's key: render with the GPU. Read before the window opens, so a change
@@ -151,6 +154,10 @@ pub const VIDEO_INPUT_DEVICE: &str = "webrtc_videoinput";
 /// `https://`, `socks5://` or `socks5h://`). Lattice's own key. Absent or empty means no proxy. Applied at start, restart to
 /// change.
 pub const PROXY_URL: &str = "Lattice.proxyUrl";
+
+/// Device-level string, element-web's key: the system font family the app renders with when
+/// [`USE_SYSTEM_FONT`] is on. Absent or empty means the bundled font. Read before the window opens.
+pub const SYSTEM_FONT: &str = "systemFont";
 
 /// Device-level string, element-web's key: the UI language (a BCP-47 tag such as "fr", "pt-BR").
 /// Absent means the system language.
@@ -327,6 +334,14 @@ mod tests {
         assert!(!SEND_READ_RECEIPTS.read(Some(&serde_json::json!(false))));
         assert!(ALL_ROOMS_IN_HOME.read(Some(&serde_json::json!(true))));
         assert!(!ALL_ROOMS_IN_HOME.read(Some(&serde_json::json!("yes"))));
+    }
+
+    #[test]
+    fn system_font_is_elements_device_keys_off_and_empty_by_default() {
+        assert_eq!(USE_SYSTEM_FONT.key, "useSystemFont");
+        assert!(!USE_SYSTEM_FONT.read(None));
+        assert!(USE_SYSTEM_FONT.read(Some(&serde_json::json!(true))));
+        assert_eq!(SYSTEM_FONT, "systemFont");
     }
 
     #[test]

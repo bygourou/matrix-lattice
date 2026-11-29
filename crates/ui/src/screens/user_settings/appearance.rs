@@ -5,7 +5,9 @@
 
 use iced::Element;
 use iced::widget::column;
-use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt, USE_COMPACT_LAYOUT};
+use lattice_core::api::settings::{
+    SYSTEM_FONT, SettingLevel, SettingsCmd, SettingsEvt, USE_COMPACT_LAYOUT, USE_SYSTEM_FONT,
+};
 use lattice_core::api::{Command, Event, RequestId};
 use serde_json::{Value, json};
 
@@ -13,6 +15,7 @@ use super::{heading, line};
 use crate::display_prefs::{LAYOUT_KEY, MessageLayout};
 use crate::t;
 use crate::theme::{self, Mode, Tokens, Variant};
+use crate::widgets::text_field::text_field;
 use crate::widgets::{dropdown, radio, toggle};
 
 /// Device setting: the theme, `"system"`, `"light"` or `"dark"`.
@@ -23,6 +26,12 @@ pub const HIGH_CONTRAST_KEY: &str = "high_contrast";
 pub const FONT_SCALE_KEY: &str = "font_scale";
 /// Device setting: the compact Modern layout, a boolean (Element's `useCompactLayout`).
 pub const COMPACT_KEY: &str = USE_COMPACT_LAYOUT.key;
+/// Device setting: use the system font named by [`SYSTEM_FONT_KEY`], a boolean (Element's
+/// `useSystemFont`). Applied when the app starts.
+pub const USE_SYSTEM_FONT_KEY: &str = USE_SYSTEM_FONT.key;
+/// Device setting: the system font family, a string (Element's `systemFont`). Blank means the
+/// bundled font. Applied when the app starts.
+pub const SYSTEM_FONT_KEY: &str = SYSTEM_FONT;
 
 /// The level a key of this tab is stored at: the message layout is an account setting, the
 /// others are device settings.
@@ -41,7 +50,7 @@ pub const FONT_SCALES: [f32; 5] = [0.9, 1.0, 1.1, 1.25, 1.5];
 const SCALE_TOLERANCE: f64 = 1e-3;
 
 /// The appearance settings, as the app applies them.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Prefs {
     /// The theme choice.
     pub mode: Mode,
@@ -51,6 +60,11 @@ pub struct Prefs {
     pub font_scale: f32,
     /// The compact Modern layout (see [`COMPACT_KEY`]).
     pub compact_layout: bool,
+    /// Whether the system font named by `system_font_name` renders the app (see
+    /// [`USE_SYSTEM_FONT_KEY`]).
+    pub system_font: bool,
+    /// The system font family, as typed (see [`SYSTEM_FONT_KEY`]). Blank means the bundled font.
+    pub system_font_name: String,
 }
 
 impl Default for Prefs {
@@ -60,6 +74,8 @@ impl Default for Prefs {
             high_contrast: false,
             font_scale: 1.0,
             compact_layout: false,
+            system_font: false,
+            system_font_name: String::new(),
         }
     }
 }
@@ -68,7 +84,7 @@ impl Prefs {
     /// Sets the field of `key` from its stored `value`. A missing or invalid value gives the
     /// default of the field; an unknown key changes nothing. Returns whether a field changed.
     pub fn apply(&mut self, key: &str, value: Option<&Value>) -> bool {
-        let before = *self;
+        let before = self.clone();
         let defaults = Self::default();
         match key {
             THEME_KEY => {
@@ -93,6 +109,16 @@ impl Prefs {
                     .and_then(Value::as_bool)
                     .unwrap_or(defaults.compact_layout);
             }
+            USE_SYSTEM_FONT_KEY => {
+                self.system_font = value
+                    .and_then(Value::as_bool)
+                    .unwrap_or(defaults.system_font);
+            }
+            SYSTEM_FONT_KEY => {
+                self.system_font_name = value
+                    .and_then(Value::as_str)
+                    .map_or_else(String::new, str::to_owned);
+            }
             _ => return false,
         }
         *self != before
@@ -111,6 +137,8 @@ impl Prefs {
             HIGH_CONTRAST_KEY => json!(self.high_contrast),
             FONT_SCALE_KEY => scale_value(self.font_scale),
             COMPACT_KEY => json!(self.compact_layout),
+            USE_SYSTEM_FONT_KEY => json!(self.system_font),
+            SYSTEM_FONT_KEY => json!(self.system_font_name),
             _ => Value::Null,
         }
     }
@@ -207,6 +235,10 @@ pub enum Message {
     FontScale(FontScale),
     /// Turns the compact Modern layout on or off.
     Compact(bool),
+    /// Turns the system font on or off.
+    SystemFont(bool),
+    /// Types the system font family.
+    SystemFontName(String),
 }
 
 impl State {
@@ -215,10 +247,17 @@ impl State {
         Self::default()
     }
 
-    /// Queues the reads of the three appearance settings, and the account read of the message
+    /// Queues the reads of the device appearance settings, and the account read of the message
     /// layout (all the account settings, one request).
     pub fn load(&mut self, outbox: &mut Vec<Command>) {
-        for key in [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY, COMPACT_KEY] {
+        for key in [
+            THEME_KEY,
+            HIGH_CONTRAST_KEY,
+            FONT_SCALE_KEY,
+            COMPACT_KEY,
+            USE_SYSTEM_FONT_KEY,
+            SYSTEM_FONT_KEY,
+        ] {
             let request = RequestId::next();
             self.loads.push(request);
             outbox.push(Command::Settings(SettingsCmd::Get {
@@ -339,6 +378,8 @@ impl State {
             Message::Layout(layout) => self.choose(LAYOUT_KEY, json!(layout.key()), outbox),
             Message::HighContrast(on) => self.choose(HIGH_CONTRAST_KEY, json!(on), outbox),
             Message::Compact(on) => self.choose(COMPACT_KEY, json!(on), outbox),
+            Message::SystemFont(on) => self.choose(USE_SYSTEM_FONT_KEY, json!(on), outbox),
+            Message::SystemFontName(name) => self.choose(SYSTEM_FONT_KEY, json!(name), outbox),
             Message::FontScale(FontScale(scale)) => {
                 self.choose(FONT_SCALE_KEY, scale_value(scale), outbox);
             }
@@ -412,7 +453,28 @@ impl State {
                 &text_size,
                 Message::FontScale,
             ),
+            heading(&tokens, t!("rel-appearance-font-title")),
+            toggle::toggle(
+                t!("rel-appearance-system-font"),
+                self.prefs.system_font,
+                Some(Message::SystemFont),
+            ),
         ];
+        if self.prefs.system_font {
+            let label = t!("rel-appearance-system-font-name");
+            let placeholder = t!("rel-appearance-system-font-placeholder");
+            let help = t!("rel-appearance-system-font-help");
+            items.push(
+                text_field(
+                    Some(label.as_str()),
+                    &self.prefs.system_font_name,
+                    placeholder.as_str(),
+                    Message::SystemFontName,
+                )
+                .help(help.as_str())
+                .into(),
+            );
+        }
         if self.save_failed {
             items.push(line(
                 &tokens,
@@ -528,6 +590,8 @@ mod tests {
             high_contrast: true,
             font_scale: 1.5,
             compact_layout: false,
+            system_font: false,
+            system_font_name: String::new(),
         };
 
         assert!(prefs.apply(THEME_KEY, Some(&json!(3))));
@@ -542,6 +606,8 @@ mod tests {
             high_contrast: true,
             font_scale: 1.5,
             compact_layout: false,
+            system_font: false,
+            system_font_name: String::new(),
         };
         assert!(prefs.apply(THEME_KEY, None));
         assert!(prefs.apply(HIGH_CONTRAST_KEY, None));
@@ -581,6 +647,8 @@ mod tests {
             high_contrast: true,
             font_scale: 1.0,
             compact_layout: false,
+            system_font: false,
+            system_font_name: String::new(),
         };
         assert_eq!(forced_dark_hc.tokens(Variant::Light), Tokens::dark_hc());
     }
@@ -602,7 +670,7 @@ mod tests {
     }
 
     #[test]
-    fn load_sends_three_gets() {
+    fn load_sends_the_device_gets() {
         let mut state = State::new();
         let mut outbox = Vec::new();
 
@@ -612,7 +680,14 @@ mod tests {
         let keys: Vec<&str> = loads.iter().map(|(_, key)| key.as_str()).collect();
         assert_eq!(
             keys,
-            [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY, COMPACT_KEY]
+            [
+                THEME_KEY,
+                HIGH_CONTRAST_KEY,
+                FONT_SCALE_KEY,
+                COMPACT_KEY,
+                USE_SYSTEM_FONT_KEY,
+                SYSTEM_FONT_KEY,
+            ]
         );
         assert!(outbox.iter().all(|command| matches!(
             command,
@@ -856,8 +931,8 @@ mod tests {
         assert!(state.prefs.high_contrast);
         assert_eq!(
             state.loads.len(),
-            2,
-            "the font size and the compact layout are still awaited"
+            4,
+            "the font size, the compact layout and the system font are still awaited"
         );
     }
 
@@ -967,5 +1042,81 @@ mod tests {
         state.on_event(&Event::Settings(SettingsEvt::Done { request: write }));
         assert_eq!(state.prefs.mode, Mode::Dark);
         assert!(state.pending.is_empty());
+    }
+
+    #[test]
+    fn prefs_apply_system_font_values() {
+        let mut prefs = Prefs::default();
+        assert!(!prefs.system_font);
+        assert_eq!(prefs.system_font_name, "");
+
+        assert!(prefs.apply(USE_SYSTEM_FONT_KEY, Some(&json!(true))));
+        assert!(prefs.system_font);
+        assert!(!prefs.apply(USE_SYSTEM_FONT_KEY, Some(&json!(true))));
+        assert!(prefs.apply(SYSTEM_FONT_KEY, Some(&json!("Atkinson Hyperlegible"))));
+        assert_eq!(prefs.system_font_name, "Atkinson Hyperlegible");
+        // A value of the wrong type is the default.
+        assert!(prefs.apply(USE_SYSTEM_FONT_KEY, Some(&json!("yes"))));
+        assert!(!prefs.system_font);
+        assert!(prefs.apply(SYSTEM_FONT_KEY, None));
+        assert_eq!(prefs.system_font_name, "");
+    }
+
+    #[test]
+    fn system_font_answers_show_the_stored_font() {
+        let mut state = State::new();
+        let mut outbox = Vec::new();
+        state.load(&mut outbox);
+        let request_of = |key: &str| {
+            loads_of(&outbox)
+                .into_iter()
+                .find(|(_, read)| read == key)
+                .map(|(request, _)| request)
+                .expect("a read of the key")
+        };
+        let font = request_of(SYSTEM_FONT_KEY);
+        let switch = request_of(USE_SYSTEM_FONT_KEY);
+
+        state.on_event(&answer(switch, USE_SYSTEM_FONT_KEY, Some(json!(true))));
+        state.on_event(&answer(
+            font,
+            SYSTEM_FONT_KEY,
+            Some(json!("Atkinson Hyperlegible")),
+        ));
+
+        assert!(state.prefs.system_font);
+        assert_eq!(state.prefs.system_font_name, "Atkinson Hyperlegible");
+    }
+
+    #[test]
+    fn choose_system_font_persists_on_this_device() {
+        let mut state = State::new();
+        let mut outbox = Vec::new();
+
+        state.update(Message::SystemFont(true), &mut outbox);
+        let (write, key, value) = only_set(&outbox);
+
+        assert_eq!(key, USE_SYSTEM_FONT_KEY);
+        assert_eq!(value, json!(true));
+        assert!(state.prefs.system_font);
+        state.on_event(&Event::Settings(SettingsEvt::Done { request: write }));
+        assert!(state.pending.is_empty());
+    }
+
+    #[test]
+    fn typing_the_system_font_name_persists_it() {
+        let mut state = State::new();
+        let mut outbox = Vec::new();
+
+        state.update(Message::SystemFontName("Atkinson".to_owned()), &mut outbox);
+        let (_, key, value) = only_set(&outbox);
+
+        assert_eq!(key, SYSTEM_FONT_KEY);
+        assert_eq!(value, json!("Atkinson"));
+        assert_eq!(state.prefs.system_font_name, "Atkinson");
+        // The same text again changes nothing, so nothing is written.
+        outbox.clear();
+        state.update(Message::SystemFontName("Atkinson".to_owned()), &mut outbox);
+        assert!(outbox.is_empty());
     }
 }

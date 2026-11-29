@@ -92,7 +92,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// refused for the missing cross-signing; `sessions_link_unsupported` and `sessions_link_failed`:
 /// the link refused for an unsupported server or another failure, each with its `_dark` look),
 /// the Appearance tab (`appearance`: the defaults;
-/// `appearance_dark`: dark theme, high contrast, text at 125 %), `keyboard` (the shortcuts), and
+/// `appearance_dark`: dark theme, high contrast, text at 125 %; `appearance_system_font`: the
+/// system font switch on, with a font named), `keyboard` (the shortcuts), and
 /// `closed` (no dialog open), the Preferences tab (`preferences`: the stored choices and the
 /// defaults of the others; `preferences_loading`: no answer yet; `preferences_failed`: the read
 /// fails; `preferences_set_failed`: a switch is refused and shown back as it was stored;
@@ -208,6 +209,7 @@ pub fn page() -> Page {
             "sessions_link_failed_dark",
             "appearance",
             "appearance_dark",
+            "appearance_system_font",
             "keyboard",
             "closed",
         ],
@@ -322,7 +324,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "sessions_link_unsupported_dark"
         | "sessions_link_failed"
         | "sessions_link_failed_dark" => Some(Section::Sessions),
-        "appearance" | "appearance_dark" => Some(Section::Appearance),
+        "appearance" | "appearance_dark" | "appearance_system_font" => Some(Section::Appearance),
         "keyboard" => Some(Section::Keyboard),
         _ => None,
     };
@@ -764,7 +766,10 @@ fn answer_loads(state: &mut State, fixture: &str) {
     );
     // Every Security fixture shows the invite switch: answered as allowed unless the fixture says otherwise.
     let invite_rules = security;
-    let appearance = matches!(fixture, "appearance" | "appearance_dark");
+    let appearance = matches!(
+        fixture,
+        "appearance" | "appearance_dark" | "appearance_system_font"
+    );
     let desktop = matches!(fixture, "desktop" | "desktop_minimal" | "desktop_failed");
     let voice = matches!(fixture, "voice" | "voice_unsupported" | "voice_failed");
     let encryption = fixture.starts_with("encryption");
@@ -986,7 +991,7 @@ fn answer_loads(state: &mut State, fixture: &str) {
                 key,
                 level,
             }) if appearance || encryption || sessions => {
-                let value = fixtures::appearance_values(dark)
+                let value = fixtures::appearance_values(dark, fixture == "appearance_system_font")
                     .into_iter()
                     .find(|(name, _)| *name == key)
                     .map(|(_, value)| value);
@@ -2597,6 +2602,17 @@ mod tests {
         let out = dump("appearance_dark");
         assert!(out.contains("Theme"), "{out}");
         assert!(out.contains("Text size"), "{out}");
+        assert!(!out.contains(fixtures::USER_ID), "{out}");
+    }
+
+    #[test]
+    fn appearance_system_font_shows_the_font_field() {
+        let out = dump("appearance_system_font");
+        assert!(out.contains("Font"), "{out}");
+        assert!(
+            out.contains("Applies the next time the app starts."),
+            "{out}"
+        );
         assert!(!out.contains(fixtures::USER_ID), "{out}");
     }
 

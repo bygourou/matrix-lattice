@@ -703,7 +703,7 @@ mod tests {
                 .iter()
                 .filter(|command| matches!(command, Command::Settings(SettingsCmd::Get { .. })))
                 .count(),
-            4,
+            6,
             "one get per appearance setting"
         );
     }

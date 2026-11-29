@@ -558,6 +558,8 @@ fn refused_set_keeps_app_prefs() {
         high_contrast: true,
         font_scale: 1.25,
         compact_layout: false,
+        system_font: false,
+        system_font_name: String::new(),
     };
 
     let _ = app.update(core_event(Event::Error {
@@ -573,6 +575,8 @@ fn refused_set_keeps_app_prefs() {
             high_contrast: true,
             font_scale: 1.25,
             compact_layout: false,
+            system_font: false,
+            system_font_name: String::new(),
         }
     );
 }
@@ -624,6 +628,8 @@ fn theme_tokens_forced_dark_high_contrast_ignores_system() {
         high_contrast: true,
         font_scale: 1.0,
         compact_layout: false,
+        system_font: false,
+        system_font_name: String::new(),
     };
 
     assert_eq!(

@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use lattice_core::api::settings::{
-    HARDWARE_ACCELERATION, LANGUAGE, PROXY_URL, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
+    HARDWARE_ACCELERATION, LANGUAGE, PROXY_URL, SPELL_CHECK, SPELL_CHECK_LANGUAGES, SYSTEM_FONT,
+    USE_SYSTEM_FONT,
 };
 use lattice_core::ports::{AccountSlot, CoreConfig};
 use lattice_core::shared::SharedStores;
@@ -107,6 +108,19 @@ fn main() -> anyhow::Result<()> {
     // a value it cannot use.
     let proxy = lattice_core::settings::read_device_value(&paths.data_dir, PROXY_URL)
         .and_then(|value| value.as_str().map(str::to_owned));
+    // The system font of Appearance, applied when the window opens: a change needs a restart.
+    // Off, or a blank name, means the bundled font.
+    let system_font = lattice_core::settings::read_device_bool(
+        &paths.data_dir,
+        USE_SYSTEM_FONT.key,
+        USE_SYSTEM_FONT.default,
+    )
+    .then(|| {
+        lattice_core::settings::read_device_value(&paths.data_dir, SYSTEM_FONT)
+            .and_then(|value| value.as_str().map(str::to_owned))
+    })
+    .flatten();
+
     // config.json, read once. A missing or invalid file gives the defaults, and the reason is logged
     // without the URL.
     let app_config = match platform::config::load(&config_dir.join("config.json")) {
@@ -207,6 +221,7 @@ fn main() -> anyhow::Result<()> {
     let host = Host {
         accounts: Some(glue::accounts_port(Arc::clone(&registry), template)),
         window: glue::window_init(&initial, start_hidden),
+        system_font,
         events: Mutex::new(Some(host_rx)),
         on_geometry: Arc::new(move |geometry| {
             state_tx.send_modify(|state| glue::apply_geometry(state, geometry));
