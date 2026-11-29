@@ -150,9 +150,18 @@ async fn load_hit(
     event_id: &OwnedEventId,
     context: u8,
 ) -> Option<SearchHit> {
-    let event = room.load_or_fetch_event(event_id, None).await.ok()?;
+    let event = match room.load_or_fetch_event(event_id, None).await {
+        Ok(event) => event,
+        Err(err) => {
+            tracing::warn!(room = %room.room_id(), event = %event_id, error = %err, "search hit dropped: event not loaded");
+            return None;
+        }
+    };
     let value: Value = serde_json::from_str(event.raw().json().get()).ok()?;
-    let text = text_of(&value)?;
+    let Some(text) = text_of(&value) else {
+        tracing::warn!(room = %room.room_id(), event = %event_id, "search hit dropped: event has no text (still encrypted?)");
+        return None;
+    };
     let (before, after) = if context > 0 {
         context_of(room, event_id, context).await
     } else {
@@ -664,6 +673,156 @@ mod tests {
 
         assert!(page.hits.is_empty());
         assert_eq!(page.next_offset, None);
+    }
+
+    /// A text message event as a sync timeline item.
+    fn text_event(n: usize, body: &str) -> Value {
+        json!({
+            "type": "m.room.message",
+            "event_id": format!("$e{n}:localhost"),
+            "sender": "@bob:localhost",
+            "origin_server_ts": 1_700_000_000_000u64 + n as u64,
+            "content": { "msgtype": "m.text", "body": body },
+        })
+    }
+
+    /// Syncs once with `events` as the timeline of the joined `ROOM`.
+    async fn sync_timeline(server: &MatrixMockServer, client: &Client, events: Vec<Value>) {
+        let body = json!({
+            "next_batch": "s1",
+            "rooms": { "join": { ROOM: {
+                "state": { "events": [] },
+                "timeline": { "events": events, "limited": false, "prev_batch": "p0" },
+            } } }
+        });
+        server.server().reset().await;
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server.server())
+            .await;
+        client
+            .sync_once(matrix_sdk::config::SyncSettings::default())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn index_holds_every_message_of_one_sync() {
+        let (server, client) = mock_client().await;
+        client.event_cache().subscribe().unwrap();
+        let events = (1..=4)
+            .map(|n| text_event(n, &format!("rescfind {n}")))
+            .collect();
+        sync_timeline(&server, &client, events).await;
+        let room = client
+            .get_room(&matrix_sdk::ruma::RoomId::parse(ROOM).unwrap())
+            .unwrap();
+
+        let hits = room.search("rescfind", 20, None).await.unwrap();
+
+        assert_eq!(hits.len(), 4, "{hits:?}");
+    }
+
+    #[tokio::test]
+    async fn index_holds_every_message_after_back_pagination() {
+        let (server, client) = mock_client().await;
+        client.event_cache().subscribe().unwrap();
+        let body = json!({
+            "next_batch": "s1",
+            "rooms": { "join": { ROOM: {
+                "state": { "events": [] },
+                "timeline": { "events": [text_event(4, "rescfind 4")], "limited": true, "prev_batch": "p0" },
+            } } }
+        });
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server.server())
+            .await;
+        let chunk = json!({
+            "start": "p0",
+            "chunk": [
+                text_event(3, "rescfind 3"), text_event(2, "rescfind 2"), text_event(1, "rescfind 1"),
+                { "type": "m.room.create", "event_id": "$c:localhost", "sender": "@bob:localhost", "state_key": "", "origin_server_ts": 1, "content": {} },
+            ],
+            "state": [],
+        });
+        Mock::given(method("GET"))
+            .and(path(format!("/_matrix/client/v3/rooms/{ROOM}/messages")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(chunk))
+            .mount(server.server())
+            .await;
+        client
+            .sync_once(matrix_sdk::config::SyncSettings::default())
+            .await
+            .unwrap();
+        let room = client
+            .get_room(&matrix_sdk::ruma::RoomId::parse(ROOM).unwrap())
+            .unwrap();
+        super::super::crawler::crawl_room_for_test(&client, &room).await;
+
+        let hits = room.search("rescfind", 20, None).await.unwrap();
+
+        assert_eq!(hits.len(), 4, "{hits:?}");
+    }
+
+    /// Events the room cache already holds when the index does not (a lost update, an index
+    /// deleted or rebuilt): the crawl indexes them.
+    #[tokio::test]
+    async fn crawl_indexes_events_cached_but_not_indexed() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("store");
+        let first = server
+            .client_builder()
+            .on_builder(|b| b.sqlite_store(&store, None))
+            .build()
+            .await;
+        first.event_cache().subscribe().unwrap();
+        let events = (1..=4)
+            .map(|n| text_event(n, &format!("rescfind {n}")))
+            .collect();
+        sync_timeline(&server, &first, events).await;
+        {
+            let room = first
+                .get_room(&matrix_sdk::ruma::RoomId::parse(ROOM).unwrap())
+                .unwrap();
+            let (cache, _h) = room.event_cache().await.unwrap();
+            eprintln!("DBG first cached {}", cache.events().await.unwrap().len());
+        }
+        drop(first);
+        eprintln!(
+            "DBG files {:?}",
+            std::fs::read_dir(&store)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect::<Vec<_>>()
+        );
+        // Same stores, a new client: its search index (in memory) starts empty.
+        let client = server
+            .client_builder()
+            .on_builder(|b| b.sqlite_store(&store, None))
+            .build()
+            .await;
+        client.event_cache().subscribe().unwrap();
+        let room_id = matrix_sdk::ruma::RoomId::parse(ROOM).unwrap();
+        let room = client
+            .get_room(&room_id)
+            .expect("room kept by the state store");
+        Mock::given(method("GET"))
+            .and(path(format!("/_matrix/client/v3/rooms/{ROOM}/messages")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "start": "p0", "chunk": [], "state": []
+            })))
+            .mount(server.server())
+            .await;
+        assert!(room.search("rescfind", 20, None).await.unwrap().is_empty());
+
+        super::super::crawler::crawl_room_for_test(&client, &room).await;
+
+        let hits = room.search("rescfind", 20, None).await.unwrap();
+        assert_eq!(hits.len(), 4, "{hits:?}");
     }
 
     const ROOM: &str = "!room:localhost";

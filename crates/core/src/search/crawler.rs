@@ -5,7 +5,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use matrix_sdk::event_cache::EventCacheError;
+use matrix_sdk::event_cache::{EventCacheError, RoomEventCache};
 use matrix_sdk::{Client, Room};
 use tokio::sync::watch;
 
@@ -105,7 +105,7 @@ async fn crawl(client: &Client, status: &watch::Sender<IndexState>) {
     let total = rooms.len();
     status.send_replace(crawling(0, total));
     for (index, room) in rooms.iter().enumerate() {
-        if let Err(err) = crawl_room(room).await {
+        if let Err(err) = crawl_room(client, room).await {
             tracing::warn!(
                 room = %room.room_id(),
                 error = %err,
@@ -117,11 +117,21 @@ async fn crawl(client: &Client, status: &watch::Sender<IndexState>) {
     status.send_replace(IndexState::Idle);
 }
 
-/// Loads the older history of one room, in batches, until its start or the cap. A batch that
-/// takes longer than [`BATCH_TIMEOUT`] skips the rest of the room.
-async fn crawl_room(room: &Room) -> Result<(), EventCacheError> {
+/// Loads the older history of one room, in batches, until its start or the cap, then indexes
+/// the events the room cache holds. A batch that takes longer than [`BATCH_TIMEOUT`] skips the
+/// rest of the room's history.
+async fn crawl_room(client: &Client, room: &Room) -> Result<(), EventCacheError> {
     // The handles keep the room's event cache alive for the whole crawl.
     let (cache, _drop_handles) = room.event_cache().await?;
+    let paged = page_history(room, &cache).await;
+    // Whatever the paging gave: events cached before the SDK indexer listened, or whose update
+    // it missed, would never be indexed otherwise (it only indexes updates).
+    index_cached(client, room, &cache).await;
+    paged
+}
+
+/// Back-paginates `room` until its start or the cap.
+async fn page_history(room: &Room, cache: &RoomEventCache) -> Result<(), EventCacheError> {
     let pagination = cache.pagination();
     let mut loaded = 0;
     loop {
@@ -139,6 +149,35 @@ async fn crawl_room(room: &Room) -> Result<(), EventCacheError> {
         }
         tokio::time::sleep(BATCH_PAUSE).await;
     }
+}
+
+/// Gives the SDK indexer every event of the room cache. It skips the ones already indexed, so
+/// running it again is harmless. A failure is logged, the crawl goes on.
+async fn index_cached(client: &Client, room: &Room, cache: &RoomEventCache) {
+    let events = match cache.events().await {
+        Ok(events) => events,
+        Err(err) => {
+            tracing::warn!(room = %room.room_id(), error = %err, "cached events not read, not indexed");
+            return;
+        }
+    };
+    if events.is_empty() {
+        return;
+    }
+    let rules = room.clone_info().room_version_rules_or_default().redaction;
+    let mut index = client.search_index().lock().await;
+    if let Err(err) = index
+        .bulk_handle_timeline_event(events.into_iter(), cache, room.room_id(), &rules)
+        .await
+    {
+        tracing::warn!(room = %room.room_id(), error = %err, "cached events not indexed");
+    }
+}
+
+/// Runs the crawl of one room (tests only).
+#[cfg(test)]
+pub(super) async fn crawl_room_for_test(client: &Client, room: &Room) {
+    crawl_room(client, room).await.unwrap();
 }
 
 /// Runs `batch` for at most [`BATCH_TIMEOUT`]: `None` when it did not finish in time.

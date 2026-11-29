@@ -259,27 +259,40 @@ impl CallsHandler {
         // The call takes the camera: no preview starts while the call starts its camera. The
         // preview lock is held for the whole start (LiveKit connection included): preview and
         // camera-device commands wait for it, which is the price of never opening the camera twice.
+        //
+        // Until the membership is written the join gives up at `deadline`, with an answer: a lock
+        // held by a stuck call or a silent server never leaves the lobby waiting.
+        let deadline = tokio::time::Instant::now() + focus::PRE_JOIN_BUDGET;
         let mut preview = if camera_on {
-            Some(self.preview.lock().await)
+            match focus::before(deadline, "camera preview", self.preview.lock()).await {
+                Ok(preview) => Some(preview),
+                Err(err) => return ctx.error(Area::Calls, Some(request), err.kind()),
+            }
         } else {
             None
         };
         let slot = self.slot(&room_id);
-        let mut guard = slot.lock().await;
+        let mut guard = match focus::before(deadline, "call slot", slot.lock()).await {
+            Ok(guard) => guard,
+            Err(err) => return ctx.error(Area::Calls, Some(request), err.kind()),
+        };
         if guard.is_none() {
             // The preview of any room gives the camera up first. No event: the join has one
             // answer, and `Joined` ends the preview (see `CallsCmd::SetCameraOn`).
             if let Some(preview) = preview.as_mut() {
                 release_preview(preview);
             }
-            let generation = self.generation.fetch_add(1, Ordering::Relaxed);
+            let ticket = call::JoinTicket {
+                generation: self.generation.fetch_add(1, Ordering::Relaxed),
+                grant_deadline: deadline,
+            };
             let media = JoinMedia {
                 mic_muted,
                 settings: self.audio_settings(),
                 camera_on,
                 camera_device: self.camera_device(),
             };
-            match call::start(ctx, &client, &slot, &room_id, &intent, generation, &media).await {
+            match call::start(ctx, &client, &slot, &room_id, &intent, ticket, &media).await {
                 Ok(call) => *guard = Some(call),
                 Err(err) => return ctx.error(Area::Calls, Some(request), err.kind()),
             }
@@ -940,6 +953,89 @@ mod tests {
             ),
             "{event:?}"
         );
+    }
+
+    /// The `Join` of `ROOM` for `request`, without media.
+    fn join_cmd(request: RequestId) -> CallsCmd {
+        CallsCmd::Join {
+            request,
+            room: RoomId::from(ROOM),
+            intent: CallIntent::Audio,
+            mic_muted: false,
+            camera_on: false,
+        }
+    }
+
+    /// The answer of `request` in `events`: its error kind, or `None` if it joined.
+    async fn join_answer(
+        events: &mut broadcast::Receiver<Event>,
+        request: RequestId,
+    ) -> Option<crate::api::ErrorKind> {
+        // A paused clock runs ahead while the join waits: the limit is far above the join's.
+        let event = await_event(events, Duration::from_secs(300), |event| {
+            matches!(
+                event,
+                Event::Error { request: Some(answered), .. }
+                    | Event::Calls(CallsEvt::Joined { request: answered, .. })
+                if *answered == request
+            )
+        })
+        .await
+        .expect("the join is answered");
+        match event {
+            Event::Error { kind, .. } => Some(kind),
+            _ => None,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn join_fails_when_the_room_slot_stays_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, _server) = camera_ctx(dir.path(), None).await;
+        let mut events = ctx.subscribe_events();
+        let handler = CallsHandler::default();
+        // Another join or leave holds the slot of the room and never lets go.
+        let slot = handler.slot(&RoomId::from(ROOM));
+        let _busy = slot.lock().await;
+        let request = RequestId::next();
+        let started = tokio::time::Instant::now();
+
+        handler.handle(join_cmd(request), &ctx).await;
+
+        assert_eq!(
+            join_answer(&mut events, request).await,
+            Some(crate::api::ErrorKind::Network)
+        );
+        assert_eq!(started.elapsed(), focus::PRE_JOIN_BUDGET);
+    }
+
+    /// The homeserver never answers the transport discovery: the join ends with an error, and the
+    /// slot of the room is free again for a retry.
+    #[cfg(feature = "calls")]
+    #[tokio::test]
+    async fn join_fails_when_the_homeserver_never_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, server) = camera_ctx(dir.path(), None).await;
+        let client = ctx.client().unwrap();
+        crate::calls::test_support::joined_room_of(&server, client, Vec::new()).await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path_regex("rtc/transports"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_delay(Duration::from_secs(600)))
+            .mount(server.server())
+            .await;
+        let mut events = ctx.subscribe_events();
+        let handler = CallsHandler::default();
+        let request = RequestId::next();
+        // The sync above needed the real clock; from here the wait is virtual.
+        tokio::time::pause();
+
+        handler.handle(join_cmd(request), &ctx).await;
+
+        assert_eq!(
+            join_answer(&mut events, request).await,
+            Some(crate::api::ErrorKind::Network)
+        );
+        assert!(handler.slot(&RoomId::from(ROOM)).try_lock().is_ok());
     }
 
     /// A context whose camera is `camera`, and a client logged in as alice on DEVICEID.

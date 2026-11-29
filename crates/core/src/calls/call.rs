@@ -737,7 +737,16 @@ async fn end_membership(
     Ok(())
 }
 
-/// Joins the call of `room_id` as this device of `client`, with `intent`, as call `generation`.
+/// Which join this is and how long it may run before it writes its membership.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct JoinTicket {
+    /// The generation of the call (see [`ActiveCall::generation`]).
+    pub generation: u64,
+    /// When the steps before the membership give up (see `focus::before`).
+    pub grant_deadline: tokio::time::Instant,
+}
+
+/// Joins the call of `room_id` as this device of `client`, with `intent`, as call `ticket.generation`.
 ///
 /// The caller holds `slot` of the room: no other join or leave of that room runs meanwhile. Without
 /// the `calls` feature this fails before anything is written.
@@ -747,12 +756,25 @@ pub(crate) async fn start(
     slot: &Arc<Slot>,
     room_id: &RoomId,
     intent: &CallIntent,
-    generation: u64,
+    ticket: JoinTicket,
     media: &JoinMedia,
 ) -> Result<ActiveCall, CallsError> {
+    let JoinTicket {
+        generation,
+        grant_deadline,
+    } = ticket;
     #[cfg(not(feature = "calls"))]
     {
-        let _ = (ctx, client, slot, room_id, intent, generation, media);
+        let _ = (
+            ctx,
+            client,
+            slot,
+            room_id,
+            intent,
+            generation,
+            media,
+            grant_deadline,
+        );
         Err(CallsError::Live(
             "this build has no calls feature".to_owned(),
         ))
@@ -770,19 +792,29 @@ pub(crate) async fn start(
         let key = state_key(&user, &device)?;
         let member_id = format!("{user}:{device}");
 
-        let service = focus::service_url(client).await?;
-        let grant = focus::fetch_grant(
-            client,
-            &service,
-            GrantRequest {
-                room_id: room_id.as_str(),
-                user_id: &user,
-                device_id: &device,
-                member_id: &member_id,
-            },
-            ctx.config().proxy.as_deref(),
+        // Nothing is written yet: a step that hangs fails the join cleanly at the deadline.
+        let service = focus::before(
+            grant_deadline,
+            "transport discovery",
+            focus::service_url(client),
         )
-        .await?;
+        .await??;
+        let grant = focus::before(
+            grant_deadline,
+            "LiveKit grant",
+            focus::fetch_grant(
+                client,
+                &service,
+                GrantRequest {
+                    room_id: room_id.as_str(),
+                    user_id: &user,
+                    device_id: &device,
+                    member_id: &member_id,
+                },
+                ctx.config().proxy.as_deref(),
+            ),
+        )
+        .await??;
 
         let membership = join_content(
             &user,
