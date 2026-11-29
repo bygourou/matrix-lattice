@@ -51,63 +51,38 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
 (unreachable from every branch) deleted, `git fsck` clean. Backups to delete once satisfied:
 `~/Desktop/element-rust-git-backup-2026-11-27` (copy of .git before repair), `~/Desktop/lattice-w8-crashed-src.tgz`.
 
-## State 2026-11-28 evening (read this first after a compaction)
-- Done today: W14 multi-account (all phases); W13 T5-T7; W15 live-QA harness (`tools/drive`, guide
-  `plan/live-qa/README.md`); W16 parity 16.1-16.7 and 16.9 a-e (legacy 1:1 calls, live interop pending);
-  live QA waves 1-4 (timeline, composer, room list, media, user settings, room settings, E2EE, spaces, calls,
-  notifications, threads, polls) and fix batches 1-3, spaces, E2EE 1. Triage: `plan/qa-live-2026-11-28.md`.
-- main = `37edeeb`: wave 5 done (pilot, ~35 min) and its fixes merged (core --ship 1962, ui 3761,
-  gallery 883). Report: `plan/qa-live-2026-11-28.md` "Wave 5". auth, multi-account, notifications, typing: pass.
-- main = `7073a5c`: + redaction "removed by X: reason" (shows the user id, `by_name` not filled yet) and
-  autocorrect key sent as `token` to self-hosted servers (grammalocald at http://127.0.0.1:8091/v2, token in
-  ~/.config/grammalocal/config.toml - never commit it). Mods C2 to re-run live after a `tools/drive build`.
-- main = `6cd33c5`+: SAS fix merged (crypto/wake.rs pokes the encryption sync; 7/7 live). D36 recorded
-  (codecs, location warning, no auto-update in v1: release.yml still enables `updater`, turn it off in 9.8).
-- main = `20b6435`+: merged font family override (applies at next start), muted room no ring, redactor
-  name, stale Accept cards. `tools/merge-lane` now tolerates tester reports left uncommitted on main.
-- Running (2026-11-29 ~07:30, after a 5-hour quota stop at 04:30):
-  - Merged ~08:30: live location (beacons relate to the share core started; Stop on own tile; expiry
-    ticks; drive restart keeps the position env) - 16.8 ticked; live redaction reason (event cache).
-    Small: the "removed" placeholder sits outside the bubble column; live-location bar background colour.
-- Merged ~09:00 (`780570e`): resilience pilot: `tools/faultproxy` + `tools/drive --hs` (README), send queue
-  re-enabled after outages (2-15 s backoff), stalled-sync state + sign-in "Connecting…" + "Syncing…", call
-  join timeouts, search re-index. UI never froze in 23 scenarios. Open: 401 on sync after slow upload shows
-  nothing (maybe harness: MAS not proxied); Offline shows/clears ~30 s late (SDK retries); downloads under
-  bad network untested.
-- 2026-11-29 ~09:20: history rewritten (D37), pushed to github.com/bygourou/matrix-lattice (private);
-  README, SECURITY, issue/PR templates; description, topics. Linux release dry run = run 46241867115
-  (Haiku watcher). CI didn't trigger on the first push: check it runs on the next push.
-  Security (~10:15): `tools/security` (cargo-deny, zizmor, gitleaks, unsafe grep) + weekly `security.yml` +
-  monthly Dependabot; vodozemac/ammonia/url bumped (RUSTSEC-2026-0510 reachable crash); Dependabot alerts and
-  security updates enabled. Running: README pilot `01a22666-9c35-…` (`plan/pilots/readme1.md`, steered: theme
-  from an image, compare to Em's Element Desktop Nightly) in `lattice-w8` `ws/readme`.
-  Open: upload has no cancel control (med); "replaced room" banner uses the same navy token; README needs a
-  real screenshot (a demo account with clean rooms, not alice).
-- Then: classic 1:1 call interop needs an EW config without `use_exclusively`; tag dry run; Em's manual tests.
-- Merged ~07:20: perf round (`ws/rel-perf`: backfill page = one tiles sync, link-free bodies skipped, e2e
-  restart hang), all extras flakes (`ws/rel-flaky`), user menu / thread Remove / location tabs (`ws/rel-ui2`).
-  Perf left (file:line in the pilot report, perf1 session): 10k-room new event ~17 ms (tiles/update.rs:121,362),
-  call video frame copy (call/mod.rs:477), composer draft save copies attachments (composer/mod.rs:848),
-  search resends whole list (search/mod.rs:525).
-- Merged: live-check pilot's 5 branches (`d83745f`): call layout fixes, moderator Remove, MatrixRTC member
-  events hidden + declined/hangup notices, live-location reason, screen-share tile. Passed live: SAS 5/5,
-  search, autocorrect, lobby preview, Lattice<->EW messages/E2EE/SAS/voice call/group call.
-- After release (needs design): group call "ended" notice and missed-call notice without hangup; pin drop
-  has no map; EW shows rounded coordinates.
-- Merged since: release prep (no updater, D36 plugin set, CHANGELOG), version 1.0.0 (`55914d5`, Em), OIDC
-  re-sign-in = harness bug (drive replayed the old URL; fixed in drive_client.py), http revocation WARN quiet.
-  Small UX: user menu "Sign out" needs scrolling at 800 px height.
-- Then: tag dry run (release.yml on CI), Em's manual tests. Left low: threads C-14/C-16, undisclosed
-  poll tallies, pre-device UTD, space hierarchy snapshot, BackupProgress UI.
-- Still open: screen share tile (needs a live run), search 300-char blank area (unreproduced), mods C2/C6
-  (need a LanguageTool key) and C8 (`login modsa` refused 3x); pre-device UTD; space hierarchy snapshot
-  (core design call); undisclosed poll tallies; threads C-14, C-16; BackupProgress has no UI consumer.
-- Next: merge the two lanes, then 16.9f live interop with Element Web (Element Web side: headless
-  browser per `~/.agents/skills/browser/SKILL.md`, read it first), then release 9.8.
-- Em: restart Pi Web from a fresh terminal (nothing running now) so `PI_WEB_IDLE_TIMEOUT_MS=7200000`
-  (~/.bashrc) applies. Leftover test session "Test session from the lead" can be deleted.
-- Open decisions: none new. Known: three flaky extras logout tests (open-points); the font family override
-  (Appearance) is not built; contract request w16-1 declined.
+## State 2026-11-29 afternoon (read this first after a compaction)
+Plan of record: `plan/release-1.0.md` (every known bug and its fate). Order (Em): fix ALL known bugs ->
+refactor wave (split big files, measured) -> full QA wave on the release build -> Em's manual pass on the
+real window -> tag v1.0.0 (Linux only; Windows soon, macOS later; public announcement at 1.1.0).
+- main = `43b9a81a`, 18 commits ahead of origin (push batched: each push costs a CI run on private-repo
+  minutes). GitHub: github.com/bygourou/matrix-lattice, private (D37). Linux release dry run passed
+  (run 46241867115, 43 min, packages-linux 231 MB; packages not launched yet). Dependabot opened PRs
+  (actions group failed the Security job; glib cargo update failed): look at them before the next push.
+- Done today: version 1.0.0, CHANGELOG, D36 (codecs, location warning, no auto-update), history rewrite to
+  `Emy <86294972+bygourou@users.noreply.github.com>` (backup ~/lattice-backup-before-rewrite.bundle),
+  README + screenshots (theme from NASA Cosmic Cliffs; credit says public domain per NASA guidelines),
+  `tools/security` + weekly security.yml + Dependabot (vodozemac/ammonia/url bumped), resilience
+  (`tools/faultproxy`, `tools/drive --hs`), live location, SAS, perf round, flaky tests, many UX fixes.
+- Running lanes (Agent subagents; merge each with `tools/merge-lane <branch>`, then `tools/prune-targets`):
+  - `lattice-w11` `ws/rel-ux-a` (sonnet): theme applies live; Offline bar flash under load.
+  - `lattice-w15` `ws/rel-ux-c` (sonnet): stable `m.poll.start`; senders shown as @user:server.
+  - `lattice-rel-font` `ws/rel-mem` (sonnet): memory without UX loss; proposes a Cargo.toml release-profile
+    diff (lto/strip) for the lead to apply.
+  - `lattice-rel2` `ws/rel-verify` (sonnet): "Verify this device" toast returns after restart.
+  - `lattice-rel3` `ws/rel-live-settings` (sonnet): no restart-to-apply (font, desktop, proxy).
+  - `lattice-w8` `ws/rel-a11y` (haiku): keyboard-only flows + large font; writes plan/a11y-v1.md.
+  Free worktree: `lattice-w12`. Dead agent (quota): fresh agent, same brief + "read git log main.. and
+  git diff first" (Haiku resume fails).
+- Queued (start as lanes finish; Q1-Q6 in plan/release-1.0.md): threads, E2EE UX, freshness, calls notices +
+  classic-call interop (needs EW config without `use_exclusively`), location map/precision, polls + 10k rooms.
+- Not yet verified on screen: settings tab scroll, IRC name width 160 px, upload cancel row behaviour.
+- Em preferences learned today: no hard rules (explain costs, let agents judge); restart-to-apply is a no;
+  no onboarding tour; every known bug before 1.0; keep plan files as the memory, not session notes.
+- Tools: `tools/pi-session start|status|result|send|steer` (top-level Sonnet pilots that run their own
+  subagents; steer_subagent does not reach them), `tools/merge-lane`, `tools/prune-targets`,
+  `tools/security`, `tools/faultproxy`. Subagent profiles in ~/.pi/agent/agents (sonnet-implementer added).
+- Quota: the 5-hour limit hit 3 times today; agents die mid-task. Briefs say commit per item.
 
 ## Workflow since D35 (2026-11-28)
 - Briefs point to `docs/roles/brief.md` instead of repeating rules. Lanes commit on their ws/ branch.
