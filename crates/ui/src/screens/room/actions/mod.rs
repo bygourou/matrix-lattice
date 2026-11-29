@@ -74,6 +74,9 @@ pub struct State {
     surface: Surface,
     /// The events pinned in the open room: they get Unpin instead of Pin. Set by the room view.
     pinned: HashSet<EventId>,
+    /// Whether we may redact others' events in the open room (our level reaches its redact
+    /// level). Set by the room view: the menu then offers Remove on the others' messages too.
+    can_redact: bool,
     /// Position of the right-click context menu. `menu_for` says which event it is open for.
     menu: ContextMenuState,
     /// The event whose right-click menu is open.

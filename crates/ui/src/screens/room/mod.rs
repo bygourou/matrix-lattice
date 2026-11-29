@@ -175,6 +175,8 @@ pub struct State {
     pinned: HashSet<EventId>,
     /// The pinned events asked for: only its answer is applied, a newer request replaces it.
     pinned_request: Option<RequestId>,
+    /// The power levels asked for: only its answer is applied, a newer request replaces it.
+    permissions_request: Option<RequestId>,
     /// The room whose pinned events were asked for, taken by the app so the pinned page of the
     /// right panel lists them again.
     pins_requested: Option<RoomId>,
@@ -220,6 +222,7 @@ impl Default for State {
             live_share: None,
             pinned: HashSet::new(),
             pinned_request: None,
+            permissions_request: None,
             pins_requested: None,
             chat_effect: None,
             effects_started: 0,
@@ -411,6 +414,7 @@ impl State {
         }
         if joined {
             self.request_pinned(room.id.clone());
+            self.request_permissions(room.id.clone());
         }
         self.room = Some(room);
     }
@@ -428,6 +432,15 @@ impl State {
         self.pins_requested = Some(room.clone());
         self.outbox
             .push(Command::Rooms(RoomsCmd::GetPinnedEvents { request, room }));
+    }
+
+    /// Asks the core for our power levels in `room`, answered by [`RoomsEvt::Permissions`]. A
+    /// newer request replaces the one in flight.
+    fn request_permissions(&mut self, room: RoomId) {
+        let request = RequestId::next();
+        self.permissions_request = Some(request);
+        self.outbox
+            .push(Command::Rooms(RoomsCmd::GetPermissions { request, room }));
     }
 
     /// Takes the room whose pinned events were asked for since the last call, so the app can
@@ -728,6 +741,8 @@ impl State {
         let tombstoned = carries_tombstone(&diff);
         let pins_changed =
             carries_state(&diff, |change| matches!(change, StateChange::PinnedEvents));
+        let levels_changed =
+            carries_state(&diff, |change| matches!(change, StateChange::PowerLevels));
         let effect = live_effect(
             &diff,
             self.prefs.show_chat_effects,
@@ -748,6 +763,9 @@ impl State {
         let tiles = self.tiles.sync(self.list.items(), &room).map(Message::Tile);
         if pins_changed {
             self.request_pinned(room.clone());
+        }
+        if levels_changed {
+            self.request_permissions(room.clone());
         }
         if tombstoned {
             self.request_successor(room);

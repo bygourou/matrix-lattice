@@ -147,6 +147,22 @@ impl State {
                 self.pinned_request = None;
                 Task::none()
             }
+            Event::Rooms(RoomsEvt::Permissions {
+                request,
+                permissions,
+            }) if Some(*request) == self.permissions_request => {
+                self.permissions_request = None;
+                let can_redact = permissions.own_level >= permissions.defaults.redact;
+                self.actions.set_can_redact(can_redact);
+                Task::none()
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if Some(*request) == self.permissions_request => {
+                self.permissions_request = None;
+                Task::none()
+            }
             Event::Rooms(RoomsEvt::RoomSettings { request, settings })
                 if Some(*request) == self.settings_request =>
             {

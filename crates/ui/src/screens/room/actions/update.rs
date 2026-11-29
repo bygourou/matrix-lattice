@@ -181,10 +181,23 @@ impl State {
         self.pinned = pinned;
     }
 
+    /// Sets whether we may redact others' events in the open room. The room view calls it when
+    /// the power levels of the room are read.
+    pub fn set_can_redact(&mut self, can_redact: bool) {
+        self.can_redact = can_redact;
+    }
+
     /// The actions of `event` in this surface, with Unpin in place of Pin when the event is
-    /// pinned in the room.
+    /// pinned in the room, and Remove on the others' messages when we may redact them.
     pub(super) fn actions_of(&self, event: &EventItem) -> Actions {
         let mut actions = actions_in(event, &self.surface);
+        let report = actions
+            .menu
+            .iter()
+            .position(|entry| *entry == MenuEntry::Report);
+        if let (true, Some(report)) = (self.can_redact, report) {
+            actions.menu.insert(report, MenuEntry::Remove);
+        }
         let pinned = match &event.key {
             EventKey::Remote(id) => self.pinned.contains(id),
             EventKey::Local(_) => false,
