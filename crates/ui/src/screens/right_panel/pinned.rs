@@ -2,8 +2,9 @@
 //! each row. The list is loaded when the page opens. An unpin hides its row at once: the row
 //! leaves the list when the core confirms it, and comes back in its pin order if the core refuses.
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row};
 use iced::{Element, Length, Task};
 use lattice_core::api::rooms::{Member, PinnedEvent};
 use lattice_core::api::{EventId, ListDiff, RequestId};

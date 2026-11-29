@@ -1,6 +1,7 @@
 //! The banner over the composer while it replies to or edits a message.
 
-use iced::widget::{Column, Row, column, container, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{Column, Row, column, container, row};
 use iced::{Alignment, Element, Length, Padding};
 
 use super::{BOX_BORDER, Message, Mode};

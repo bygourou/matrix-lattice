@@ -19,8 +19,9 @@ pub mod security;
 pub mod sessions;
 pub mod voice;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row};
 use std::path::PathBuf;
 
 use iced::{Color, Element, Length, Padding, Task};

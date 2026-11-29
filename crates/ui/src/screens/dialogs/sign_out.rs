@@ -3,7 +3,8 @@
 //! offers to set up key backup first. The dialog never signs out by itself: it queues
 //! `SessionCmd::Logout` for the app and waits for the core's answer.
 
-use iced::widget::{column, text};
+use crate::theme::fonts::text;
+use iced::widget::column;
 use iced::{Element, Length};
 use lattice_core::api::{Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 

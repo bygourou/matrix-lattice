@@ -5,8 +5,9 @@
 
 use std::collections::HashSet;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{self, Column, container, row, space, text};
+use iced::widget::{self, Column, container, row, space};
 use iced::{Element, Length, Subscription, Task};
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::timeline::{

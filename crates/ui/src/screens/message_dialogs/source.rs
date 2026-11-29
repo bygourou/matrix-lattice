@@ -2,8 +2,9 @@
 //! source dialog does. The core answers with the pretty-printed JSON, or with nothing when the
 //! event has none (a local echo, or an event that left the open timeline).
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{column, row, text};
+use iced::widget::{column, row};
 use iced::{Element, Font, Length};
 use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
 use lattice_core::api::{Command, Event, RequestId};

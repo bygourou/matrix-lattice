@@ -18,8 +18,9 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::theme::fonts::text;
 use commands::Slash;
-use iced::widget::{Column, Id, Row, Space, button as iced_button, container, operation, text};
+use iced::widget::{Column, Id, Row, Space, button as iced_button, container, operation};
 use iced::{
     Alignment, Background, Border, Element, Length, Padding, Point, Rectangle, Subscription, Task,
 };

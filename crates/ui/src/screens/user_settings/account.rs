@@ -7,8 +7,9 @@
 
 use std::collections::HashMap;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{column, row, text};
+use iced::widget::{column, row};
 use iced::{Element, Length};
 use lattice_core::api::session::{
     AvatarImage, EmailValidation, Password, Threepid, ThreepidMedium,

@@ -536,7 +536,7 @@ impl<'a, M: 'a> Widget<M, Theme, Renderer> for HoverBg<'a, M> {
 
 #[cfg(test)]
 mod tests {
-    use iced::widget::text;
+    use crate::theme::fonts::text;
 
     use super::*;
     use crate::theme::Tokens;

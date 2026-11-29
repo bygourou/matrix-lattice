@@ -28,10 +28,11 @@ use view::field_id;
 
 use std::time::{Duration, Instant};
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
 use iced::widget::button::{self, Status};
 use iced::widget::text::Wrapping;
-use iced::widget::{Column, Row, button as button_widget, container, operation, row, text};
+use iced::widget::{Column, Row, button as button_widget, container, operation, row};
 use iced::{Element, Length, Subscription, Task, widget};
 use lattice_core::api::rooms::{Member, MemberState, RoomsCmd, RoomsEvt, UserHit};
 use lattice_core::api::{Command, ErrorKind, Event, MxcUri, RequestId, RoomId, UserId};

@@ -304,9 +304,9 @@ pub struct Host {
     pub accounts: Option<AccountsPort>,
     /// Window settings read at start-up.
     pub window: WindowInit,
-    /// The system font family the whole app renders with, read at start-up (Appearance, "Use a
-    /// system font"). `None` for the bundled font. Read before the window opens: a change applies
-    /// on the next start.
+    /// The system font family the app renders with at start-up (Appearance, "Use a system font").
+    /// `None` for the bundled font. A change in Appearance applies live (see
+    /// `theme::fonts::set_text_family`).
     pub system_font: Option<String>,
     /// Host events (tray, second instance). Taken once by the subscription.
     pub events: Mutex<Option<mpsc::UnboundedReceiver<HostEvent>>>,

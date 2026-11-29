@@ -10,11 +10,10 @@
 
 use std::collections::HashSet;
 
+use crate::theme::fonts::text;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button::{self, Status};
-use iced::widget::{
-    Column, Space, button as button_widget, container, responsive, row, stack, text,
-};
+use iced::widget::{Column, Space, button as button_widget, container, responsive, row, stack};
 use iced::{Background, Border, Element, Length, Padding};
 use lattice_core::api::RoomId;
 use lattice_core::api::rooms::{SpaceScope, SpaceSummary};

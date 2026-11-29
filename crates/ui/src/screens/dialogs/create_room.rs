@@ -9,8 +9,9 @@
 use std::fmt;
 use std::time::Instant;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{Column, Row, operation, text};
+use iced::widget::{Column, Row, operation};
 use iced::{Element, Subscription, Task, widget};
 use lattice_core::api::rooms::{CreateRoomOptions, RoomAccess, RoomsCmd, RoomsEvt};
 use lattice_core::api::{Command, Event, RequestId, RoomId};

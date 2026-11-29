@@ -8,7 +8,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use iced::widget::{Column, container, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{Column, container, row};
 use iced::{Background, Border, Element, Length, Task, Theme};
 use lattice_core::api::media::{MediaRef, ThumbnailSize, UrlPreview};
 use lattice_core::api::timeline::{

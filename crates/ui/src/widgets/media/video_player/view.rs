@@ -11,8 +11,9 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::theme::fonts::text;
 use iced::widget::image::Handle;
-use iced::widget::{Space, button, column, container, image, opaque, row, stack, text};
+use iced::widget::{Space, button, column, container, image, opaque, row, stack};
 use iced::{Background, Border, Color, ContentFit, Element, Length};
 use lattice_core::api::RequestId;
 use lattice_core::api::media::MediaRef;

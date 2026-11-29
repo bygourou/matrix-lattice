@@ -1,8 +1,9 @@
 //! Room summary: the first page of the right panel. The room's avatar and name, its encryption
 //! and topic, the people count (opens the people list) and the invite action.
 
+use crate::theme::fonts::text;
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row};
 use iced::{Element, Length};
 use lattice_core::api::RoomId;
 use lattice_core::api::rooms::{Membership, RoomSummary};

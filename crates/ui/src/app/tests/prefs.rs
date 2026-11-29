@@ -23,7 +23,7 @@ fn enter_shell_starts_sync_and_asks_for_settings_and_crypto() {
         .filter(|cmd| matches!(cmd, Command::Settings(SettingsCmd::Get { .. })))
         .count();
     assert_eq!(
-        gets, 8,
+        gets, 10,
         "one get per saved shell layout setting, per composer emoji preference and per \
          appearance setting"
     );
@@ -45,7 +45,13 @@ fn appearance_keys_are_read_at_construction() {
             _ => None,
         })
         .collect();
-    for key in [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY] {
+    for key in [
+        THEME_KEY,
+        HIGH_CONTRAST_KEY,
+        FONT_SCALE_KEY,
+        USE_SYSTEM_FONT_KEY,
+        SYSTEM_FONT_KEY,
+    ] {
         assert!(keys.iter().any(|sent| sent == key), "no read of {key}");
     }
 }
@@ -232,6 +238,31 @@ fn appearance_change_updates_prefs() {
     })));
 
     assert!(app.appearance.high_contrast);
+}
+
+#[test]
+fn system_font_change_reaches_the_text_family_live() {
+    let mut app = App::new(None);
+    assert_eq!(app.appearance.text_family(), None);
+
+    for (key, value) in [
+        (USE_SYSTEM_FONT_KEY, serde_json::json!(true)),
+        (SYSTEM_FONT_KEY, serde_json::json!("Atkinson")),
+    ] {
+        let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
+            key: key.to_owned(),
+            level: SettingLevel::Device,
+            value: Some(value),
+        })));
+    }
+    assert_eq!(app.appearance.text_family(), Some("Atkinson"));
+
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
+        key: USE_SYSTEM_FONT_KEY.to_owned(),
+        level: SettingLevel::Device,
+        value: Some(serde_json::json!(false)),
+    })));
+    assert_eq!(app.appearance.text_family(), None);
 }
 
 #[test]

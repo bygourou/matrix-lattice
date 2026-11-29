@@ -9,7 +9,8 @@
 //! the answer to our own join counts. The app builds the dialog with [`State::dialog`] and closes
 //! it on the [`Outcome`] it takes.
 
-use iced::widget::{Column, text};
+use crate::theme::fonts::text;
+use iced::widget::Column;
 use iced::{Element, Length};
 use lattice_core::api::rooms::{RoomPreviewInfo, RoomsCmd, RoomsEvt};
 use lattice_core::api::{Command, ErrorKind, Event, RequestId, RoomId};

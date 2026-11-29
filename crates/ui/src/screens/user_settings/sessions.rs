@@ -9,9 +9,10 @@
 
 use std::collections::HashSet;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
 use iced::widget::text::Wrapping;
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row};
 use iced::{Element, Length};
 use lattice_core::api::crypto::DeviceVerification;
 use lattice_core::api::session::{OwnDevice, OwnDevices, Password};

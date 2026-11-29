@@ -1,7 +1,8 @@
 //! Separators (W5.3a): 1 px rules in the `border_disabled` token, alone or with a label
 //! between two rules.
 
-use iced::widget::{column, container, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{column, container, row};
 use iced::{Color, Element, Length};
 
 use crate::theme::{self, Tokens};

@@ -2,9 +2,10 @@
 //! space bar, the splitters and the right panel. Colours, spacing and sizes come from the active
 //! tokens ([`theme::active`]), read once per frame.
 
+use crate::theme::fonts::text;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button as iced_button;
-use iced::widget::{Space, column, container, mouse_area, opaque, row, stack, text};
+use iced::widget::{Space, column, container, mouse_area, opaque, row, stack};
 use iced::{Background, Border, Color, Element, Length, Padding, mouse};
 use lattice_core::api::MxcUri;
 

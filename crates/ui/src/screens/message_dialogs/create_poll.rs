@@ -5,7 +5,8 @@
 //! The same form edits a poll the user sent, while nobody has voted: it is prefilled with the
 //! poll, and the send replaces the poll.
 
-use iced::widget::{Space, column, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{Space, column, row};
 use iced::{Alignment, Element, Length};
 use lattice_core::api::timeline::{EventKey, Poll, PollKind, TimelineCmd, TimelineEvt};
 use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};

@@ -5,9 +5,10 @@
 //!
 //! Not keyboard reachable in iced 0.14: known gap, tracked in plan W5 5.13.
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
+use iced::widget::row;
 use iced::widget::toggler::{Status, Style, Toggler};
-use iced::widget::{row, text};
 use iced::{Background, Color, Element, Length};
 
 use crate::theme::{self, Tokens};

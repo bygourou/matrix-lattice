@@ -4,7 +4,8 @@
 
 use std::sync::Arc;
 
-use iced::widget::{column, container, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{column, container, row};
 use iced::{Color, Element, Length};
 use lattice_core::api::ErrorKind;
 use lattice_core::api::session::{LoginFlow, ServerInfo};

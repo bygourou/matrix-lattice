@@ -4,7 +4,8 @@
 
 use std::collections::HashSet;
 
-use iced::widget::{Space, column, container, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{Space, column, container, row};
 use iced::{Background, Color, Element, Length, Padding};
 use lattice_core::api::timeline::{
     EventItem, MessageKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
@@ -588,7 +589,7 @@ mod tests {
 
     /// Builds the tile of `event` in `prefs` (the view is built, not drawn).
     fn render(event: &EventItem, place: Place, prefs: &DisplayPrefs) {
-        let body: Element<'_, app::Message> = iced::widget::text("Hello").into();
+        let body: Element<'_, app::Message> = crate::theme::fonts::text("Hello").into();
         let _ = view(event, place, body, None, prefs, &no_emoji, &Tokens::light());
     }
 

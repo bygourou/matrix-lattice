@@ -3,9 +3,10 @@
 //! scrolls the list (F43b): the arrows by a row, Page Up and Page Down by the visible height,
 //! Home and End to the ends.
 
+use crate::theme::fonts::text;
 use iced::keyboard::key::Named;
 use iced::widget::operation::{self, AbsoluteOffset, RelativeOffset};
-use iced::widget::{Column, Id, column, row, text};
+use iced::widget::{Column, Id, column, row};
 use iced::{Element, Length, Task};
 
 use crate::screens::composer::suggest;

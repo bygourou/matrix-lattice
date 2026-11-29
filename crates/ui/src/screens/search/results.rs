@@ -2,9 +2,10 @@
 //! words in bold, and the view of one row. Colours and sizes come from the active tokens
 //! ([`theme::active`]).
 
+use crate::theme::fonts::text;
 use iced::font::Weight;
 use iced::widget::text::Span;
-use iced::widget::{column, container, rich_text, space, span, text};
+use iced::widget::{column, container, rich_text, space, span};
 use iced::{Element, Font, Length};
 use lattice_core::api::rooms::RoomSummary;
 use lattice_core::api::search::{SearchHit, SearchLine};
@@ -178,6 +179,7 @@ fn hit_view<'a>(
         query,
         tokens.font.weight_semibold,
     ))
+    .font(crate::theme::fonts::text_font())
     .size(tokens.font.size_body_md)
     .color(colors.text_primary);
     let before = column(hit.before.iter().map(context_line));

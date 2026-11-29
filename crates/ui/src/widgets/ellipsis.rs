@@ -175,7 +175,7 @@ impl<M> Widget<M, Theme, Renderer> for Ellipsis {
         limits: &layout::Limits,
     ) -> layout::Node {
         let size = self.size.unwrap_or_else(|| renderer.default_size().0);
-        let font = self.font.unwrap_or_else(|| renderer.default_font());
+        let font = self.font.unwrap_or_else(crate::theme::fonts::text_font);
         let available = limits.max().width;
         let state = tree.state.downcast_mut::<State>();
         let cached = state

@@ -5,11 +5,12 @@
 //! The name and the preview take the free width and end with an ellipsis where they do not fit;
 //! the time and the badges keep their own width, so a long name never runs under them.
 
+use crate::theme::fonts::text;
 use chrono::TimeZone;
 use iced::alignment::Vertical;
 use iced::widget::button::{self, Status};
-use iced::widget::{button as button_widget, column, container, row, text};
-use iced::{Background, Border, Element, Font, Length};
+use iced::widget::{button as button_widget, column, container, row};
+use iced::{Background, Border, Element, Length};
 use lattice_core::api::rooms::{Membership, RoomSummary};
 
 use crate::screens::extras::streamer;
@@ -47,7 +48,7 @@ pub fn view<'a, M: Clone + 'a>(
     let name_font = if emphasis {
         fonts::weight(tokens.font.weight_semibold)
     } else {
-        Font::DEFAULT
+        fonts::text_font()
     };
     let name = ellipsis(streamer::name(&room.name).into_owned())
         .size(tokens.font.size_body_md)

@@ -4,9 +4,10 @@
 //! against the version before it: inserted words highlighted, deleted words struck through (see
 //! [`word_diff`]). The oldest one is shown as it is.
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
 use iced::widget::text::Span;
-use iced::widget::{column, container, row, span, text};
+use iced::widget::{column, container, row, span};
 use iced::{Element, Length};
 use lattice_core::api::timeline::{EditRevision, TimelineCmd, TimelineEvt};
 use lattice_core::api::{Command, Event, RequestId};
@@ -404,6 +405,7 @@ fn versions_view<'a>(versions: &'a [Version], clock: ClockFormat) -> Element<'a,
         }
         let content: Element<'a, Message> = match (&version.changes, &version.rich) {
             (Some(changes), _) => iced::widget::rich_text(change_spans(changes))
+                .font(crate::theme::fonts::text_font())
                 .size(tokens.font.size_root)
                 .into(),
             (None, Some(doc)) => rich_text(doc, |_| false, Message::Link),

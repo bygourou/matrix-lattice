@@ -6,8 +6,9 @@
 //! The room is read with [`RoomsCmd::GetAdvanced`] when the dialog opens. A failed upgrade keeps
 //! the panel open and re-enables its buttons.
 
+use crate::theme::fonts::text;
 use iced::widget::text::Wrapping;
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row};
 use iced::{Color, Element, Length};
 use lattice_core::api::rooms::{RoomAdvanced, RoomsCmd, RoomsEvt, ServerAcl};
 use lattice_core::api::{Area, Command, Event, RequestId, RoomId};

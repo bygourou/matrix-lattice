@@ -8,12 +8,13 @@
 
 use std::time::{Duration, Instant};
 
+use crate::theme::fonts::text;
 use iced::advanced::clipboard::{Clipboard, Kind};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad, Renderer as _};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Shell, Widget};
-use iced::widget::{row, text};
+use iced::widget::row;
 use iced::{
     Alignment, Border, Color, Element, Event, Length, Padding, Point, Rectangle, Size, Theme,
     mouse, window,

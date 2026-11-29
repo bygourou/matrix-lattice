@@ -4,8 +4,9 @@
 
 use std::sync::Arc;
 
+use crate::theme::fonts::text;
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{Space, column, container, responsive, row, text};
+use iced::widget::{Space, column, container, responsive, row};
 use iced::{Border, Color, Element, Length};
 use lattice_core::api::calls::{CallIntent, ScreenSourceInfo, ScreenSourceKind};
 

@@ -2609,10 +2609,8 @@ mod tests {
     fn appearance_system_font_shows_the_font_field() {
         let out = dump("appearance_system_font");
         assert!(out.contains("Font"), "{out}");
-        assert!(
-            out.contains("Applies the next time the app starts."),
-            "{out}"
-        );
+        assert!(out.contains("Atkinson Hyperlegible"), "{out}");
+        assert!(!out.contains("next time"), "{out}");
         assert!(!out.contains(fixtures::USER_ID), "{out}");
     }
 

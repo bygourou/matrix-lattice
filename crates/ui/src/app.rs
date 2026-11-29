@@ -62,7 +62,7 @@ use crate::screens::dialogs::start_dm::Outcome as StartDmOutcome;
 use crate::screens::extras::autocorrect::ComposerSlot;
 use crate::screens::room::tiles::VoiceAction;
 use crate::screens::user_settings::appearance::{
-    FONT_SCALE_KEY, HIGH_CONTRAST_KEY, Prefs, THEME_KEY,
+    FONT_SCALE_KEY, HIGH_CONTRAST_KEY, Prefs, SYSTEM_FONT_KEY, THEME_KEY, USE_SYSTEM_FONT_KEY,
 };
 use crate::screens::user_settings::desktop::{self, DesktopHost};
 use crate::screens::user_settings::help::UpdateStatus;
@@ -696,6 +696,12 @@ impl App {
                 .unwrap_or_else(PoisonError::into_inner)
                 .take(),
         ));
+        // The start-up font is the first frame's: the stored answers confirm it.
+        let appearance = Prefs {
+            system_font: host.system_font.is_some(),
+            system_font_name: host.system_font.clone().unwrap_or_default(),
+            ..Prefs::default()
+        };
         let init = &host.window;
         let window_geometry = WindowGeometry {
             x: init.position.map(|(x, _)| x.round() as i32),
@@ -779,7 +785,7 @@ impl App {
             pending_lobby: None,
             pending_join: None,
             extras: Default::default(),
-            appearance: Prefs::default(),
+            appearance,
             system_variant,
             presence: PresenceController::new(Instant::now()),
             resume: ResumeDetector::new(SystemTime::now()),
@@ -806,7 +812,13 @@ impl App {
             .set_spell_suggester(Some(app.host.spell_suggest.clone()));
         if connected {
             // The appearance settings are read before the first view, the auth screen included.
-            for key in [THEME_KEY, HIGH_CONTRAST_KEY, FONT_SCALE_KEY] {
+            for key in [
+                THEME_KEY,
+                HIGH_CONTRAST_KEY,
+                FONT_SCALE_KEY,
+                USE_SYSTEM_FONT_KEY,
+                SYSTEM_FONT_KEY,
+            ] {
                 app.send(Command::Settings(SettingsCmd::Get {
                     request: RequestId::next(),
                     key: key.to_owned(),
@@ -1610,7 +1622,7 @@ pub fn application(
     host: Host,
 ) -> iced::Application<impl iced::Program<Theme = iced::Theme>> {
     let settings = window_settings(&host.window);
-    // The text family is fixed before any text is drawn (see `theme::fonts::set_text_family`).
+    // The text family of the first frame (a settings change replaces it live).
     theme::fonts::set_text_family(host.system_font.as_deref());
     let host = Mutex::new(Some(host));
     iced::application(

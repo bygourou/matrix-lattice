@@ -6,8 +6,9 @@
 //! [`State::take_outbox`] returns, and the answer comes back to [`State::on_event`]. The dialog
 //! ends on [`Outcome::Scheduled`] (the app then clears the composer) or [`Outcome::Closed`].
 
+use crate::theme::fonts::text;
 use chrono::{DateTime, Local, NaiveDate, NaiveTime, TimeDelta, TimeZone};
-use iced::widget::{Column, Row, text};
+use iced::widget::{Column, Row};
 use iced::{Element, Length};
 use lattice_core::api::timeline::TextMessage;
 use lattice_core::api::{Command, ErrorKind, Event, RequestId, RoomId, ScheduledCmd, ScheduledEvt};

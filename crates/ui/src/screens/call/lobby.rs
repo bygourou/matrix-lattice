@@ -5,9 +5,10 @@
 
 use std::fmt;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
 use iced::widget::image::Handle;
-use iced::widget::{Space, column, container, image, row, text};
+use iced::widget::{Space, column, container, image, row};
 use iced::{ContentFit, Element, Length};
 use lattice_core::api::calls::{AudioDeviceVm, AudioSettings, CallIntent, CallsCmd};
 use lattice_core::api::{Command, RequestId};

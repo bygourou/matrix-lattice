@@ -12,7 +12,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iced::widget::{column, container, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{column, container, row};
 use iced::{Alignment, Element, Length, Subscription, Task, window};
 use lattice_core::api::extras::{Gif, GifImage, GifProvider, Secret};
 use lattice_core::api::{Command, EventId, ExtrasCmd, RequestId, RoomId};

@@ -10,8 +10,9 @@
 
 use std::collections::HashSet;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{column, row, text};
+use iced::widget::{column, row};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{
     AccountNotificationSettings, ChatCategory, NotifyMode, NotifyRule, RoomsCmd, RoomsEvt,

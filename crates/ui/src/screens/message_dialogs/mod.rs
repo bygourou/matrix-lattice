@@ -14,8 +14,8 @@ pub mod report;
 pub mod share_location;
 pub mod source;
 
+use crate::theme::fonts::text;
 use iced::Element;
-use iced::widget::text;
 use lattice_core::api::rooms::RoomSummary;
 use lattice_core::api::timeline::{Poll, TimelineEvt};
 use lattice_core::api::{Command, Event, EventId, RoomId, UserId};

@@ -15,8 +15,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{column, row, text};
+use iced::widget::{column, row};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
 use lattice_core::api::search::{IndexState, IndexStats, SearchCmd, SearchEvt};

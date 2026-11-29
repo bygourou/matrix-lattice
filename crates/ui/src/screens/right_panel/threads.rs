@@ -2,8 +2,9 @@
 //! Each row opens its thread in the timeline. The next page comes from the "Load more" button at
 //! the end of the list.
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row};
 use iced::{Element, Length};
 use lattice_core::api::rooms::Member;
 use lattice_core::api::timeline::{ThreadFilter, ThreadRoot};

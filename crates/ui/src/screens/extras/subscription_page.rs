@@ -3,7 +3,8 @@
 //! add dialog asks for a word and a look-back in days, opened from a room's menu. Colours, spacing
 //! and fonts come from the active tokens.
 
-use iced::widget::{column, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{column, row};
 use iced::{Alignment, Element, Length};
 use lattice_core::api::extras::{SUBSCRIPTION_WORD_MAX_CHARS, SubscriptionMatch, SubscriptionWord};
 

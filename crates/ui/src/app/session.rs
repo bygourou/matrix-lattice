@@ -84,7 +84,19 @@ impl App {
         };
         if self.appearance.apply(key, value.as_ref()) {
             self.apply_theme();
+            self.apply_text_font();
         }
+    }
+
+    /// Gives the text the family of the font setting ("Use a system font" and its name), so the
+    /// next view draws with it. No restart: every text asks `theme::fonts` for its font at each view.
+    pub(super) fn apply_text_font(&self) {
+        // The family is process-wide: unit tests run in parallel and read it, so they never
+        // change it from here.
+        if cfg!(test) {
+            return;
+        }
+        theme::fonts::set_text_family(self.appearance.text_family());
     }
 
     /// Asks the saved message search setting, once the account is known. Its answer starts or

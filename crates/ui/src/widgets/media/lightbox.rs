@@ -24,11 +24,12 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use crate::theme::fonts::text;
 use iced::advanced::image::Image;
 use iced::keyboard::{self, Key};
 use iced::widget::canvas::{self, Canvas};
 use iced::widget::image::Handle;
-use iced::widget::{Space, button, column, container, opaque, row, stack, text};
+use iced::widget::{Space, button, column, container, opaque, row, stack};
 use iced::{
     Background, Border, Color, Element, Length, Point, Radians, Rectangle, Size, Task, Vector,
     mouse, window,

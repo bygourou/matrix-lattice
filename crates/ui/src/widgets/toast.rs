@@ -17,7 +17,8 @@
 
 use std::time::{Duration, Instant};
 
-use iced::widget::{Space, column, container, row, stack, text};
+use crate::theme::fonts::text;
+use iced::widget::{Space, column, container, row, stack};
 use iced::{Background, Border, Element, Length, Subscription};
 
 use super::accessible;

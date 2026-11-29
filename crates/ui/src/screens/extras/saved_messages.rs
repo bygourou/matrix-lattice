@@ -4,7 +4,8 @@
 //! dialog) and Remove. A plain column in a scrollable. Colours, spacing and fonts come from the
 //! active tokens.
 
-use iced::widget::{column, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{column, row};
 use iced::{Alignment, Element, Length};
 use lattice_core::api::extras::SavedMessage;
 

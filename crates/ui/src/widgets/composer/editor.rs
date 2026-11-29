@@ -902,8 +902,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TextEditor<'_, Message>
 
         internal.editor.update(
             limits.shrink(self.padding).max(),
-            self.font
-                .unwrap_or_else(|| core_text::Renderer::default_font(renderer)),
+            self.font.unwrap_or_else(crate::theme::fonts::text_font),
             self.text_size
                 .unwrap_or_else(|| core_text::Renderer::default_size(renderer)),
             self.line_height,
@@ -1115,9 +1114,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TextEditor<'_, Message>
         let mut internal = self.content.0.borrow_mut();
         let state = tree.state.downcast_ref::<State>();
 
-        let font = self
-            .font
-            .unwrap_or_else(|| core_text::Renderer::default_font(renderer));
+        let font = self.font.unwrap_or_else(crate::theme::fonts::text_font);
 
         // Without style ranges, nothing is highlighted, unless the formats of an earlier draw are
         // still on the lines: then the draws reset them. The editor only highlights the lines up

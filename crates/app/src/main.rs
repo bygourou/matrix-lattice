@@ -108,8 +108,8 @@ fn main() -> anyhow::Result<()> {
     // a value it cannot use.
     let proxy = lattice_core::settings::read_device_value(&paths.data_dir, PROXY_URL)
         .and_then(|value| value.as_str().map(str::to_owned));
-    // The system font of Appearance, applied when the window opens: a change needs a restart.
-    // Off, or a blank name, means the bundled font.
+    // The system font of Appearance, for the first frame (a change applies live afterwards). Off,
+    // or a blank name, means the bundled font.
     let system_font = lattice_core::settings::read_device_bool(
         &paths.data_dir,
         USE_SYSTEM_FONT.key,

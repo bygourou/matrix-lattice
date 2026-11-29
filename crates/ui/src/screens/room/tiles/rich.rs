@@ -10,8 +10,8 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::theme::fonts::text;
 use iced::widget::image::Handle;
-use iced::widget::text;
 use iced::{Color, Element, Task};
 use lattice_core::api::timeline::{
     EventItem, MessageContent, MessageKind, TimelineContent, TimelineItem, TimelineItemId,
@@ -288,7 +288,7 @@ fn plain<'a>(content: String, size: f32, colour: Color) -> Element<'a, Message> 
     text(content)
         .size(size)
         .color(colour)
-        .wrapping(text::Wrapping::WordOrGlyph)
+        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
         .into()
 }
 

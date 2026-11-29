@@ -17,10 +17,11 @@
 //! Focus ring: not available for buttons in iced 0.14, so a keyboard-focused button is not
 //! drawn differently. Not faked here.
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
 use iced::widget::button::{self, Status};
 use iced::widget::text::Wrapping;
-use iced::widget::{Button, button as button_widget, container, text};
+use iced::widget::{Button, button as button_widget, container};
 use iced::{Border, Color, Element, Length};
 
 use super::accessible;

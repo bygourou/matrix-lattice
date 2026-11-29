@@ -1,8 +1,9 @@
 //! People list: the filter, then the joined members and the invited ones. A row opens the info
 //! of its member. The rows are a virtualised list, rebuilt from the members and the filter.
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row};
 use iced::{Element, Length, Task};
 use lattice_core::api::ListDiff;
 use lattice_core::api::rooms::{Member, MemberState};

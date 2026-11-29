@@ -25,6 +25,7 @@ pub fn checkbox<'a, M: Clone + 'a>(
     Checkbox::new(checked)
         .label(label.into())
         .text_size(size)
+        .font(theme::fonts::text_font())
         .spacing(spacing)
         .on_toggle_maybe(on_toggle)
         .style(move |_, status| style_colours(&style_tokens, status))

@@ -36,8 +36,9 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::theme::fonts::text;
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{Column, container, image as picture, mouse_area, row, stack, text};
+use iced::widget::{Column, container, image as picture, mouse_area, row, stack};
 use iced::{Background, Border, ContentFit, Element, Length, Subscription, Task};
 use lattice_core::api::crypto::CryptoEvt;
 use lattice_core::api::media::MediaRef;

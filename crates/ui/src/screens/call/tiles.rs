@@ -4,9 +4,10 @@
 //! in the spotlight, else its camera), else the avatar. A device that shares its screen (this one
 //! included) has a second tile for the share, right after its camera tile.
 
+use crate::theme::fonts::text;
 use iced::widget::image::Handle;
 use iced::widget::scrollable::{self, Scrollable};
-use iced::widget::{Space, column, container, image, row, text};
+use iced::widget::{Space, column, container, image, row};
 use iced::{Border, ContentFit, Element, Length};
 use lattice_core::api::calls::VideoSource;
 

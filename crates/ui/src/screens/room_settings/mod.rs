@@ -14,8 +14,9 @@ mod notifications;
 pub mod roles;
 pub mod security;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row};
 use iced::{Color, Element, Length, Padding, Task};
 use lattice_core::api::rooms::Permissions;
 use lattice_core::api::{Command, Event, RequestId, RoomId, UserId};

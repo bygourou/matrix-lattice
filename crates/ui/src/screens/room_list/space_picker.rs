@@ -3,7 +3,7 @@
 //! only adds the room; Move also leaves the space the list is showing. Confirming sends
 //! `RoomsCmd::MoveToSpace`, and the dialog stays open until the core answers.
 
-use iced::widget::text;
+use crate::theme::fonts::text;
 use lattice_core::api::rooms::{RoomsCmd, SpaceSummary};
 use lattice_core::api::{Command, ErrorKind, RequestId, RoomId};
 

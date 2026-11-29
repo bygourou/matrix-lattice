@@ -2,8 +2,9 @@
 //! row names the file, its sender and its size, and a button saves it. The next page comes from
 //! the "Load more" button at the end of the list.
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row};
 use iced::{Element, Length};
 use lattice_core::api::EventId;
 use lattice_core::api::media::MediaRef;

@@ -4,7 +4,8 @@
 //! The tile holds no bytes. The screen gives the metadata, and `on_download` leads to the save
 //! (the media area's `SaveTo`, on the user's click only).
 
-use iced::widget::{column, container, progress_bar, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{column, container, progress_bar, row};
 use iced::{Background, Border, Element, Length, Theme};
 
 use crate::t;

@@ -124,6 +124,15 @@ impl Prefs {
         *self != before
     }
 
+    /// The font family the text draws with: the system font named, `None` (the bundled font) when
+    /// the switch is off or the name is blank.
+    pub fn text_family(&self) -> Option<&str> {
+        self.system_font
+            .then_some(self.system_font_name.as_str())
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+    }
+
     /// The tokens of these settings: the theme (`system` is the OS variant), high contrast, and
     /// the text size scaled.
     pub fn tokens(&self, system: Variant) -> Tokens {
@@ -463,7 +472,6 @@ impl State {
         if self.prefs.system_font {
             let label = t!("rel-appearance-system-font-name");
             let placeholder = t!("rel-appearance-system-font-placeholder");
-            let help = t!("rel-appearance-system-font-help");
             items.push(
                 text_field(
                     Some(label.as_str()),
@@ -471,7 +479,6 @@ impl State {
                     placeholder.as_str(),
                     Message::SystemFontName,
                 )
-                .help(help.as_str())
                 .into(),
             );
         }
@@ -1086,6 +1093,22 @@ mod tests {
 
         assert!(state.prefs.system_font);
         assert_eq!(state.prefs.system_font_name, "Atkinson Hyperlegible");
+    }
+
+    #[test]
+    fn text_family_needs_the_switch_and_a_name() {
+        let mut prefs = Prefs::default();
+        assert_eq!(prefs.text_family(), None);
+        prefs.apply(SYSTEM_FONT_KEY, Some(&json!("  Atkinson ")));
+        assert_eq!(prefs.text_family(), None, "the switch is off");
+        prefs.apply(USE_SYSTEM_FONT_KEY, Some(&json!(true)));
+        assert_eq!(prefs.text_family(), Some("Atkinson"));
+        prefs.apply(SYSTEM_FONT_KEY, Some(&json!(" ")));
+        assert_eq!(
+            prefs.text_family(),
+            None,
+            "a blank name is the bundled font"
+        );
     }
 
     #[test]

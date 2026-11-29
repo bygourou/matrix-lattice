@@ -2,7 +2,7 @@
 //! the new key once, the identity reset (password, or approval in the browser), and the
 //! failure of those steps.
 
-use iced::widget::text;
+use crate::theme::fonts::text;
 use iced::{Element, Font};
 use lattice_core::api::crypto::{RecoveryStep, SecretString};
 

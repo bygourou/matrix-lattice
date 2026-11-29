@@ -4,7 +4,8 @@
 
 use std::sync::Arc;
 
-use iced::widget::{column, text};
+use crate::theme::fonts::text;
+use iced::widget::column;
 use iced::{Element, Length};
 use lattice_core::api::FeatureId;
 

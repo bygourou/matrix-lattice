@@ -4,8 +4,9 @@
 //! room. Each button sends its message; the room view turns it into the intent the room list's
 //! compose menu asks for. Colours and sizes come from the active tokens.
 
+use crate::theme::fonts::text;
 use iced::alignment::Horizontal;
-use iced::widget::{column, container, image, row, text};
+use iced::widget::{column, container, image, row};
 use iced::{Background, Border, Color, Element, Length};
 use lattice_core::api::{MxcUri, UserId};
 

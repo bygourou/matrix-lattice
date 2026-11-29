@@ -3,9 +3,10 @@
 //! count of its new matches on the corner. Shown only while the MessageSubscriptions feature is
 //! on. Colours, spacing and fonts come from the active tokens.
 
+use crate::theme::fonts::text;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button::{self, Status};
-use iced::widget::{button as button_widget, column, container, row, stack, text};
+use iced::widget::{button as button_widget, column, container, row, stack};
 use iced::{Alignment, Background, Border, Element, Length};
 use lattice_core::api::FeatureId;
 use lattice_core::api::extras::Subscription;

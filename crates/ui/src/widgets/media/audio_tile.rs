@@ -5,9 +5,10 @@
 //! The tile plays nothing. The screen gives the playback progress; `on_toggle` and `on_seek`
 //! lead to the app, which plays, pauses and seeks the file as it does for a voice message.
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
 use iced::mouse;
-use iced::widget::{Space, column, container, mouse_area, row, text};
+use iced::widget::{Space, column, container, mouse_area, row};
 use iced::{Background, Border, Element, Length, Theme};
 
 use crate::t;

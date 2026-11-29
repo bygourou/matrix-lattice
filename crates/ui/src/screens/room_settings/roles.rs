@@ -11,8 +11,9 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{column, row, text};
+use iced::widget::{column, row};
 use iced::{Color, Element, Length};
 use lattice_core::api::rooms::{
     BannedMember, Permissions, PowerDefaults, RoomsCmd, RoomsEvt, UserPowerLevel,

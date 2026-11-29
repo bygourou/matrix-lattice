@@ -44,6 +44,7 @@ where
     let pick = PickList::new(options, selected, on_select)
         .placeholder(placeholder.to_owned())
         .text_size(size)
+        .font(theme::fonts::text_font())
         .padding(padding)
         .style(move |_, status| style_colours(&style_tokens, status))
         .menu_style(move |_| menu_colours(&menu_tokens));

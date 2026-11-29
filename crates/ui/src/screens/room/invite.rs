@@ -3,9 +3,10 @@
 //! for a knock or a ban. Requests are tracked by ID, so their answers and errors find this
 //! screen. Colours and sizes come from the active tokens ([`theme::active`]).
 
+use crate::theme::fonts::text;
 use iced::alignment::Horizontal;
 use iced::widget::text::Wrapping;
-use iced::widget::{Column, Row, container, text};
+use iced::widget::{Column, Row, container};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{InvitePreview, Membership, Removal, RoomSummary};
 use lattice_core::api::{Command, Event, RequestId, RoomId, RoomsCmd, RoomsEvt};

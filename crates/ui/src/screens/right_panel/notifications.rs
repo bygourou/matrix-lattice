@@ -4,8 +4,9 @@
 //! event. The next page comes from the "Load more" button at the end of the list. The "All" and
 //! "Mentions" chips show every notification, or the highlights only.
 
+use crate::theme::fonts::text;
 use iced::widget::text::Wrapping;
-use iced::widget::{column, container, row, space, text};
+use iced::widget::{column, container, row, space};
 use iced::{Element, Length};
 use lattice_core::api::rooms::NotificationEntry;
 

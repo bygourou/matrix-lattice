@@ -5,8 +5,9 @@
 //! event when it has one, else the sender's display name when the sender is the subject, else
 //! the user id.
 
+use crate::theme::fonts::text;
 use iced::Element;
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row};
 use lattice_core::api::UserId;
 use lattice_core::api::timeline::{
     EventItem, MembershipChange, MembershipKind, ProfileChange, StateChange, TimelineContent,
