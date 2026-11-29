@@ -4,8 +4,9 @@
 
 use std::time::Instant;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{Space, column, container, row, text};
+use iced::widget::{Space, column, container, row};
 use iced::{Element, Length};
 use lattice_core::api::calls::{LegacyCallState, LegacyCallVm};
 

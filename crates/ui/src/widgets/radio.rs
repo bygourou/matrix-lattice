@@ -7,8 +7,9 @@
 //!
 //! Not keyboard reachable in iced 0.14: known gap, tracked in plan W5 5.13.
 
+use crate::theme::fonts::text;
 use iced::widget::radio::{Radio, Status, Style};
-use iced::widget::{Space, column, container, row, text};
+use iced::widget::{Space, column, container, row};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use crate::theme::{self, Tokens};
@@ -60,6 +61,7 @@ where
             // iced marks the option whose value equals `selected`.
             Radio::new(label, value, selected, &on_select)
                 .text_size(size)
+                .font(theme::fonts::text_font())
                 .spacing(spacing)
                 .style(move |_, status| style_colours(&style_tokens, status))
                 .into()

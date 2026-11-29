@@ -2,7 +2,8 @@
 //! category. The rows come from the keymap (`keymap::defaults`): only the supported bindings are
 //! listed. Pure view, no state.
 
-use iced::widget::{column, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{column, row};
 use iced::{Color, Element, Length};
 
 use super::heading;

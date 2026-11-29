@@ -5,7 +5,8 @@
 
 mod results;
 
-use iced::widget::{Column, container, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{Column, container, row};
 use iced::{Element, Length, Task};
 use lattice_core::api::rooms::RoomSummary;
 use lattice_core::api::search::{IndexState, SearchCmd, SearchEvt, SearchHit, SearchScope};

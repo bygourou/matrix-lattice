@@ -7,7 +7,8 @@
 //! [`State::on_event`]. The messages come from the app, which holds every room's list; the dialog
 //! shows the open room's.
 
-use iced::widget::{Column, Row, text};
+use crate::theme::fonts::text;
+use iced::widget::{Column, Row};
 use iced::{Element, Length};
 use lattice_core::api::{
     Command, ErrorKind, Event, RequestId, RoomId, ScheduledCmd, ScheduledEvt, ScheduledId,

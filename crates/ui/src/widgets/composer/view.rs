@@ -14,10 +14,11 @@
 
 use std::sync::Arc;
 
+use crate::theme::fonts::text;
 use iced::advanced::text::LineHeight;
 use iced::widget::button as iced_button;
 use iced::widget::text_editor::{Status, Style};
-use iced::widget::{Column, container, image, row, text};
+use iced::widget::{Column, container, image, row};
 use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Pixels};
 
 use super::attachments::{AttachmentKind, Chip, MAX_ATTACHMENTS, THUMBNAIL_PX};
@@ -95,7 +96,7 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
     let editor = editor::text_editor(state.content())
         .id(state.id())
         .placeholder(placeholder)
-        .font(fonts::SANS)
+        .font(fonts::text_font())
         .size(size)
         .line_height(LineHeight::Relative(tokens.font.line_height_regular))
         .padding(padding)

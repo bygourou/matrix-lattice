@@ -4,8 +4,9 @@
 
 use std::sync::Arc;
 
+use crate::theme::fonts::text;
+use iced::widget::column;
 use iced::widget::scrollable::{self, Scrollable};
-use iced::widget::{column, text};
 use iced::{Element, Length};
 use lattice_core::api::FeatureId;
 

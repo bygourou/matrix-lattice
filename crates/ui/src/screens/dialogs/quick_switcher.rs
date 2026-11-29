@@ -9,11 +9,12 @@
 use std::collections::HashSet;
 use std::time::Instant;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::button::{self, Status};
 use iced::widget::text::Wrapping;
-use iced::widget::{Space, button as button_widget, column, container, operation, row, text};
+use iced::widget::{Space, button as button_widget, column, container, operation, row};
 use iced::{Element, Length, Subscription, Task, widget};
 use lattice_core::api::rooms::{
     DirectoryRoom, Membership, RoomSummary, RoomsCmd, RoomsEvt, UserHit,

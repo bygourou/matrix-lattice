@@ -18,6 +18,7 @@ pub mod notifications;
 pub mod open;
 pub mod paths;
 pub mod rageshake;
+pub mod restart;
 pub mod secrets;
 pub mod spellcheck;
 pub mod tray;

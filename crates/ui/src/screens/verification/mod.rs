@@ -12,7 +12,8 @@ mod recovery;
 
 use std::collections::HashMap;
 
-use iced::widget::{Column, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{Column, row};
 use iced::{Color, Element, Task};
 use lattice_core::api::crypto::{
     RecoveryStep, SasEmoji, SecretString, VerificationFlow, VerificationPhase,

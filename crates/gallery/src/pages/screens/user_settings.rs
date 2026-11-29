@@ -1065,16 +1065,20 @@ fn desktop_host(fixture: &str) -> DesktopHost {
         "desktop_minimal" => DesktopHost {
             autostart: Ok(AutostartState::Unsupported),
             languages,
+            // The stored value of this fixture is off (see `desktop_value`).
+            hardware_acceleration: false,
             tray: false,
         },
         "desktop_failed" => DesktopHost {
             autostart: Err("The start at login cannot be read.".to_owned()),
             languages,
+            hardware_acceleration: true,
             tray: true,
         },
         _ => DesktopHost {
             autostart: Ok(AutostartState::Disabled),
             languages,
+            hardware_acceleration: true,
             tray: true,
         },
     }
@@ -1190,6 +1194,7 @@ impl SettingsPage {
                 Intent::OpenRageshake => "intent: open rageshake".to_owned(),
                 Intent::CheckForUpdate => "intent: check for update".to_owned(),
                 Intent::InstallUpdate(version) => format!("intent: install update {version}"),
+                Intent::RestartApp => "intent: restart app".to_owned(),
             };
             self.log.push(line);
         }
@@ -1752,12 +1757,45 @@ mod tests {
         let out = dump("desktop");
         assert!(out.contains("Start-up and window behaviour"), "{out}");
         assert!(out.contains("Spell check"), "{out}");
+        assert!(!out.contains("next time"), "no passive restart hint: {out}");
         assert!(
-            out.contains("Takes effect the next time Lattice starts."),
-            "{out}"
+            !out.contains("Restart now"),
+            "nothing to restart yet: {out}"
         );
         assert!(!out.contains("Could not read these settings"), "{out}");
         assert!(!out.contains("Could not read whether"), "{out}");
+    }
+
+    /// The Desktop tab of `fixture` after `message`, as the dump shows it.
+    fn desktop_dump_after(fixture: &str, message: desktop::Message) -> String {
+        let mut page = build(fixture);
+        page.update(&PageMsg::new(app::Message::UserSettings(Message::Desktop(
+            message,
+        ))));
+        harness::transcript(page.as_mut(), None).expect("dump")
+    }
+
+    #[test]
+    fn desktop_offers_a_restart_when_the_renderer_would_change() {
+        use lattice_core::api::settings::HARDWARE_ACCELERATION;
+        let out = desktop_dump_after(
+            "desktop",
+            desktop::Message::Toggle(HARDWARE_ACCELERATION, false),
+        );
+        assert!(
+            out.contains("The graphics renderer changes when Lattice restarts."),
+            "{out}"
+        );
+        assert!(out.contains("Restart now"), "{out}");
+    }
+
+    #[test]
+    fn desktop_restart_now_asks_the_app_to_restart() {
+        let log = desktop_log("desktop", desktop::Message::RestartNow);
+        assert!(
+            log.iter().any(|line| line == "intent: restart app"),
+            "{log:?}"
+        );
     }
 
     #[test]
@@ -1766,7 +1804,7 @@ mod tests {
         assert!(out.contains("Network proxy"), "{out}");
         assert!(out.contains("Save proxy"), "{out}");
         assert!(
-            !out.contains("Restart Lattice to apply."),
+            !out.contains("once Lattice restarts"),
             "the note comes after a save: {out}"
         );
     }
@@ -2609,10 +2647,8 @@ mod tests {
     fn appearance_system_font_shows_the_font_field() {
         let out = dump("appearance_system_font");
         assert!(out.contains("Font"), "{out}");
-        assert!(
-            out.contains("Applies the next time the app starts."),
-            "{out}"
-        );
+        assert!(out.contains("Atkinson Hyperlegible"), "{out}");
+        assert!(!out.contains("next time"), "{out}");
         assert!(!out.contains(fixtures::USER_ID), "{out}");
     }
 

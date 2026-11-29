@@ -4,8 +4,9 @@
 //! call; the controls do not. The share button starts the picker in the call view, so the card
 //! opens the room for it (see `App::call_view_message`).
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row};
 use iced::{Border, Element, Length};
 
 use super::tiles;

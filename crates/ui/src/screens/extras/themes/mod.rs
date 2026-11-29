@@ -21,9 +21,10 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::theme::fonts::text;
 use iced::gradient::Linear;
 use iced::widget::image::Handle;
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row};
 use iced::{Alignment, Background, ContentFit, Element, Gradient, Length};
 use lattice_core::api::extras::{
     StoredTheme, THEME_MAX_BYTES, THEME_NAME_MAX_CHARS, ThemeImage, ThemeText, ThemeUrl,

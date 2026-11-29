@@ -2,7 +2,8 @@
 //! Once ended, the poll takes no more votes and shows its final result. A failed end keeps the
 //! dialog open with an error.
 
-use iced::widget::{Space, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{Space, row};
 use iced::{Element, Length};
 use lattice_core::api::timeline::{EventKey, TimelineCmd, TimelineEvt};
 use lattice_core::api::{Command, Event, RequestId};

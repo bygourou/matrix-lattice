@@ -2,7 +2,8 @@
 //! the core's `OpenUrl` command, and, when bug reports are configured, offers the debug logs
 //! dialog. The dialog never opens the link itself: it queues the command for the app.
 
-use iced::widget::{column, text};
+use crate::theme::fonts::text;
+use iced::widget::column;
 use iced::{Element, Length};
 use lattice_core::api::{Command, SessionCmd};
 

@@ -4,8 +4,9 @@
 
 use std::borrow::Cow;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{Column, column, row, text, text_editor};
+use iced::widget::{Column, column, row, text_editor};
 use iced::{Element, Font, Length};
 use lattice_core::api::ErrorKind;
 use lattice_core::api::rooms::{AccountDataSource, StateEventSource};

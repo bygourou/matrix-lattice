@@ -4,8 +4,9 @@
 //! click opens the poll in the timeline. The next page comes from the "Load more polls" button at
 //! the end of the list.
 
+use crate::theme::fonts::text;
 use iced::widget::text::Wrapping;
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row};
 use iced::{Element, Length, Task};
 use lattice_core::api::timeline::PollSummary;
 use lattice_core::api::{EventId, ListDiff, RequestId};

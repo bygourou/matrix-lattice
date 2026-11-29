@@ -290,6 +290,14 @@ impl App {
         }
     }
 
+    /// Quits the app so that the host starts it again (Restart now, for a setting only a new
+    /// process applies). The drafts are saved first, as on any quit.
+    pub(super) fn restart_app(&mut self) -> Task<Message> {
+        self.flush_drafts();
+        (self.host.restart)();
+        iced::exit()
+    }
+
     /// Opens the create-a-room dialog and focuses its name field.
     pub(super) fn open_create_room(&mut self) -> Task<Message> {
         // A room made while a space is shown joins that space (as Element's create-room does).

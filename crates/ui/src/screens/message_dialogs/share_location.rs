@@ -13,7 +13,8 @@
 //! form filled in. A place is read as `lat, lon`, as a `geo:` URI, or as an OpenStreetMap or
 //! Google Maps link.
 
-use iced::widget::{Space, column, responsive, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{Space, column, responsive, row};
 use iced::{Element, Length};
 use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
 use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};

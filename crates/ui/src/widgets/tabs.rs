@@ -15,8 +15,9 @@
 
 use std::sync::Arc;
 
+use crate::theme::fonts::text;
 use iced::widget::button::{self, Status};
-use iced::widget::{Space, button as button_widget, column, container, row, text};
+use iced::widget::{Space, button as button_widget, column, container, row};
 use iced::{Background, Border, Color, Element, Length, Padding};
 
 use super::icon::{Icon, icon};

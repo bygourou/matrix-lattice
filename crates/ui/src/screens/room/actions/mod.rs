@@ -14,8 +14,9 @@ use view::*;
 
 use std::collections::HashSet;
 
+use crate::theme::fonts::text;
 use iced::widget::text::{LineHeight, Shaping};
-use iced::widget::{Space, container, row, text};
+use iced::widget::{Space, container, row};
 use iced::{Border, Element, Length, Point, Task};
 use lattice_core::api::rooms::RoomsCmd;
 use lattice_core::api::timeline::{EventItem, EventKey, SendState, TimelineCmd, TimelineContent};

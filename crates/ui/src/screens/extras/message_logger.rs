@@ -3,7 +3,8 @@
 //! Clear log, which needs a second press. Shown only while the MessageLogger feature is on. A
 //! plain column in a scrollable. Colours and sizes come from the active tokens.
 
-use iced::widget::{column, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{column, row};
 use iced::{Element, Length};
 
 use lattice_core::api::extras::{LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN};

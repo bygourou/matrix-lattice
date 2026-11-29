@@ -28,8 +28,9 @@ use view::{divided, is_last, paged_footer};
 
 use std::collections::HashSet;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{container, row, space, text};
+use iced::widget::{container, row, space};
 use iced::{Background, Element, Length, Padding, Task};
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::rooms::{

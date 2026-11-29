@@ -1,9 +1,10 @@
 //! Notice rows: one line of text with an optional detail line under it, and the centred
 //! separator rows (day, read marker, beginning of the room).
 
+use crate::theme::fonts::text;
 use chrono::TimeZone;
 use iced::alignment::Horizontal;
-use iced::widget::{column, container, text};
+use iced::widget::{column, container};
 use iced::{Element, Length};
 
 use lattice_core::api::crypto::UtdReason;

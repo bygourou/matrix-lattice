@@ -4,8 +4,9 @@
 //! error. An undisclosed poll
 //! shows no count at all until it ends; an ended poll highlights its winner(s).
 
+use crate::theme::fonts::text;
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{column, container, progress_bar, row, text};
+use iced::widget::{column, container, progress_bar, row};
 use iced::{Alignment, Background, Border, Element, Length, Padding, Theme};
 use lattice_core::api::RequestId;
 use lattice_core::api::timeline::{EventKey, Poll, PollAnswer, PollKind};

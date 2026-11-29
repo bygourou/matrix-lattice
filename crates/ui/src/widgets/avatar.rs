@@ -9,9 +9,10 @@
 #[cfg(not(test))]
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::theme::fonts::text;
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{container, image, space, stack, text};
-use iced::{Background, Border, Color, ContentFit, Element, Font, Length, widget::image::Handle};
+use iced::widget::{container, image, space, stack};
+use iced::{Background, Border, Color, ContentFit, Element, Length, widget::image::Handle};
 
 use lattice_core::api::MxcUri;
 
@@ -333,10 +334,7 @@ fn initials_body<'a, M: 'a>(
     ink: Color,
     tokens: &Tokens,
 ) -> Element<'a, M> {
-    let font = Font {
-        weight: tokens.font.weight_semibold,
-        ..Font::DEFAULT
-    };
+    let font = crate::theme::fonts::weight(tokens.font.weight_semibold);
     let letters = text(label.to_owned())
         .size(size * 0.5)
         .font(font)

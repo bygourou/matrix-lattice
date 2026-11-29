@@ -1,7 +1,8 @@
 //! Device verification steps: choose the method, wait for the other device, compare the SAS
 //! (emoji, or decimals), and the outcome. Layout and colours come from the active tokens.
 
-use iced::widget::{column, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{column, row};
 use iced::{Element, Length};
 use lattice_core::api::crypto::SasEmoji;
 

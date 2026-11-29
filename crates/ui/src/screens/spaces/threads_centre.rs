@@ -3,7 +3,8 @@
 //! (Element's ThreadsActivityCentre is the reference). The rooms come from the `UnreadThreads` list,
 //! kept as a list of diffs and shown in the order the core sends (strongest level, then latest reply).
 
-use iced::widget::{button, column, container, row, scrollable, text};
+use crate::theme::fonts::text;
+use iced::widget::{button, column, container, row, scrollable};
 use iced::{Alignment, Element, Length};
 use lattice_core::api::ListDiff;
 #[cfg(test)]

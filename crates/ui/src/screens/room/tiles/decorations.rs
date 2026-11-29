@@ -5,11 +5,12 @@
 //! has nothing to show. Clicks produce a [`Message`], which the tiles turn into a core command
 //! with [`command`].
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
 use iced::widget::button::Status as ButtonStatus;
 use iced::widget::image::Handle;
 use iced::widget::text::{Shaping, Wrapping};
-use iced::widget::{column, container, image, progress_bar, row, space, text};
+use iced::widget::{column, container, image, progress_bar, row, space};
 use iced::{Alignment, Border, Color, Element, Length};
 use lattice_core::api::crypto::{EventShield, ShieldReason};
 use lattice_core::api::timeline::{

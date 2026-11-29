@@ -4,7 +4,8 @@
 //! leaves the room, a user report ignores the user. The follow-up is sent after the answer. A
 //! failed report keeps the dialog open.
 
-use iced::widget::{Space, column, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{Space, column, row};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
 use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};

@@ -456,7 +456,7 @@ pub fn header<'a>(run: &Run, open: bool, tokens: &Tokens) -> Element<'a, app::Me
     }
     line = line
         .push(
-            iced::widget::text(text(run))
+            crate::theme::fonts::text(text(run))
                 .size(tokens.font.size_body_sm)
                 .color(tokens.colors.text_secondary),
         )

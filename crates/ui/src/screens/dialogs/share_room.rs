@@ -10,8 +10,9 @@
 //! the room by its ID. The app builds the dialog with [`State::dialog`], writes what
 //! [`State::take_clipboard`] returns, and closes it on the [`Outcome`] it takes.
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{Column, Row, container, qr_code, text};
+use iced::widget::{Column, Row, container, qr_code};
 use iced::{Color, Element, Length};
 use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
 use lattice_core::api::{Command, Event, RequestId, RoomId};

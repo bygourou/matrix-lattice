@@ -6,8 +6,9 @@
 //! through the core's `OpenUrl` command, and the keyboard link shows the Keyboard tab; both are
 //! handled by [`super::State::update`].
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{column, row, text};
+use iced::widget::{column, row};
 use iced::{Element, Length};
 
 use super::{Intent, heading, line};

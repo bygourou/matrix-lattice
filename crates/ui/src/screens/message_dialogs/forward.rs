@@ -2,8 +2,9 @@
 //! element-web's forward dialog does. Each room has its own send button and its own progress
 //! (sending, sent, failed); the search field filters the rooms by name.
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{column, row, text};
+use iced::widget::{column, row};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{Membership, RoomSummary};
 use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};

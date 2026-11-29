@@ -12,7 +12,8 @@
 
 use std::time::Duration;
 
-use iced::widget::{container, text, tooltip as tooltip_widget};
+use crate::theme::fonts::text;
+use iced::widget::{container, tooltip as tooltip_widget};
 use iced::{Border, Element};
 
 use crate::theme::{self, Tokens};

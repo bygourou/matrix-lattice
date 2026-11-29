@@ -24,6 +24,7 @@ impl App {
                 })
             }
             screens::user_settings::Intent::CheckForUpdate => self.check_for_update(true),
+            screens::user_settings::Intent::RestartApp => self.restart_app(),
             screens::user_settings::Intent::InstallUpdate(version) => self.install_update(version),
             screens::user_settings::Intent::PickKeysFile => {
                 let pick = (self.host.pick_files)(t!("w11-encryption-import-pick-title"));
@@ -43,6 +44,7 @@ impl App {
                 let dictionaries = self.host.spell_languages.clone();
                 let languages_job = tokio::task::spawn_blocking(move || dictionaries());
                 let tray = self.host.tray_supported;
+                let hardware_acceleration = self.host.hardware_acceleration;
                 Task::perform(
                     async move {
                         DesktopHost {
@@ -51,6 +53,7 @@ impl App {
                                 .unwrap_or_else(|err| Err(err.to_string())),
                             languages: languages_job.await.unwrap_or_default(),
                             tray,
+                            hardware_acceleration,
                         }
                     },
                     |host| {

@@ -3,7 +3,8 @@
 //! opens this dialog when the core answers "not found", and sends the invite on "Invite anyway".
 //! The dialog never talks to the core: the app takes its outcome and sends (or not) the invite.
 
-use iced::widget::{column, text};
+use crate::theme::fonts::text;
+use iced::widget::column;
 use iced::{Element, Length};
 use lattice_core::api::{RoomId, UserId};
 

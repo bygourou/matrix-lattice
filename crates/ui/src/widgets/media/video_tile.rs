@@ -9,9 +9,10 @@
 
 use std::time::Duration;
 
+use crate::theme::fonts::text;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::image::Handle;
-use iced::widget::{button, container, image, stack, text};
+use iced::widget::{button, container, image, stack};
 use iced::{ContentFit, Element, Length, Theme};
 
 use super::image::ImageView;

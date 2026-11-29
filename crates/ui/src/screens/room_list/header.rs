@@ -6,8 +6,9 @@
 //! chips are expanded) belongs to the screen; this file draws it and maps each click to a screen
 //! message.
 
+use crate::theme::fonts::text;
 use iced::widget::button::{self, Status};
-use iced::widget::{Space, button as button_widget, column, container, row, text};
+use iced::widget::{Space, button as button_widget, column, container, row};
 use iced::{Background, Border, Element, Length, Padding};
 use lattice_core::api::rooms::{RoomListFilter, RoomListQuery, RoomSort};
 

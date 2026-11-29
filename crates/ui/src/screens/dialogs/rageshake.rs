@@ -7,8 +7,9 @@
 //! [`State::on_result`]. The app builds the dialog with [`State::dialog`] and closes it on the
 //! [`Outcome`] it takes.
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{Column, Row, text};
+use iced::widget::{Column, Row};
 use iced::{Element, Length};
 
 use crate::t;

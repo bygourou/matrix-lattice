@@ -7,9 +7,10 @@
 
 use std::sync::Arc;
 
+use crate::theme::fonts::text;
 use iced::mouse;
 use iced::widget::button::Status;
-use iced::widget::{Column, Row, button, container, mouse_area, text};
+use iced::widget::{Column, Row, button, container, mouse_area};
 use iced::{Alignment, Border, Element, Length, Padding};
 
 use super::{Item, Kind, Leading, Message, State};

@@ -12,7 +12,8 @@
 
 use std::path::PathBuf;
 
-use iced::widget::{Column, text};
+use crate::theme::fonts::text;
+use iced::widget::Column;
 use iced::{Element, Length};
 use lattice_core::api::rooms::{ExportFormat, ExportOptions, ExportRange, RoomsCmd, RoomsEvt};
 use lattice_core::api::{Command, ErrorKind, Event, RequestId, RoomId};

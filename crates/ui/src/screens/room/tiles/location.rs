@@ -5,8 +5,9 @@
 
 use std::f64::consts::PI;
 
+use crate::theme::fonts::text;
 use iced::widget::image::Handle;
-use iced::widget::{Space, column, container, image, row, stack, text};
+use iced::widget::{Space, column, container, image, row, stack};
 use iced::{Alignment, Element, Length, Padding};
 
 use super::Message;

@@ -20,8 +20,9 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::theme::fonts::text;
 use iced::widget::image::Handle;
-use iced::widget::{button, column, container, image as picture, text};
+use iced::widget::{button, column, container, image as picture};
 use iced::{Background, Border, ContentFit, Element, Length, Task, Theme};
 use image::{ImageFormat, ImageReader, Limits};
 

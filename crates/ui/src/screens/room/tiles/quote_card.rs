@@ -15,7 +15,8 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use iced::widget::{Column, container, text};
+use crate::theme::fonts::text;
+use iced::widget::{Column, container};
 use iced::{Background, Border, Element, Length, Theme};
 use lattice_core::api::timeline::{
     MessageKind, QuotePreview, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,

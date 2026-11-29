@@ -19,8 +19,9 @@ pub mod security;
 pub mod sessions;
 pub mod voice;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row};
 use std::path::PathBuf;
 
 use iced::{Color, Element, Length, Padding, Task};
@@ -226,6 +227,8 @@ pub enum Intent {
     CheckForUpdate,
     /// Install the offered version (its version string); the app quits when it is installed.
     InstallUpdate(String),
+    /// Quit so that the host starts the app again (Restart now): a setting needs a new process.
+    RestartApp,
 }
 
 impl State {
@@ -415,6 +418,9 @@ impl State {
             }
             Message::Preferences(message) => {
                 session.preferences.update(message, &mut self.outbox);
+            }
+            Message::Security(security::Message::RestartNow) => {
+                self.intents.push(Intent::RestartApp);
             }
             Message::Security(message) => {
                 session.security.update(message, &mut self.outbox);
@@ -830,6 +836,17 @@ mod tests {
 
         let _ = state.update(Message::Encryption(encryption::Message::ChooseImportFile));
         assert_eq!(state.take_intents(), [Intent::PickKeysFile]);
+    }
+
+    #[test]
+    fn restart_now_of_the_search_index_asks_the_app_to_restart() {
+        let mut state = State::default();
+        state.open(Some(alice()));
+        let _ = state.update(Message::Select(Section::Security));
+
+        let _ = state.update(Message::Security(security::Message::RestartNow));
+
+        assert_eq!(state.take_intents(), [Intent::RestartApp]);
     }
 
     #[test]

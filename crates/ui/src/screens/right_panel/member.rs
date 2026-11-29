@@ -4,7 +4,8 @@
 
 use std::fmt;
 
-use iced::widget::{column, container, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{column, container, row};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{Member, MemberState};
 

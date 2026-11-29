@@ -21,8 +21,9 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::theme::fonts::text;
 use chrono::TimeZone;
-use iced::widget::{self, Column, container, row, stack, text};
+use iced::widget::{self, Column, container, row, stack};
 use iced::{Element, Length, Subscription, Task, event, window};
 use lattice_core::api::calls::CallIntent;
 use lattice_core::api::media::MediaRef;

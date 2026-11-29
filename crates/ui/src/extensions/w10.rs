@@ -1,7 +1,8 @@
 //! Entries contributed by W10. Owned by W10.
 
+use crate::theme::fonts::text;
 use iced::alignment::Horizontal;
-use iced::widget::{column, container, row, space, text};
+use iced::widget::{column, container, row, space};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 use lattice_core::api::FeatureId;
 use lattice_core::api::extras::{DeletedMessage, MuteDuration, StatusMode};

@@ -22,12 +22,13 @@
 
 use std::time::Duration;
 
+use crate::theme::fonts::text;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree};
 use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::button::{self as button_style, Status};
-use iced::widget::{Button, Space, button, column, container, row, scrollable, text};
+use iced::widget::{Button, Space, button, column, container, row, scrollable};
 use iced::{
     Alignment, Border, Element, Event, Length, Padding, Point, Rectangle, Renderer, Size, Theme,
     Vector,

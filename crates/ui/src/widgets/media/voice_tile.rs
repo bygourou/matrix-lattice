@@ -5,9 +5,10 @@
 //! The tile plays nothing. The screen gives the waveform and the progress; `on_toggle` and
 //! `on_seek` lead to the app, which plays, pauses and seeks the recording.
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
 use iced::mouse;
-use iced::widget::{Space, container, mouse_area, row, text};
+use iced::widget::{Space, container, mouse_area, row};
 use iced::{Background, Border, Element, Length, Theme};
 
 use crate::t;

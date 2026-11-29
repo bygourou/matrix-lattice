@@ -3,7 +3,8 @@
 //! is on or not; the radio is disabled while the feature is off or the choice is not read yet.
 //! Colours and sizes come from the active tokens.
 
-use iced::widget::{column, text};
+use crate::theme::fonts::text;
+use iced::widget::column;
 use iced::{Element, Length};
 use lattice_core::api::extras::{BLUR_SCOPE_EVERYWHERE, BLUR_SCOPE_NON_DM};
 

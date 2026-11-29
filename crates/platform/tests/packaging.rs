@@ -944,27 +944,19 @@ fn overlay(name: &str) -> Value {
 }
 
 #[test]
-fn release_overlays_build_with_the_updater_feature() {
-    // D29, D36: v1 Linux bundles ship without auto-update (empty overlay); Windows keeps `updater`.
-    assert!(
-        !serde_json::to_string(&overlay("linux"))
-            .unwrap_or_default()
-            .contains("updater"),
-        "linux overlay must not enable the updater (D36)"
-    );
+fn release_bundles_ship_without_the_updater() {
+    // D36: v1 bundles ship without auto-update; no overlay enables the updater either.
+    for name in ["linux", "windows", "macos"] {
+        assert!(
+            !serde_json::to_string(&overlay(name))
+                .unwrap_or_default()
+                .contains("updater"),
+            "{name} overlay must not enable the updater (D36)"
+        );
+    }
     assert!(
         !config_text().contains("updater"),
         "packager.json must stay free of the updater feature (default and distro builds)"
-    );
-    let command = overlay("windows")["beforePackagingCommand"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    assert!(
-        command.contains("-p app")
-            && command.contains("--locked")
-            && command.contains("--features updater"),
-        "windows overlay command: {command}"
     );
     // macOS builds in its own workflow step and packages the relocated copy of that binary.
     let mac = overlay("macos");
@@ -976,8 +968,8 @@ fn release_overlays_build_with_the_updater_feature() {
     );
     let text = release_workflow_text();
     assert!(
-        text.contains("cargo build --release -p app --locked --features updater"),
-        "the macOS job must build with --features updater"
+        !text.contains("--features updater"),
+        "release builds must not enable the updater (D36)"
     );
 }
 

@@ -7,8 +7,9 @@
 
 use std::sync::Arc;
 
+use crate::theme::fonts::text;
 use iced::widget::text_input::{self, Status};
-use iced::widget::{column, text, text_input as input};
+use iced::widget::{column, text_input as input};
 use iced::{Border, Color, Element, Length, widget};
 
 use crate::theme::{self, Tokens};
@@ -114,6 +115,7 @@ impl<'a, M: Clone + 'a> From<TextField<'a, M>> for Element<'a, M> {
         let style_tokens = Arc::clone(&tokens);
         let mut text_input = input(&field.placeholder, &field.value)
             .size(size)
+            .font(theme::fonts::text_font())
             .padding([tokens.space.x2, tokens.space.x3])
             .width(field.width)
             .secure(field.secure)

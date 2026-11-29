@@ -12,9 +12,10 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
 use iced::widget::text::Wrapping;
-use iced::widget::{Column, container, operation, row, text};
+use iced::widget::{Column, container, operation, row};
 use iced::{Element, Length, Subscription, Task, widget};
 use lattice_core::api::rooms::{DirectoryRoom, RoomsCmd, RoomsEvt};
 use lattice_core::api::{Command, Event, ListDiff, MxcUri, RequestId, RoomId};

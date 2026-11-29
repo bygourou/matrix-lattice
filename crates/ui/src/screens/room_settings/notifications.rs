@@ -169,7 +169,7 @@ impl State {
 
 /// One line of text in `color`, at the body size.
 fn line<'a>(tokens: &Tokens, color: Color, content: String) -> Element<'a, Message> {
-    iced::widget::text(content)
+    crate::theme::fonts::text(content)
         .size(tokens.font.size_root)
         .color(color)
         .into()

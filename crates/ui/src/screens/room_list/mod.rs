@@ -17,9 +17,10 @@ mod header;
 mod row;
 mod space_picker;
 
+use crate::theme::fonts::text;
 use iced::alignment::{Horizontal, Vertical};
 use iced::keyboard::{self, Key, Modifiers, key::Named};
-use iced::widget::{Row, column, container, text};
+use iced::widget::{Row, column, container};
 use iced::{Element, Length, Point, Subscription, Task};
 use lattice_core::api::rooms::{
     RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd, SyncStatus, UnreadThreadRoom,

@@ -21,10 +21,11 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
 use iced::mouse;
 use iced::widget::image::Handle;
-use iced::widget::{Space, container, mouse_area, row, text};
+use iced::widget::{Space, container, mouse_area, row};
 use iced::{Background, Element, Length, Theme};
 
 use crate::t;

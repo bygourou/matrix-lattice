@@ -12,7 +12,8 @@
 
 use std::fmt;
 
-use iced::widget::{column, row, text};
+use crate::theme::fonts::text;
+use iced::widget::{column, row};
 use iced::{Element, Length};
 use lattice_core::api::extras::{
     RuleText, TEXT_RULE_PATTERN_MAX_CHARS, TEXT_RULE_REPLACEMENT_MAX_CHARS, TEXT_RULES_MAX,

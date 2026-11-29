@@ -3,8 +3,9 @@
 //! pill of 20 px high (a 20 px circle for one character, wider with the 6 px side padding
 //! for more), a dot is 8 px.
 
+use crate::theme::fonts::text;
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{Space, container, text};
+use iced::widget::{Space, container};
 use iced::{Background, Border, Color, Element, Length};
 
 use crate::theme::{self, Tokens, fonts};

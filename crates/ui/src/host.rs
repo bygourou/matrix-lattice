@@ -304,10 +304,18 @@ pub struct Host {
     pub accounts: Option<AccountsPort>,
     /// Window settings read at start-up.
     pub window: WindowInit,
-    /// The system font family the whole app renders with, read at start-up (Appearance, "Use a
-    /// system font"). `None` for the bundled font. Read before the window opens: a change applies
-    /// on the next start.
+    /// The system font family the app renders with at start-up (Appearance, "Use a system font").
+    /// `None` for the bundled font. A change in Appearance applies live (see
+    /// `theme::fonts::set_text_family`).
     pub system_font: Option<String>,
+    /// Whether the renderer of this run is the hardware (GPU) one, as the hardware acceleration
+    /// setting was at start. The renderer is fixed when the window opens: the Desktop tab offers
+    /// a restart when the setting no longer matches.
+    pub hardware_acceleration: bool,
+    /// Asks the host to start the app again once it has exited. The UI quits right after calling
+    /// it. For the few settings only a new process applies (the renderer, the network proxy,
+    /// the search index deletion).
+    pub restart: Arc<dyn Fn() + Send + Sync>,
     /// Host events (tray, second instance). Taken once by the subscription.
     pub events: Mutex<Option<mpsc::UnboundedReceiver<HostEvent>>>,
     /// Called on every move or resize of the main window.
@@ -449,6 +457,8 @@ impl Default for Host {
                 start_hidden: false,
             },
             system_font: None,
+            hardware_acceleration: true,
+            restart: Arc::new(|| {}),
             events: Mutex::new(None),
             on_geometry: Arc::new(|_| {}),
             on_unread: Arc::new(|_, _| {}),

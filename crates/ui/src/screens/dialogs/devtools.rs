@@ -12,9 +12,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
 use iced::keyboard::{self, Key, key::Named};
-use iced::widget::{column, row, text, text_editor};
+use iced::widget::{column, row, text_editor};
 use iced::{Element, Subscription};
 use lattice_core::api::rooms::{AccountDataSource, RoomsCmd, RoomsEvt, StateEventSource};
 use lattice_core::api::{Command, ErrorKind, Event, EventId, RequestId, RoomId};

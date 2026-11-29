@@ -3,7 +3,8 @@
 //! disabled until the core has answered the first read. Colours and sizes come from the active
 //! tokens.
 
-use iced::widget::{column, text};
+use crate::theme::fonts::text;
+use iced::widget::column;
 use iced::{Element, Length};
 use lattice_core::api::extras::RoomListSection;
 

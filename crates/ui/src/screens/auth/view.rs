@@ -9,11 +9,12 @@
 use std::f32::consts::FRAC_PI_4;
 use std::sync::Arc;
 
+use crate::theme::fonts::text;
 use iced::alignment::Horizontal;
 use iced::border::Radius;
 use iced::gradient::Linear;
 use iced::widget::text::Wrapping;
-use iced::widget::{column, container, image, qr_code, responsive, row, text};
+use iced::widget::{column, container, image, qr_code, responsive, row};
 use iced::{Background, Border, Color, Element, Length, Padding, Size};
 use lattice_core::api::ErrorKind;
 use lattice_core::api::session::{

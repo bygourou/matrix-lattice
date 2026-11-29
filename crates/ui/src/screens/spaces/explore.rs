@@ -9,9 +9,10 @@
 //! details (name, address, description), first rooms, with Back, Cancel, Next and Create. Colours
 //! and sizes come from the active tokens ([`theme::active`]).
 
+use crate::theme::fonts::text;
 use iced::alignment::Vertical;
 use iced::widget::text::Wrapping;
-use iced::widget::{Column, Row, Space, column, container, row, text};
+use iced::widget::{Column, Row, Space, column, container, row};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{RoomAccess, SpaceChild};
 

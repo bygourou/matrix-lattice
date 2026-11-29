@@ -15,11 +15,10 @@
 //! The dialog's colours come from the active tokens. The scrim is `gray_1400` at 30%, as
 //! Element's backdrop, so a theme changes it with the rest.
 
+use crate::theme::fonts::text;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button::{self as button_style, Status};
-use iced::widget::{
-    Button, Space, column, container, mouse_area, opaque, responsive, row, stack, text,
-};
+use iced::widget::{Button, Space, column, container, mouse_area, opaque, responsive, row, stack};
 use iced::{Background, Border, Color, Element, Length};
 
 use super::accessible;
