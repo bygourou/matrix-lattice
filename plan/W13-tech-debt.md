@@ -97,7 +97,7 @@ hot spot (`harness::serial()` serialises its rendering; hypothesis).
 ### 4. Wasted runs
 
 - **Flake:** `room_tiles::state_shows_the_room_events` failed ~1 run in 4 in parallel. Handover and `9ba6a5c` say
-  fixed; open-points still lists it as residual. Unverified (T13).
+  fixed; verified by 60 loaded runs (T13).
 - **guard-cargo** (10 commands tested): correct blocks: `cargo test -p core`, `cargo +stable clippy`, `sed -i` on `.rs`;
   correct allows: `cargo tree`, `cargo fmt`, `grep -n "cargo build"`, `git log --grep="cargo test"`.
   - **False positive:** `echo "run cargo check later"` is blocked (exit 2). The regex accepts any whitespace before
@@ -162,8 +162,7 @@ Size: S < 1 h, M ≈ half a day, L > 1 day. Parallel = safe alongside another ta
 - [x] **T12. Quiet i18n check; no symlink in worktrees.** Done: `--check` prints one line (`-v` for the report); reference found via git common dir; verified in a temporary worktree without `reference/`. `--check` prints a count (the list with `-v`); the script finds
   `reference/` via `git rev-parse --git-common-dir`. Files: `tools/import_element_i18n.py` (w5/w11, when idle). Gain: 45 lines
   less per run; no manual `ln -s`. S. Parallel: yes if idle.
-- [ ] **T13. Close the flake with evidence.** Run `tools/check -p gallery room_tiles::state_shows_the_room_events` 20 times
-  in one slot. 20/20: delete the open-points Risks entry. Failures: attach output, try `--test-threads=1`. S. Parallel: no (cargo, W9).
+- [x] **T13. Close the flake with evidence.** Done: gallery `room_tiles::tests::state_shows_the_room_events` 60/60 under CPU load (3 loops × 20), full gallery suite 40/40 under load; core `extras::mute` 10/10, `extras::pinned` 5/5, `logout_pushes` 5/5. Fixed the logout/mute flakes (cause: the login push waited on the SQLCipher store open inside a 5 s await; mute counted its wait from a clock read before the open). Files: `core/src/extras/{features,mute,pinned,sections,status,saved,logger}.rs`, `core/src/ctx.rs` (`has_task`, test only). S. Parallel: no (cargo, W9).
 - [ ] **T14. Measure gallery and ui test runtime.** After T2, time `tools/check -p gallery` and `-p ui` cold and warm; record
   compile vs clippy vs test in section 3. Then decide on nextest or splitting the gallery harness. S. Parallel: no (cargo, W9).
 - [ ] **T15. Split ui only if T14 says compile dominates.** Candidate: `widgets/` as its own crate (it depends on

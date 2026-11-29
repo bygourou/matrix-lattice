@@ -156,6 +156,15 @@ pub(super) async fn open_for(
     blocking(move || open_blocking(&state, &user_id, &ctx)).await
 }
 
+/// Opens the store of the logged-in account now, so the login push that follows finds it cached.
+/// Test only: the open is slow under load (SQLCipher key derivation on a blocking thread). A test
+/// that awaits a login push under a timeout must not count that open against the timeout.
+#[cfg(test)]
+pub(super) async fn warm_account_store(state: &Arc<StoreState>, ctx: &CoreCtx) {
+    let user = logged_in_user(ctx).expect("a client is logged in");
+    open_for(state, user, ctx).await.expect("the store opens");
+}
+
 /// Runs on a blocking thread. Returns the cached store when it belongs to `user_id`. Otherwise
 /// it opens the store under `open_lock` (the cache lock is not held meanwhile), and caches it
 /// only if `user_id` is still the logged-in account when the open is done.
@@ -663,6 +672,7 @@ mod tests {
         handler.start(&ctx);
 
         ctx.set_client(Some(server.client_builder().build().await));
+        warm_account_store(&handler.state, &ctx).await;
 
         let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
             matches!(
@@ -689,6 +699,7 @@ mod tests {
         handler.start(&ctx);
 
         ctx.set_client(Some(server.client_builder().build().await));
+        warm_account_store(&handler.state, &ctx).await;
 
         let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
             matches!(evt, Event::Extras(ExtrasEvt::Themes { request: None, .. }))
@@ -720,6 +731,7 @@ mod tests {
         let handler = ExtrasHandler::default();
         handler.start(&ctx);
         ctx.set_client(Some(server.client_builder().build().await));
+        warm_account_store(&handler.state, &ctx).await;
         next_login_limits(&mut rx).await;
         let set = RequestId::next();
 
@@ -762,6 +774,7 @@ mod tests {
         let handler = ExtrasHandler::default();
         handler.start(&ctx);
         ctx.set_client(Some(server.client_builder().build().await));
+        warm_account_store(&handler.state, &ctx).await;
         next_login_limits(&mut rx).await;
 
         ctx.set_client(None);

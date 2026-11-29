@@ -617,6 +617,7 @@ async fn login_pushes_gif_settings_and_logout_resets_them() {
     let handler = ExtrasHandler::default();
     handler.start(&ctx);
     ctx.set_client(Some(client));
+    crate::extras::features::warm_account_store(&handler.state, &ctx).await;
     let login = Event::Extras(ExtrasEvt::GifSettings {
         request: None,
         provider: GifProvider::Klipy,
@@ -684,6 +685,7 @@ async fn login_pushes_other_settings_when_keyring_is_unreadable() {
     let handler = ExtrasHandler::default();
     handler.start(&ctx);
     ctx.set_client(Some(client));
+    crate::extras::features::warm_account_store(&handler.state, &ctx).await;
     let features = await_event(&mut rx, Duration::from_secs(5), |evt| {
         matches!(
             evt,

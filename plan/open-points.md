@@ -32,7 +32,6 @@ See `plan/w9-handover.md` "State" (kept current). After release: W12 splits of t
 - Mark all as read (6.9): per-room 30 s timeout untested. Mute for a time (6.8): gallery has no room-menu entries. Ghost mode (6.3): a request-less Features push during a pending toggle can flap presence once.
 
 ## Risks
-- Flaky gallery test `room_tiles::state_shows_the_room_events` (failed ~1 run in 4 in parallel): fixed in `9ba6a5c` (the streamer flag was read during sync outside `harness::serial()`). Not yet confirmed by 20 repeated runs (W13 T13).
 - Build cost: calls build 13 min, 3.3 GB peak; two slots, 8 jobs each (`0c4b44d`); exit 137 means lower the job count.
 - Worktree git metadata is read-only for W9: each session merges main itself. Auto-gc fails on commit (harmless; run `git -C ~/Desktop/element-rust gc` outside the sandbox).
 - Element Call wire format drift: rerun the headless probe after upgrading Element Web.
@@ -53,7 +52,3 @@ Audited against the code; everything else in those files was done.
 - **Parity audit** (9.7): go through the element-web settings tabs and features once M3 items land.
 - **Encrypted-file secret store** uses PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305, not argon2 (deliberate deviation).
 - **Process:** merge train, contract arbitration (`plan/contract-requests/README.md`; open: `w8-1` camera port) and harness upkeep are continuous W9 duties.
-
-- Flaky: core `extras::mute` timing test failed once (2026-11-28, W16.4 lane), passed on rerun.
-- Flaky: ui `logout_pushes_no_hidden_section` failed once under load (2026-11-28, W16.1 lane).
-- Flaky: core `extras::pinned::tests::logout_pushes_empty_pinned_rooms` failed once under load (2026-11-28); with the mute and hidden-section ones, the extras logout tests look timing-sensitive.
