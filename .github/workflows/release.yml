@@ -51,9 +51,6 @@ jobs:
         if: steps.packager-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: cargo install cargo-packager --locked --version $env:CARGO_PACKAGER_VERSION
-      # D29: release bundles build with the `updater` feature (dormant without a manifest URL).
-      - name: Apply the release overlay (updater feature)
-        run: python3 -I packaging/tools/apply_overlay.py packaging/packager.json packaging/overlay/linux.json
       - name: Package
         shell: pwsh
         run: cargo packager -c packaging/packager.json --formats deb,appimage,pacman --release
@@ -99,7 +96,8 @@ jobs:
         run: python -I packaging/tools/install_gstreamer.py windows --env-file $env:GITHUB_ENV
       - name: Stage the GStreamer runtime
         run: python -I packaging/tools/stage_gstreamer.py windows
-      - name: Apply the release overlay (updater feature, GStreamer resources)
+      # D36: v1 release bundles have no auto-update (no `updater` feature, D29 amended).
+      - name: Apply the release overlay (GStreamer resources)
         run: python -I packaging/tools/apply_overlay.py packaging/packager.json packaging/overlay/windows.json
       - name: Package
         shell: pwsh
@@ -146,7 +144,7 @@ jobs:
         run: python3 -I packaging/tools/install_gstreamer.py macos --env-file "$GITHUB_ENV"
       - name: Build the release binary
         shell: pwsh
-        run: cargo build --release -p app --locked --features updater
+        run: cargo build --release -p app --locked
       # Copies the framework and the binary into packaging/stage, with install names rewritten to
       # @rpath; the overlay then makes cargo-packager take that binary (no second build).
       - name: Stage GStreamer and the relocated binary

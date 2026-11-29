@@ -18,5 +18,15 @@
       }
     ],
     "root": "/Library/Frameworks/GStreamer.framework/Versions/1.0"
+  },
+  "plugins": {
+    "_comment": "D36: the Windows/macOS bundles carry only these plugins (packaging/tools/stage_gstreamer.py). Names are the upstream plugin names (gst<name>.dll / libgst<name>.dylib); base+good+core as in the Debian packages, plus the OS decoders. videoparsers is the H.264/AAC parser set (bad, LGPL, no codec) that the OS decoders need. No gst-libav, ugly or GPL plugins; deny_libs drops their shared libraries from the runtime.",
+    "core": ["coreelements", "coretracers"],
+    "base": ["adder", "app", "audioconvert", "audiomixer", "audiorate", "audioresample", "audiotestsrc", "basedebug", "cdparanoia", "compositor", "dsd", "encoding", "gio", "libvisual", "ogg", "opus", "overlaycomposition", "pbtypes", "playback", "rawparse", "subparse", "tcp", "theora", "typefindfunctions", "videoconvertscale", "videorate", "videotestsrc", "volume", "vorbis"],
+    "good": ["1394", "aasink", "adaptivedemux2", "alaw", "alpha", "alphacolor", "apetag", "audiofx", "audioparsers", "auparse", "autodetect", "avi", "cacasink", "cairo", "camerabin", "cutter", "debug", "deinterlace", "dtmf", "dv", "effectv", "equalizer", "flac", "flv", "flxdec", "gdkpixbuf", "goom", "goom2k1", "icydemux", "id3demux", "imagefreeze", "interleave", "isomp4", "jack", "jpeg", "jpegformat", "lame", "level", "matroska", "monoscope", "mpg123", "mulaw", "multifile", "multipart", "navigationtest", "oss4", "ossaudio", "png", "pulseaudio", "replaygain", "rtp", "rtpmanager", "rtsp", "shapewipe", "shout2", "smpte", "soup", "spectrum", "speex", "taglib", "twolame", "udp", "video4linux2", "videobox", "videocrop", "videofilter", "videomixer", "vpx", "wavenc", "wavpack", "wavparse", "ximagesrc", "xingmux", "y4menc"],
+    "videoparsers": ["videoparsersbad"],
+    "windows": ["d3d11", "mediafoundation", "directsound"],
+    "macos": ["applemedia", "osxaudio"],
+    "deny_libs": ["avcodec", "avformat", "avutil", "avfilter", "avdevice", "swresample", "swscale", "x264", "x265", "openh264", "mad", "a52", "mpeg2"]
   }
 }

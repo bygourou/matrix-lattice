@@ -206,7 +206,7 @@ pass on a signed build; `xcrun stapler validate` passes after notarisation; the 
 `io.github.bygourou.lattice:` links open the app; the `Info.plist` has `LSMinimumSystemVersion`
 13.0 and the URL types.
 
-## Release bundles: GStreamer (D28) and updater (D29)
+## Release bundles: GStreamer (D28, D36) and updater (D29, off in v1 per D36)
 
 End users install nothing, so the Windows and macOS bundles carry the GStreamer runtime that the
 video player (`playbin`) needs. Opus needs no bundle: `opusic-sys` builds libopus from source
@@ -217,13 +217,13 @@ runner's copy of it, never committed:
 | File | What it is |
 |---|---|
 | `gstreamer.json` | GStreamer version (1.28.9, the latest stable on 2026-11-23) and the sha256 of each official installer, copied from the `.sha256sum` files on gstreamer.freedesktop.org. |
-| `overlay/{linux,windows,macos}.json` | `--features updater` build command (D29); Windows `resources`; macOS `frameworks` + `binariesDir`. `{{ROOT}}` = absolute path of `packaging/`. |
+| `overlay/{linux,windows,macos}.json` | Windows `resources`; macOS `frameworks` + `binariesDir`; Linux empty (v1 builds without `updater`, D36). `{{ROOT}}` = absolute path of `packaging/`. |
 | `tools/apply_overlay.py` | Merges an overlay into `packager.json` in place (runner only). |
 | `tools/install_gstreamer.py` | Downloads the pinned installer(s), refuses on a sha256 mismatch, installs, exports `PKG_CONFIG_PATH` and `PATH`. |
-| `tools/stage_gstreamer.py` | Copies the installed runtime to `packaging/stage/gstreamer` (ignored by git, see Gaps). |
-| `tools/check_bundle.py` | After packaging: fails if the installer/app lacks the runtime. |
+| `tools/stage_gstreamer.py` | Copies the allowed part of the installed runtime (`plugins` in `gstreamer.json`: core, base, good, parsers, OS decoders; no libav/ugly/x264/openh264, D36) to `packaging/stage/gstreamer` (ignored by git, see Gaps). |
+| `tools/check_bundle.py` | After packaging: fails if the installer/app lacks the runtime or carries a forbidden plugin/codec library. |
 
-- **Windows.** The whole runtime (all `bin/*.dll`, all `lib/gstreamer-1.0/*.dll`, `gst-plugin-scanner.exe`)
+- **Windows.** The allowed runtime (`bin/*.dll` minus the denied codec libraries, the allowed `lib/gstreamer-1.0/*.dll`, `gst-plugin-scanner.exe`)
   goes next to the exe through `resources` (NSIS and WiX place resources in the install root):
   DLLs in the root, plugins in `lib/gstreamer-1.0`, scanner in `libexec/gstreamer-1.0`. GLib takes the
   folder of `libgstreamer-1.0-0.dll` as the prefix unless it is named `bin` or `lib`, so the plugins are
@@ -236,8 +236,7 @@ runner's copy of it, never committed:
   cargo-packager does not rebuild), and ad-hoc signs the touched files. `macos.frameworks` copies
   the staged framework to `Contents/Frameworks`. `check_bundle.py macos` fails if the binary still links
   `/Library/Frameworks/...`, and runs `codesign --verify --deep --strict` when the build is signed.
-- **Linux.** The AppImage/deb/pacman build with `--features updater` too; the updater stays off at run time
-  without AppImage (D29, `platform::updater`).
+- **Linux.** The AppImage/deb/pacman build without `updater` in v1 (D36).
 
 Not verified (nothing here ran on Windows or macOS; the Linux machine ran only `py_compile`, the overlay
 merge and the file tests):
