@@ -187,6 +187,12 @@ impl State {
         self.can_redact = can_redact;
     }
 
+    /// Whether we may redact others' events (the value `set_can_redact` set).
+    #[cfg(test)]
+    pub fn can_redact(&self) -> bool {
+        self.can_redact
+    }
+
     /// The actions of `event` in this surface, with Unpin in place of Pin when the event is
     /// pinned in the room, and Remove on the others' messages when we may redact them.
     pub(super) fn actions_of(&self, event: &EventItem) -> Actions {
