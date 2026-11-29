@@ -9,7 +9,7 @@
 mod view;
 
 use std::fmt;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use iced::{Element, Subscription, Task, mouse};
 use lattice_core::api::crypto::{
@@ -17,7 +17,9 @@ use lattice_core::api::crypto::{
 };
 use lattice_core::api::rooms::RoomsEvt;
 use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
-use lattice_core::api::{Command, CryptoCmd, CryptoEvt, Event, MxcUri, RequestId};
+use lattice_core::api::{
+    Area, Command, CryptoCmd, CryptoEvt, Event, MxcUri, RequestId, SessionEvt,
+};
 
 use crate::app;
 use crate::app::accounts::AccountSummary;
@@ -31,6 +33,11 @@ const ROOM_LIST_KEY: &str = "shell.room_list_width";
 const RIGHT_PANEL_KEY: &str = "shell.right_panel_width";
 /// Settings key of the right panel's open state (this device, a bool).
 const RIGHT_PANEL_OPEN_KEY: &str = "lattice_right_panel_open";
+/// Prefix of the account setting that snoozes "Verify this device" for one device: the key is
+/// this prefix and the device ID, the value the Unix time in milliseconds the snooze ends.
+pub(crate) const VERIFY_SNOOZE_PREFIX: &str = "lattice_verify_device_later.";
+/// How long "Later" hides "Verify this device" (Element reminds again after two days).
+const VERIFY_SNOOZE_MS: u64 = 2 * 24 * 60 * 60 * 1000;
 
 /// Room list width at first use, and its limits, in logical pixels.
 const ROOM_LIST_DEFAULT: f32 = 320.0;
@@ -101,12 +108,45 @@ pub struct State {
     /// The own crypto state, once the core has sent it.
     crypto: Option<CryptoStatus>,
     toasts: Toasts<app::Message>,
-    /// The crypto banners dismissed with "Later", for the rest of this run.
+    /// The crypto banners dismissed with "Later", for the rest of this run. "Verify this device"
+    /// is not here: its "Later" is saved per device in `verify_snooze`.
     dismissed: Vec<Banner>,
+    /// The device ID of this session, from the sign-in or restore event.
+    device: Option<String>,
+    /// The saved snooze of "Verify this device" for this device.
+    verify_snooze: VerifySnooze,
     /// Commands waiting for the app to send them.
     outbox: Vec<Command>,
     /// Dialogs asked for, waiting for the app to open them.
     intents: Vec<Intent>,
+}
+
+/// The "Later" of "Verify this device" for this device, as saved in the account settings.
+/// The banner waits until the saved value is read: an unread value is not "no snooze".
+#[derive(Debug, Clone, Copy, Default)]
+struct VerifySnooze {
+    /// The read of the saved value was asked, and this request is not answered yet.
+    asked: Option<RequestId>,
+    /// The saved value is known (read, or its read failed, or "Later" was just pressed).
+    known: bool,
+    /// When the snooze ends, in Unix milliseconds.
+    until_ms: Option<u64>,
+}
+
+impl VerifySnooze {
+    /// Whether the banner may show at `now_ms`: the saved value is known and has run out.
+    fn allows(&self, now_ms: u64) -> bool {
+        self.known && self.until_ms.is_none_or(|until| now_ms >= until)
+    }
+}
+
+/// The Unix time now, in milliseconds.
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 /// A splitter drag in progress.
@@ -206,7 +246,8 @@ pub enum Message {
     OpenSettingsAt(SettingsSection),
     /// The button of a banner was pressed.
     BannerAction(Banner),
-    /// The "Later" button of a crypto banner was pressed: it stays hidden until the next launch.
+    /// The "Later" button of a crypto banner was pressed: it stays hidden until the next launch
+    /// ("Verify this device": two days, saved per device).
     DismissBanner(Banner),
     /// The close button of a toast was pressed.
     DismissToast(u64),
@@ -227,6 +268,8 @@ impl Default for State {
             crypto: None,
             toasts: Toasts::new(|id| app::Message::Shell(Message::DismissToast(id))),
             dismissed: Vec::new(),
+            device: None,
+            verify_snooze: VerifySnooze::default(),
             outbox: Vec::new(),
             intents: Vec::new(),
         }
@@ -292,6 +335,9 @@ impl State {
                 if let Some(intent) = banner.intent() {
                     self.intents.push(intent);
                 }
+            }
+            Message::DismissBanner(Banner::VerifySession) if self.device.is_some() => {
+                self.snooze_verify();
             }
             Message::DismissBanner(banner) => {
                 if !self.dismissed.contains(&banner) {
@@ -402,7 +448,75 @@ impl State {
                 self.offline = status.is_degraded();
             }
             Event::Crypto(CryptoEvt::Status(status)) => self.crypto = Some(*status),
+            Event::Session(
+                SessionEvt::Restored { account, .. } | SessionEvt::LoggedIn { account, .. },
+            ) => self.set_device(account.device_id.as_str()),
+            Event::Settings(
+                SettingsEvt::Value {
+                    key,
+                    level: SettingLevel::Account,
+                    value,
+                    ..
+                }
+                | SettingsEvt::Changed {
+                    key,
+                    level: SettingLevel::Account,
+                    value,
+                },
+            ) if self.verify_snooze_key().as_deref() == Some(key.as_str()) => {
+                self.verify_snooze.known = true;
+                self.verify_snooze.until_ms = value.as_ref().and_then(serde_json::Value::as_u64);
+            }
+            // A failed read must not hide the banner for good: no saved snooze.
+            Event::Error {
+                area: Area::Settings,
+                request: Some(request),
+                ..
+            } if self.verify_snooze.asked.as_ref() == Some(request) => {
+                self.verify_snooze.known = true;
+            }
             _ => {}
+        }
+    }
+
+    /// The account setting that holds the snooze of this device, once the device is known.
+    fn verify_snooze_key(&self) -> Option<String> {
+        self.device
+            .as_ref()
+            .map(|device| format!("{VERIFY_SNOOZE_PREFIX}{device}"))
+    }
+
+    /// Takes the device of the session and asks for its saved snooze.
+    fn set_device(&mut self, device: &str) {
+        if self.device.as_deref() == Some(device) {
+            return;
+        }
+        self.device = Some(device.to_owned());
+        self.verify_snooze = VerifySnooze::default();
+        if let Some(key) = self.verify_snooze_key() {
+            let request = RequestId::next();
+            self.verify_snooze.asked = Some(request);
+            self.outbox.push(Command::Settings(SettingsCmd::Get {
+                request,
+                key,
+                level: SettingLevel::Account,
+            }));
+        }
+    }
+
+    /// "Later" on "Verify this device": hides it for [`VERIFY_SNOOZE_MS`] and saves that for this
+    /// device in the account settings, so a restart keeps it hidden.
+    fn snooze_verify(&mut self) {
+        let until = now_ms().saturating_add(VERIFY_SNOOZE_MS);
+        self.verify_snooze.known = true;
+        self.verify_snooze.until_ms = Some(until);
+        if let Some(key) = self.verify_snooze_key() {
+            self.outbox.push(Command::Settings(SettingsCmd::Set {
+                request: RequestId::next(),
+                key,
+                level: SettingLevel::Account,
+                value: serde_json::json!(until),
+            }));
         }
     }
 
@@ -431,17 +545,29 @@ impl State {
 
     /// The banners to show, top to bottom: offline, then at most one crypto banner. The crypto
     /// banner is the first that applies: verify this device, set up recovery, enter the key.
+    /// No crypto banner is decided while the device or cross-signing state is still unknown.
     pub fn banners(&self) -> Vec<Banner> {
+        self.banners_at(now_ms())
+    }
+
+    /// [`State::banners`] at `now_ms` (Unix milliseconds), for the snooze of "Verify this device".
+    fn banners_at(&self, now_ms: u64) -> Vec<Banner> {
         let mut banners = Vec::new();
         if self.offline {
             banners.push(Banner::Offline);
         }
-        if let Some(crypto) = self
-            .crypto
-            .filter(|c| c.device != DeviceVerification::Unknown)
-        {
-            if crypto.device == DeviceVerification::Unverified {
-                banners.push(Banner::VerifySession);
+        if let Some(crypto) = self.crypto.filter(|c| {
+            c.device != DeviceVerification::Unknown
+                && c.cross_signing != CrossSigningStatus::Unknown
+        }) {
+            // Like Element: "verify" only when cross-signing is set up and this device is not
+            // signed by it. Without cross-signing the device cannot be verified.
+            if crypto.device == DeviceVerification::Unverified
+                && crypto.cross_signing == CrossSigningStatus::SetUp
+            {
+                if self.verify_snooze.allows(now_ms) {
+                    banners.push(Banner::VerifySession);
+                }
             } else if crypto.cross_signing == CrossSigningStatus::NotSetUp
                 || crypto.recovery == RecoveryStatus::Disabled
             {
@@ -532,6 +658,8 @@ impl State {
         self.drag = None;
         self.toasts = State::default().toasts;
         self.dismissed.clear();
+        self.device = None;
+        self.verify_snooze = VerifySnooze::default();
         self.outbox.clear();
         self.intents.clear();
     }
@@ -574,6 +702,38 @@ mod tests {
 
     fn event_crypto(status: CryptoStatus) -> Event {
         Event::Crypto(CryptoEvt::Status(status))
+    }
+
+    const DEVICE: &str = "DEVICE1";
+
+    /// The event of a session restored as `DEVICE`.
+    fn restored() -> Event {
+        Event::Session(SessionEvt::Restored {
+            request: RequestId::next(),
+            account: lattice_core::api::session::Account {
+                user_id: lattice_core::api::UserId::from("@me:example.org"),
+                device_id: lattice_core::api::DeviceId::from(DEVICE),
+                homeserver_url: "https://example.org".to_owned(),
+            },
+        })
+    }
+
+    /// The saved snooze of `DEVICE`, as the core answers the read (`None`: nothing saved).
+    fn snooze_value(until: Option<u64>) -> Event {
+        Event::Settings(SettingsEvt::Value {
+            request: RequestId::next(),
+            key: format!("{VERIFY_SNOOZE_PREFIX}{DEVICE}"),
+            level: SettingLevel::Account,
+            value: until.map(|until| serde_json::json!(until)),
+        })
+    }
+
+    /// A shell of a restored session whose saved snooze was read as `until`.
+    fn restored_state(until: Option<u64>) -> State {
+        let mut state = State::default();
+        state.on_event(&restored());
+        state.on_event(&snooze_value(until));
+        state
     }
 
     #[test]
@@ -825,7 +985,7 @@ mod tests {
 
     #[test]
     fn banners_verify_before_recovery() {
-        let mut state = State::default();
+        let mut state = restored_state(None);
         state.on_event(&event_crypto(crypto(
             DeviceVerification::Unverified,
             RecoveryStatus::Disabled,
@@ -833,22 +993,173 @@ mod tests {
         assert_eq!(state.banners(), vec![Banner::VerifySession]);
     }
 
-    #[test]
-    fn banner_later_hides_it_until_the_session_resets() {
-        let mut state = State::default();
-        let unverified = event_crypto(crypto(
+    fn unverified() -> Event {
+        event_crypto(crypto(
             DeviceVerification::Unverified,
             RecoveryStatus::Disabled,
-        ));
-        state.on_event(&unverified);
+        ))
+    }
+
+    #[test]
+    fn banner_later_snoozes_it_and_saves_that_for_this_device() {
+        let mut state = restored_state(None);
+        state.on_event(&unverified());
+        let now = now_ms();
+        assert_eq!(state.banners_at(now), vec![Banner::VerifySession]);
+        state.take_outbox();
+
         let _ = state.update(Message::DismissBanner(Banner::VerifySession));
+
+        assert!(state.banners_at(now).is_empty());
+        // A new status keeps it hidden, and it comes back when the snooze has run out.
+        state.on_event(&unverified());
+        assert!(state.banners_at(now).is_empty());
+        assert_eq!(
+            state.banners_at(now + VERIFY_SNOOZE_MS + 1_000),
+            vec![Banner::VerifySession]
+        );
+        let sent = state.take_outbox();
+        let [
+            Command::Settings(SettingsCmd::Set {
+                key, level, value, ..
+            }),
+        ] = sent.as_slice()
+        else {
+            panic!("one account setting is saved: {sent:?}");
+        };
+        assert_eq!(key, &format!("{VERIFY_SNOOZE_PREFIX}{DEVICE}"));
+        assert_eq!(*level, SettingLevel::Account);
+        assert!(value.as_u64().is_some_and(|until| until > now));
+    }
+
+    #[test]
+    fn banner_later_survives_a_restart() {
+        let mut first = restored_state(None);
+        first.on_event(&unverified());
+        let _ = first.update(Message::DismissBanner(Banner::VerifySession));
+        let Some(Command::Settings(SettingsCmd::Set { value, .. })) = first.take_outbox().pop()
+        else {
+            panic!("the snooze is saved");
+        };
+
+        // The next run: a new shell reads the saved value.
+        let mut second = State::default();
+        second.on_event(&restored());
+        second.on_event(&unverified());
+        second.on_event(&snooze_value(value.as_u64()));
+        assert!(second.banners().is_empty());
+    }
+
+    #[test]
+    fn restored_session_asks_for_its_saved_snooze() {
+        let mut state = State::default();
+        state.on_event(&restored());
+        let sent = state.take_outbox();
+        assert!(matches!(
+            sent.as_slice(),
+            [Command::Settings(SettingsCmd::Get { key, level: SettingLevel::Account, .. })]
+                if key == &format!("{VERIFY_SNOOZE_PREFIX}{DEVICE}")
+        ));
+    }
+
+    #[test]
+    fn verify_banner_waits_for_the_saved_snooze() {
+        let mut state = State::default();
+        state.on_event(&restored());
+        state.on_event(&unverified());
+        // The saved value is not read yet: not decided, so no banner.
         assert!(state.banners().is_empty());
-        // A new status keeps it hidden; a new session shows it again.
-        state.on_event(&unverified);
+        state.on_event(&snooze_value(None));
+        assert_eq!(state.banners(), vec![Banner::VerifySession]);
+    }
+
+    #[test]
+    fn verify_banner_shows_when_the_saved_snooze_cannot_be_read() {
+        let mut state = State::default();
+        state.on_event(&restored());
+        let request = match state.take_outbox().pop() {
+            Some(Command::Settings(SettingsCmd::Get { request, .. })) => request,
+            other => panic!("a read was expected: {other:?}"),
+        };
+        state.on_event(&unverified());
+        state.on_event(&Event::Error {
+            area: Area::Settings,
+            request: Some(request),
+            kind: lattice_core::api::ErrorKind::Other(String::new()),
+        });
+        assert_eq!(state.banners(), vec![Banner::VerifySession]);
+    }
+
+    #[test]
+    fn snooze_of_another_device_does_not_hide_this_one() {
+        let mut state = State::default();
+        state.on_event(&restored());
+        state.on_event(&Event::Settings(SettingsEvt::Value {
+            request: RequestId::next(),
+            key: format!("{VERIFY_SNOOZE_PREFIX}OTHER"),
+            level: SettingLevel::Account,
+            value: Some(serde_json::json!(u64::MAX)),
+        }));
+        state.on_event(&unverified());
+        assert!(
+            state.banners().is_empty(),
+            "this device's value is not read yet"
+        );
+        state.on_event(&snooze_value(None));
+        assert_eq!(state.banners(), vec![Banner::VerifySession]);
+    }
+
+    #[test]
+    fn verify_banner_goes_when_the_device_gets_verified() {
+        let mut state = restored_state(None);
+        state.on_event(&unverified());
+        assert_eq!(state.banners(), vec![Banner::VerifySession]);
+        // Verified from another device: the core sends the new status, the banner goes at once.
+        state.on_event(&event_crypto(crypto(
+            DeviceVerification::Verified,
+            RecoveryStatus::Enabled,
+        )));
+        assert!(state.banners().is_empty());
+    }
+
+    #[test]
+    fn verified_device_never_shows_the_verify_banner() {
+        let mut state = restored_state(None);
+        state.on_event(&event_crypto(crypto(
+            DeviceVerification::Verified,
+            RecoveryStatus::Enabled,
+        )));
+        assert!(state.banners().is_empty());
+    }
+
+    #[test]
+    fn verify_banner_needs_cross_signing_set_up() {
+        let mut state = restored_state(None);
+        for cross_signing in [CrossSigningStatus::Unknown, CrossSigningStatus::NotSetUp] {
+            state.on_event(&event_crypto(CryptoStatus {
+                cross_signing,
+                ..crypto(DeviceVerification::Unverified, RecoveryStatus::Unknown)
+            }));
+            assert!(
+                !state.banners().contains(&Banner::VerifySession),
+                "cross-signing {cross_signing:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn banner_later_of_recovery_hides_it_until_the_session_resets() {
+        let mut state = State::default();
+        let disabled = event_crypto(crypto(
+            DeviceVerification::Verified,
+            RecoveryStatus::Disabled,
+        ));
+        state.on_event(&disabled);
+        let _ = state.update(Message::DismissBanner(Banner::SetUpRecovery));
         assert!(state.banners().is_empty());
         state.reset_session();
-        state.on_event(&unverified);
-        assert_eq!(state.banners(), vec![Banner::VerifySession]);
+        state.on_event(&disabled);
+        assert_eq!(state.banners(), vec![Banner::SetUpRecovery]);
     }
 
     #[test]
