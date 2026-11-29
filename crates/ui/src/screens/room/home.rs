@@ -4,8 +4,8 @@
 //! room. Each button sends its message; the room view turns it into the intent the room list's
 //! compose menu asks for. Colours and sizes come from the active tokens.
 
-use iced::alignment::Horizontal;
-use iced::widget::{column, container, image, row, text};
+use iced::alignment::{Horizontal, Vertical};
+use iced::widget::{Space, column, container, image, row, stack, text};
 use iced::{Background, Border, Color, Element, Length};
 use lattice_core::api::{MxcUri, UserId};
 
@@ -147,33 +147,38 @@ fn action<'a, M: Clone + 'a>(icon_kind: Icon, label: &str, on_press: M) -> Eleme
     .spacing(tokens.space.x3)
     .align_x(Horizontal::Center);
 
-    let tile = iced::widget::button(
-        container(content)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center(Length::Fill),
-    )
-    .width(Length::Fixed(BUTTON_WIDTH))
-    .height(Length::Fixed(BUTTON_HEIGHT))
-    .padding([tokens.space.x2, tokens.space.x4])
-    .on_press(on_press)
-    .style(move |_: &iced::Theme, status| {
-        let background = match status {
-            iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed => {
-                hovered
+    // At least BUTTON_HEIGHT high, but it grows with its text at a large font scale: the stack
+    // is as tall as its tallest layer, so the label is never clipped.
+    let sizing = Space::new()
+        .width(Length::Fill)
+        .height(Length::Fixed(BUTTON_HEIGHT));
+    let body = container(content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_y(Vertical::Center);
+    let tile = iced::widget::button(stack![sizing, body])
+        .width(Length::Fixed(BUTTON_WIDTH))
+        .height(Length::Shrink)
+        .padding([tokens.space.x2, tokens.space.x4])
+        .on_press(on_press)
+        .style(move |_: &iced::Theme, status| {
+            let background =
+                match status {
+                    iced::widget::button::Status::Hovered
+                    | iced::widget::button::Status::Pressed => hovered,
+                    iced::widget::button::Status::Active
+                    | iced::widget::button::Status::Disabled => rest,
+                };
+            iced::widget::button::Style {
+                background: Some(Background::Color(background)),
+                text_color,
+                border: Border {
+                    radius: radius.into(),
+                    ..Border::default()
+                },
+                ..iced::widget::button::Style::default()
             }
-            iced::widget::button::Status::Active | iced::widget::button::Status::Disabled => rest,
-        };
-        iced::widget::button::Style {
-            background: Some(Background::Color(background)),
-            text_color,
-            border: Border {
-                radius: radius.into(),
-                ..Border::default()
-            },
-            ..iced::widget::button::Style::default()
-        }
-    });
+        });
 
     button::labelled(tile, label)
 }
