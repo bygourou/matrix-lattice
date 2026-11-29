@@ -24,6 +24,7 @@ Electron and no web view.
 - Save a message, message logger, and blur media until you choose to show it.
 - Anonymise uploads by removing their metadata (EXIF) before sending.
 - Text replace and autocorrect while you type.
+- Export a chat to HTML, plain text or JSON, with a date range and its attachments.
 
 ### Rooms & spaces
 
@@ -50,7 +51,8 @@ Electron and no web view.
 - Camera and screen share (a monitor or a window).
 - Call lobby to choose microphone, speaker and camera before joining.
 - Call banner in the room with Join, and an incoming-call toast with Join and Decline.
-- Ringtone for a direct-message call.
+- Ringtone for a direct-message call; a muted room does not ring.
+- 1:1 voice and video calls with clients that use the classic Matrix call events.
 - Spotlight layout with pinning, and a picture-in-picture card while you browse other rooms.
 
 ### Customisation and mods
