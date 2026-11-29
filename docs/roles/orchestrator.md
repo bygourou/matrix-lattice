@@ -85,7 +85,10 @@ Done when: <acceptance bullets>
 Give exact names (types, fields, functions) when you have them: the less the implementer
 has to decide, the less it deviates.
 
-## Load limits (2026-11-29)
-- At most 5 lanes at once (quota and the 2 build slots); queued lanes start as others finish.
-- Sonnet only for root causes, design judgement and pilots; everything else Haiku.
-- After each merge: `tools/prune-targets` (builds refuse under 20 GB free).
+## Load (2026-11-29): what costs, to weigh when scheduling
+- The 5-hour quota stops every agent at once; many parallel Sonnet lanes reach it sooner. Around 5
+  lanes kept progress steady on this machine; more is fine when they are light (Haiku, little building).
+- The 2 build slots: past ~5 building lanes, checks wait longer than they run.
+- Sonnet costs ~20x Haiku: it pays off for root causes, design judgement and pilots.
+- Disk: each worktree's target grows to 10-50 GB and builds refuse under 20 GB free; `tools/prune-targets`
+  after merges keeps headroom.
