@@ -24,7 +24,14 @@ while [ $# -gt 0 ]; do
 done
 [ ${#branches[@]} -gt 0 ] || { echo "usage: tools/merge-lane <branch>... [--no-check] [--crates \"..\"]" >&2; exit 2; }
 [ "$(git branch --show-current)" = main ] || { echo "run from the main checkout on main" >&2; exit 2; }
-[ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "main has uncommitted changes" >&2; exit 2; }
+# Uncommitted files are allowed (testers write plan/live-qa reports on main) as long as no branch touches them.
+dirty=$(git diff --name-only HEAD)
+if [ -n "$dirty" ]; then
+  for b in "${branches[@]}"; do
+    clash=$(comm -12 <(printf '%s\n' "$dirty" | sort) <(git diff --name-only "HEAD...$b" | sort))
+    [ -z "$clash" ] || { echo "uncommitted changes on main overlap $b:" >&2; echo "$clash" >&2; exit 2; }
+  done
+fi
 
 start=$(git rev-parse HEAD)
 union() { # file: drop conflict markers, keep both sides, dedupe repeated comment lines
@@ -66,15 +73,19 @@ for b in "${branches[@]}"; do
     else hard+=("$f"); fi
   done
   if [ ${#hard[@]} -gt 0 ]; then
-    git add -A -- i18n plan crates/ui/src/i18n 2>/dev/null
+    for f in $(git diff --name-only --diff-filter=U); do [[ " ${hard[*]} " == *" $f "* ]] || git add -- "$f"; done
     echo "CONFLICT merging $b, resolve by hand: ${hard[*]}"; exit 1
   fi
   python3 tools/import_element_i18n.py >/dev/null || { echo "FAIL i18n import"; exit 1; }
-  git add -A && git commit -q --no-edit && echo "merged $b (mechanical conflicts resolved)"
+  # Stage only the merge's own files and the regenerated translations (never a tester's dirty report).
+  git add -u -- $(git diff --name-only --diff-filter=U) i18n crates/ui/src/i18n
+  git add -- i18n crates/ui/src/i18n
+  git commit -q --no-edit && echo "merged $b (mechanical conflicts resolved)"
 done
 if git grep -qn '^<<<<<<< ' -- . ':!reference'; then echo "FAIL conflict markers left:"; git grep -ln '^<<<<<<< '; exit 1; fi
 python3 tools/import_element_i18n.py >/dev/null
-if [ -n "$(git status --porcelain --untracked-files=no)" ]; then git add -A && git commit -qm "i18n: regenerate after merge"; fi
+git add -- i18n crates/ui/src/i18n
+git diff --cached --quiet || git commit -qm "i18n: regenerate after merge"
 python3 tools/import_element_i18n.py --check | tail -1
 
 [ "$check" = 1 ] || exit 0
