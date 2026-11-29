@@ -17,20 +17,23 @@ mod header;
 mod row;
 mod space_picker;
 
+use iced::alignment::{Horizontal, Vertical};
 use iced::keyboard::{self, Key, Modifiers, key::Named};
-use iced::widget::{column, container, text};
+use iced::widget::{Row, column, container, text};
 use iced::{Element, Length, Point, Subscription, Task};
 use lattice_core::api::rooms::{
-    RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd, UnreadThreadRoom,
+    RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd, SyncStatus, UnreadThreadRoom,
 };
-use lattice_core::api::{Area, Command, Event, ListDiff, RequestId, RoomId, RoomsEvt};
+use lattice_core::api::{Area, Command, Event, ListDiff, RequestId, RoomId, RoomsEvt, SessionEvt};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, MenuItem, RoomListTarget, RoomTarget};
 use crate::screens::extras::streamer;
 use crate::t;
+use crate::theme;
 use crate::widgets::menu::{self, ContextMenuState, Item, Menu};
 use crate::widgets::modal;
+use crate::widgets::spinner;
 use crate::widgets::time;
 use crate::widgets::virtual_list::{self, State as ListState};
 
@@ -76,6 +79,8 @@ pub struct State {
     space_picker: Option<space_picker::SpacePicker>,
     /// The rooms with unread threads (the `UnreadThreads` list): their row shows a dot.
     unread_threads: Vec<UnreadThreadRoom>,
+    /// The sync is running but the server has not answered yet: an empty list says "Syncing…".
+    syncing: bool,
 }
 
 impl Default for State {
@@ -98,6 +103,7 @@ impl Default for State {
             developer_mode: false,
             space_picker: None,
             unread_threads: Vec::new(),
+            syncing: false,
         }
     }
 }
@@ -425,6 +431,19 @@ impl State {
     /// Applies a core event: the answers the "Add to space" dialog waits for. The room list
     /// changes otherwise only through its stream.
     pub fn on_event(&mut self, event: &Event) {
+        match event {
+            Event::Rooms(RoomsEvt::SyncState(status)) => match status {
+                SyncStatus::Connecting => self.syncing = true,
+                // Offline, stalled or failed: the wait goes on, the shell's bar says why.
+                SyncStatus::Offline | SyncStatus::Stalled | SyncStatus::Error { .. } => {}
+                SyncStatus::Running | SyncStatus::Idle => self.syncing = false,
+            },
+            Event::Rooms(RoomsEvt::RoomListLoaded)
+            | Event::Session(SessionEvt::LoggedOut { .. }) => {
+                self.syncing = false;
+            }
+            _ => {}
+        }
         let Some(pending) = self
             .space_picker
             .as_ref()
@@ -590,7 +609,12 @@ impl State {
                 extra_chips,
                 title,
             ),
-            container(rows).height(Length::Fill)
+            container(if self.syncing && self.list.items().is_empty() {
+                syncing_placeholder()
+            } else {
+                rows
+            })
+            .height(Length::Fill)
         ]
         .height(Length::Fill)
         .into();
@@ -697,6 +721,29 @@ fn has_thread(threads: &[UnreadThreadRoom], room: &RoomId) -> bool {
     threads.iter().any(|thread| thread.room == *room)
 }
 
+/// What an empty list shows while the first sync response is awaited: a spinner and "Syncing…".
+fn syncing_placeholder<'a>() -> Element<'a, app::Message> {
+    let tokens = theme::active();
+    container(
+        Row::with_children([
+            spinner::spinner_static(SYNCING_SPINNER),
+            text(t!("rel-res-syncing"))
+                .size(tokens.font.size_body_md)
+                .color(tokens.colors.text_secondary)
+                .into(),
+        ])
+        .spacing(tokens.space.x2)
+        .align_y(Vertical::Center),
+    )
+    .width(Length::Fill)
+    .padding(tokens.space.x4)
+    .align_x(Horizontal::Center)
+    .into()
+}
+
+/// Size of the spinner of the syncing placeholder, in logical pixels.
+const SYNCING_SPINNER: f32 = 16.0;
+
 /// Whether to ask for more rooms: the list is not empty, its visible rows end within
 /// [`LOAD_MORE_MARGIN`] of its end, and no request was made for this length (`last`).
 fn wants_more(visible_end: usize, len: usize, last: Option<usize>) -> bool {
@@ -796,6 +843,38 @@ mod tests {
     /// The ID of the selected room, as text.
     fn selected(state: &State) -> Option<&str> {
         state.selected.as_ref().map(RoomId::as_str)
+    }
+
+    fn sync_state(status: SyncStatus) -> Event {
+        Event::Rooms(RoomsEvt::SyncState(status))
+    }
+
+    #[test]
+    fn connecting_marks_the_list_syncing_until_the_first_response() {
+        let mut state = State::default();
+        assert!(!state.syncing);
+        state.on_event(&sync_state(SyncStatus::Connecting));
+        assert!(state.syncing);
+        // Trouble does not end the wait; a response does.
+        state.on_event(&sync_state(SyncStatus::Stalled));
+        state.on_event(&sync_state(SyncStatus::Error {
+            message: "boom".to_owned(),
+            retry_in_ms: None,
+        }));
+        assert!(state.syncing);
+        state.on_event(&sync_state(SyncStatus::Running));
+        assert!(!state.syncing);
+    }
+
+    #[test]
+    fn logout_and_idle_end_the_syncing_mark() {
+        let mut state = State::default();
+        state.on_event(&sync_state(SyncStatus::Connecting));
+        state.on_event(&sync_state(SyncStatus::Idle));
+        assert!(!state.syncing);
+        state.on_event(&sync_state(SyncStatus::Connecting));
+        state.on_event(&Event::Session(SessionEvt::LoggedOut { request: None }));
+        assert!(!state.syncing);
     }
 
     #[test]

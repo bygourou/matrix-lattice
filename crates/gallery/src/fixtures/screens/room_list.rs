@@ -17,7 +17,7 @@ pub fn rooms(fixture: &str) -> Vec<RoomSummary> {
     let now = now_ms();
     match fixture {
         "long" => (0..500).map(|index| long_room(index, now)).collect(),
-        "empty" => Vec::new(),
+        "empty" | "syncing" => Vec::new(),
         _ => default_rooms(now),
     }
 }
