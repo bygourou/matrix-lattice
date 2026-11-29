@@ -3,7 +3,7 @@
 All notable changes to Lattice are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased - v1.0.0]
+## [1.0.0] - unreleased
 
 The first release of Lattice, a native Matrix client for Windows, macOS and Linux. It has no
 Electron and no web view.
