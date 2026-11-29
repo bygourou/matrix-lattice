@@ -200,6 +200,24 @@ impl State {
         self.previews.set_enabled(self.previews_on());
     }
 
+    /// Tells the tiles the members of the open room: the names of who removed a message.
+    pub fn set_member_names(&mut self, members: &[Member]) {
+        self.member_names = members
+            .iter()
+            .filter_map(|member| {
+                member
+                    .display_name
+                    .as_ref()
+                    .map(|name| (member.id.as_str().to_owned(), name.clone()))
+            })
+            .collect();
+    }
+
+    /// Records a crypto event for the verification request cards.
+    pub fn on_crypto(&mut self, evt: &CryptoEvt) {
+        self.requests.on_crypto(evt);
+    }
+
     /// Whether link previews are drawn: on in the account settings, allowed by the room (the
     /// answer is known), and in an unencrypted room or with the E2EE setting on.
     pub(super) fn previews_on(&self) -> bool {

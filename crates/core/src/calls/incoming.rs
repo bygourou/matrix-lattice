@@ -10,6 +10,7 @@ use std::time::Duration;
 use matrix_sdk::Client;
 use matrix_sdk::Room;
 use matrix_sdk::event_handler::EventHandlerDropGuard;
+use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::ruma::events::{AnySyncStateEvent, AnySyncTimelineEvent};
 use matrix_sdk::ruma::serde::Raw;
 use serde::Deserialize;
@@ -188,6 +189,17 @@ fn is_member_event(raw: &Raw<AnySyncStateEvent>) -> bool {
     matches!(raw.get_field::<String>("type"), Ok(Some(kind)) if kind == MEMBER_EVENT_TYPE)
 }
 
+/// Whether the user muted `room`: a muted room does not ring, but its call still shows in the room.
+/// Read from the same push rules the notifications follow.
+async fn is_muted(room: &Room) -> bool {
+    room.client()
+        .notification_settings()
+        .await
+        .get_user_defined_room_notification_mode(room.room_id())
+        .await
+        == Some(RoomNotificationMode::Mute)
+}
+
 /// Sends the decline of `notification` to `room`: a room event that points at the notification.
 pub(crate) async fn send_decline(room: &Room, notification: &EventId) -> Result<(), CallsError> {
     let content = json!({
@@ -327,7 +339,7 @@ impl Shared {
         let now = (self.clock)();
         let sent = sent_at(notice.sender_ts, event.origin_server_ts);
         let ends = sent.saturating_add(notice.lifetime_ms);
-        if ends <= now || self.in_call(&room_id) {
+        if ends <= now || self.in_call(&room_id) || is_muted(room).await {
             return;
         }
         let Some(call) = self.read_call(room, now).await else {
@@ -575,6 +587,56 @@ mod tests {
                 expires_at_ms: base + 90_000,
             }
         );
+    }
+
+    /// Account data with the server's default push rules and a mute override for `ROOM`.
+    fn muted_room_account() -> Value {
+        let mut global = serde_json::to_value(matrix_sdk::ruma::push::Ruleset::server_default(
+            matrix_sdk::ruma::user_id!("@alice:localhost"),
+        ))
+        .expect("the default rules serialize");
+        let overrides = global
+            .get_mut("override")
+            .and_then(Value::as_array_mut)
+            .expect("the default rules have overrides");
+        overrides.push(json!({
+            "rule_id": ROOM,
+            "default": false,
+            "enabled": true,
+            "conditions": [{"kind": "event_match", "key": "room_id", "pattern": ROOM}],
+            "actions": [],
+        }));
+        json!({"type": "m.push_rules", "content": {"global": global}})
+    }
+
+    #[tokio::test]
+    async fn no_ringing_in_a_muted_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx_in(&dir);
+        let mut events = ctx.subscribe_events();
+        let server = MatrixMockServer::new().await;
+        let (client, _room) =
+            alice_room(&server, vec![bob_joins_call("$bob-member", now_ms())]).await;
+        let base = now_ms();
+        let _incoming = start_at(&ctx, &client, base);
+
+        // The mute comes first, in its own sync, so the ring is judged against it.
+        let mut mute = sync_answer(Vec::new(), Vec::new(), false);
+        mute["account_data"] = json!({"events": [muted_room_account()]});
+        serve_sync(&server, &client, mute).await;
+        serve_sync(
+            &server,
+            &client,
+            timeline(vec![notification(
+                "$ring",
+                BOB,
+                base,
+                ring_content("ring", base, 90_000),
+            )]),
+        )
+        .await;
+
+        assert_quiet(&mut events);
     }
 
     #[tokio::test]

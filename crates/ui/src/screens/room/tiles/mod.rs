@@ -18,6 +18,7 @@ mod message;
 mod notice;
 mod poll;
 mod quote_card;
+mod request;
 mod rich;
 mod state;
 mod summary;
@@ -38,7 +39,9 @@ use std::time::{Duration, Instant};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{Column, container, image as picture, mouse_area, row, stack, text};
 use iced::{Background, Border, ContentFit, Element, Length, Subscription, Task};
+use lattice_core::api::crypto::CryptoEvt;
 use lattice_core::api::media::MediaRef;
+use lattice_core::api::rooms::Member;
 use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{
     CallNotice, EventItem, EventKey, FileInfo as CoreFileInfo, LiveLocationInfo, MembershipKind,
@@ -106,6 +109,11 @@ pub struct State {
     room_previews: Option<bool>,
     /// Whether the room is encrypted. Set by the room view. Reset by `clear`.
     encrypted: bool,
+    /// The display names of the open room's members, by user ID: the names of who removed a
+    /// message. Set by the app with the member list.
+    member_names: HashMap<String, String>,
+    /// The verification requests seen: what their cards show.
+    requests: request::Requests,
     /// The upload of the attachments being sent, by local echo: bytes sent (never more than the
     /// total) and bytes total.
     uploads: HashMap<EventKey, (u64, u64)>,
@@ -696,14 +704,17 @@ fn call_line(event: &EventItem, notice: CallNotice) -> String {
 
 /// The text of an event drawn as a notice: its line and its optional detail. `None` for the
 /// messages, which `message` draws.
-fn notice_text(event: &EventItem) -> Option<(String, Option<String>)> {
+fn notice_text(
+    event: &EventItem,
+    names: &HashMap<String, String>,
+) -> Option<(String, Option<String>)> {
     let notice = match &event.content {
         TimelineContent::Message(_)
         | TimelineContent::Sticker { .. }
         | TimelineContent::Poll(_) => {
             return None;
         }
-        TimelineContent::Redacted => (redacted_line(event), None),
+        TimelineContent::Redacted => (redacted_line(event, names), None),
         TimelineContent::UnableToDecrypt { reason, cause } => notice::utd(cause, reason),
         TimelineContent::Membership(_)
         | TimelineContent::ProfileChange(_)
@@ -721,7 +732,7 @@ fn notice_text(event: &EventItem) -> Option<(String, Option<String>)> {
 
 /// The line of a redacted event, in Element's wording. "Message deleted" when no redaction is
 /// known, or when the sender removed it without a reason. Otherwise who removed it, and the reason.
-fn redacted_line(event: &EventItem) -> String {
+fn redacted_line(event: &EventItem, names: &HashMap<String, String>) -> String {
     let Some(redaction) = &event.redaction else {
         return t!("w6-tile-redacted");
     };
@@ -732,6 +743,7 @@ fn redacted_line(event: &EventItem) -> String {
             let who = redaction
                 .by_name
                 .as_deref()
+                .or_else(|| names.get(redaction.by.as_str()).map(String::as_str))
                 .unwrap_or(redaction.by.as_str());
             match reason {
                 Some(reason) => t!(

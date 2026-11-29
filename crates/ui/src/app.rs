@@ -1228,6 +1228,7 @@ impl App {
                 if self.right_panel.room() == Some(&room) {
                     self.want_avatars(list_avatars(&diff));
                     self.right_panel.on_members(diff);
+                    self.room.tiles.set_member_names(self.right_panel.members());
                 }
                 Task::none()
             }
