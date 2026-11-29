@@ -334,6 +334,8 @@ impl State {
         self.pinned.clear();
         self.pinned_request = None;
         self.actions.set_pinned(HashSet::new());
+        self.permissions_request = None;
+        self.actions.set_can_redact(false);
         self.tiles.clear();
         self.actions.forget_room();
         self.refresh_derived();
