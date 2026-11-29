@@ -124,7 +124,8 @@ fn answer_to_older_toggle_is_ignored() {
     let _ = state.update(Message::Toggle(FeatureId::HideRoom, true));
     let (first, _, _) = only_set(&mut state);
     let _ = state.update(Message::Toggle(FeatureId::Themes, true));
-    let _ = only_set(&mut state);
+    // The Themes mod reads its list as soon as its switch is on, with the SetFeature.
+    let _ = state.take_outbox();
     state.on_event(&Event::Extras(ExtrasEvt::Features {
         request: Some(first),
         enabled: vec![FeatureId::HideRoom],
@@ -741,4 +742,80 @@ fn shows_latest_chip_needs_feature_on_and_latest_not_hidden() {
     assert!(state.shows_latest_chip());
     state.on_event(&features(&[]));
     assert!(!state.shows_latest_chip());
+}
+
+/// A user theme that paints the canvas, `enabled` or not.
+fn stored_theme(enabled: bool) -> lattice_core::api::extras::StoredTheme {
+    lattice_core::api::extras::StoredTheme {
+        id: "user-a".to_owned(),
+        name: "Mine".to_owned(),
+        enabled,
+        bundled: false,
+        json: lattice_core::api::extras::ThemeText(
+            r##"{"id":"user-a","name":"Mine","overrides":[{"token":"cpd-color-bg-canvas-default","value":"#111"}]}"##
+                .to_owned(),
+        ),
+        background: None,
+    }
+}
+
+/// Regression: the Themes switch applied at once, so the core's answer found the set already
+/// changed, the Themes mod was never told, and no theme applied until the next start.
+#[test]
+fn themes_switched_on_live_apply_their_themes() {
+    let light = crate::theme::Tokens::light();
+    let mut state = loaded();
+    let _ = state.update(Message::Toggle(FeatureId::Themes, true));
+    // The mod reads its list at once; the core answers it, and the answer to the switch follows.
+    let request = match state.take_outbox().as_slice() {
+        [
+            Command::Extras(ExtrasCmd::SetFeature { request, .. }),
+            Command::Extras(ExtrasCmd::GetThemes { .. }),
+        ] => *request,
+        other => panic!("expected SetFeature then GetThemes, got {other:?}"),
+    };
+    state.on_event(&Event::Extras(ExtrasEvt::Features {
+        request: Some(request),
+        enabled: vec![FeatureId::Themes],
+    }));
+    state.on_event(&Event::Extras(ExtrasEvt::Themes {
+        request: None,
+        themes: vec![stored_theme(true)],
+    }));
+    assert!(state.themed(light.clone()) != light);
+    assert!(state.take_intents().contains(&Intent::ThemeChanged));
+
+    // Switching the feature off drops the applied themes at once.
+    let _ = state.update(Message::Toggle(FeatureId::Themes, false));
+    assert_eq!(state.themed(light.clone()), light);
+    assert!(state.take_intents().contains(&Intent::ThemeChanged));
+}
+
+/// A switch whose revert fails leaves the set unknown: the applied themes stop.
+#[test]
+fn themes_stop_when_the_features_become_unknown() {
+    let light = crate::theme::Tokens::light();
+    let mut state = loaded();
+    state.on_event(&features(&[FeatureId::Themes]));
+    state.on_event(&Event::Extras(ExtrasEvt::Themes {
+        request: None,
+        themes: vec![stored_theme(true)],
+    }));
+    assert!(state.themed(light.clone()) != light);
+    let _ = state.take_outbox();
+    let _ = state.update(Message::Toggle(FeatureId::HideRoom, true));
+    let (request, _, _) = only_set(&mut state);
+    let error = |request| Event::Error {
+        area: Area::Extras,
+        request: Some(request),
+        kind: lattice_core::api::ErrorKind::Network,
+    };
+    state.on_event(&error(request));
+    let refetch = match state.take_outbox().as_slice() {
+        [Command::Extras(ExtrasCmd::GetFeatures { request })] => *request,
+        other => panic!("expected one GetFeatures, got {other:?}"),
+    };
+    state.on_event(&error(refetch));
+    assert!(state.features.is_none());
+    assert_eq!(state.themed(light.clone()), light);
 }

@@ -151,26 +151,14 @@ impl State {
                 }
                 let status_on = self.is_enabled(FeatureId::StatusControl);
                 let ghost_on = self.ghost_mode_on();
-                let autocorrect_on = self.autocorrect_on();
-                let themes_on = self.is_enabled(FeatureId::Themes);
-                let text_replace_on = self.is_enabled(FeatureId::TextReplace);
+                let mods_before = self.mod_features();
                 self.features = Some(enabled.iter().copied().collect());
                 self.ghost_on = enabled.contains(&FeatureId::GhostMode);
                 self.ghost_known = true;
                 self.streamer_known = true;
                 self.leave_unavailable_page();
                 self.presence_feature_changed(status_on, ghost_on);
-                if self.autocorrect_on() != autocorrect_on {
-                    self.autocorrect.feature_changed(self.autocorrect_on());
-                }
-                if self.is_enabled(FeatureId::Themes) != themes_on {
-                    self.themes
-                        .feature_changed(self.is_enabled(FeatureId::Themes));
-                }
-                if self.is_enabled(FeatureId::TextReplace) != text_replace_on {
-                    self.text_replace
-                        .feature_changed(self.is_enabled(FeatureId::TextReplace));
-                }
+                self.sync_mod_features(mods_before);
             }
             // Only the latest request's answer applies (the read of the session, then each
             // change), as for the sections and the status mode. A push only applies while no
@@ -302,7 +290,9 @@ impl State {
                 if self.reverting {
                     // The refetch failed too: the switches can't be trusted, show them as
                     // loading until the core pushes the set again.
+                    let mods_before = self.mod_features();
                     self.features = None;
+                    self.sync_mod_features(mods_before);
                     self.pending = None;
                     self.reverting = false;
                     return;

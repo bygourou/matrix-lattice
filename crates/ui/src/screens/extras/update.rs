@@ -557,6 +557,7 @@ impl State {
         // The switches are disabled until the set is loaded.
         let status_was_on = self.is_enabled(FeatureId::StatusControl);
         let ghost_was_on = self.ghost_mode_on();
+        let mods_before = self.mod_features();
         let Some(set) = self.features.as_mut() else {
             return;
         };
@@ -565,6 +566,9 @@ impl State {
         } else {
             set.remove(&feature);
         }
+        // The switch shows at once, so the mods learn of it now: the core's answer finds the set
+        // already changed and would not tell them.
+        self.sync_mod_features(mods_before);
         if feature == FeatureId::GhostMode {
             self.ghost_on = enabled;
         }
