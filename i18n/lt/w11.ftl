@@ -345,6 +345,7 @@ w11-devtools-json-label = JSON
 w11-user-menu-feedback = Atsiliepimai
 w11-feedback-title = Atsiliepimai
 w11-sign-out-cancel = Atšaukti
+w11-recovery-restoring = Raktų atkūrimas iš atsarginės kopijos
 w11-slash-confetti = Siunčia pateiktą žinutę su konfeti
 w11-slash-fireworks = Siunčia pateiktą žinutę su fejerverkais
 w11-slash-rainfall = Siunčia pateiktą žinutę su lietumi
