@@ -123,6 +123,7 @@ fn logout_while_joining_ignores_the_late_join() {
     let _ = app.update(core_event(Event::Session(SessionEvt::SoftLogout {
         request: None,
         account: account(),
+        oidc: false,
     })));
     assert_eq!(app.screen, Screen::Auth);
     assert_eq!(app.overlay, None);

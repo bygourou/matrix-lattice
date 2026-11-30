@@ -480,7 +480,8 @@ pub enum CryptoEvt {
         /// The request being answered.
         request: RequestId,
     },
-    /// Room keys uploaded to the backup (`uploaded == total` when done).
+    /// Room keys uploaded to the backup. `uploaded >= total` means nothing is being uploaded: the
+    /// round is done, or it stopped on an error (`(0, 0)`; the SDK retries by itself).
     BackupProgress {
         /// Keys uploaded so far.
         uploaded: u64,

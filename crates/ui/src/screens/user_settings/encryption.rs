@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 
-use iced::widget::{column, row};
+use iced::widget::{column, progress_bar, row};
 use iced::{Element, Length};
 use lattice_core::api::crypto::{
     BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
@@ -36,6 +36,9 @@ use crate::widgets::{button, toggle};
 pub struct State {
     /// The crypto state as the app last sent it. `None` until it is known.
     crypto: Option<CryptoStatus>,
+    /// The room keys being uploaded to the key backup, as `(uploaded, total)`. `None` when no
+    /// upload runs (the core sends `uploaded >= total` when it ends or stops).
+    upload: Option<(u64, u64)>,
     /// Where turning recovery off stands.
     turn_off: TurnOff,
     /// The switch as shown: `None` until it is read. A choice shows at once, before the core
@@ -279,6 +282,12 @@ impl State {
         }
     }
 
+    /// Sets the upload progress shown by the tab, from the last `CryptoEvt::BackupProgress` the app
+    /// saw (the dialog may open in the middle of an upload).
+    pub fn set_upload(&mut self, upload: Option<(u64, u64)>) {
+        self.upload = upload;
+    }
+
     /// Queues the read of the "exclude insecure devices" setting.
     pub fn load(&mut self, outbox: &mut Vec<Command>) {
         let request = RequestId::next();
@@ -313,6 +322,9 @@ impl State {
             }
             Event::Settings(SettingsEvt::Done { request }) => {
                 self.pending.retain(|write| write != request);
+            }
+            Event::Crypto(CryptoEvt::BackupProgress { uploaded, total }) => {
+                self.upload = upload_of(*uploaded, *total);
             }
             Event::Crypto(CryptoEvt::RecoveryDisabled { request })
                 if self.turn_off == (TurnOff::Disabling { request: *request }) =>
@@ -536,7 +548,7 @@ impl State {
                     offered.contains(&Message::VerifyDevice),
                     &tokens,
                 );
-                items.extend(recovery_items(status, self.turn_off, &tokens));
+                items.extend(recovery_items(status, self.upload, self.turn_off, &tokens));
                 items
             }
         };
@@ -599,6 +611,7 @@ fn device_items<'a>(
 /// off when it is on.
 fn recovery_items<'a>(
     status: CryptoStatus,
+    upload: Option<(u64, u64)>,
     turn_off: TurnOff,
     tokens: &Tokens,
 ) -> Vec<Element<'a, Message>> {
@@ -629,9 +642,7 @@ fn recovery_items<'a>(
             )),
         }
     }
-    if let Some(backup) = backup_line(status.backup) {
-        items.push(line(tokens, tokens.colors.text_secondary, backup));
-    }
+    items.extend(backup_items(status.backup, upload, tokens));
     match recovery_action(status) {
         Some(Message::ChangeRecovery) => items.push(
             button::secondary(
@@ -654,6 +665,52 @@ fn recovery_items<'a>(
     }
     if status.recovery == RecoveryStatus::Enabled {
         items.extend(turn_off_items(turn_off, tokens));
+    }
+    items
+}
+
+/// The upload shown for the counts of `CryptoEvt::BackupProgress`: `None` once all keys are up, or
+/// when the upload stopped (`total == 0`).
+pub fn upload_of(uploaded: u64, total: u64) -> Option<(u64, u64)> {
+    (uploaded < total).then_some((uploaded, total))
+}
+
+/// The key backup: its state line, and while room keys are uploaded the count with a bar. The
+/// SDK gives counts for the upload only; creating the backup and restoring keys from it show their
+/// line without numbers.
+fn backup_items<'a>(
+    backup: BackupStatus,
+    upload: Option<(u64, u64)>,
+    tokens: &Tokens,
+) -> Vec<Element<'a, Message>> {
+    let secondary = tokens.colors.text_secondary;
+    let mut items = Vec::new();
+    match (backup, upload) {
+        (BackupStatus::Enabled, Some((uploaded, total))) => {
+            items.push(line(
+                tokens,
+                secondary,
+                t!(
+                    "w11-encryption-backup-uploading",
+                    uploaded = uploaded,
+                    total = total
+                ),
+            ));
+            items.push(
+                progress_bar(
+                    0.0..=1.0,
+                    (uploaded as f32 / total.max(1) as f32).clamp(0.0, 1.0),
+                )
+                .length(Length::Fill)
+                .girth(4.0)
+                .into(),
+            );
+        }
+        _ => {
+            if let Some(text) = backup_line(backup) {
+                items.push(line(tokens, secondary, text));
+            }
+        }
     }
     items
 }
@@ -1004,6 +1061,57 @@ mod tests {
             [Command::Crypto(CryptoCmd::ImportRoomKeys { request, .. })] => *request,
             other => panic!("expected ImportRoomKeys, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn encryption_backup_progress_shows_while_keys_upload() {
+        let mut state = enabled_state();
+
+        state.on_event(&Event::Crypto(CryptoEvt::BackupProgress {
+            uploaded: 4,
+            total: 10,
+        }));
+        assert_eq!(state.upload, Some((4, 10)));
+
+        // All keys are up: the count goes away.
+        state.on_event(&Event::Crypto(CryptoEvt::BackupProgress {
+            uploaded: 10,
+            total: 10,
+        }));
+        assert_eq!(state.upload, None);
+    }
+
+    #[test]
+    fn encryption_backup_progress_clears_when_the_upload_stops() {
+        let mut state = enabled_state();
+        state.on_event(&Event::Crypto(CryptoEvt::BackupProgress {
+            uploaded: 4,
+            total: 10,
+        }));
+
+        // The core sends (0, 0) when the round fails; the SDK retries by itself.
+        state.on_event(&Event::Crypto(CryptoEvt::BackupProgress {
+            uploaded: 0,
+            total: 0,
+        }));
+
+        assert_eq!(state.upload, None);
+    }
+
+    #[test]
+    fn encryption_backup_upload_is_given_when_the_tab_opens() {
+        let mut state = enabled_state();
+
+        state.set_upload(Some((2, 5)));
+
+        assert_eq!(state.upload, Some((2, 5)));
+    }
+
+    #[test]
+    fn upload_of_is_none_unless_keys_remain() {
+        assert_eq!(upload_of(0, 3), Some((0, 3)));
+        assert_eq!(upload_of(3, 3), None);
+        assert_eq!(upload_of(0, 0), None);
     }
 
     #[test]

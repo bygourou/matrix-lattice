@@ -181,7 +181,7 @@ fn step_body<'a>(state: &'a State, tokens: &Tokens) -> Element<'a, Message> {
         },
         Step::Connecting => connecting(tokens),
         Step::Browser { url } => browser(url.as_deref(), tokens),
-        Step::SoftLogout { account } => soft_logout(state, account, tokens),
+        Step::SoftLogout { account, oidc } => soft_logout(state, account, *oidc, tokens),
         Step::Register => register_form(state, tokens),
         Step::RegisterStage(stage) => stage_view(state, stage, tokens),
         Step::Forgot(stage) => forgot_view(state, stage, tokens),
@@ -310,6 +310,13 @@ fn login<'a>(state: &'a State, tokens: &Tokens) -> Element<'a, Message> {
         .spacing(tokens.space.x4)
         .into(),
     ];
+    // The server ended the session: say why the form shows, right under the title.
+    if state.signed_out {
+        items.insert(
+            1,
+            line(tokens, colors.text_primary, t!("w11-auth-signed-out")),
+        );
+    }
     match &state.info {
         Some(info) => items.extend(methods_view(state, info, tokens)),
         None if busy => items.push(checking(tokens)),
@@ -562,24 +569,33 @@ fn browser<'a>(url: Option<&str>, tokens: &Tokens) -> Element<'a, Message> {
 }
 
 /// The re-auth page after a soft logout: the account, the password, Sign in.
-fn soft_logout<'a>(state: &'a State, account: &Account, tokens: &Tokens) -> Element<'a, Message> {
+fn soft_logout<'a>(
+    state: &'a State,
+    account: &Account,
+    oidc: bool,
+    tokens: &Tokens,
+) -> Element<'a, Message> {
     let busy = state.pending.is_some();
-    let ready = !busy && !state.password.trim().is_empty();
-    let field = password_field(&state.password);
+    // An account that signs in through the browser has no password to ask for: the button opens
+    // the provider's page.
+    let ready = !busy && (oidc || !state.password.trim().is_empty());
+    let intro = if oidc {
+        t!("w11-auth-soft-logout-intro-sso")
+    } else {
+        t!("auth-soft-logout-intro")
+    };
     let mut items: Vec<Element<'a, Message>> = vec![
         heading(tokens, t!("auth-soft-logout-title")),
-        line(
-            tokens,
-            tokens.colors.text_secondary,
-            t!("auth-soft-logout-intro"),
-        ),
+        line(tokens, tokens.colors.text_secondary, intro),
         line(
             tokens,
             tokens.colors.text_primary,
             t!("auth-signed-in-as", user = account.user_id.as_str()),
         ),
-        field.width(Length::Fill).into(),
     ];
+    if !oidc {
+        items.push(password_field(&state.password).width(Length::Fill).into());
+    }
     items.extend(error_line(state.error.as_ref(), Form::Reauth));
     items.push(
         button::wide(

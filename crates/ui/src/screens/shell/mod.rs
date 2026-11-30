@@ -25,6 +25,7 @@ use crate::app;
 use crate::app::accounts::AccountSummary;
 use crate::extensions::MenuItem;
 use crate::screens::user_settings::Section as SettingsSection;
+use crate::screens::user_settings::encryption::upload_of;
 use crate::widgets::toast::{self, Toast, Toasts};
 
 /// Settings key of the room list width (this device).
@@ -107,6 +108,8 @@ pub struct State {
     offline: bool,
     /// The own crypto state, once the core has sent it.
     crypto: Option<CryptoStatus>,
+    /// The room keys being uploaded to the key backup as `(uploaded, total)`, while an upload runs.
+    backup_upload: Option<(u64, u64)>,
     toasts: Toasts<app::Message>,
     /// The crypto banners dismissed with "Later", for the rest of this run. "Verify this device"
     /// is not here: its "Later" is saved per device in `verify_snooze`.
@@ -266,6 +269,7 @@ impl Default for State {
             drag: None,
             offline: false,
             crypto: None,
+            backup_upload: None,
             toasts: Toasts::new(|id| app::Message::Shell(Message::DismissToast(id))),
             dismissed: Vec::new(),
             device: None,
@@ -427,6 +431,12 @@ impl State {
         self.crypto
     }
 
+    /// The room keys being uploaded to the key backup, as `(uploaded, total)`; `None` when no
+    /// upload runs.
+    pub fn backup_upload(&self) -> Option<(u64, u64)> {
+        self.backup_upload
+    }
+
     /// Applies a core event: the saved settings (widths, right panel), the sync state and
     /// the crypto status.
     pub fn on_event(&mut self, event: &Event) {
@@ -448,6 +458,9 @@ impl State {
                 self.offline = status.is_degraded();
             }
             Event::Crypto(CryptoEvt::Status(status)) => self.crypto = Some(*status),
+            Event::Crypto(CryptoEvt::BackupProgress { uploaded, total }) => {
+                self.backup_upload = upload_of(*uploaded, *total);
+            }
             Event::Session(
                 SessionEvt::Restored { account, .. } | SessionEvt::LoggedIn { account, .. },
             ) => self.set_device(account.device_id.as_str()),

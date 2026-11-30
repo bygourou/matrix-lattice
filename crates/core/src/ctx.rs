@@ -240,6 +240,17 @@ impl CoreCtx {
         drop(previous);
     }
 
+    /// The user ID of the account this core holds, if it holds one. A soft logout keeps the claim,
+    /// so a core that logged in on a fresh slot still knows its account to sign in again.
+    pub(crate) fn claimed_user(&self) -> Option<String> {
+        self.inner
+            .claim
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .map(|claim| claim.user_id().to_owned())
+    }
+
     /// The URL opener port.
     pub fn url_opener(&self) -> &Arc<dyn UrlOpener> {
         &self.inner.config.url_opener

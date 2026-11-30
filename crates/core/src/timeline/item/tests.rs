@@ -879,6 +879,23 @@ fn megolm_utd_carries_typed_cause() {
     assert_eq!(reason, UtdReason::WithheldBySender);
 }
 
+#[test]
+fn megolm_utd_labels_messages_sent_before_this_device() {
+    // The SDK says "sent before this device existed" with two causes: no backup on the server,
+    // or a backup this unverified device cannot use. Each reaches the UI as its own reason.
+    let (text, reason) = megolm_utd(&UtdCause::HistoricalMessageAndBackupIsDisabled);
+    assert_eq!(reason, UtdReason::HistoricalNoBackup);
+    assert_eq!(text, "Old message, and key backup is turned off");
+
+    let (text, reason) = megolm_utd(&UtdCause::HistoricalMessageAndDeviceIsUnverified);
+    assert_eq!(reason, UtdReason::HistoricalUnverifiedDevice);
+    assert_eq!(text, "Old message from a device that is not verified");
+
+    // Any other cause keeps the generic reason.
+    let (_, reason) = megolm_utd(&UtdCause::Unknown);
+    assert_eq!(reason, UtdReason::Unknown);
+}
+
 #[tokio::test]
 async fn local_echo_is_sending_then_sent() {
     let (server, client, timeline) = timeline_with(Vec::new()).await;

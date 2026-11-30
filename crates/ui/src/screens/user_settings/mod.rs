@@ -332,6 +332,14 @@ impl State {
         }
     }
 
+    /// Gives the Encryption tab the key backup upload the app knows (see
+    /// [`encryption::State::set_upload`]). Called when the dialog opens.
+    pub fn set_backup_upload(&mut self, upload: Option<(u64, u64)>) {
+        if let Some(session) = self.session.as_mut() {
+            session.encryption.set_upload(upload);
+        }
+    }
+
     /// Gives the Security & Privacy tab the invites the bulk options answer. Called when the
     /// dialog opens.
     pub fn set_invites(&mut self, invites: Vec<RoomId>) {

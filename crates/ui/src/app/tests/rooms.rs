@@ -124,6 +124,7 @@ fn logout_closes_the_open_room() {
     let _ = app.update(core_event(Event::Session(SessionEvt::SoftLogout {
         request: None,
         account: account(),
+        oidc: false,
     })));
     assert_eq!(app.screen, Screen::Auth);
     assert!(app.room.current().is_none());

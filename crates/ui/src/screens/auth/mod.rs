@@ -58,6 +58,12 @@ pub struct State {
     refusal: Option<RegisterRefusal>,
     /// Why the last attempt failed.
     error: Option<ErrorKind>,
+    /// The account of the soft-logout page and whether it signs in through the browser, kept while
+    /// a browser re-auth runs: cancelling or failing it comes back to that page, not to the login
+    /// form.
+    soft: Option<(Account, bool)>,
+    /// The server ended the session for good: the login form says so, until the user acts.
+    signed_out: bool,
     /// Commands waiting for the app to send them.
     outbox: Vec<Command>,
     /// Set once the session is up.
@@ -80,8 +86,9 @@ enum Step {
     Connecting,
     /// A browser login: waiting for the user, or the browser did not open and `url` is shown.
     Browser { url: Option<String> },
-    /// The session was soft-logged-out: the password signs the same device in again.
-    SoftLogout { account: Account },
+    /// The session was soft-logged-out: the password (or, with `oidc`, the browser) signs the same
+    /// device in again.
+    SoftLogout { account: Account, oidc: bool },
     /// The password registration form.
     Register,
     /// A registration stage the server asks for.
@@ -195,6 +202,8 @@ impl State {
     /// goes through the same path as at start-up.
     pub fn restore(&mut self) {
         self.cancel_running_login();
+        self.soft = None;
+        self.signed_out = false;
         self.step = Step::Restoring;
         self.picker = None;
         self.info = None;
@@ -283,6 +292,7 @@ impl State {
         }
         match self.step.clone() {
             Step::Login => self.password_login(),
+            Step::SoftLogout { oidc: true, .. } => self.reauth_oidc(),
             Step::SoftLogout { .. } => self.reauth(),
             Step::Register => self.register_submit(),
             Step::RegisterStage(stage) => self.stage_submit(&stage),
@@ -327,6 +337,14 @@ impl State {
             );
             self.step = Step::Connecting;
         }
+    }
+
+    /// Queues the browser re-auth of the soft-logout page: the same device signs in again through
+    /// the provider.
+    fn reauth_oidc(&mut self) {
+        let request = RequestId::next();
+        self.start(SessionCmd::ReauthOidc { request }, request);
+        self.step = Step::Connecting;
     }
 
     /// Queues the re-auth of the soft-logout page.
@@ -496,14 +514,18 @@ impl State {
     /// events and answers to older requests are ignored.
     pub fn on_event(&mut self, event: &Event) {
         match event {
-            Event::Session(SessionEvt::LoggedOut { .. }) => {
+            Event::Session(SessionEvt::LoggedOut { request }) => {
                 self.show_login();
+                // Without a request the user did not ask: the server ended the session.
+                self.signed_out = request.is_none();
                 self.outcome = Some(Outcome::ShowAuth);
             }
-            Event::Session(SessionEvt::SoftLogout { request, account })
-                if request.is_none_or(|request| self.is_pending(request)) =>
-            {
-                self.soft_logout(account.clone());
+            Event::Session(SessionEvt::SoftLogout {
+                request,
+                account,
+                oidc,
+            }) if request.is_none_or(|request| self.is_pending(request)) => {
+                self.soft_logout(account.clone(), *oidc);
                 self.outcome = Some(Outcome::ShowAuth);
             }
             Event::Session(SessionEvt::ServerInfo { request, info })
@@ -563,7 +585,7 @@ impl State {
             SessionEvt::LoginCancelled { request } if self.is_pending(*request) => {
                 self.pending = None;
                 self.qr_reset();
-                self.step = Step::Login;
+                self.step = self.step_after_login();
             }
             SessionEvt::RegisterStage { request, stage } if self.is_pending(*request) => {
                 self.register_stage(stage.clone());
@@ -604,7 +626,7 @@ impl State {
         self.confirm.clear();
         match self.step {
             Step::Restoring => self.show_login(),
-            Step::Connecting | Step::Browser { .. } => self.step = Step::Login,
+            Step::Connecting | Step::Browser { .. } => self.step = self.step_after_login(),
             Step::Qr(_) => {
                 self.qr_reset();
                 self.step = Step::Login;
@@ -619,8 +641,22 @@ impl State {
         self.error = Some(kind);
     }
 
+    /// The page a stopped or failed browser login goes back to: the soft-logout page when the login
+    /// was its re-auth, else the login form.
+    fn step_after_login(&self) -> Step {
+        match &self.soft {
+            Some((account, oidc)) => Step::SoftLogout {
+                account: account.clone(),
+                oidc: *oidc,
+            },
+            None => Step::Login,
+        }
+    }
+
     /// The session is up: the app takes the outcome.
     fn signed_in(&mut self, account: Account) {
+        self.soft = None;
+        self.signed_out = false;
         self.pending = None;
         self.password.clear();
         self.confirm.clear();
@@ -634,6 +670,8 @@ impl State {
     /// or QR login is cancelled first.
     fn show_login(&mut self) {
         self.cancel_running_login();
+        self.soft = None;
+        self.signed_out = false;
         self.step = Step::Login;
         self.picker = None;
         self.info = None;
@@ -650,13 +688,15 @@ impl State {
     }
 
     /// The re-auth page for `account`. A running browser or QR login is cancelled first.
-    fn soft_logout(&mut self, account: Account) {
+    fn soft_logout(&mut self, account: Account, oidc: bool) {
         self.cancel_running_login();
         self.pending = None;
         self.picker = None;
         self.password.clear();
         self.error = None;
-        self.step = Step::SoftLogout { account };
+        self.signed_out = false;
+        self.soft = Some((account.clone(), oidc));
+        self.step = Step::SoftLogout { account, oidc };
     }
 
     /// Renders the screen.
@@ -765,9 +805,10 @@ impl fmt::Debug for Step {
             Step::Login => f.write_str("Login"),
             Step::Connecting => f.write_str("Connecting"),
             Step::Browser { url } => f.debug_struct("Browser").field("url", url).finish(),
-            Step::SoftLogout { account } => f
+            Step::SoftLogout { account, oidc } => f
                 .debug_struct("SoftLogout")
                 .field("account", account)
+                .field("oidc", oidc)
                 .finish(),
             Step::Register => f.write_str("Register"),
             Step::RegisterStage(RegisterStage::EmailSent { .. }) => {
@@ -840,6 +881,7 @@ mod tests {
                 | SessionCmd::FetchServerInfo { request, .. }
                 | SessionCmd::LoginPassword { request, .. }
                 | SessionCmd::ReauthPassword { request, .. }
+                | SessionCmd::ReauthOidc { request }
                 | SessionCmd::LoginSso { request, .. }
                 | SessionCmd::LoginOidc { request, .. }
                 | SessionCmd::LoginQrGenerate { request, .. }
@@ -888,6 +930,7 @@ mod tests {
         state.on_event(&Event::Session(SessionEvt::SoftLogout {
             request: None,
             account: account(),
+            oidc: false,
         }));
         state
     }
@@ -1295,7 +1338,13 @@ mod tests {
     #[test]
     fn soft_logout_while_running_shows_auth() {
         let state = soft_logged_out();
-        assert_eq!(state.step, Step::SoftLogout { account: account() });
+        assert_eq!(
+            state.step,
+            Step::SoftLogout {
+                account: account(),
+                oidc: false
+            }
+        );
     }
 
     #[test]
@@ -1325,9 +1374,142 @@ mod tests {
             request: Some(request),
             kind: ErrorKind::Auth,
         });
-        assert_eq!(state.step, Step::SoftLogout { account: account() });
+        assert_eq!(
+            state.step,
+            Step::SoftLogout {
+                account: account(),
+                oidc: false
+            }
+        );
         assert_eq!(state.error, Some(ErrorKind::Auth));
         assert!(state.password.is_empty());
+    }
+
+    /// A state at the re-auth page of an account that signs in through the browser.
+    fn soft_logged_out_oidc() -> State {
+        let mut state = at_login(password_and_sso());
+        state.on_event(&Event::Session(SessionEvt::SoftLogout {
+            request: None,
+            account: account(),
+            oidc: true,
+        }));
+        state
+    }
+
+    #[test]
+    fn reauth_of_a_browser_account_queues_reauth_oidc_without_a_password() {
+        let mut state = soft_logged_out_oidc();
+
+        let _ = state.update(Message::Submit);
+
+        assert!(matches!(
+            sent(&mut state),
+            Command::Session(SessionCmd::ReauthOidc { .. })
+        ));
+        assert_eq!(state.step, Step::Connecting);
+    }
+
+    #[test]
+    fn reauth_of_a_password_account_never_asks_the_browser() {
+        let mut state = soft_logged_out();
+        let _ = state.update(Message::PasswordChanged(Password("secret".to_owned())));
+
+        let _ = state.update(Message::Submit);
+
+        assert!(matches!(
+            sent(&mut state),
+            Command::Session(SessionCmd::ReauthPassword { .. })
+        ));
+    }
+
+    #[test]
+    fn cancelled_browser_reauth_returns_to_the_soft_logout_page() {
+        let mut state = soft_logged_out_oidc();
+        let _ = state.update(Message::Submit);
+        let login = sent_request(&mut state);
+        state.on_event(&Event::Session(SessionEvt::LoginWaitingForBrowser {
+            request: login,
+        }));
+        let _ = state.update(Message::CancelBrowser);
+        state.on_event(&Event::Session(SessionEvt::LoginCancelled {
+            request: login,
+        }));
+
+        assert_eq!(
+            state.step,
+            Step::SoftLogout {
+                account: account(),
+                oidc: true
+            }
+        );
+        assert!(state.pending.is_none());
+    }
+
+    #[test]
+    fn failed_browser_reauth_returns_to_the_soft_logout_page_with_the_error() {
+        let mut state = soft_logged_out_oidc();
+        let _ = state.update(Message::Submit);
+        let login = sent_request(&mut state);
+
+        state.on_event(&Event::Error {
+            area: Area::Session,
+            request: Some(login),
+            kind: ErrorKind::Network,
+        });
+
+        assert_eq!(
+            state.step,
+            Step::SoftLogout {
+                account: account(),
+                oidc: true
+            }
+        );
+        assert_eq!(state.error, Some(ErrorKind::Network));
+    }
+
+    #[test]
+    fn browser_reauth_signs_in_with_the_answer() {
+        let mut state = soft_logged_out_oidc();
+        let _ = state.update(Message::Submit);
+        let login = sent_request(&mut state);
+
+        state.on_event(&Event::Session(SessionEvt::LoggedIn {
+            request: login,
+            account: account(),
+        }));
+
+        assert_eq!(state.take_outcome(), Some(Outcome::SignedIn(account())));
+    }
+
+    #[test]
+    fn logout_the_server_ended_says_so_on_the_sign_in_form() {
+        let mut state = State::default();
+
+        state.on_event(&Event::Session(SessionEvt::LoggedOut { request: None }));
+
+        assert_eq!(state.step, Step::Login);
+        assert!(state.signed_out);
+        assert_eq!(state.take_outcome(), Some(Outcome::ShowAuth));
+    }
+
+    #[test]
+    fn logout_the_user_asked_for_has_no_notice() {
+        let mut state = State::default();
+
+        state.on_event(&Event::Session(SessionEvt::LoggedOut {
+            request: Some(RequestId::next()),
+        }));
+
+        assert!(!state.signed_out);
+    }
+
+    #[test]
+    fn signed_in_again_clears_the_signed_out_notice() {
+        let mut state = State::default();
+        state.on_event(&Event::Session(SessionEvt::LoggedOut { request: None }));
+        state.signed_in(account());
+
+        assert!(!state.signed_out);
     }
 
     #[test]
@@ -1338,8 +1520,15 @@ mod tests {
         state.on_event(&Event::Session(SessionEvt::SoftLogout {
             request: Some(restore),
             account: account(),
+            oidc: false,
         }));
-        assert_eq!(state.step, Step::SoftLogout { account: account() });
+        assert_eq!(
+            state.step,
+            Step::SoftLogout {
+                account: account(),
+                oidc: false
+            }
+        );
         assert_eq!(state.pending, None);
         assert_eq!(state.take_outcome(), Some(Outcome::ShowAuth));
         assert!(state.take_outbox().is_empty());
@@ -1735,6 +1924,7 @@ mod tests {
         state.on_event(&Event::Session(SessionEvt::SoftLogout {
             request: None,
             account: account(),
+            oidc: false,
         }));
         let outbox = state.take_outbox();
         assert!(
@@ -1744,7 +1934,13 @@ mod tests {
             )),
             "{outbox:?}"
         );
-        assert_eq!(state.step, Step::SoftLogout { account: account() });
+        assert_eq!(
+            state.step,
+            Step::SoftLogout {
+                account: account(),
+                oidc: false
+            }
+        );
     }
 
     #[test]

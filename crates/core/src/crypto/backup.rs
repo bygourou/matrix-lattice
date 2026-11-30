@@ -116,8 +116,15 @@ fn progress_step(
             *last = None;
             Some((all, all))
         }
+        // The round stopped on an error (the SDK retries by itself): `(0, 0)` tells the UI that
+        // nothing is being uploaded now, so a stale count is not left on screen.
+        UploadState::Error => {
+            total.take()?;
+            *last = None;
+            Some((0, 0))
+        }
         // No counts: nothing to report.
-        UploadState::Idle | UploadState::Error => None,
+        UploadState::Idle => None,
     }
 }
 
@@ -250,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_step_idle_and_error_emit_nothing() {
+    fn progress_step_idle_and_error_without_round_emit_nothing() {
         let (mut last, mut total) = (None, None);
 
         assert_eq!(
@@ -261,14 +268,25 @@ mod tests {
             progress_step(&UploadState::Error, &mut last, &mut total),
             None
         );
+    }
+
+    #[test]
+    fn progress_step_error_during_a_round_reports_nothing_running() {
+        let (mut last, mut total) = (None, None);
         progress_step(&uploading(1, 2), &mut last, &mut total);
+
         assert_eq!(
             progress_step(&UploadState::Error, &mut last, &mut total),
-            None
+            Some((0, 0))
         );
         assert_eq!(
             progress_step(&UploadState::Idle, &mut last, &mut total),
             None
+        );
+        // The retry of the same round is reported again.
+        assert_eq!(
+            progress_step(&uploading(1, 2), &mut last, &mut total),
+            Some((1, 2))
         );
     }
 
