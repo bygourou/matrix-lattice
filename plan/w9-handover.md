@@ -51,7 +51,13 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
 (unreachable from every branch) deleted, `git fsck` clean. Backups to delete once satisfied:
 `~/Desktop/element-rust-git-backup-2026-11-27` (copy of .git before repair), `~/Desktop/lattice-w8-crashed-src.tgz`.
 
-## State 2026-11-30 evening (read this first after a compaction)
+## State 2026-11-30 night (newest; Em: lead runs everything to release-ready, applies its own recommendations)
+- Running (background Agent): ws/ref-core (lattice-w12), ws/ref-ui (lattice-w11), ws/ref-ui2 (lattice-w15) refactor
+  lanes (rules plan/pilots/refactor-common.md); ws/rel-image-strip (lattice-rel2, sonnet, B6); ws/rel-b3-upload
+  (lattice-rel3, sonnet, B3). After the refactor lanes merge: B1, B2, B4, B5 of plan/release-1.0.md, then QA wave.
+- T14 measured (W13); T15 crate split deferred after 1.0. B1 decided by the lead: fix it (thread membership storage).
+
+## State 2026-11-30 evening
 Plan of record: `plan/release-1.0.md` (every known bug and its fate; Q1-Q6 lanes). Order (Em): fix ALL known
 bugs -> refactor wave (split big files, measured by build/check time) -> full QA wave on the release build ->
 Em's manual pass -> tag v1.0.0 (Linux; Windows soon, macOS later; public announcement at 1.1.0).
