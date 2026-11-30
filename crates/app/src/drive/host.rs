@@ -150,6 +150,13 @@ pub fn build(
         current_position: Arc::new(|| -> DialogFuture<Result<GeoPosition, PositionError>> {
             Box::pin(async { position_from_env() })
         }),
+        // A tile server for the map of locations (live QA): LATTICE_DRIVE_MAP_TILES is its XYZ template.
+        map_tiles: std::env::var("LATTICE_DRIVE_MAP_TILES")
+            .ok()
+            .map(|url_template| ui::host::MapTiles {
+                url_template,
+                attribution: "© Drive test tiles".to_owned(),
+            }),
         ..Host::default()
     };
     Built { host, first }
