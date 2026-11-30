@@ -91,6 +91,8 @@ pub struct CallScreen {
     own_identity: Option<String>,
     /// The call of the room, `None` when nobody is in it.
     call: Option<RoomCallVm>,
+    /// Whether the core has said what the room's call is (the first `RoomCall` came).
+    call_known: bool,
     /// The 1:1 call of the room, as the core last sent it (`None` when there is none).
     legacy: Option<LegacyCallVm>,
     /// When the 1:1 call connected: its duration counts from then.
@@ -185,6 +187,7 @@ impl CallScreen {
             encrypted: false,
             own_identity: None,
             call: None,
+            call_known: false,
             legacy: None,
             connected_since: None,
             legacy_camera: None,
@@ -234,6 +237,17 @@ impl CallScreen {
     /// 1:1 call that rings or runs holds it too.
     pub fn holds_call(&self) -> bool {
         self.joined || self.joining.is_some() || self.legacy_live()
+    }
+
+    /// Whether somebody is in the room's group call, `None` until the core said.
+    pub fn group_call_live(&self) -> Option<bool> {
+        self.call_known.then(|| {
+            self.joined
+                || self
+                    .call
+                    .as_ref()
+                    .is_some_and(|call| !call.members.is_empty())
+        })
     }
 
     /// Whether a call runs in the room: somebody is in it, or this device is, or a 1:1 call rings.
@@ -502,7 +516,10 @@ impl CallScreen {
 
     fn on_calls(&mut self, evt: &CallsEvt) {
         match evt {
-            CallsEvt::RoomCall { room, call } if self.is_ours(room) => self.call = call.clone(),
+            CallsEvt::RoomCall { room, call } if self.is_ours(room) => {
+                self.call = call.clone();
+                self.call_known = true;
+            }
             CallsEvt::Joined { request, room }
                 if self.is_ours(room) && self.joining == Some(*request) =>
             {

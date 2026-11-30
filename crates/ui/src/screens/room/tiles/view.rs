@@ -95,7 +95,15 @@ impl State {
         ctx: &ExtCtx<'a>,
         tokens: &Tokens,
     ) -> Element<'a, app::Message> {
-        let main = match notice_text(event, &self.member_names) {
+        let call = match &event.content {
+            TimelineContent::Call { notice, .. } => Some((
+                self.calls
+                    .line(item, event, *notice, self.member_names.len()),
+                None,
+            )),
+            _ => None,
+        };
+        let main = match call.or_else(|| notice_text(event, &self.member_names)) {
             Some((line, detail)) if is_state(event) => state::view(line, detail, tokens),
             Some((line, detail)) if !is_redacted(event) => notice::view(line, detail, tokens),
             // A message row: a message, or a redacted event whose line is its body. The line
