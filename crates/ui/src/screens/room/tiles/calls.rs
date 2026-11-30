@@ -110,12 +110,7 @@ impl Calls {
                 }
             }
             CallNotice::Started if self.expired.contains(&item.id) => {
-                // Element: only the other side's events make a call missed, else it just ended.
-                if event.is_own {
-                    t!("w16-call-ended")
-                } else {
-                    t!("w16-call-missed")
-                }
+                call_line(event, CallNotice::Missed)
             }
             notice => call_line(event, notice),
         }
@@ -234,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn own_expired_invite_reads_call_ended() {
+    fn own_expired_invite_reads_no_answer() {
         let mut invite = call("@me:x", CallNotice::Started, Some("c1"), Some(30_000));
         if let TimelineItemKind::Event(event) = &mut invite.kind {
             event.is_own = true;
@@ -242,6 +237,13 @@ mod tests {
         let items = [invite.clone()];
         let mut calls = Calls::default();
         calls.sync(&items);
-        assert_eq!(line(&calls, &invite, CallNotice::Started, 2), "Call ended");
+        assert_eq!(line(&calls, &invite, CallNotice::Started, 2), "No answer");
+        let hangup = call("@a:x", CallNotice::Missed, Some("c1"), None);
+        let mut own = hangup.clone();
+        if let TimelineItemKind::Event(event) = &mut own.kind {
+            event.is_own = true;
+        }
+        assert_eq!(line(&calls, &own, CallNotice::Missed, 2), "No answer");
+        assert_eq!(line(&calls, &hangup, CallNotice::Missed, 2), "Missed call");
     }
 }

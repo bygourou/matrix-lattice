@@ -744,6 +744,9 @@ fn call_line(event: &EventItem, notice: CallNotice) -> String {
         }
         CallNotice::Answered => t!("w16-call-answered", name = name.as_str()),
         CallNotice::Declined => t!("w16-call-declined", name = name.as_str()),
+        // Element: only the other side's events make a call missed; our own call nobody took is
+        // "No answer".
+        CallNotice::Missed if event.is_own => t!("rel-call-no-answer"),
         CallNotice::Missed => t!("w16-call-missed"),
         CallNotice::Ended => t!("w16-call-ended"),
     }
