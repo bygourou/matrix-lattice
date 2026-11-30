@@ -22,6 +22,24 @@ pub fn placeholder(hash: &str) -> Option<Handle> {
     Some(Handle::from_rgba(SIDE, SIDE, pixels))
 }
 
+/// The placeholder of `hash` at `width` by `height` pixels (each at least 1, at most
+/// [`MAX_SIDE`]). Drawn one pixel per logical pixel of its frame: the software renderer of iced
+/// (tiny-skia) places a stretched image at `(x / scale) as i32 * scale`, which for a 32 px image
+/// in a 360 px frame is up to 11 px left of the frame. With a scale of 1 the error is under a
+/// pixel. `None` when `hash` is not a blurhash.
+pub fn placeholder_sized(hash: &str, width: f32, height: f32) -> Option<Handle> {
+    if hash.len() > MAX_HASH_LEN {
+        return None;
+    }
+    let side = |v: f32| (v.round() as u32).clamp(1, MAX_SIDE);
+    let (width, height) = (side(width), side(height));
+    let pixels = ::blurhash::decode(hash, width, height, 1.0).ok()?;
+    Some(Handle::from_rgba(width, height, pixels))
+}
+
+/// Largest side of a sized placeholder, in pixels.
+const MAX_SIDE: u32 = 512;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -37,6 +55,23 @@ mod tests {
             }
             other => panic!("no placeholder: {}", other.is_some()),
         }
+    }
+
+    #[test]
+    fn a_sized_placeholder_has_the_size_of_the_frame() {
+        let handle = placeholder_sized(SAMPLE, 360.4, 174.0).expect("valid hash");
+        let Handle::Rgba {
+            width,
+            height,
+            pixels,
+            ..
+        } = handle
+        else {
+            panic!("not rgba");
+        };
+        assert_eq!((width, height), (360, 174));
+        assert_eq!(pixels.len(), 360 * 174 * 4);
+        assert!(placeholder_sized("bad", 10.0, 10.0).is_none());
     }
 
     #[test]

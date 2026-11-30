@@ -122,6 +122,15 @@ impl ImageView {
         }
     }
 
+    /// Replaces the placeholder by the blur of `hash` drawn at the size of the frame (see
+    /// [`blurhash::placeholder_sized`] for why). A bad hash keeps the placeholder as it is.
+    pub fn with_blurhash(mut self, hash: &str) -> Self {
+        if let Some(handle) = super::blurhash::placeholder_sized(hash, self.width, self.height) {
+            self.placeholder = Some(handle);
+        }
+        self
+    }
+
     /// The frame's size, in logical pixels.
     pub fn frame_size(&self) -> (f32, f32) {
         (self.width, self.height)

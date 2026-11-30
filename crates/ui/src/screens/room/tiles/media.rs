@@ -15,7 +15,6 @@ use lattice_core::api::timeline::{
 use lattice_core::api::{Command, MediaCmd, MediaEvt, MxcUri, RequestId};
 
 use super::Message;
-use crate::widgets::media::blurhash;
 use crate::widgets::media::image::{ImageView, Message as ImageMessage, decode_first_frame};
 use crate::widgets::media::video_player::{ControlMessage, SharedPlayer, VideoPlayer, VideoSource};
 
@@ -147,8 +146,11 @@ impl Media {
             let Some(need) = need_of(item) else {
                 continue;
             };
-            let placeholder = need.blurhash.and_then(blurhash::placeholder);
-            let view = ImageView::new(need.declared, MAX_FRAME, placeholder);
+            let view = ImageView::new(need.declared, MAX_FRAME, None);
+            let view = match need.blurhash {
+                Some(hash) => view.with_blurhash(hash),
+                None => view,
+            };
             self.views.insert(item.id.clone(), view);
             self.sources
                 .insert(item.id.clone(), (need.source.clone(), need.resize));
