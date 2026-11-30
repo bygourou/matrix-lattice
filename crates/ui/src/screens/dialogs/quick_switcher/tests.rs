@@ -1,0 +1,534 @@
+use super::*;
+
+/// A joined room with the given ID and name.
+fn room(id: &str, name: &str) -> RoomSummary {
+    RoomSummary {
+        id: RoomId::from(id),
+        name: name.to_owned(),
+        avatar: None,
+        last_message: None,
+        timestamp_ms: None,
+        unread_count: 0,
+        highlight_count: 0,
+        marked_unread: false,
+        topic: None,
+        is_dm: false,
+        is_encrypted: false,
+        is_favourite: false,
+        is_low_priority: false,
+        is_space: false,
+        member_count: 2,
+        membership: Membership::Joined,
+    }
+}
+
+/// A dialog open on `rooms`, with `query` typed.
+fn typed(rooms: &[RoomSummary], query: &str) -> State {
+    let mut state = State::default();
+    state.open(rooms);
+    let _ = state.update(Message::QueryChanged(query.to_owned()));
+    state
+}
+
+/// The room, person and public room results shown, in order (not the message row).
+fn choices(state: &State) -> Vec<Choice> {
+    state
+        .rows()
+        .map(|row| row.choice.clone())
+        .filter(|choice| *choice != Choice::Messages)
+        .collect()
+}
+
+/// The requests of the people and directory searches in the outbox, which must hold
+/// exactly those two.
+fn searches(state: &mut State) -> (RequestId, RequestId) {
+    let commands = state.take_outbox();
+    let [
+        Command::Rooms(RoomsCmd::SearchUsers { request: users, .. }),
+        Command::Rooms(RoomsCmd::SearchDirectory {
+            request: directory, ..
+        }),
+    ] = commands.as_slice()
+    else {
+        panic!("expected the two searches, got {commands:?}");
+    };
+    (*users, *directory)
+}
+
+fn user(id: &str, name: Option<&str>) -> UserHit {
+    UserHit {
+        id: UserId::from(id),
+        display_name: name.map(str::to_owned),
+        avatar: None,
+    }
+}
+
+fn public(id: &str, alias: Option<&str>) -> DirectoryRoom {
+    DirectoryRoom {
+        room: RoomId::from(id),
+        name: Some(format!("Public {id}")),
+        topic: None,
+        alias: alias.map(str::to_owned),
+        avatar: None,
+        member_count: 3,
+        guest_can_join: false,
+        world_readable: true,
+    }
+}
+
+fn users_answer(request: RequestId, users: Vec<UserHit>) -> Event {
+    Event::Rooms(RoomsEvt::UserSearchResults { request, users })
+}
+
+fn directory_answer(request: RequestId, rooms: Vec<DirectoryRoom>) -> Event {
+    Event::Rooms(RoomsEvt::DirectoryPage {
+        request,
+        rooms,
+        next_batch: None,
+    })
+}
+
+fn search_error(request: RequestId) -> Event {
+    Event::Error {
+        area: lattice_core::api::Area::Rooms,
+        request: Some(request),
+        kind: lattice_core::api::ErrorKind::Network,
+    }
+}
+
+#[test]
+fn query_filters_rooms_case_insensitively() {
+    let rooms = [
+        room("!design:x", "Design review"),
+        room("!team:x", "Team Lattice"),
+    ];
+    let state = typed(&rooms, "DESIGN");
+    assert_eq!(
+        choices(&state),
+        vec![Choice::Room(RoomId::from("!design:x"))]
+    );
+}
+
+#[test]
+fn short_query_sends_no_search() {
+    let mut state = typed(&[room("!a:x", "Alpha")], "a");
+    assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn search_queues_users_and_directory() {
+    let mut state = typed(&[], "alice");
+    let commands = state.take_outbox();
+    assert_eq!(commands.len(), 2, "{commands:?}");
+    assert!(matches!(
+        &commands[0],
+        Command::Rooms(RoomsCmd::SearchUsers { term, limit, .. })
+            if term == "alice" && *limit == MAX_PEOPLE as u64
+    ));
+    assert!(matches!(
+        &commands[1],
+        Command::Rooms(RoomsCmd::SearchDirectory { term, server: None, .. })
+            if term == "alice"
+    ));
+}
+
+#[test]
+fn stale_results_are_ignored() {
+    let mut state = typed(&[], "ali");
+    let (old_users, old_directory) = searches(&mut state);
+    let _ = state.update(Message::QueryChanged("alic".to_owned()));
+    let (users, _directory) = searches(&mut state);
+
+    state.on_event(&users_answer(old_users, vec![user("@old:x", None)]));
+    state.on_event(&directory_answer(
+        old_directory,
+        vec![public("!old:x", None)],
+    ));
+    assert!(state.people.is_empty());
+    assert!(state.public.is_empty());
+
+    state.on_event(&users_answer(users, vec![user("@new:x", None)]));
+    assert_eq!(state.people.len(), 1);
+    assert_eq!(state.people[0].id, UserId::from("@new:x"));
+}
+
+#[test]
+fn enter_opens_highlighted_room() {
+    let rooms = [room("!a:x", "Alpha"), room("!b:x", "Beta")];
+    let mut state = typed(&rooms, "");
+    let _ = state.update(Message::MoveDown);
+    let _ = state.update(Message::Submit);
+    assert_eq!(
+        state.take_outcome(),
+        Some(Outcome::OpenRoom(RoomId::from("!b:x")))
+    );
+    assert!(!state.is_open());
+}
+
+#[test]
+fn arrow_down_wraps() {
+    let rooms = [room("!a:x", "Alpha"), room("!b:x", "Beta")];
+    let mut state = typed(&rooms, "");
+    let _ = state.update(Message::MoveDown);
+    let _ = state.update(Message::MoveDown);
+    assert_eq!(
+        state.highlighted(),
+        Some(&Choice::Room(RoomId::from("!a:x")))
+    );
+    let _ = state.update(Message::MoveUp);
+    assert_eq!(
+        state.highlighted(),
+        Some(&Choice::Room(RoomId::from("!b:x")))
+    );
+}
+
+#[test]
+fn arrows_and_enter_only_reach_the_message_row_without_results() {
+    let mut state = typed(&[], "zzz");
+    let _ = searches(&mut state);
+    let _ = state.update(Message::MoveDown);
+    let _ = state.update(Message::MoveUp);
+    assert_eq!(state.highlighted(), Some(&Choice::Messages));
+    let _ = state.update(Message::Submit);
+    assert_eq!(
+        state.take_outcome(),
+        Some(Outcome::SearchMessages("zzz".to_owned()))
+    );
+    assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn new_query_resets_the_highlight() {
+    let rooms = [room("!a:x", "Alpha"), room("!b:x", "Beta")];
+    let mut state = typed(&rooms, "");
+    let _ = state.update(Message::MoveDown);
+    assert_eq!(
+        state.highlighted(),
+        Some(&Choice::Room(RoomId::from("!b:x")))
+    );
+    let _ = state.update(Message::QueryChanged("a".to_owned()));
+    assert_eq!(state.highlight, None);
+    assert_eq!(
+        state.highlighted(),
+        Some(&Choice::Room(RoomId::from("!a:x")))
+    );
+}
+
+#[test]
+fn highlight_follows_the_chosen_row_when_results_arrive() {
+    let mut state = typed(&[], "al");
+    let (users, directory) = searches(&mut state);
+    state.on_event(&directory_answer(
+        directory,
+        vec![
+            public("!one:x", Some("#one:x")),
+            public("!two:x", Some("#two:x")),
+        ],
+    ));
+    let _ = state.update(Message::MoveDown);
+    assert_eq!(
+        state.highlighted(),
+        Some(&Choice::Public(RoomId::from("!two:x")))
+    );
+
+    // The people answer arrives later and is shown above the public rooms.
+    state.on_event(&users_answer(users, vec![user("@alice:x", Some("Alice"))]));
+    assert_eq!(state.rows().count(), 4, "three results and the message row");
+    assert_eq!(
+        state.highlighted(),
+        Some(&Choice::Public(RoomId::from("!two:x")))
+    );
+
+    let _ = state.update(Message::Submit);
+    match state.take_outbox().as_slice() {
+        [Command::Rooms(RoomsCmd::JoinRoom { target, .. })] => {
+            assert_eq!(target, "#two:x");
+        }
+        other => panic!("expected one JoinRoom, got {other:?}"),
+    }
+}
+
+#[test]
+fn escape_closes() {
+    let mut state = typed(&[room("!a:x", "Alpha")], "al");
+    let _ = state.update(Message::Escape);
+    assert!(!state.is_open());
+    assert_eq!(state.take_outcome(), Some(Outcome::Closed));
+    assert!(state.query.is_empty());
+    assert!(state.rooms.is_empty());
+}
+
+#[test]
+fn escape_while_opening_ignores_the_later_join() {
+    let mut state = typed(&[], "club");
+    let (_, directory) = searches(&mut state);
+    state.on_event(&directory_answer(
+        directory,
+        vec![public("!club:x", Some("#club:x"))],
+    ));
+    let _ = state.update(Message::Activate(Choice::Public(RoomId::from("!club:x"))));
+    let request = match state.take_outbox().as_slice() {
+        [Command::Rooms(RoomsCmd::JoinRoom { request, .. })] => *request,
+        other => panic!("expected one JoinRoom, got {other:?}"),
+    };
+
+    let _ = state.update(Message::Escape);
+    assert_eq!(state.take_outcome(), Some(Outcome::Closed));
+    state.on_event(&Event::Rooms(RoomsEvt::Joined {
+        request,
+        room: RoomId::from("!club:x"),
+    }));
+    assert_eq!(state.take_outcome(), None);
+    assert!(!state.is_open());
+}
+
+#[test]
+fn person_choice_waits_for_dm_ready() {
+    let mut state = typed(&[], "alice");
+    let (users, _) = searches(&mut state);
+    state.on_event(&users_answer(users, vec![user("@alice:x", Some("Alice"))]));
+    let _ = state.update(Message::Activate(Choice::Person(UserId::from("@alice:x"))));
+
+    let request = match state.take_outbox().as_slice() {
+        [Command::Rooms(RoomsCmd::CreateDm { request, user })] => {
+            assert_eq!(user, &UserId::from("@alice:x"));
+            *request
+        }
+        other => panic!("expected one CreateDm, got {other:?}"),
+    };
+    assert!(state.is_open());
+    assert_eq!(state.take_outcome(), None);
+
+    state.on_event(&Event::Rooms(RoomsEvt::DmReady {
+        request: RequestId::next(),
+        room: RoomId::from("!stale:x"),
+        existed: false,
+    }));
+    assert_eq!(state.take_outcome(), None);
+
+    state.on_event(&Event::Rooms(RoomsEvt::DmReady {
+        request,
+        room: RoomId::from("!dm:x"),
+        existed: false,
+    }));
+    assert_eq!(
+        state.take_outcome(),
+        Some(Outcome::OpenRoom(RoomId::from("!dm:x")))
+    );
+    assert!(!state.is_open());
+}
+
+#[test]
+fn public_room_already_joined_not_repeated() {
+    let rooms = [room("!design:x", "Design review")];
+    let mut state = typed(&rooms, "design");
+    let (_, directory) = searches(&mut state);
+    state.on_event(&directory_answer(
+        directory,
+        vec![
+            public("!design:x", Some("#design:x")),
+            public("!other:x", None),
+        ],
+    ));
+    assert_eq!(
+        choices(&state),
+        vec![
+            Choice::Room(RoomId::from("!design:x")),
+            Choice::Public(RoomId::from("!other:x")),
+        ]
+    );
+}
+
+#[test]
+fn joined_space_is_not_suggested_as_public_room() {
+    let mut space = room("!space:x", "Design space");
+    space.is_space = true;
+    let mut state = typed(&[space], "design");
+    let (_, directory) = searches(&mut state);
+    state.on_event(&directory_answer(
+        directory,
+        vec![
+            public("!space:x", Some("#space:x")),
+            public("!other:x", None),
+        ],
+    ));
+    assert_eq!(
+        choices(&state),
+        vec![Choice::Public(RoomId::from("!other:x"))]
+    );
+}
+
+#[test]
+fn joined_rooms_come_first_and_at_most_eight() {
+    let rooms: Vec<RoomSummary> = (0..10)
+        .map(|i| {
+            let mut summary = room(&format!("!n{i}:x"), &format!("Note {i}"));
+            if i < 4 {
+                summary.membership = Membership::Invited;
+            }
+            summary
+        })
+        .collect();
+    let state = typed(&rooms, "");
+    let expected: Vec<Choice> = [4, 5, 6, 7, 8, 9, 0, 1]
+        .into_iter()
+        .map(|i| Choice::Room(RoomId::from(format!("!n{i}:x").as_str())))
+        .collect();
+    assert_eq!(choices(&state), expected);
+}
+
+#[test]
+fn people_capped_at_five() {
+    let mut state = typed(&[], "al");
+    let (users, directory) = searches(&mut state);
+    let hits: Vec<UserHit> = (0..7).map(|i| user(&format!("@u{i}:x"), None)).collect();
+    state.on_event(&users_answer(users, hits));
+    state.on_event(&directory_answer(directory, Vec::new()));
+    let people = choices(&state)
+        .into_iter()
+        .filter(|choice| matches!(choice, Choice::Person(_)))
+        .count();
+    assert_eq!(people, MAX_PEOPLE);
+}
+
+#[test]
+fn public_rooms_capped_at_five() {
+    let mut state = typed(&[], "club");
+    let (_, directory) = searches(&mut state);
+    let rooms: Vec<DirectoryRoom> = (0..7).map(|i| public(&format!("!p{i}:x"), None)).collect();
+    state.on_event(&directory_answer(directory, rooms));
+    assert_eq!(choices(&state).len(), MAX_PUBLIC);
+}
+
+#[test]
+fn public_row_shows_the_member_count_next_to_the_alias() {
+    let mut room = public("!p1:x", Some("#lounge:x"));
+    room.member_count = 1;
+    assert_eq!(public_row(&room).detail, "#lounge:x · 1 member");
+    room.member_count = 12;
+    assert_eq!(public_row(&room).detail, "#lounge:x · 12 members");
+    room.alias = None;
+    assert_eq!(public_row(&room).detail, "12 members");
+}
+
+#[test]
+fn public_choice_waits_for_joined_and_joins_by_alias() {
+    let mut state = typed(&[], "club");
+    let (_, directory) = searches(&mut state);
+    state.on_event(&directory_answer(
+        directory,
+        vec![public("!club:x", Some("#club:x"))],
+    ));
+    let _ = state.update(Message::Activate(Choice::Public(RoomId::from("!club:x"))));
+    let request = match state.take_outbox().as_slice() {
+        [
+            Command::Rooms(RoomsCmd::JoinRoom {
+                request,
+                target,
+                via,
+            }),
+        ] => {
+            assert_eq!(target, "#club:x");
+            assert_eq!(via, &vec!["x".to_owned()]);
+            *request
+        }
+        other => panic!("expected one JoinRoom, got {other:?}"),
+    };
+    state.on_event(&Event::Rooms(RoomsEvt::Joined {
+        request,
+        room: RoomId::from("!club:x"),
+    }));
+    assert_eq!(
+        state.take_outcome(),
+        Some(Outcome::OpenRoom(RoomId::from("!club:x")))
+    );
+}
+
+#[test]
+fn failed_opening_shows_error_and_keeps_dialog() {
+    let mut state = typed(&[], "alice");
+    let (users, _) = searches(&mut state);
+    state.on_event(&users_answer(users, vec![user("@alice:x", None)]));
+    let _ = state.update(Message::Activate(Choice::Person(UserId::from("@alice:x"))));
+    let request = match state.take_outbox().as_slice() {
+        [Command::Rooms(RoomsCmd::CreateDm { request, .. })] => *request,
+        other => panic!("expected one CreateDm, got {other:?}"),
+    };
+    state.on_event(&Event::Error {
+        area: lattice_core::api::Area::Rooms,
+        request: Some(request),
+        kind: lattice_core::api::ErrorKind::Network,
+    });
+    assert!(state.is_open());
+    assert!(state.failed);
+    assert!(state.pending.is_none());
+    assert_eq!(state.take_outcome(), None);
+}
+
+#[test]
+fn failed_search_counts_as_no_results() {
+    let mut state = typed(&[], "alice");
+    let (users, directory) = searches(&mut state);
+    state.on_event(&search_error(users));
+    assert!(state.searching(), "the directory search is still awaited");
+    assert!(!state.shows_no_results());
+
+    state.on_event(&search_error(directory));
+    assert!(!state.searching());
+    assert!(state.shows_no_results());
+    assert!(!state.failed, "a failed search is not a failed opening");
+}
+
+#[test]
+fn no_match_and_answered_shows_no_results() {
+    let mut state = typed(&[room("!a:x", "Alpha")], "zzz");
+    let (users, directory) = searches(&mut state);
+    assert!(state.searching());
+    state.on_event(&users_answer(users, Vec::new()));
+    state.on_event(&directory_answer(directory, Vec::new()));
+    assert!(!state.searching());
+    assert!(!state.has_matches());
+    assert!(state.shows_no_results());
+}
+
+#[test]
+fn message_row_searches_the_query_when_no_room_matches() {
+    let mut state = typed(&[], "polish");
+    let (users, directory) = searches(&mut state);
+    state.on_event(&users_answer(users, Vec::new()));
+    state.on_event(&directory_answer(directory, Vec::new()));
+    assert!(state.shows_no_results());
+    assert!(state.rows().map(|row| &row.choice).eq([&Choice::Messages]));
+
+    let _ = state.update(Message::Submit);
+    assert_eq!(
+        state.take_outcome(),
+        Some(Outcome::SearchMessages("polish".to_owned()))
+    );
+}
+
+#[test]
+fn message_row_is_not_a_match() {
+    let mut state = typed(&[], "zzz");
+    let (users, directory) = searches(&mut state);
+    assert!(!state.has_matches());
+    assert!(state.searching());
+    state.on_event(&users_answer(users, Vec::new()));
+    state.on_event(&directory_answer(directory, Vec::new()));
+    assert!(state.shows_no_results());
+}
+
+#[test]
+fn no_message_row_for_a_blank_query() {
+    let state = typed(&[room("!a:x", "Alpha")], "   ");
+    assert!(state.rows().all(|row| row.choice != Choice::Messages));
+}
+
+#[test]
+fn no_results_hidden_below_min_chars_without_local_match() {
+    let state = typed(&[room("!a:x", "Alpha")], "q");
+    assert!(!state.shows_no_results());
+    let state = typed(&[room("!a:x", "Alpha")], "al");
+    assert!(!state.sections.is_empty());
+    assert!(!state.shows_no_results());
+}
