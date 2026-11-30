@@ -26,6 +26,11 @@ pub enum LogError {
     AlreadySet(#[from] tracing_subscriber::util::TryInitError),
 }
 
+/// Lines the log queue holds before it drops new ones (still lossy, like the default). The queue
+/// allocates every slot when it is created, and the default of 128 000 lines took 4 MB of memory
+/// in an idle app for a writer that keeps up with a few lines a second.
+const LOG_QUEUE_LINES: usize = 8_192;
+
 /// Installs the global subscriber writing to `<log_dir>/<APP_ID>.<date>.log`.
 /// Keep the returned guard alive for the whole program: dropping it flushes and
 /// stops the background writer.
@@ -36,7 +41,9 @@ pub fn init(log_dir: &Path) -> Result<WorkerGuard, LogError> {
         .filename_suffix("log")
         .max_log_files(MAX_LOG_FILES)
         .build(log_dir)?;
-    let (writer, guard) = tracing_appender::non_blocking(appender);
+    let (writer, guard) = tracing_appender::non_blocking::NonBlockingBuilder::default()
+        .buffered_lines_limit(LOG_QUEUE_LINES)
+        .finish(appender);
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILTER));
     let file_layer = fmt::layer().with_ansi(false).with_writer(writer);
