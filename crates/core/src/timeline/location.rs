@@ -136,8 +136,9 @@ fn position_is_valid(latitude: f64, longitude: f64) -> bool {
     (-90.0..=90.0).contains(&latitude) && (-180.0..=180.0).contains(&longitude)
 }
 
-/// The `geo:` URI of a beacon: six decimals, and `;u=` with the accuracy in metres when it is
-/// known. An accuracy that is not finite or is negative is dropped. `InvalidPosition` when the
+/// The `geo:` URI of a beacon, as Element Web builds it (`geo:lat,lon;u=accuracy`): the numbers
+/// keep the full precision of the device, nothing is rounded. `;u=` carries the accuracy in
+/// metres when it is known. An accuracy that is not finite or is negative is dropped. `InvalidPosition` when the
 /// latitude or longitude is out of range.
 fn beacon_geo_uri(
     latitude: f64,
@@ -149,8 +150,8 @@ fn beacon_geo_uri(
     }
     let accuracy = accuracy_m.filter(|metres| metres.is_finite() && *metres >= 0.0);
     Ok(match accuracy {
-        Some(metres) => format!("geo:{latitude:.6},{longitude:.6};u={metres:.0}"),
-        None => format!("geo:{latitude:.6},{longitude:.6}"),
+        Some(metres) => format!("geo:{latitude},{longitude};u={metres}"),
+        None => format!("geo:{latitude},{longitude}"),
     })
 }
 
@@ -520,6 +521,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn send_location_keeps_full_precision_in_every_field() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let reg = Registry::default();
+        let own = client.user_id().expect("logged in").to_owned();
+        let sent = mount_send(&server, &own, event_id!("$location:localhost")).await;
+        let request = RequestId::next();
+
+        send(
+            &reg,
+            new_location(request, 48.85661412345678, -2.35222187654321),
+            &ctx,
+        )
+        .await;
+
+        let answer = answer_of(&mut rx, request).await;
+        assert!(
+            matches!(answer, Event::Timeline(TimelineEvt::Queued { .. })),
+            "the location was not queued: {answer:?}"
+        );
+        let event = sent_json(sent).await;
+        let content = &event["content"];
+        let uri = "geo:48.85661412345678,-2.35222187654321";
+        assert_eq!(content["geo_uri"], uri);
+        assert_eq!(content["org.matrix.msc3488.location"]["uri"], uri);
+        assert_eq!(content["body"], format!("Location at {uri}"));
+    }
+
+    #[tokio::test]
     async fn send_location_without_a_description_sends_none() {
         let (server, client) = logged_in_room().await;
         let (_dir, ctx, mut rx) = context(&client);
@@ -712,18 +742,27 @@ mod tests {
     }
 
     #[test]
-    fn beacon_geo_uri_formats_six_decimals_without_accuracy() {
+    fn beacon_geo_uri_keeps_full_precision_without_accuracy() {
         assert_eq!(
-            beacon_geo_uri(48.8566, 2.3522, None),
-            Ok("geo:48.856600,2.352200".to_owned())
+            beacon_geo_uri(48.856614, 2.352222, None),
+            Ok("geo:48.856614,2.352222".to_owned())
         );
+        assert_eq!(
+            beacon_geo_uri(48.85661400123, -2.35222199877, None),
+            Ok("geo:48.85661400123,-2.35222199877".to_owned())
+        );
+        assert_eq!(beacon_geo_uri(10.0, 20.0, None), Ok("geo:10,20".to_owned()));
     }
 
     #[test]
-    fn beacon_geo_uri_adds_the_rounded_accuracy_when_known() {
+    fn beacon_geo_uri_adds_the_unrounded_accuracy_when_known() {
         assert_eq!(
             beacon_geo_uri(48.8566, 2.3522, Some(12.7)),
-            Ok("geo:48.856600,2.352200;u=13".to_owned())
+            Ok("geo:48.8566,2.3522;u=12.7".to_owned())
+        );
+        assert_eq!(
+            beacon_geo_uri(48.8566, 2.3522, Some(13.0)),
+            Ok("geo:48.8566,2.3522;u=13".to_owned())
         );
     }
 
@@ -732,7 +771,7 @@ mod tests {
         for accuracy in [-1.0, f64::NAN, f64::INFINITY] {
             assert_eq!(
                 beacon_geo_uri(10.0, 20.0, Some(accuracy)),
-                Ok("geo:10.000000,20.000000".to_owned()),
+                Ok("geo:10,20".to_owned()),
                 "accuracy {accuracy}"
             );
         }
