@@ -290,6 +290,7 @@ fn thread_root(event: &str, sender: &str, body: Option<&str>, replies: Option<u3
         event: EventId::from(event),
         sender: UserId::from(sender),
         body: body.map(str::to_owned),
+        redacted: false,
         timestamp_ms: Some(1_700_000_000_000),
         replies,
         latest_sender: replies.map(|_| UserId::from(BOB)),

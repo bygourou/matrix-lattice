@@ -108,6 +108,16 @@ fn latest_reply<'a>(thread: &'a ThreadRoot, members: &'a [Member]) -> Option<(&'
     Some((who, body))
 }
 
+/// The text of a thread's root: its preview, "Message deleted" for a removed root, and "Message
+/// unavailable" for a root that cannot be shown (not a message, or not decryptable).
+fn root_text(thread: &ThreadRoot) -> String {
+    match (&thread.body, thread.redacted) {
+        (_, true) => t!("w6-tile-redacted"),
+        (Some(body), false) => body.clone(),
+        (None, false) => t!("w6-panel-pinned-unavailable"),
+    }
+}
+
 /// One thread: the sender and the text of its root, the reply count and the time when known. An
 /// unread thread has a dot after the sender. The whole row opens the thread.
 fn row_view<'a>(thread: &'a ThreadRoot, members: &'a [Member]) -> Element<'a, Message> {
@@ -118,10 +128,7 @@ fn row_view<'a>(thread: &'a ThreadRoot, members: &'a [Member]) -> Element<'a, Me
         .iter()
         .find(|member| member.id == thread.sender)
         .map_or(thread.sender.as_str(), display_name);
-    let body = thread
-        .body
-        .clone()
-        .unwrap_or_else(|| t!("w6-panel-pinned-unavailable"));
+    let body = root_text(thread);
     let sender = streamer::name(sender).into_owned();
     let body = streamer::preview(&body).into_owned();
 
@@ -193,13 +200,14 @@ mod tests {
     use lattice_core::api::timeline::ThreadRoot;
     use lattice_core::api::{EventId, UserId};
 
-    use super::latest_reply;
+    use super::{latest_reply, root_text};
 
     fn thread(latest: Option<(&str, &str)>) -> ThreadRoot {
         ThreadRoot {
             event: EventId::from("$root"),
             sender: UserId::from("@alice:lattice.test"),
             body: Some("root".to_owned()),
+            redacted: false,
             timestamp_ms: Some(1_700_000_000_000),
             replies: latest.map(|_| 2),
             latest_sender: latest.map(|(sender, _)| UserId::from(sender)),
@@ -208,6 +216,21 @@ mod tests {
             latest_timestamp_ms: None,
             unread: false,
         }
+    }
+
+    #[test]
+    fn root_of_a_removed_thread_reads_message_deleted() {
+        let mut thread = thread(None);
+        thread.body = None;
+        thread.redacted = true;
+        assert_eq!(root_text(&thread), "Message deleted");
+    }
+
+    #[test]
+    fn root_without_a_preview_reads_message_unavailable() {
+        let mut thread = thread(None);
+        thread.body = None;
+        assert_eq!(root_text(&thread), "Message unavailable");
     }
 
     fn member(id: &str, name: Option<&str>) -> Member {

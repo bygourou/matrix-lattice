@@ -311,6 +311,7 @@ mod tests {
             event: crate::api::EventId::from(id),
             sender: crate::api::UserId::from("@bob:localhost"),
             body: None,
+            redacted: false,
             timestamp_ms: Some(1),
             replies: Some(1),
             latest_sender: None,
