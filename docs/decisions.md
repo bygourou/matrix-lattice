@@ -82,7 +82,7 @@ decision to W9 (or ask Em).
   (no check without `update_manifest_url` + `update_pubkey`; never under Flatpak/Snap/distro
   packages). Release builds of the AppImage/Windows/macOS bundles enable `--features updater`
   (M7). Before the first public channel: signed manifest + proxy-aware download need
-  `minisign-verify` as a direct dependency (W9, 2026-11-20) (superseded in part by D36: off in v1 release bundles).
+  `minisign-verify` as a direct dependency (W9, 2026-11-20) (D36(c) briefly turned it off for v1; reversed 2026-11-30).
 - **D30** Attachments go through the SDK send queue (`SendAttachment::use_send_queue`, experimental in
   matrix-sdk-ui 0.19.1), since `4ce8043` (W3): it is the only timeline path with upload progress and a
   `SendHandle::abort` cancel, and it gives the local echo. Recheck on each SDK bump (W9, 2026-11-27).
@@ -104,8 +104,8 @@ decision to W9 (or ask Em).
 - **D36** Release v1 (Em, 2026-11-29). (a) Windows/macOS installers bundle only freely licensed GStreamer
   plugins (no gst-libav/ugly, nothing GPL or patent-encumbered); H.264/AAC play through the OS decoders
   (Media Foundation, VideoToolbox); Linux uses the Flatpak runtime. (b) Live location shows Element's
-  warning before sharing starts. (c) v1 ships without auto-update: the `updater` feature stays off in
-  release bundles too (D29 amended); signed updates (minisign) come later. APP_URL is the GitHub repo.
+  warning before sharing starts. (c) Superseded (Em, 2026-11-30): v1 ships with auto-update for the AppImage, Windows and macOS
+  bundles (D29 back in force), signed with minisign; key in GitHub secrets, backup with Em. APP_URL is the GitHub repo.
   Before release also: font family override, a muted room does not ring, a performance round.
 - **D37** GitHub (Em, 2026-11-29): the repo is `github.com/bygourou/matrix-lattice` (private for now);
   history rewritten to `Emy <86294972+bygourou@users.noreply.github.com>` before the first push (backup:
