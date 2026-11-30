@@ -803,6 +803,8 @@ impl App {
         app.shell.set_window_width(window_size.width);
         app.user_settings.set_rageshake(app.host.rageshake_enabled);
         app.room.set_map_tiles(app.host.map_tiles.clone());
+        app.message_dialogs
+            .set_map_tiles(app.host.map_tiles.clone());
         let update = app.host.updates_enabled.then_some(UpdateStatus::Idle);
         app.set_update_status(update);
         app.composer
@@ -1087,6 +1089,10 @@ impl App {
                 self.dialogs.on_event(&event);
                 self.answer_invite_check(&event);
                 self.message_dialogs.on_event(&event);
+                let dialog_map = self
+                    .message_dialogs
+                    .on_media(&event)
+                    .map(Message::MessageDialogs);
                 self.live_shares.on_answer(&event);
                 self.verification.on_event(&event);
                 let composer = self.composer.on_event(&event).map(Message::Composer);
@@ -1105,6 +1111,7 @@ impl App {
                 let calls = self.calls_event(&event);
                 Task::batch([
                     calls,
+                    dialog_map,
                     room,
                     thread,
                     composer,

@@ -9,7 +9,8 @@
 use iced::Element;
 use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
 use lattice_core::api::{Command, Event, RoomId};
-use ui::host::{GeoPosition, PositionError};
+use ui::host::{GeoPosition, MapTiles, PositionError};
+use ui::screens::message_dialogs::location_picker::Msg as MapMsg;
 use ui::screens::message_dialogs::share_location::{Choice, Message as ShareLocationMessage};
 use ui::screens::message_dialogs::{Message, State};
 
@@ -25,7 +26,9 @@ type PositionAnswer = Option<Result<GeoPosition, PositionError>>;
 /// and a description typed), `share_location_error` (the same form, sent, and the core refuses
 /// the location), `own_locating` (the own way, the position not answered yet), `own_found` (the
 /// own way, the position found), `own_denied` (the own way, the position refused) and `live_found`
-/// (the live way, the position found, the durations offered).
+/// (the live way, the position found, the durations offered), `pin_map` (the pin way with a tile
+/// server configured: the map, nothing dropped yet) and `pin_map_placed` (the same, after a click on
+/// the map dropped the pin). The tiles are not answered: the map is drawn as it is while they load.
 pub fn page() -> Page {
     Page {
         name: "share_location_dialog",
@@ -37,6 +40,8 @@ pub fn page() -> Page {
             "own_found",
             "own_denied",
             "live_found",
+            "pin_map",
+            "pin_map_placed",
         ],
         build,
     }
@@ -50,8 +55,15 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "own_denied" => Some(Err(PositionError::Denied)),
         _ => None,
     };
+    if fixture.starts_with("pin_map") {
+        state.set_map_tiles(Some(MapTiles {
+            url_template: "https://tiles.example.org/{z}/{x}/{y}.png".to_owned(),
+            attribution: "© Example map contributors".to_owned(),
+        }));
+    }
     state.open_share_location(RoomId::from(fixtures::MESSAGE_ROOM), None);
     match fixture {
+        "pin_map_placed" => click_map(&mut state),
         "share_location_filled" => fill(&mut state),
         "share_location_error" => {
             fill(&mut state);
@@ -69,6 +81,22 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         log,
         position,
     })
+}
+
+/// Zooms the map in on Paris, then clicks its centre, as the user does.
+fn click_map(state: &mut State) {
+    state.update(Message::ShareLocation(ShareLocationMessage::PlaceChanged(
+        "48.8566, 2.3522".to_owned(),
+    )));
+    state.update(Message::ShareLocation(ShareLocationMessage::Map(
+        MapMsg::Moved(iced::Point::new(190.0, 130.0)),
+    )));
+    state.update(Message::ShareLocation(ShareLocationMessage::Map(
+        MapMsg::Pressed,
+    )));
+    state.update(Message::ShareLocation(ShareLocationMessage::Map(
+        MapMsg::Released,
+    )));
 }
 
 /// Types the place and the description of the form, as the user does.
@@ -234,5 +262,28 @@ mod tests {
         for wanted in ["15 minutes", "1 hour", "8 hours", "Share for 15 minutes"] {
             assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
         }
+    }
+
+    #[test]
+    fn map_form_invites_a_pin_and_credits_the_tiles() {
+        let out = dump("pin_map");
+        for wanted in ["Select a location", "Zoom in", "Zoom out", "© Example map"] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+        assert!(!out.contains("No map is configured"), "{out}");
+    }
+
+    #[test]
+    fn map_form_after_a_click_fills_the_place_and_offers_to_move_the_pin() {
+        let out = dump("pin_map_placed");
+        assert!(out.contains("Select a new location"), "{out}");
+        assert!(!out.contains("Select a location\n"), "{out}");
+    }
+
+    #[test]
+    fn form_without_a_tile_server_keeps_the_coordinates_field() {
+        let out = dump("share_location");
+        assert!(out.contains("No map is configured"), "{out}");
+        assert!(!out.contains("Zoom in"), "{out}");
     }
 }
