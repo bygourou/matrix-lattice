@@ -94,6 +94,17 @@ services:
     volumes:
       - ./element-web/config.json:/app/config.json:ro
 
+  # Element Web with classic 1:1 calls (m.call.* legacy VoIP) in direct messages: same as
+  # `element-web` but without `element_call.use_exclusively`. Only started on request:
+  # `docker compose --profile classic up -d element-web-classic` (see docs/testing.md).
+  element-web-classic:
+    image: vectorim/element-web:${ELEMENT_WEB_TAG:-v1.12.35}
+    profiles: ["classic"]
+    ports:
+      - "18082:80"
+    volumes:
+      - ./element-web/config.classic.json:/app/config.json:ro
+
   proxy:
     image: nginx:1.27-alpine
     volumes:
