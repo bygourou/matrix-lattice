@@ -82,6 +82,8 @@ real window -> tag v1.0.0 (Linux only; Windows soon, macOS later; public announc
 - Tools: `tools/pi-session start|status|result|send|steer` (top-level Sonnet pilots that run their own
   subagents; steer_subagent does not reach them), `tools/merge-lane`, `tools/prune-targets`,
   `tools/security`, `tools/faultproxy`. Subagent profiles in ~/.pi/agent/agents (sonnet-implementer added).
+- Restarting a dead agent: resume fails in Pi Web; start a fresh one from the code on disk. Never paste an
+  old session's reasoning into a new agent: the API flags it (`reasoning_extraction`) and kills the agent.
 - Quota: the 5-hour limit hit 3 times today; agents die mid-task. Briefs say commit per item.
 
 ## Workflow since D35 (2026-11-28)
