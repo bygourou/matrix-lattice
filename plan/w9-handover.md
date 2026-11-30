@@ -51,40 +51,39 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
 (unreachable from every branch) deleted, `git fsck` clean. Backups to delete once satisfied:
 `~/Desktop/element-rust-git-backup-2026-11-27` (copy of .git before repair), `~/Desktop/lattice-w8-crashed-src.tgz`.
 
-## State 2026-11-29 afternoon (read this first after a compaction)
-Plan of record: `plan/release-1.0.md` (every known bug and its fate). Order (Em): fix ALL known bugs ->
-refactor wave (split big files, measured) -> full QA wave on the release build -> Em's manual pass on the
-real window -> tag v1.0.0 (Linux only; Windows soon, macOS later; public announcement at 1.1.0).
-- main = `43b9a81a`, 18 commits ahead of origin (push batched: each push costs a CI run on private-repo
-  minutes). GitHub: github.com/bygourou/matrix-lattice, private (D37). Linux release dry run passed
-  (run 46241867115, 43 min, packages-linux 231 MB; packages not launched yet). Dependabot opened PRs
-  (actions group failed the Security job; glib cargo update failed): look at them before the next push.
-- Done today: version 1.0.0, CHANGELOG, D36 (codecs, location warning, no auto-update), history rewrite to
-  `Emy <86294972+bygourou@users.noreply.github.com>` (backup ~/lattice-backup-before-rewrite.bundle),
-  README + screenshots (theme from NASA Cosmic Cliffs; credit says public domain per NASA guidelines),
-  `tools/security` + weekly security.yml + Dependabot (vodozemac/ammonia/url bumped), resilience
-  (`tools/faultproxy`, `tools/drive --hs`), live location, SAS, perf round, flaky tests, many UX fixes.
-- Running lanes (Agent subagents; merge each with `tools/merge-lane <branch>`, then `tools/prune-targets`):
-  - `lattice-w11` `ws/rel-ux-a` (sonnet): theme applies live; Offline bar flash under load.
-  - `lattice-w15` `ws/rel-ux-c` (sonnet): stable `m.poll.start`; senders shown as @user:server.
-  - `lattice-rel-font` `ws/rel-mem` (sonnet): memory without UX loss; proposes a Cargo.toml release-profile
-    diff (lto/strip) for the lead to apply.
-  - `lattice-rel2` `ws/rel-verify` (sonnet): "Verify this device" toast returns after restart.
-  - `lattice-rel3` `ws/rel-live-settings` (sonnet): no restart-to-apply (font, desktop, proxy).
-  - `lattice-w8` `ws/rel-a11y` (haiku): keyboard-only flows + large font; writes plan/a11y-v1.md.
-  Free worktree: `lattice-w12`. Dead agent (quota): fresh agent, same brief + "read git log main.. and
-  git diff first" (Haiku resume fails).
-- Queued (start as lanes finish; Q1-Q6 in plan/release-1.0.md): threads, E2EE UX, freshness, calls notices +
-  classic-call interop (needs EW config without `use_exclusively`), location map/precision, polls + 10k rooms.
-- Not yet verified on screen: settings tab scroll, IRC name width 160 px, upload cancel row behaviour.
-- Em preferences learned today: no hard rules (explain costs, let agents judge); restart-to-apply is a no;
-  no onboarding tour; every known bug before 1.0; keep plan files as the memory, not session notes.
-- Tools: `tools/pi-session start|status|result|send|steer` (top-level Sonnet pilots that run their own
-  subagents; steer_subagent does not reach them), `tools/merge-lane`, `tools/prune-targets`,
-  `tools/security`, `tools/faultproxy`. Subagent profiles in ~/.pi/agent/agents (sonnet-implementer added).
-- Restarting a dead agent: resume fails in Pi Web; start a fresh one from the code on disk. Never paste an
-  old session's reasoning into a new agent: the API flags it (`reasoning_extraction`) and kills the agent.
-- Quota: the 5-hour limit hit 3 times today; agents die mid-task. Briefs say commit per item.
+## State 2026-11-30 evening (read this first after a compaction)
+Plan of record: `plan/release-1.0.md` (every known bug and its fate; Q1-Q6 lanes). Order (Em): fix ALL known
+bugs -> refactor wave (split big files, measured by build/check time) -> full QA wave on the release build ->
+Em's manual pass -> tag v1.0.0 (Linux; Windows soon, macOS later; public announcement at 1.1.0).
+- main = see `git log`; many commits ahead of origin (push batched; each push costs CI minutes on the private
+  repo). Repo github.com/bygourou/matrix-lattice (private until after 1.0.0).
+- Merged since 11-29: verify banner (Later persisted 2 days per device), stable polls + member names,
+  a11y v1 (plan/a11y-v1.md), live system font + "Restart now" for the rest, live themes + Offline debounce,
+  freshness (reachability probe on /versions: Offline clears ~1 s after restore), E2EE UX (backup progress,
+  OIDC re-sign-in after soft logout), threads (C-16 fixed, C-14 Threads list), calls (group "ended", missed
+  call / No answer, classic 1:1 interop with EW passes; EW classic config on :18082, profile `classic`).
+- Auto-update is BACK for v1 (Em, D36c reversed, decisions.md updated): AppImage/.exe/macOS self-update;
+  deb/pacman/Flatpak never; MSI never (marker folder `installed-by-msi` next to the exe). minisign key
+  generated by the lead without reading it: ~/.config/lattice-release/updater.key{,.password,.pub}; GitHub
+  secrets CARGO_PACKAGER_SIGN_PRIVATE_KEY(+_PASSWORD), repo var LATTICE_UPDATE_PUBKEY. Em must back up the 3
+  files. Signing only on tags in a dedicated step; latest.json via packaging/tools/make_update_manifest.py.
+  Unverified until a real tagged release (and repo public for downloads).
+- Running lanes (merge with `tools/merge-lane <branch>`, then `tools/prune-targets`):
+  - `lattice-rel-font` `ws/rel-mem` (sonnet, restarted): memory without UX loss; Cargo.toml profile
+    proposal goes in its report (lead applies).
+  - `lattice-rel2` `ws/rel-location` (sonnet): pin-drop map, full-precision coordinates.
+  - `lattice-w11` `ws/rel-polls-10k` (sonnet): undisclosed poll repro with EW; 10k-room new-event cost.
+  Free worktrees: lattice-w12, lattice-w15, lattice-w8, lattice-rel3.
+- Pending Em decision: redacted thread replies show "Message deleted" in the main timeline after restart
+  (needs Lattice-side thread membership storage) — in release-1.0.md "Known, not fixed".
+- Next after the lanes: refactor wave, then QA wave (include: settings tab scroll, IRC name width, upload
+  cancel row, Restart now relaunch, update toast, space directory live refresh).
+- Lessons today: resume of a subagent fails in Pi Web -> start fresh from the code on disk; never paste an
+  old session's thinking into a new agent (API flags `reasoning_extraction`); agents must never grep $HOME
+  (crawled ~/SeaDrive; rule now in docs/roles/brief.md). The shared test Synapse lost its data once mid-run
+  (cause unknown; MAS kept accounts; `mas-cli manage provision-all-users` + reseed restored it).
+- Em preferences: no hard rules (explain costs); restart-to-apply is a no; no onboarding tour; every known
+  bug before 1.0; plan files are the memory.
 
 ## Workflow since D35 (2026-11-28)
 - Briefs point to `docs/roles/brief.md` instead of repeating rules. Lanes commit on their ws/ branch.
