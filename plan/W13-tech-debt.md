@@ -163,9 +163,9 @@ Size: S < 1 h, M ≈ half a day, L > 1 day. Parallel = safe alongside another ta
   `reference/` via `git rev-parse --git-common-dir`. Files: `tools/import_element_i18n.py` (w5/w11, when idle). Gain: 45 lines
   less per run; no manual `ln -s`. S. Parallel: yes if idle.
 - [x] **T13. Close the flake with evidence.** Done: gallery `room_tiles::tests::state_shows_the_room_events` 60/60 under CPU load (3 loops × 20), full gallery suite 40/40 under load; core `extras::mute` 10/10, `extras::pinned` 5/5, `logout_pushes` 5/5. Fixed the logout/mute flakes (cause: the login push waited on the SQLCipher store open inside a 5 s await; mute counted its wait from a clock read before the open). Files: `core/src/extras/{features,mute,pinned,sections,status,saved,logger}.rs`, `core/src/ctx.rs` (`has_task`, test only). S. Parallel: no (cargo, W9).
-- [ ] **T14. Measure gallery and ui test runtime.** After T2, time `tools/check -p gallery` and `-p ui` cold and warm; record
+- [x] **T14. Measure gallery and ui test runtime.** _Done 2026-11-30 (warm, one file touched): ui clippy 20 s, test 55 s (compile ~47, run ~6); core clippy 50 s, test 133 s (run 41); gallery clippy 12 s, test 26 s (run ~15). Compile dominates; file splits inside a crate don't change it._ After T2, time `tools/check -p gallery` and `-p ui` cold and warm; record
   compile vs clippy vs test in section 3. Then decide on nextest or splitting the gallery harness. S. Parallel: no (cargo, W9).
-- [ ] **T15. Split ui only if T14 says compile dominates.** Candidate: `widgets/` as its own crate (it depends on
+- [ ] **T15. Split ui only if T14 says compile dominates.** _Deferred to after 1.0 (lead): crate splits touch the dependency graph right before release; 1.0 refactor wave does file splits only (agent reading cost)._ Candidate: `widgets/` as its own crate (it depends on
   `core::api` only). Gain: a screen change no longer rebuilds widgets. L. Parallel: no (W9, after lanes merge).
 
 ## (c) What NOT to do

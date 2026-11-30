@@ -29,7 +29,8 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
       (sync only added rows, tiles/update.rs:121,362) — haiku + sonnet
 - [ ] Then: refactor wave (split the largest ui/core files so agents read less: right_panel/mod.rs,
       room/tiles/mod.rs, room/actions.rs, timeline/registry.rs, extras/store.rs...), measured by build
-      and check time, no behaviour change
+      and check time, no behaviour change — RUNNING 2026-11-30: ws/ref-core, ws/ref-ui, ws/ref-ui2 (rules
+      plan/pilots/refactor-common.md). Baseline in W13 T14; crate splits (T15) after 1.0
 - [ ] Then: full QA wave on the release build, all areas
 
 ## Later
