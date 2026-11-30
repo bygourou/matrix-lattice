@@ -73,10 +73,12 @@ pub struct AppConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bug_report_endpoint_url: Option<String>,
     /// URL of the signed update manifest. May hold `{{target}}`, `{{arch}}` and
-    /// `{{current_version}}`. Without it the app does not update itself.
+    /// `{{current_version}}`. Overrides the URL baked in at build time (release builds check the
+    /// latest GitHub release without it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_manifest_url: Option<String>,
-    /// Minisign public key (base64) that signs the updates. Without it the updater is off.
+    /// Minisign public key (base64) that signs the updates. Overrides the key baked in at build
+    /// time; without either the updater is off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_pubkey: Option<String>,
     /// Feature flags, by name.

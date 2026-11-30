@@ -1,6 +1,8 @@
 //! Automatic updates: checks a signed update manifest, downloads the update, verifies its minisign
-//! signature, installs it and relaunches. Off unless a manifest URL and a public key are
-//! configured, and never for Flatpak, Snap or distro packages (their package manager updates them).
+//! signature, installs it and relaunches. Off unless a public key is known (config file, else the
+//! one baked in at build time), and never for Flatpak, Snap, deb, pacman or other distro packages
+//! (their package manager updates them): on Linux only an AppImage updates itself. The manifest URL
+//! is the config file's, else the one baked in at build time, else [`DEFAULT_MANIFEST_URL`].
 //!
 //! The download and the install come from `cargo-packager-updater`. `Updater::check` is never
 //! called: on Linux it sets an environment variable, which is unsound next to other threads.
@@ -39,6 +41,15 @@ pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// The minisign public key baked in at build time (base64 of the `.pub` file), if any.
 pub const BUILD_PUBKEY: Option<&str> = option_env!("LATTICE_UPDATE_PUBKEY");
 
+/// The manifest URL baked in at build time, if any (the release workflow sets it).
+pub const BUILD_MANIFEST_URL: Option<&str> = option_env!("LATTICE_UPDATE_MANIFEST_URL");
+
+/// The manifest of the latest published release. Used when neither the config file nor the build
+/// gives a URL, and only when a public key is known (see [`config`]). Release assets are public
+/// once the repository is, so a private repository answers 404 until then.
+pub const DEFAULT_MANIFEST_URL: &str =
+    "https://github.com/bygourou/matrix-lattice/releases/latest/download/latest.json";
+
 /// Whether this copy of the app may update itself, and why not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Availability {
@@ -72,7 +83,9 @@ pub fn availability_from(
         Availability::Flatpak
     } else if env("SNAP").is_some() {
         Availability::Snap
-    } else if distro_build || (cfg!(target_os = "linux") && env("APPIMAGE").is_none()) {
+    } else if distro_build
+        || (cfg!(target_os = "linux") && env("APPIMAGE").is_none_or(|path| path.is_empty()))
+    {
         Availability::DistroPackage
     } else if cargo_packager_updater::target().is_none() {
         Availability::UnsupportedOs
@@ -95,28 +108,33 @@ impl fmt::Debug for UpdaterConfig {
     }
 }
 
-/// Reads the updater settings. `None` or a blank URL means the updater is off. The key is the
-/// argument, else the one baked in at build time ([`BUILD_PUBKEY`]).
+/// Reads the updater settings. The key is the argument, else the one baked in at build time
+/// ([`BUILD_PUBKEY`]). The URL is the argument, else the baked one ([`BUILD_MANIFEST_URL`]), else
+/// [`DEFAULT_MANIFEST_URL`]; blank values count as absent. Without any key the updater is off
+/// (`Ok(None)`) unless a URL was given, which is then an error ([`UpdateError::MissingKey`]).
 pub fn config(
     manifest_url: Option<&str>,
     pubkey: Option<&str>,
 ) -> Result<Option<UpdaterConfig>, UpdateError> {
-    resolve_config(manifest_url, pubkey, BUILD_PUBKEY)
+    resolve_config(manifest_url, pubkey, BUILD_PUBKEY, BUILD_MANIFEST_URL)
 }
 
-/// [`config`] with the build key given, so the tests do not depend on the build environment.
+/// [`config`] with the build values given, so the tests do not depend on the build environment.
 fn resolve_config(
     manifest_url: Option<&str>,
     pubkey: Option<&str>,
     build_pubkey: Option<&str>,
+    build_manifest_url: Option<&str>,
 ) -> Result<Option<UpdaterConfig>, UpdateError> {
-    let Some(manifest_url) = non_blank(manifest_url) else {
-        return Ok(None);
+    let key = non_blank(pubkey).or(non_blank(build_pubkey));
+    let manifest_url = match non_blank(manifest_url).or(non_blank(build_manifest_url)) {
+        Some(url) => url,
+        // No key and no URL: this build has no update channel (a source or dev build).
+        None if key.is_none() => return Ok(None),
+        None => DEFAULT_MANIFEST_URL,
     };
     check_manifest_url(manifest_url)?;
-    let key = non_blank(pubkey)
-        .or(non_blank(build_pubkey))
-        .ok_or(UpdateError::MissingKey)?;
+    let key = key.ok_or(UpdateError::MissingKey)?;
     if !is_base64(key) {
         return Err(UpdateError::InvalidKey);
     }
@@ -741,6 +759,28 @@ mod tests {
         assert_eq!(availability_from(env, false), Availability::DistroPackage);
     }
 
+    /// The deb and the pacman package come from the same Linux job and the same binary as the
+    /// AppImage (no distro marker at build time): only `APPIMAGE`, which the AppImage runtime sets
+    /// and a package install does not, tells them apart.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn availability_deb_and_pacman_never_update_themselves() {
+        // What a desktop session gives a deb or pacman install: no APPIMAGE (nor an empty one).
+        for vars in [
+            vec![],
+            vec![("APPIMAGE", "")],
+            vec![("HOME", "/home/user"), ("XDG_SESSION_TYPE", "wayland")],
+        ] {
+            assert_eq!(
+                availability_from(env(vars), false),
+                Availability::DistroPackage
+            );
+        }
+        // A sandbox wins over an AppImage variable.
+        let flatpak = env(vec![("FLATPAK_ID", "x"), ("APPIMAGE", "/a.AppImage")]);
+        assert_eq!(availability_from(flatpak, false), Availability::Flatpak);
+    }
+
     #[test]
     #[cfg(target_os = "linux")]
     fn availability_appimage_allowed() {
@@ -749,11 +789,66 @@ mod tests {
     }
 
     #[test]
-    fn config_none_without_url() {
-        let none = resolve_config(None, Some(TEST_PUBKEY), None);
+    fn config_none_without_key_and_url() {
+        let none = resolve_config(None, None, None, None);
         assert!(matches!(none, Ok(None)), "got {none:?}");
-        let blank = resolve_config(Some("  "), Some(TEST_PUBKEY), None);
+        let blank = resolve_config(Some("  "), Some(" "), Some(""), Some(""));
         assert!(matches!(blank, Ok(None)), "got {blank:?}");
+    }
+
+    #[test]
+    fn config_defaults_to_the_release_manifest_with_a_key() {
+        let from_file = resolve_config(None, Some(TEST_PUBKEY), None, None);
+        let from_build = resolve_config(Some("  "), None, Some(TEST_PUBKEY), Some(""));
+        for result in [from_file, from_build] {
+            let config = result.unwrap().expect("config");
+            assert_eq!(config.manifest_url, DEFAULT_MANIFEST_URL);
+            assert_eq!(config.pubkey, TEST_PUBKEY);
+        }
+    }
+
+    #[test]
+    fn default_manifest_url_is_the_latest_release_of_the_app_repository() {
+        assert_eq!(
+            DEFAULT_MANIFEST_URL,
+            format!("{}/releases/latest/download/latest.json", brand::APP_URL)
+        );
+        assert!(check_manifest_url(DEFAULT_MANIFEST_URL).is_ok());
+    }
+
+    #[test]
+    fn config_prefers_the_file_over_the_build_values() {
+        let result = resolve_config(
+            Some("https://mirror.example.org/latest.json"),
+            Some(TEST_PUBKEY),
+            Some("QkFTRQ=="),
+            Some("https://build.example.org/latest.json"),
+        );
+        let config = result.unwrap().expect("config");
+        assert_eq!(
+            config.manifest_url,
+            "https://mirror.example.org/latest.json"
+        );
+        assert_eq!(config.pubkey, TEST_PUBKEY);
+    }
+
+    #[test]
+    fn config_uses_the_build_url_and_key_without_a_file() {
+        let result = resolve_config(
+            None,
+            None,
+            Some(TEST_PUBKEY),
+            Some("https://build.example.org/latest.json"),
+        );
+        let config = result.unwrap().expect("config");
+        assert_eq!(config.manifest_url, "https://build.example.org/latest.json");
+        assert_eq!(config.pubkey, TEST_PUBKEY);
+        // A baked URL without any key is a broken build, not a silent off.
+        let broken = resolve_config(None, None, None, Some("https://build.example.org/l.json"));
+        assert!(
+            matches!(broken, Err(UpdateError::MissingKey)),
+            "got {broken:?}"
+        );
     }
 
     #[test]
@@ -761,6 +856,7 @@ mod tests {
         let result = resolve_config(
             Some("http://updates.example.org/latest.json"),
             Some(TEST_PUBKEY),
+            None,
             None,
         );
         assert!(
@@ -774,6 +870,7 @@ mod tests {
         let result = resolve_config(
             Some("https://user:secret@updates.example.org/latest.json"),
             Some(TEST_PUBKEY),
+            None,
             None,
         );
         assert!(
@@ -789,7 +886,7 @@ mod tests {
             "http://localhost:8080/latest.json",
             "http://[::1]:8080/latest.json",
         ] {
-            let result = resolve_config(Some(url), Some(TEST_PUBKEY), None);
+            let result = resolve_config(Some(url), Some(TEST_PUBKEY), None, None);
             assert!(matches!(result, Ok(Some(_))), "{url}: got {result:?}");
         }
     }
@@ -797,12 +894,12 @@ mod tests {
     #[test]
     fn config_requires_key() {
         let url = Some("https://updates.example.org/{{target}}/latest.json");
-        let missing = resolve_config(url, None, None);
+        let missing = resolve_config(url, None, None, None);
         assert!(
             matches!(missing, Err(UpdateError::MissingKey)),
             "got {missing:?}"
         );
-        let blank = resolve_config(url, Some("  "), None);
+        let blank = resolve_config(url, Some("  "), None, None);
         assert!(
             matches!(blank, Err(UpdateError::MissingKey)),
             "got {blank:?}"
@@ -815,6 +912,7 @@ mod tests {
             Some("https://updates.example.org/latest.json"),
             None,
             Some(TEST_PUBKEY),
+            None,
         );
         assert!(matches!(result, Ok(Some(_))), "got {result:?}");
     }
@@ -823,7 +921,7 @@ mod tests {
     fn config_rejects_bad_key() {
         let url = Some("https://updates.example.org/latest.json");
         for key in ["not base64!", "AAAA BBBB", "abc\u{e9}"] {
-            let result = resolve_config(url, Some(key), None);
+            let result = resolve_config(url, Some(key), None, None);
             assert!(
                 matches!(result, Err(UpdateError::InvalidKey)),
                 "got {result:?}"
@@ -1313,5 +1411,153 @@ mod tests {
             "got {result:?}"
         );
         assert_eq!(std::fs::read(&old).unwrap(), b"old");
+    }
+
+    /// The manifest written by `packaging/tools/make_update_manifest.py` is what the updater reads:
+    /// its URLs, signature and format go through [`check_at`], the download, the signature check
+    /// and the install. The fake release has the layout of a GitHub release
+    /// (`/releases/download/<tag>/<asset>`) on a loopback server.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn manifest_tool_output_is_accepted_by_the_updater() {
+        let packages = tempfile::tempdir().unwrap();
+        for name in [
+            "lattice_9.9.9_amd64.AppImage",
+            "lattice_9.9.9_x64-setup.exe",
+            "Lattice.app.tar.gz",
+        ] {
+            std::fs::write(packages.path().join(name), TEST_PAYLOAD).unwrap();
+            let sig = packages.path().join(format!("{name}.sig"));
+            std::fs::write(sig, format!("{TEST_SIGNATURE}\n")).unwrap();
+        }
+        let (listener, port) = bind().await;
+        let repo = format!("http://127.0.0.1:{port}");
+        let manifest_file = packages.path().join("latest.json");
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packaging/tools/make_update_manifest.py");
+        let made = std::process::Command::new("python3")
+            .arg("-I")
+            .arg(&script)
+            .args([
+                "--tag",
+                "v9.9.9",
+                "--repo-url",
+                &repo,
+                "--pubkey",
+                TEST_PUBKEY,
+            ])
+            .arg("--out")
+            .arg(&manifest_file)
+            .arg(packages.path())
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+
+        spawn_server(
+            listener,
+            vec![
+                (
+                    "/releases/latest/download/latest.json",
+                    "200 OK",
+                    std::fs::read(&manifest_file).unwrap(),
+                ),
+                (
+                    "/releases/download/v9.9.9/lattice_9.9.9_amd64.AppImage",
+                    "200 OK",
+                    TEST_PAYLOAD.to_vec(),
+                ),
+            ],
+        );
+        let old = packages.path().join("installed.AppImage");
+        std::fs::write(&old, b"old").unwrap();
+        let config = UpdaterConfig {
+            manifest_url: format!("{repo}/releases/latest/download/latest.json"),
+            pubkey: TEST_PUBKEY.to_owned(),
+        };
+        let info = check_at(
+            &loopback_client(),
+            &config,
+            "1.0.0",
+            "linux-x86_64",
+            old.clone(),
+        )
+        .await
+        .unwrap()
+        .expect("a newer version");
+        assert_eq!(info.version, "9.9.9");
+
+        tokio::task::spawn_blocking(move || download_and_install(&info, |_, _| {}))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read(&old).unwrap(), TEST_PAYLOAD);
+
+        // The windows and macOS entries parse and name their own format.
+        for (target, wrong_os) in [("windows-x86_64", "windows"), ("macos-aarch64", "macos")] {
+            let text = std::fs::read(&manifest_file).unwrap();
+            let release: RemoteRelease = serde_json::from_slice(&text).unwrap();
+            let format = release.format(target).unwrap();
+            assert!(suits_os(wrong_os, format), "{target}: {format}");
+        }
+    }
+
+    /// The local end-to-end run (`packaging/tools/local_update_e2e.sh`): the real [`check`] and
+    /// [`download_and_install`] against a manifest and payload signed by a throw-away
+    /// cargo-packager key and served over loopback HTTP. Ignored: it needs that script's
+    /// environment (`APPIMAGE` names the file to replace).
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "run by packaging/tools/local_update_e2e.sh"]
+    async fn local_update_e2e() {
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+        let installed = PathBuf::from(var("APPIMAGE"));
+        let before = std::fs::read(&installed).unwrap();
+        let config = config(
+            Some(&var("LATTICE_E2E_MANIFEST_URL")),
+            Some(&var("LATTICE_E2E_PUBKEY")),
+        )
+        .unwrap()
+        .expect("config");
+        assert_eq!(availability(), Availability::Allowed);
+
+        let client = client(None).unwrap();
+        let info = check(&client, &config, "1.0.0")
+            .await
+            .unwrap()
+            .expect("a newer version");
+        assert_eq!(info.version, var("LATTICE_E2E_VERSION"));
+        println!("check: update {} offered", info.version);
+        // The current version is not older than the manifest's: nothing to offer.
+        assert!(
+            check(&client, &config, &info.version)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let result = tokio::task::spawn_blocking(move || download_and_install(&info, |_, _| {}))
+            .await
+            .unwrap();
+        match var("LATTICE_E2E_EXPECT").as_str() {
+            "installed" => {
+                result.unwrap();
+                let after = std::fs::read(&installed).unwrap();
+                assert_eq!(after, std::fs::read(var("LATTICE_E2E_PAYLOAD")).unwrap());
+                println!("download + verify + install: ok ({} bytes)", after.len());
+            }
+            "rejected" => {
+                assert!(
+                    matches!(result, Err(UpdateError::Download(_))),
+                    "got {result:?}"
+                );
+                assert_eq!(std::fs::read(&installed).unwrap(), before);
+                println!("tampered payload: rejected, installed file untouched");
+            }
+            other => panic!("LATTICE_E2E_EXPECT={other}"),
+        }
     }
 }

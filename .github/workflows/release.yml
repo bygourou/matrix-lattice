@@ -3,6 +3,9 @@
 # to packaging/) and creates a DRAFT GitHub release holding all of them.
 # macOS is signed and notarised only on a tag, and only when the secrets are set; a run from a
 # branch (workflow_dispatch) builds unsigned. Without the secrets the build is unsigned and succeeds.
+# Auto-update (D29, D36c reversed): AppImage, Windows and macOS builds carry the `updater` feature, the
+# public key and the manifest URL. On a tag, each job signs its update package in a step of its own
+# (CARGO_PACKAGER_SIGN_PRIVATE_KEY*, tags only) and the release job writes latest.json from the .sig files.
 name: Release
 
 on:
@@ -25,6 +28,10 @@ env:
   RUSTC_WRAPPER: sccache
   # The only place the cargo-packager version is written: install, cache keys and tests use it.
   CARGO_PACKAGER_VERSION: "0.11.8"
+  # Baked into the binary (option_env! in platform::updater). Both are public. The key is the base64
+  # of the minisign .pub (repository variable); the manifest is the one the release job writes.
+  LATTICE_UPDATE_PUBKEY: ${{ vars.LATTICE_UPDATE_PUBKEY }}
+  LATTICE_UPDATE_MANIFEST_URL: ${{ github.server_url }}/${{ github.repository }}/releases/latest/download/latest.json
 
 jobs:
   linux:
@@ -58,9 +65,29 @@ jobs:
         if: steps.packager-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: cargo install cargo-packager --locked --version $env:CARGO_PACKAGER_VERSION
+      # Fails a tag build whose key variable is empty or is not a minisign public key.
+      - name: Check the update public key (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python3 -I packaging/tools/minisign_ids.py
+      # The release binary is built here, with no signing secret in the environment (build scripts and
+      # proc macros of every dependency run in this step): the packaging step then uses it as is.
+      - name: Build the release binary (updater feature)
+        shell: pwsh
+        run: cargo build --release -p app --locked --features updater
+      - name: Apply the release overlay (binary built above)
+        run: python3 -I packaging/tools/apply_overlay.py packaging/packager.json packaging/overlay/linux.json
+      # deb and pacman are built from the same binary as the AppImage: they never update themselves
+      # because only the AppImage runtime sets APPIMAGE (platform::updater::availability, D29).
       - name: Package
         shell: pwsh
         run: cargo packager -c packaging/packager.json --formats deb,appimage,pacman --release
+      # Its own step: only cargo-packager sees the key, not the build or linuxdeploy (see sign_packages.py).
+      - name: Sign the update package (tags only)
+        if: github.ref_type == 'tag'
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY || '' }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD || '' }}
+        run: python3 -I packaging/tools/sign_packages.py target/packages
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: packages-linux
@@ -68,6 +95,7 @@ jobs:
           path: |
             target/packages/*.deb
             target/packages/*.AppImage
+            target/packages/*.AppImage.sig
             target/packages/*.tar.gz
 
   windows:
@@ -106,7 +134,14 @@ jobs:
         run: python -I packaging/tools/install_gstreamer.py windows --env-file $env:GITHUB_ENV
       - name: Stage the GStreamer runtime
         run: python -I packaging/tools/stage_gstreamer.py windows
-      # D36: v1 release bundles have no auto-update (no `updater` feature, D29 amended).
+      - name: Check the update public key (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python -I packaging/tools/minisign_ids.py
+      # The release binary is built here, with no signing secret in the environment; the overlay then
+      # turns the build hook off so that cargo-packager packages this binary.
+      - name: Build the release binary (updater feature)
+        shell: pwsh
+        run: cargo build --release -p app --locked --features updater
       - name: Apply the release overlay (GStreamer resources)
         run: python -I packaging/tools/apply_overlay.py packaging/packager.json packaging/overlay/windows.json
       - name: Package
@@ -114,12 +149,21 @@ jobs:
         run: cargo packager -c packaging/packager.json --formats nsis,wix --release
       - name: Check the installers carry GStreamer
         run: python -I packaging/tools/check_bundle.py windows target/packages
+      # Only the NSIS setup updates the app (per user, like the app); the msi is per machine and is
+      # neither signed nor offered by the manifest. Own step: only cargo-packager sees the key.
+      - name: Sign the update package (tags only)
+        if: github.ref_type == 'tag'
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY || '' }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD || '' }}
+        run: python -I packaging/tools/sign_packages.py target/packages
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: packages-windows
           if-no-files-found: error
           path: |
             target/packages/*-setup.exe
+            target/packages/*-setup.exe.sig
             target/packages/*.msi
 
   macos:
@@ -155,9 +199,12 @@ jobs:
         run: brew install cmake pkgconf
       - name: Install GStreamer (pinned, sha256-checked)
         run: python3 -I packaging/tools/install_gstreamer.py macos --env-file "$GITHUB_ENV"
-      - name: Build the release binary
+      - name: Check the update public key (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python3 -I packaging/tools/minisign_ids.py
+      - name: Build the release binary (updater feature)
         shell: pwsh
-        run: cargo build --release -p app --locked
+        run: cargo build --release -p app --locked --features updater
       # Copies the framework and the binary into packaging/stage, with install names rewritten to
       # @rpath; the overlay then makes cargo-packager take that binary (no second build).
       - name: Stage GStreamer and the relocated binary
@@ -218,11 +265,22 @@ jobs:
         run: |
           if [ -n "$APPLE_SIGNING_IDENTITY" ]; then signed=--signed; else signed=; fi
           python3 -I packaging/tools/check_bundle.py macos target/packages $signed
+      # After the Apple signing and the bundle check: the .app is tarred (Lattice.app.tar.gz, what the
+      # updater unpacks) and signed. Own step: only cargo-packager sees the key. The dmg is not updated.
+      - name: Sign the update package (tags only)
+        if: github.ref_type == 'tag'
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY || '' }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD || '' }}
+        run: python3 -I packaging/tools/sign_packages.py target/packages
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: packages-macos
           if-no-files-found: error
-          path: target/packages/*.dmg
+          path: |
+            target/packages/*.dmg
+            target/packages/*.app.tar.gz
+            target/packages/*.app.tar.gz.sig
 
   release:
     needs: [linux, windows, macos]
@@ -231,11 +289,25 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: packages-*
           path: packages
           merge-multiple: true
+      # latest.json for the updater, from the .sig files of the three jobs (no secret needed: it holds
+      # signatures and URLs only). Fails when a platform lacks its package or signature, or when a
+      # signature was not made by the key that the binaries carry (LATTICE_UPDATE_PUBKEY).
+      - name: Write the update manifest (latest.json)
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          python3 -I packaging/tools/make_update_manifest.py --tag "$TAG" --repo-url "$REPO_URL" \
+            --notes "Release $TAG: $REPO_URL/releases/tag/$TAG" \
+            --pubkey "$LATTICE_UPDATE_PUBKEY" --out packages/latest.json packages
       # Pinned to the commit of v3.0.3; Dependabot bumps it (check the release notes first).
       - name: Create the draft release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3

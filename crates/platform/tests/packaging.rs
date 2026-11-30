@@ -610,15 +610,27 @@ fn release_jobs_upload_the_expected_outputs() {
             "linux",
             vec![
                 "target/packages/*.AppImage",
+                "target/packages/*.AppImage.sig",
                 "target/packages/*.deb",
                 "target/packages/*.tar.gz",
             ],
         ),
         (
             "windows",
-            vec!["target/packages/*-setup.exe", "target/packages/*.msi"],
+            vec![
+                "target/packages/*-setup.exe",
+                "target/packages/*-setup.exe.sig",
+                "target/packages/*.msi",
+            ],
         ),
-        ("macos", vec!["target/packages/*.dmg"]),
+        (
+            "macos",
+            vec![
+                "target/packages/*.app.tar.gz",
+                "target/packages/*.app.tar.gz.sig",
+                "target/packages/*.dmg",
+            ],
+        ),
     ];
     for (job, globs) in expected {
         let body = job_body(&text, job);
@@ -649,7 +661,7 @@ fn release_macos_secrets_only_on_tags() {
             "macOS secret not gated on tags: {line}"
         );
     }
-    let build = step_body(&body, "Build the release binary");
+    let build = step_body(&body, BUILD_STEP);
     assert!(
         !build.contains("secrets."),
         "the release binary build must not see secrets:\n{build}"
@@ -943,33 +955,241 @@ fn overlay(name: &str) -> Value {
         .unwrap_or_else(|err| panic!("overlay/{name}.json is not JSON: {err}"))
 }
 
+/// The Linux, Windows and macOS jobs of the release workflow, with the step that builds the binary.
+const BUILD_STEP: &str = "Build the release binary (updater feature)";
+
 #[test]
-fn release_bundles_ship_without_the_updater() {
-    // D36: v1 bundles ship without auto-update; no overlay enables the updater either.
-    for name in ["linux", "windows", "macos"] {
-        assert!(
-            !serde_json::to_string(&overlay(name))
-                .unwrap_or_default()
-                .contains("updater"),
-            "{name} overlay must not enable the updater (D36)"
-        );
-    }
+fn release_bundles_build_with_the_updater_feature() {
+    // D29 (D36c reversed): AppImage, Windows and macOS bundles enable `updater`; the base config
+    // stays without it, so the default build and a distro build have no self-update.
     assert!(
         !config_text().contains("updater"),
         "packager.json must stay free of the updater feature (default and distro builds)"
     );
-    // macOS builds in its own workflow step and packages the relocated copy of that binary.
+    let text = release_workflow_text();
+    for job in ["linux", "windows", "macos"] {
+        // Every job builds the binary in its own step, before and apart from the packaging step,
+        // and the overlay turns the build hook off so that cargo-packager packages that binary.
+        let build = step_body(&job_body(&text, job), BUILD_STEP);
+        assert!(
+            build.contains("cargo build --release -p app --locked --features updater"),
+            "{job}: the release build must use --features updater:\n{build}"
+        );
+        assert!(
+            overlay(job)["beforePackagingCommand"].is_null(),
+            "{job} overlay must turn the build hook off (the workflow builds)"
+        );
+    }
+    // The macOS binary is the relocated copy in packaging/stage.
     let mac = overlay("macos");
-    assert!(mac["beforePackagingCommand"].is_null());
     assert!(
         mac["binariesDir"]
             .as_str()
             .is_some_and(|dir| dir.ends_with("/stage/bin"))
     );
+    // The updater feature is not set anywhere else: not in the Flatpak, not in a hook.
+    assert_eq!(
+        text.matches("--features updater").count(),
+        3,
+        "exactly the three release builds enable the updater"
+    );
+    for name in ["linux", "windows", "macos"] {
+        assert!(
+            !serde_json::to_string(&overlay(name))
+                .unwrap_or_default()
+                .contains("updater"),
+            "{name} overlay must not carry the feature (the build step does)"
+        );
+    }
+}
+
+#[test]
+fn release_binaries_bake_in_the_update_key_and_manifest_url() {
     let text = release_workflow_text();
+    // Workflow-level env: every build of the workflow carries the same two public values.
+    let top_env: String = text
+        .lines()
+        .skip_while(|line| *line != "env:")
+        .skip(1)
+        .take_while(|line| line.starts_with("  "))
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(
-        !text.contains("--features updater"),
-        "release builds must not enable the updater (D36)"
+        top_env.contains("LATTICE_UPDATE_PUBKEY: ${{ vars.LATTICE_UPDATE_PUBKEY }}"),
+        "the public key must come from the repository variable:\n{top_env}"
+    );
+    let url = top_env
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("LATTICE_UPDATE_MANIFEST_URL:"))
+        .expect("LATTICE_UPDATE_MANIFEST_URL in the workflow env");
+    assert!(
+        url.trim()
+            .ends_with("/releases/latest/download/latest.json"),
+        "{url}"
+    );
+    // The two names are the option_env! names of platform::updater.
+    let source = std::fs::read_to_string(repo_root().join("crates/platform/src/updater.rs"))
+        .expect("updater.rs");
+    for name in ["LATTICE_UPDATE_PUBKEY", "LATTICE_UPDATE_MANIFEST_URL"] {
+        assert!(
+            source.contains(&format!("option_env!(\"{name}\")")),
+            "updater.rs does not read {name}"
+        );
+    }
+    // The built-in default is the same URL on the project repository.
+    assert!(
+        source.contains("/releases/latest/download/latest.json"),
+        "default manifest URL missing in updater.rs"
+    );
+    assert!(
+        !top_env.contains("secrets."),
+        "no secret in the workflow-level env"
+    );
+    // A tag build refuses a missing or malformed key before building.
+    for job in ["linux", "windows", "macos"] {
+        let check = step_body(
+            &job_body(&text, job),
+            "Check the update public key (tags only)",
+        );
+        assert!(
+            check.contains("minisign_ids.py") && check.contains("refs/tags/v"),
+            "{job}: {check}"
+        );
+    }
+}
+
+#[test]
+fn release_signing_secrets_reach_only_the_signing_steps() {
+    let text = release_workflow_text();
+    let secrets = [
+        "CARGO_PACKAGER_SIGN_PRIVATE_KEY",
+        "CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD",
+    ];
+    // Nowhere but in a step's env: not at workflow or job level, never inside a run block.
+    for line in text.lines() {
+        if secrets
+            .iter()
+            .any(|name| line.contains(&format!("secrets.{name}")))
+        {
+            assert!(
+                line.starts_with("          CARGO_PACKAGER_SIGN_PRIVATE_KEY")
+                    && line.contains("github.ref_type == 'tag' && secrets."),
+                "signing secret not a tag-gated step variable: {line}"
+            );
+        }
+    }
+    for job in ["linux", "windows", "macos"] {
+        let body = job_body(&text, job);
+        let sign = step_body(&body, "Sign the update package (tags only)");
+        assert!(
+            sign.contains("if: github.ref_type == 'tag'"),
+            "{job}: signing step is not gated on tags:\n{sign}"
+        );
+        for name in secrets {
+            assert!(
+                sign.contains(&format!(
+                    "{name}: ${{{{ github.ref_type == 'tag' && secrets.{name} || '' }}}}"
+                )),
+                "{job}: {name} missing or not gated"
+            );
+        }
+        assert!(
+            sign.contains("sign_packages.py"),
+            "{job}: the step must run sign_packages.py"
+        );
+        // Every other step is free of the signing secrets: the build and the packaging tools
+        // (linuxdeploy, NSIS, the Apple tools) never see the key.
+        let signing_mentions = body.matches("secrets.CARGO_PACKAGER_SIGN").count();
+        assert_eq!(
+            signing_mentions, 2,
+            "{job}: secrets outside the signing step"
+        );
+        // The signing step comes after the build and the packaging.
+        let at = |needle: &str| {
+            body.find(needle)
+                .unwrap_or_else(|| panic!("{job}: {needle}"))
+        };
+        assert!(
+            at(BUILD_STEP) < at("cargo packager "),
+            "{job}: build after packaging"
+        );
+        assert!(
+            at("cargo packager ") < at("Sign the update package"),
+            "{job}: signs before packaging"
+        );
+        // Third-party code that runs before packaging gets nothing from `secrets.` of the key: the
+        // build step is checked above; the cargo-packager install and the dependency install too.
+        for step in [BUILD_STEP, "Install cargo-packager (pinned)"] {
+            assert!(
+                !step_body(&body, step).contains("secrets."),
+                "{job}: {step} must not see secrets"
+            );
+        }
+    }
+    // The release job needs no signing secret: latest.json holds signatures, not keys.
+    let release = job_body(&text, "release");
+    assert!(
+        !release.contains("SIGN_PRIVATE_KEY"),
+        "the release job must not hold the signing key"
+    );
+}
+
+#[test]
+fn release_job_writes_and_attaches_the_update_manifest() {
+    let text = release_workflow_text();
+    let release = job_body(&text, "release");
+    let step = step_body(&release, "Write the update manifest (latest.json)");
+    for needle in [
+        "make_update_manifest.py",
+        "--pubkey \"$LATTICE_UPDATE_PUBKEY\"",
+        "--out packages/latest.json",
+        "--tag \"$TAG\"",
+    ] {
+        assert!(step.contains(needle), "{needle} missing:\n{step}");
+    }
+    // Runs before the release is created, in the folder that the release uploads.
+    assert!(
+        release
+            .find("make_update_manifest.py")
+            .unwrap_or(usize::MAX)
+            < release.find("action-gh-release").expect("release action"),
+        "latest.json must exist before the release is created"
+    );
+    assert!(release.contains("files: packages/*"));
+    assert!(
+        release.contains("actions/checkout"),
+        "the release job needs the scripts"
+    );
+    // The signatures of the three jobs travel with the packages.
+    for (job, sig) in [
+        ("linux", "target/packages/*.AppImage.sig"),
+        ("windows", "target/packages/*-setup.exe.sig"),
+        ("macos", "target/packages/*.app.tar.gz.sig"),
+    ] {
+        assert!(
+            job_body(&text, job).contains(sig),
+            "{job} does not upload {sig}"
+        );
+    }
+    assert!(
+        job_body(&text, "macos").contains("target/packages/*.app.tar.gz\n"),
+        "macOS must upload the tarred app that the updater installs"
+    );
+}
+
+#[test]
+fn update_packaging_tools_pass_their_own_tests() {
+    // sign_packages.py, make_update_manifest.py and minisign_ids.py (needs python3, as the workflow).
+    let test = packaging_dir().join("tools/test_update_manifest.py");
+    let out = std::process::Command::new("python3")
+        .arg("-I")
+        .arg(&test)
+        .output()
+        .expect("python3 is needed to run packaging/tools/test_update_manifest.py");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
 }
 

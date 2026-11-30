@@ -645,9 +645,9 @@ pub fn map_tiles(url: Option<String>, attribution: Option<String>) -> Option<Map
     })
 }
 
-/// The update hooks for the manifest and key of config.json. Off without a usable manifest, and
-/// when this copy may not update itself (a package manager or a sandbox updates it). The proxy is
-/// the device's, as for the bug reports. Nothing is logged when the manifest is not configured.
+/// The update hooks for the manifest and key of config.json, which override the build's. Off
+/// without a key, and when this copy may not update itself (a package manager or a sandbox updates
+/// it). The proxy is the device's, as for the bug reports. Nothing is logged without a key.
 #[cfg(not(feature = "updater"))]
 pub fn updater(
     _manifest_url: Option<String>,
@@ -657,9 +657,10 @@ pub fn updater(
     disabled()
 }
 
-/// The update hooks for the manifest and key of config.json. Off without a usable manifest, and
-/// when this copy may not update itself (a package manager or a sandbox updates it). The proxy is
-/// the device's, as for the bug reports. Nothing is logged when the manifest is not configured.
+/// The update hooks for the manifest and key of config.json, which override the build's (release
+/// builds bake in the key and the manifest of the GitHub releases, so they need no config). Off
+/// without a key, and when this copy may not update itself (a package manager or a sandbox updates
+/// it). The proxy is the device's, as for the bug reports. Nothing is logged without a key.
 #[cfg(feature = "updater")]
 pub fn updater(
     manifest_url: Option<String>,
@@ -970,8 +971,9 @@ mod tests {
     }
 
     #[test]
-    fn updater_off_without_url() {
-        let hooks = updater(None, Some("dGVzdA==".to_owned()), None);
+    fn updater_off_without_key_and_url() {
+        // Test builds bake in no key (LATTICE_UPDATE_PUBKEY is only set by the release workflow).
+        let hooks = updater(None, None, None);
         assert!(!hooks.enabled);
     }
 

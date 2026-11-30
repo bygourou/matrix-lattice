@@ -206,7 +206,7 @@ pass on a signed build; `xcrun stapler validate` passes after notarisation; the 
 `io.github.bygourou.lattice:` links open the app; the `Info.plist` has `LSMinimumSystemVersion`
 13.0 and the URL types.
 
-## Release bundles: GStreamer (D28, D36) and updater (D29, off in v1 per D36)
+## Release bundles: GStreamer (D28, D36) and updater (D29)
 
 End users install nothing, so the Windows and macOS bundles carry the GStreamer runtime that the
 video player (`playbin`) needs. Opus needs no bundle: `opusic-sys` builds libopus from source
@@ -217,7 +217,7 @@ runner's copy of it, never committed:
 | File | What it is |
 |---|---|
 | `gstreamer.json` | GStreamer version (1.28.9, the latest stable on 2026-11-23) and the sha256 of each official installer, copied from the `.sha256sum` files on gstreamer.freedesktop.org. |
-| `overlay/{linux,windows,macos}.json` | Windows `resources`; macOS `frameworks` + `binariesDir`; Linux empty (v1 builds without `updater`, D36). `{{ROOT}}` = absolute path of `packaging/`. |
+| `overlay/{linux,windows,macos}.json` | All three turn `beforePackagingCommand` off (the workflow builds the binary itself, with `--features updater`, in a step without secrets); Windows adds `resources`; macOS `frameworks` + `binariesDir`. `{{ROOT}}` = absolute path of `packaging/`. |
 | `tools/apply_overlay.py` | Merges an overlay into `packager.json` in place (runner only). |
 | `tools/install_gstreamer.py` | Downloads the pinned installer(s), refuses on a sha256 mismatch, installs, exports `PKG_CONFIG_PATH` and `PATH`. |
 | `tools/stage_gstreamer.py` | Copies the allowed part of the installed runtime (`plugins` in `gstreamer.json`: core, base, good, parsers, OS decoders; no libav/ugly/x264/openh264, D36) to `packaging/stage/gstreamer` (ignored by git, see Gaps). |
@@ -236,7 +236,10 @@ runner's copy of it, never committed:
   cargo-packager does not rebuild), and ad-hoc signs the touched files. `macos.frameworks` copies
   the staged framework to `Contents/Frameworks`. `check_bundle.py macos` fails if the binary still links
   `/Library/Frameworks/...`, and runs `codesign --verify --deep --strict` when the build is signed.
-- **Linux.** The AppImage/deb/pacman build without `updater` in v1 (D36).
+- **Linux.** AppImage, deb and pacman are packaged from one binary built with `updater`. Only the AppImage
+  updates itself: `platform::updater::availability` allows Linux only when `APPIMAGE` (set by the AppImage
+  runtime, not by a package install) is non-empty, so deb and pacman answer `DistroPackage`; Flatpak and Snap
+  answer first (`FLATPAK_ID`, `SNAP`). The Flatpak builds without the feature.
 
 Not verified (nothing here ran on Windows or macOS; the Linux machine ran only `py_compile`, the overlay
 merge and the file tests):
@@ -256,6 +259,56 @@ merge and the file tests):
   patent-encumbered codecs come with the official build: a licensing point for Em;
 - Windows installers are **not code-signed** (no certificate, no workflow step).
 
+## Auto-update (D29; D36c reversed: v1.0.0 ships with it)
+
+AppImage, Windows (NSIS) and macOS (arm64) releases check `latest.json` of the latest GitHub release and
+install a newer signed package after the user clicks Restart to update. The pieces:
+
+| Piece | Where |
+|---|---|
+| Public key (base64 of the minisign `.pub`), baked in | repository **variable** `LATTICE_UPDATE_PUBKEY`, read by `option_env!` in `platform/src/updater.rs` |
+| Manifest URL, baked in | `LATTICE_UPDATE_MANIFEST_URL` in the workflow env (`<repo>/releases/latest/download/latest.json`); the same URL is the built-in default |
+| Overrides | `update_manifest_url` and `update_pubkey` in config.json win over both |
+| Private key + password | repository **secrets** `CARGO_PACKAGER_SIGN_PRIVATE_KEY`, `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` |
+| Signing | `tools/sign_packages.py` after packaging, tags only: AppImage, `*-setup.exe`, and `Lattice.app.tar.gz` (tarred from the `.app`) get a `.sig`; deb, pacman, msi, dmg are not signed |
+| Manifest | `tools/make_update_manifest.py` in the `release` job, from the `.sig` files; attached with them to the draft release |
+
+**Secrets scope.** The two secrets appear only in the env of the three "Sign the update package (tags only)"
+steps (`if: github.ref_type == 'tag'`, and each value gated like `APPLE_SIGNING_IDENTITY`). Those steps run
+`sign_packages.py`, which calls `cargo packager signer sign` per file; the key is never on a command line, and
+error output is scrubbed of it. The signing step is separate from packaging on purpose: cargo-packager would
+sign during packaging if it saw the variables, but then the build hook and the tools it downloads
+(linuxdeploy, NSIS, WiX) would run with the key. The build (`cargo build`, all build scripts) and the
+packaging steps have none. `crates/platform/tests/packaging.rs` checks this.
+
+**Manifest format** (static `RemoteRelease` of cargo-packager-updater 0.2.3; `signature` is the `.sig` file as
+written, base64 of the minisign file):
+
+```json
+{"version": "1.0.0", "notes": "...", "pub_date": "2026-12-01T10:00:00Z",
+ "platforms": {
+   "linux-x86_64":   {"url": ".../releases/download/v1.0.0/lattice_1.0.0_amd64.AppImage", "signature": "...", "format": "appimage"},
+   "windows-x86_64": {"url": ".../lattice_1.0.0_x64-setup.exe", "signature": "...", "format": "nsis"},
+   "macos-aarch64":  {"url": ".../Lattice.app.tar.gz", "signature": "...", "format": "app"}}}
+```
+
+`make_update_manifest.py --pubkey` fails the release when a `.sig` was not made by the key the binaries carry
+(compares minisign key ids), when a platform has no package or signature, or when GitHub would rename an asset.
+The tag jobs also fail early when `LATTICE_UPDATE_PUBKEY` is empty or not a minisign key.
+
+**Local check without GitHub:** `packaging/tools/local_update_e2e.sh` (throw-away key, loopback server, the real
+check, download, verify and install, then a tampered payload that must be refused).
+
+**Only a real tagged release can show:** that the secrets and the variable are wired, that cargo-packager
+0.11.8 accepts `beforePackagingCommand: null` on Linux and Windows (macOS already relies on it), that
+`cargo packager signer sign` works on the three runners, that the asset names match the manifest, that the
+AppImage runtime sets `APPIMAGE`, and that each installer replaces itself (AppImage in place; NSIS passive
+install; `.app` swap). The download works only once the repository is public.
+
+Known gap: the WiX `.msi` is per machine and the updater installs the per-user NSIS setup, so an MSI install
+that updates itself would end up with a second, per-user copy. The two installers are not meant to be mixed
+(see Windows); the app does not yet tell them apart.
+
 ## Release (GitHub workflow)
 
 `.github/workflows/release.yml` builds the installers of the three OSes on a tag `v*`, or by hand with
@@ -265,9 +318,11 @@ check.
 
 | Job | Runner | Formats (`--formats`) | Artifacts |
 |---|---|---|---|
-| `linux` | `ubuntu-24.04` | `deb,appimage,pacman` | `*.deb`, `*.AppImage`, `*.tar.gz` (pacman) |
-| `windows` | `windows-latest` | `nsis,wix` | `*-setup.exe`, `*.msi` |
-| `macos` | `macos-15` | `app,dmg` | `*.dmg` |
+| `linux` | `ubuntu-24.04` | `deb,appimage,pacman` | `*.deb`, `*.AppImage` (+ `.sig`), `*.tar.gz` (pacman) |
+| `windows` | `windows-latest` | `nsis,wix` | `*-setup.exe` (+ `.sig`), `*.msi` |
+| `macos` | `macos-15` | `app,dmg` | `*.dmg`, `*.app.tar.gz` (+ `.sig`) |
+
+The `release` job adds `latest.json` (see Auto-update).
 
 - **macOS is arm64 only.** `macos-15` is an Apple Silicon runner, so the DMG runs on Apple
   Silicon. There is no Intel (x86_64) build and no universal binary.
@@ -291,7 +346,7 @@ check.
   command as locally. The build hook is plain cargo, so there is no generated configuration. The
   only edit is on macOS, on a tag: the signing identity from the secret is written into the
   runner's copy of `packager.json`, which is never committed.
-- **Secrets** (macOS job only, tags only): `APPLE_SIGNING_IDENTITY`, `APPLE_CERTIFICATE`,
+- **Secrets** (macOS job only, tags only; the update-signing secrets are under Auto-update): `APPLE_SIGNING_IDENTITY`, `APPLE_CERTIFICATE`,
   `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`. They are passed as
   environment variables to the guard and package steps only; an empty one is removed before
   cargo-packager runs, because it reads the variable even when empty. Nothing is echoed.
