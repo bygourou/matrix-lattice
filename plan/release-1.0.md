@@ -21,9 +21,9 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
       state (repro through faultproxy with MAS proxied, then a clear "signed out, sign in again") — sonnet
 - [x] Q3 freshness: space directory refreshes while open; "Offline" shown/cleared faster than SDK retries
       (own probe on /versions, debounced) — sonnet (after ws/rel-ux-a, same area)
-- [ ] Q4 calls: group call "ended" notice, missed-call notice without hangup (Element wording), classic 1:1
+- [~] Q4 calls: group call "ended" notice, missed-call notice without hangup (Element wording), classic 1:1
       call interop with Element (test EW config without `use_exclusively`) — sonnet
-- [ ] Q5 location: pin drop map (same tile source as the location view; no map configured = coordinates
+- [~] Q5 location: pin drop map (same tile source as the location view; no map configured = coordinates
       field), our shares carry full precision (check geo: URI and `m.location` content) — haiku
 - [ ] Q6 polls: undisclosed tallies live repro with Element Web as the voter; 10k-room new-event cost
       (sync only added rows, tiles/update.rs:121,362) — haiku + sonnet
