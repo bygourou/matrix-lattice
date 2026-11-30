@@ -133,6 +133,7 @@ fn thread_root(event: &str, sender: &str, body: &str) -> ThreadRoot {
         event: EventId::from(event),
         sender: UserId::from(sender),
         body: Some(body.to_owned()),
+        redacted: false,
         timestamp_ms: Some(1_700_000_000_000),
         replies: None,
         latest_sender: None,

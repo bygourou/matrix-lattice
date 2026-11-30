@@ -1360,6 +1360,8 @@ pub struct ThreadRoot {
     pub sender: UserId,
     /// Plain-text preview of the root; `None` when it is not a message or not decryptable.
     pub body: Option<String>,
+    /// The root was removed: the list shows it as deleted, not as unavailable.
+    pub redacted: bool,
     /// `origin_server_ts` of the root, milliseconds since the Unix epoch.
     pub timestamp_ms: Option<u64>,
     /// Number of replies (bundled `m.thread` summary), when the server sent it.

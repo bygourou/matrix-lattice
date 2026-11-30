@@ -314,6 +314,7 @@ pub(crate) fn thread_root(raw: &Raw<AnySyncTimelineEvent>) -> Option<ThreadRoot>
         event: EventId::from(event.event_id().as_str()),
         sender: UserId::from(event.sender().as_str()),
         body,
+        redacted: json.pointer("/unsigned/redacted_because").is_some(),
         timestamp_ms: Some(u64::from(event.origin_server_ts().0)),
         replies: summary
             .and_then(|summary| summary.get("count"))
@@ -605,6 +606,7 @@ mod tests {
                         event: EventId::from("$root1:localhost"),
                         sender: UserId::from("@bob:localhost"),
                         body: Some("hello thread".to_owned()),
+                        redacted: false,
                         timestamp_ms: Some(1000),
                         replies: Some(3),
                         latest_sender: Some(UserId::from("@carol:localhost")),
@@ -617,6 +619,7 @@ mod tests {
                         event: EventId::from("$root2:localhost"),
                         sender: UserId::from("@alice:localhost"),
                         body: Some("second".to_owned()),
+                        redacted: false,
                         timestamp_ms: Some(900),
                         replies: None,
                         latest_sender: None,
@@ -1315,6 +1318,31 @@ mod tests {
         let got = thread_root(&raw(event)).expect("the redacted root is kept");
         assert_eq!(got.event, EventId::from("$root:localhost"));
         assert_eq!(got.body, None);
+        assert!(
+            got.redacted,
+            "a removed root is told apart from an unreadable one"
+        );
+    }
+
+    #[test]
+    fn thread_root_of_an_unreadable_event_is_not_redacted() {
+        // An encrypted root the device cannot read has no body either, but it was not removed.
+        let event = json!({
+            "event_id": "$root:localhost",
+            "type": "m.room.encrypted",
+            "sender": "@bob:localhost",
+            "origin_server_ts": 1,
+            "content": {
+                "algorithm": "m.megolm.v1.aes-sha2",
+                "ciphertext": "x",
+                "sender_key": "key",
+                "device_id": "DEVICE",
+                "session_id": "session",
+            },
+        });
+        let got = thread_root(&raw(event)).expect("the root parses");
+        assert_eq!(got.body, None);
+        assert!(!got.redacted);
     }
 
     #[test]
