@@ -105,6 +105,18 @@ impl Media {
         self.views.retain(|id, _| live.contains(id));
         self.requests.retain(|_, id| live.contains(id));
         self.videos = items.iter().filter_map(video_of).collect();
+        self.fetch_new(items)
+    }
+
+    /// Like [`Media::sync`] for `items` that only grew at the end: `added` are the new rows.
+    /// Nothing is gone, so only the new rows are read.
+    pub fn append(&mut self, added: &[TimelineItem]) -> Vec<Command> {
+        self.videos.extend(added.iter().filter_map(video_of));
+        self.fetch_new(added)
+    }
+
+    /// Makes the views of the pictures of `items` that have none, with their fetches.
+    fn fetch_new(&mut self, items: &[TimelineItem]) -> Vec<Command> {
         let mut commands = Vec::new();
         for item in items {
             if self.views.contains_key(&item.id) {

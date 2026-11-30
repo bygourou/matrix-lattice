@@ -45,13 +45,27 @@ impl Cache {
     /// as plain text until its new source is parsed. A source that is already parsed cancels a
     /// parse still in progress for an earlier one, so that a late answer for it is dropped.
     pub fn sync(&mut self, items: &[TimelineItem]) -> Task<Message> {
+        self.sync_rows(items, Some(items))
+    }
+
+    /// Like [`Rich::sync`] for `items` that only grew at the end: the rows from `from` on are new.
+    /// Only they are read: nothing is gone, and the rows before are unchanged.
+    pub fn append(&mut self, items: &[TimelineItem], from: usize) -> Task<Message> {
+        self.sync_rows(&items[from.min(items.len())..], None)
+    }
+
+    /// Reads `rows`. `all` is every row when rows may be gone (their state is forgotten), `None`
+    /// when none is.
+    fn sync_rows(&mut self, rows: &[TimelineItem], all: Option<&[TimelineItem]>) -> Task<Message> {
+        let items = rows;
         // Most timelines hold nothing to forget: the set of the rows is built only when needed.
-        if !(self.docs.is_empty()
-            && self.pending.is_empty()
-            && self.revealed.is_empty()
-            && self.flipped.is_empty())
+        if let Some(all) = all
+            && !(self.docs.is_empty()
+                && self.pending.is_empty()
+                && self.revealed.is_empty()
+                && self.flipped.is_empty())
         {
-            let live: HashSet<&TimelineItemId> = items.iter().map(|item| &item.id).collect();
+            let live: HashSet<&TimelineItemId> = all.iter().map(|item| &item.id).collect();
             self.docs.retain(|id, _| live.contains(id));
             self.pending.retain(|id, _| live.contains(id));
             self.revealed.retain(|id, _| live.contains(id));

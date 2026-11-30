@@ -411,7 +411,18 @@ pub fn continuations<'a>(
     items: impl IntoIterator<Item = &'a TimelineItem>,
 ) -> HashSet<TimelineItemId> {
     let mut out = HashSet::new();
-    let mut previous: Option<&EventItem> = None;
+    extend_continuations(&mut out, None, items);
+    out
+}
+
+/// Adds to `out` the continuation rows of `items`, which follow the row `previous` (the last
+/// row shown before them, if any). Same rule as [`continuations`].
+pub fn extend_continuations<'a>(
+    out: &mut HashSet<TimelineItemId>,
+    previous: Option<&'a TimelineItem>,
+    items: impl IntoIterator<Item = &'a TimelineItem>,
+) {
+    let mut previous: Option<&EventItem> = previous.and_then(message_of);
     for item in items {
         let current = message_of(item);
         if let (Some(previous), Some(current)) = (previous, current)
@@ -422,7 +433,6 @@ pub fn continuations<'a>(
         }
         previous = current;
     }
-    out
 }
 
 /// The event of a row that is a message or a sticker, and not redacted.

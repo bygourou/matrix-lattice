@@ -749,6 +749,12 @@ impl State {
         let mut pins_changed = false;
         let mut levels_changed = false;
         let mut tasks = Vec::with_capacity(diffs.len() * 2);
+        // The rows only grew at the end when every diff is an append: the tiles then read the new
+        // rows only, which keeps the cost of a new message independent of the size of the room.
+        let appended_from = diffs
+            .iter()
+            .all(|diff| matches!(diff, ListDiff::PushBack(_) | ListDiff::Append(_)))
+            .then(|| self.list.items().len());
         for diff in diffs {
             let reset = matches!(diff, ListDiff::Reset(_));
             tombstoned |= carries_tombstone(&diff);
@@ -774,7 +780,11 @@ impl State {
             }
             tasks.push(self.land_jump());
         }
-        let tiles = self.tiles.sync(self.list.items(), &room).map(Message::Tile);
+        let tiles = match appended_from {
+            Some(from) => self.tiles.sync_appended(self.list.items(), &room, from),
+            None => self.tiles.sync(self.list.items(), &room),
+        }
+        .map(Message::Tile);
         if pins_changed {
             self.request_pinned(room.clone());
         }

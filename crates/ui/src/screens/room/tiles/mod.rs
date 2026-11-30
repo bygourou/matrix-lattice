@@ -152,6 +152,9 @@ pub struct State {
     /// When each live location of the room that still runs ends, in milliseconds since the Unix
     /// epoch. Set by `sync`, trimmed by the clock tick, which stops when it is empty.
     live_ends: Vec<u64>,
+    /// The number of rows and the last row the tiles were last synced with: an append to that
+    /// list can be synced from its new rows only.
+    synced: Option<(usize, TimelineItemId)>,
 }
 
 /// The step of the clock of the animated pictures: the shortest GIF frame (20 ms), so that no
