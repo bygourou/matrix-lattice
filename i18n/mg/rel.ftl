@@ -2,3 +2,4 @@
 rel-appearance-system-font = Mampiasà endri-tsoratra rafitra
 rel-appearance-system-font-name = Anaran'ny endri-tsoratra
 rel-res-syncing = Mandrindra…
+rel-call-no-answer = Tsy misy valiny

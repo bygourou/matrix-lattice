@@ -2,3 +2,4 @@
 rel-appearance-system-font = 使用系統字型
 rel-appearance-system-font-name = 系統字型名稱
 rel-res-syncing = 正在同步…
+rel-call-no-answer = 無回應

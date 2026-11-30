@@ -2,3 +2,4 @@
 rel-appearance-system-font = 시스템 폰트 사용
 rel-appearance-system-font-name = 시스템 글꼴 이름
 rel-res-syncing = 동기화 중...
+rel-call-no-answer = 응답 없음

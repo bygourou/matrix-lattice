@@ -2,3 +2,4 @@
 rel-appearance-system-font = Использовать системный шрифт
 rel-appearance-system-font-name = Название системного шрифта
 rel-res-syncing = Синхронизация…
+rel-call-no-answer = Нет ответа

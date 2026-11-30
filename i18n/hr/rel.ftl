@@ -2,3 +2,4 @@
 rel-appearance-system-font = Upotrijebi font sustava
 rel-appearance-system-font-name = Naziv fonta sustava
 rel-res-syncing = U tijeku je sinkronizacija…
+rel-call-no-answer = Nema odgovora

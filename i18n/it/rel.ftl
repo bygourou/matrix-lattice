@@ -2,3 +2,4 @@
 rel-appearance-system-font = Usa un carattere di sistema
 rel-appearance-system-font-name = Nome carattere di sistema
 rel-res-syncing = Sincronizzazione…
+rel-call-no-answer = Nessuna risposta

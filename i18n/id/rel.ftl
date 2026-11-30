@@ -2,3 +2,4 @@
 rel-appearance-system-font = Gunakan sebuah font sistem
 rel-appearance-system-font-name = Nama font sistem
 rel-res-syncing = Menyinkronkan…
+rel-call-no-answer = Tidak ada jawaban

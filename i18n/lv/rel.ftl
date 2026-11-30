@@ -2,3 +2,4 @@
 rel-appearance-system-font = Izmantot sistēmas fontu
 rel-appearance-system-font-name = Sistēmas fonta nosaukums
 rel-res-syncing = Sinhronizē...
+rel-call-no-answer = Nav atbildes

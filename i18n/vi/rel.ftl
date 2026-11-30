@@ -2,3 +2,4 @@
 rel-appearance-system-font = Sử dụng phông chữ hệ thống
 rel-appearance-system-font-name = Tên phông chữ hệ thống
 rel-res-syncing = Đang đồng bộ…
+rel-call-no-answer = Không trả lời

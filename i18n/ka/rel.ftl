@@ -2,3 +2,4 @@
 rel-appearance-system-font = გამოიყენეთ სისტემის შრიფტი
 rel-appearance-system-font-name = სისტემის შრიფტის სახელი
 rel-res-syncing = სინქრონიზაცია…
+rel-call-no-answer = პასუხი არ არის

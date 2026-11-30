@@ -2,3 +2,4 @@
 rel-appearance-system-font = Používat systémové nastavení písma
 rel-appearance-system-font-name = Jméno systémového písma
 rel-res-syncing = Synchronizace…
+rel-call-no-answer = Žádná odpověď

@@ -2,3 +2,4 @@
 rel-appearance-system-font = Käytä järjestelmän fonttia
 rel-appearance-system-font-name = Järjestelmän fontin nimi
 rel-res-syncing = Synkronoidaan…
+rel-call-no-answer = Ei vastausta

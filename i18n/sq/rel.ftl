@@ -2,3 +2,4 @@
 rel-appearance-system-font = Përdor një palë shkronja sistemi
 rel-appearance-system-font-name = Emër shkronjash sistemi
 rel-res-syncing = Po njëkohësohet…
+rel-call-no-answer = S’ka përgjigje

@@ -2,3 +2,4 @@
 rel-appearance-system-font = Utiliza um tipo de letra do sistema
 rel-appearance-system-font-name = Nome do tipo de letra do sistema
 rel-res-syncing = A sincronizar...
+rel-call-no-answer = Não Atende

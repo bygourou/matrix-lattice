@@ -2,3 +2,4 @@
 rel-appearance-system-font = Defnyddio ffont y system
 rel-appearance-system-font-name = Enw ffont y system
 rel-res-syncing = Cydweddu…
+rel-call-no-answer = Dim ateb

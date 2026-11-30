@@ -2,3 +2,4 @@
 rel-appearance-system-font = Kasuta süsteemset fonti
 rel-appearance-system-font-name = Süsteemse fondi nimi
 rel-res-syncing = Sünkroniseerin…
+rel-call-no-answer = Keegi ei vasta kõnele

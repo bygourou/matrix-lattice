@@ -2,3 +2,4 @@
 rel-appearance-system-font = Bir sistem yazı tipi kullanın
 rel-appearance-system-font-name = Sistem yazı tipi adı
 rel-res-syncing = Senkronize ediliyor…
+rel-call-no-answer = Cevap yok

@@ -2,3 +2,4 @@
 rel-appearance-system-font = Rendszer betűkészletének használata
 rel-appearance-system-font-name = Rendszer betűkészletének neve
 rel-res-syncing = Szinkronizálás…
+rel-call-no-answer = Nincs válasz

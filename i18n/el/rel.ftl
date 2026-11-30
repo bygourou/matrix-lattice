@@ -2,3 +2,4 @@
 rel-appearance-system-font = Χρήση μιας γραμματοσειρά συστήματος
 rel-appearance-system-font-name = Όνομα γραμματοσειράς συστήματος
 rel-res-syncing = Συγχρονισμός...
+rel-call-no-answer = Καμία απάντηση

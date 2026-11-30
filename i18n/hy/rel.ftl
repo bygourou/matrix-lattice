@@ -2,3 +2,4 @@
 rel-appearance-system-font = Օգտագործել համակարգային տառատեսակը
 rel-appearance-system-font-name = Համակարգային տառատեսակի անվանում
 rel-res-syncing = Համաժամեցվում է…
+rel-call-no-answer = Պատասխան չկա

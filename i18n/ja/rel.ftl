@@ -2,3 +2,4 @@
 rel-appearance-system-font = システムフォントを使用
 rel-appearance-system-font-name = システムフォントの名前
 rel-res-syncing = 同期しています…
+rel-call-no-answer = 応答がありません
