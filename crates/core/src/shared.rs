@@ -130,6 +130,13 @@ pub struct AccountClaim {
     state: Arc<Mutex<DirState>>,
 }
 
+impl AccountClaim {
+    /// The user ID of the claimed account.
+    pub(crate) fn user_id(&self) -> &str {
+        &self.user_id
+    }
+}
+
 impl Drop for AccountClaim {
     fn drop(&mut self) {
         lock_state(&self.state).open.remove(&self.user_id);

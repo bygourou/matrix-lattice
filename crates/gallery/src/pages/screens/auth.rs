@@ -21,7 +21,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `browser` (waiting for the browser), `browser_failed` (the URL to copy), the sign-in hint
 /// `login_hint_empty` (nothing typed), `login_hint_username` (the username only) and
 /// `login_hint_password` (the password only),
-/// `soft_logout` and `soft_logout_error` (re-auth after a soft logout), the create-account
+/// `soft_logout` and `soft_logout_error` (re-auth after a soft logout), `soft_logout_oidc` (the
+/// same for an account that signs in through the browser: no password), `soft_logout_oidc_waiting`
+/// (its Sign in pressed: waiting for the browser), `signed_out` (the server ended the session for
+/// good: the sign-in form says so), the create-account
 /// fixtures `register` (empty form), `register_mismatch`, `register_terms`,
 /// `register_email_sent`, `register_captcha`, `register_token`, `register_user_in_use`, and the
 /// password reset fixtures `forgot` (email form), `forgot_email_sent` and `forgot_done`, and the
@@ -54,6 +57,9 @@ pub fn page() -> Page {
             "browser_failed",
             "soft_logout",
             "soft_logout_error",
+            "soft_logout_oidc",
+            "soft_logout_oidc_waiting",
+            "signed_out",
             "register",
             "register_mismatch",
             "register_terms",
@@ -122,6 +128,7 @@ fn steps(fixture: &str) -> Vec<Message> {
             Message::PasswordChanged(Password("wrong".to_owned())),
             Message::Submit,
         ],
+        "soft_logout_oidc_waiting" => vec![Message::Submit],
         "picker" => vec![
             Message::OpenPicker,
             Message::PickerChanged(GALLERY_SERVER.to_owned()),
@@ -179,6 +186,12 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         page.state.init();
     }
     page.pump();
+    // The server ended the session while the app ran: the core answers no request.
+    if fixture == "signed_out" {
+        page.state
+            .on_event(&Event::Session(SessionEvt::LoggedOut { request: None }));
+        page.pump();
+    }
     for message in steps(fixture) {
         let _ = page.state.update(message);
         page.pump();
@@ -196,6 +209,12 @@ fn answer(command: &Command, fixture: &str) -> Option<Event> {
             "soft_logout" | "soft_logout_error" => SessionEvt::SoftLogout {
                 request: Some(*request),
                 account: fixtures::account(),
+                oidc: false,
+            },
+            "soft_logout_oidc" | "soft_logout_oidc_waiting" => SessionEvt::SoftLogout {
+                request: Some(*request),
+                account: fixtures::account(),
+                oidc: true,
             },
             _ => SessionEvt::LoginRequired { request: *request },
         },
@@ -216,7 +235,9 @@ fn answer(command: &Command, fixture: &str) -> Option<Event> {
             SessionCmd::LoginPassword { request, .. } | SessionCmd::ReauthPassword { request, .. },
         ) => return Some(failure(*request, fixtures::wrong_credentials())),
         Command::Session(
-            SessionCmd::LoginSso { request, .. } | SessionCmd::LoginOidc { request, .. },
+            SessionCmd::LoginSso { request, .. }
+            | SessionCmd::LoginOidc { request, .. }
+            | SessionCmd::ReauthOidc { request },
         ) => {
             // The slow server: the browser is not ready yet.
             if fixture == "connecting" {
@@ -564,6 +585,50 @@ mod tests {
         assert!(out.contains("You're signed out"), "{out}");
         assert!(out.contains("@alice:matrix.org"), "{out}");
         assert!(out.contains("Password"), "{out}");
+    }
+
+    #[test]
+    fn soft_logout_oidc_offers_the_browser_without_a_password() {
+        let out = dump("soft_logout_oidc");
+        assert!(out.contains("You're signed out"), "{out}");
+        assert!(out.contains("@alice:matrix.org"), "{out}");
+        assert!(
+            out.contains("Sign in and regain access to your account."),
+            "{out}"
+        );
+        assert!(out.contains("Sign in"), "{out}");
+        assert!(!out.contains("Password"), "{out}");
+    }
+
+    #[test]
+    fn soft_logout_oidc_sign_in_waits_for_the_browser() {
+        let out = dump("soft_logout_oidc_waiting");
+        assert!(out.contains("Go to your browser"), "{out}");
+        assert!(out.contains("Cancel"), "{out}");
+    }
+
+    #[test]
+    fn soft_logout_oidc_cancel_returns_to_the_sign_in_page() {
+        let out = scripted("soft_logout_oidc_waiting", "click \"Cancel\"\n");
+        assert!(out.contains("CancelLogin"), "{out}");
+        let after = out.rsplit("CancelLogin").next().unwrap_or_default();
+        assert!(after.contains("You're signed out"), "{out}");
+        assert!(!after.contains("Go to your browser"), "{out}");
+    }
+
+    #[test]
+    fn signed_out_says_the_server_ended_the_session() {
+        let out = dump("signed_out");
+        assert!(
+            out.contains("You've been signed out. Sign in again to continue."),
+            "{out}"
+        );
+        // The sign-in form is under the notice.
+        assert!(out.contains("Homeserver"), "{out}");
+        assert!(
+            !dump("login").contains("You've been signed out"),
+            "the notice shows on a plain sign-in form"
+        );
     }
 
     #[test]

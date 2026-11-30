@@ -306,6 +306,7 @@ fn signing_out_closes_the_open_thread() {
     let _ = app.update(core_event(Event::Session(SessionEvt::SoftLogout {
         request: None,
         account: account(),
+        oidc: false,
     })));
     assert_eq!(app.screen, Screen::Auth);
     assert!(app.thread.key().is_none());

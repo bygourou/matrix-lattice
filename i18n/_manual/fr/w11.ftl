@@ -607,3 +607,6 @@ w11-sessions-verify = Vérifier
 w11-search-quick-heading = Messages
 w11-search-quick-messages = Rechercher des messages pour « { $query } »
 w11-search-quick-searching = Recherche en cours…
+# Session terminée par le serveur : affiché sur le formulaire de connexion.
+w11-auth-signed-out = Vous avez été déconnecté. Reconnectez-vous pour continuer.
+w11-auth-soft-logout-intro-sso = Connectez-vous pour retrouver l'accès à votre compte.

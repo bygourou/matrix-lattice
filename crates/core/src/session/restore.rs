@@ -24,7 +24,8 @@ const WATCH_TASK: &str = "session-changes";
 enum Answer {
     Restored(Account),
     LoginRequired,
-    SoftLogout(Account),
+    /// The account to sign in again, and whether that takes the browser (OAuth account).
+    SoftLogout(Account, bool),
 }
 
 /// Handles `SessionCmd::RestoreSession`: answers `Restored`, `LoginRequired` or `SoftLogout`.
@@ -32,9 +33,10 @@ pub(super) async fn restore(request: RequestId, ctx: &CoreCtx, lock: &SessionLoc
     let event = match restore_session(ctx, lock).await {
         Ok(Answer::Restored(account)) => SessionEvt::Restored { request, account },
         Ok(Answer::LoginRequired) => SessionEvt::LoginRequired { request },
-        Ok(Answer::SoftLogout(account)) => SessionEvt::SoftLogout {
+        Ok(Answer::SoftLogout(account, oidc)) => SessionEvt::SoftLogout {
             request: Some(request),
             account,
+            oidc,
         },
         Err(err) => {
             tracing::warn!(error = %err, "restoring the session failed");
@@ -104,7 +106,10 @@ async fn reject(
 ) -> Result<Answer, SessionError> {
     drop(client);
     if soft || saved.oauth_client_id.is_some() {
-        return Ok(Answer::SoftLogout(account_of(saved)));
+        return Ok(Answer::SoftLogout(
+            account_of(saved),
+            saved.oauth_client_id.is_some(),
+        ));
     }
     erase_account(ctx, &saved.user_id).await;
     Ok(Answer::LoginRequired)
@@ -250,6 +255,7 @@ async fn on_unknown_token(ctx: &CoreCtx, client: Client, soft: bool) {
             ctx.emit(Event::Session(SessionEvt::SoftLogout {
                 request: None,
                 account: account_of(&saved),
+                oidc: saved.oauth_client_id.is_some(),
             }));
             return;
         }
@@ -286,13 +292,18 @@ async fn save_tokens(ctx: &CoreCtx, client: &Client) -> Result<(), SessionError>
 }
 
 /// The saved account of the core's [`AccountSlot`], with its store passphrase and store directory.
-/// `Fresh` has none and reads no keyring; `FirstSaved` is the first account of the index.
+/// `Fresh` has none and reads no keyring, until this core logs in: its account is then the one
+/// it holds (a soft logout keeps it), so the sign-in again finds it. `FirstSaved` is the first
+/// account of the index.
 pub(super) async fn slot_saved(
     ctx: &CoreCtx,
 ) -> Result<Option<(SavedSession, String, std::path::PathBuf)>, SessionError> {
     match &ctx.config().account {
         AccountSlot::Saved(user_id) => store::load_one(ctx, user_id).await,
-        AccountSlot::Fresh => Ok(None),
+        AccountSlot::Fresh => match ctx.claimed_user() {
+            Some(user_id) => store::load_one(ctx, &user_id).await,
+            None => Ok(None),
+        },
         AccountSlot::FirstSaved => Ok(store::load_all(ctx).await?.into_iter().next()),
     }
 }
@@ -619,7 +630,7 @@ mod tests {
         assert!(
             matches!(
                 &got,
-                Some(Event::Session(SessionEvt::SoftLogout { request: Some(r), account }))
+                Some(Event::Session(SessionEvt::SoftLogout { request: Some(r), account, oidc: false }))
                     if *r == request && account.user_id.as_str() == USER
             ),
             "{got:?}"
@@ -759,7 +770,11 @@ mod tests {
         let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(
                 evt,
-                Event::Session(SessionEvt::SoftLogout { request: None, .. })
+                Event::Session(SessionEvt::SoftLogout {
+                    request: None,
+                    oidc: false,
+                    ..
+                })
             )
         })
         .await;
@@ -771,6 +786,76 @@ mod tests {
                 .get(&format!("{user}/session"))
                 .unwrap()
                 .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn reauth_after_running_soft_logout_finds_the_account_of_a_fresh_core() {
+        // A first start has no saved account: the core runs on the fresh slot and logs in. When the
+        // server rejects the session later, the sign-in again must find that account.
+        let server = server_with_login().await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = test_util::test_config(dir.path());
+        config.account = AccountSlot::Fresh;
+        let (ctx, mut rx) = ctx_with(config);
+        let account = login(&ctx, &mut rx, &server).await;
+        mock_whoami(&server, 401, unknown_token_body(true)).await;
+        assert!(ctx.client().unwrap().whoami().await.is_err());
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Session(SessionEvt::SoftLogout { .. }))
+        })
+        .await;
+        assert!(got.is_some(), "no SoftLogout event");
+        let request = RequestId::next();
+
+        SessionHandler::default()
+            .handle(
+                SessionCmd::ReauthPassword {
+                    request,
+                    password: Password("secret".to_owned()),
+                },
+                &ctx,
+            )
+            .await;
+
+        let got = answer(&mut rx).await;
+        assert!(
+            matches!(
+                &got,
+                Some(Event::Session(SessionEvt::LoggedIn { account: back, .. }))
+                    if back.device_id == account.device_id
+            ),
+            "{got:?}"
+        );
+        assert!(ctx.client().is_some());
+        shut_down(&ctx);
+    }
+
+    #[tokio::test]
+    async fn reauth_on_a_fresh_core_without_login_finds_no_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = test_util::test_config(dir.path());
+        config.account = AccountSlot::Fresh;
+        let (ctx, mut rx) = ctx_with(config);
+        let request = RequestId::next();
+
+        SessionHandler::default()
+            .handle(
+                SessionCmd::ReauthPassword {
+                    request,
+                    password: Password("secret".to_owned()),
+                },
+                &ctx,
+            )
+            .await;
+
+        assert_eq!(
+            answer(&mut rx).await,
+            Some(Event::Error {
+                area: Area::Session,
+                request: Some(request),
+                kind: ErrorKind::NotFound,
+            })
         );
     }
 
@@ -1031,7 +1116,7 @@ mod tests {
         assert!(
             matches!(
                 &got,
-                Some(Event::Session(SessionEvt::SoftLogout { request: Some(r), account }))
+                Some(Event::Session(SessionEvt::SoftLogout { request: Some(r), account, oidc: true }))
                     if *r == request && account.user_id.as_str() == USER
             ),
             "{got:?}"
@@ -1069,11 +1154,15 @@ mod tests {
         let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(
                 evt,
-                Event::Session(SessionEvt::SoftLogout { request: None, .. })
+                Event::Session(SessionEvt::SoftLogout {
+                    request: None,
+                    oidc: true,
+                    ..
+                })
             )
         })
         .await;
-        assert!(got.is_some(), "no SoftLogout event");
+        assert!(got.is_some(), "no SoftLogout event for the browser");
         assert!(ctx.client().is_none());
         assert_eq!(store::load_all(&ctx).await.unwrap().len(), 1);
         assert!(saved_token_is(&ctx, "saved-token").await);

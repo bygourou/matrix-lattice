@@ -1078,3 +1078,7 @@ w11-sessions-verify = Verify
 w11-search-quick-heading = Messages
 w11-search-quick-messages = Search messages for “{ $query }”
 w11-search-quick-searching = Searching…
+# The server ended the session for good: shown on the sign-in form.
+w11-auth-signed-out = You've been signed out. Sign in again to continue.
+# Soft logout of an account that signs in through the browser (Element: soft_logout_intro_sso).
+w11-auth-soft-logout-intro-sso = Sign in and regain access to your account.

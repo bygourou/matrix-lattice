@@ -459,13 +459,15 @@ pub enum SessionEvt {
         request: RequestId,
     },
     /// The server invalidated the token but kept the device (soft logout): the store is kept.
-    /// Answer with [`SessionCmd::ReauthPassword`]. Sent in answer to a restore (instead of
-    /// `Restored`) or at any time while running.
+    /// Answer with [`SessionCmd::ReauthPassword`], or [`SessionCmd::ReauthOidc`] when `oidc` is
+    /// set. Sent in answer to a restore (instead of `Restored`) or at any time while running.
     SoftLogout {
         /// The restore request, when this answers one.
         request: Option<RequestId>,
         /// The account to re-authenticate.
         account: Account,
+        /// The account signs in through the browser (OIDC): a password cannot re-authenticate it.
+        oidc: bool,
     },
     /// A browser login is waiting for the user to finish in the browser: show a waiting
     /// screen with a Cancel button ([`SessionCmd::CancelLogin`]).
@@ -505,7 +507,9 @@ pub enum SessionEvt {
         /// The grant request being answered.
         request: RequestId,
     },
-    /// The session ended and its local data (keyring entries, store) is gone.
+    /// The session ended and its local data (keyring entries, store) is gone. Without a request,
+    /// the server rejected the session for good (hard logout): the UI says why and offers the
+    /// sign-in.
     LoggedOut {
         /// The logout request, if the user asked for it.
         request: Option<RequestId>,

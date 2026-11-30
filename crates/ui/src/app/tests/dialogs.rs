@@ -342,6 +342,7 @@ fn soft_logout_event_shows_auth() {
     let _ = app.update(core_event(Event::Session(SessionEvt::SoftLogout {
         request: None,
         account: account(),
+        oidc: false,
     })));
     assert_eq!(app.screen, Screen::Auth);
     assert_eq!(app.overlay, None);
