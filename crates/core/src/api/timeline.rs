@@ -115,8 +115,11 @@ pub struct Redaction {
 /// What a legacy 1:1 call event (`m.call.*`) says, for its timeline line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CallNotice {
-    /// Someone started a call (`m.call.invite`).
+    /// Someone started a 1:1 call (`m.call.invite`).
     Started,
+    /// Someone started or rang a group call (`m.rtc.notification`). The UI shows it as started
+    /// while the room's call runs and this is the room's latest one, else as ended.
+    GroupStarted,
     /// The call was answered (`m.call.answer`).
     Answered,
     /// The call was declined (`m.call.reject`).
@@ -161,6 +164,10 @@ pub enum TimelineContent {
     Call {
         /// What happened.
         notice: CallNotice,
+        /// The `call_id` of the 1:1 call the event belongs to, when the content is known.
+        call_id: Option<String>,
+        /// How long the invite rings, in milliseconds (`lifetime` of `m.call.invite`).
+        lifetime_ms: Option<u64>,
     },
     /// The event is of a kind this version does not render.
     Unsupported {

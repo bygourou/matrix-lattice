@@ -1,0 +1,13 @@
+{
+  "default_server_config": {
+    "m.homeserver": {
+      "base_url": "http://localhost:8008",
+      "server_name": "localhost"
+    }
+  },
+  "disable_custom_urls": false,
+  "brand": "Element",
+  "features": {
+    "feature_group_calls": true
+  }
+}

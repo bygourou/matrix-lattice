@@ -372,13 +372,23 @@ fn call_line(event: &EventTimelineItem) -> Option<TimelineContent> {
     let content = event
         .original_json()
         .and_then(|raw| raw.get_field::<serde_json::Value>("content").ok().flatten());
-    call_notice(&event_type, content.as_ref()).map(|notice| TimelineContent::Call { notice })
+    let field = |name: &str| content.as_ref().and_then(|c| c.get(name));
+    let call_id = field("call_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let lifetime_ms = field("lifetime").and_then(serde_json::Value::as_u64);
+    call_notice(&event_type, content.as_ref()).map(|notice| TimelineContent::Call {
+        notice,
+        call_id,
+        lifetime_ms,
+    })
 }
 
 /// What a call event says, from its type and (when known) its content.
 fn call_notice(event_type: &str, content: Option<&serde_json::Value>) -> Option<CallNotice> {
     match event_type {
-        "m.call.invite" | RTC_NOTIFICATION | "m.rtc.notification" => Some(CallNotice::Started),
+        "m.call.invite" => Some(CallNotice::Started),
+        RTC_NOTIFICATION | "m.rtc.notification" => Some(CallNotice::GroupStarted),
         "m.call.answer" => Some(CallNotice::Answered),
         "m.call.reject" => Some(CallNotice::Declined),
         "m.call.hangup" => {
@@ -762,7 +772,7 @@ mod call_notice_tests {
     fn call_notice_rtc_notification_is_a_call_start() {
         assert_eq!(
             call_notice("org.matrix.msc4075.rtc.notification", None),
-            Some(CallNotice::Started)
+            Some(CallNotice::GroupStarted)
         );
     }
 

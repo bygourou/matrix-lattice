@@ -14,3 +14,9 @@ rel-res-connecting = Connecting…
 # Upload cancel (x beside an upload in progress).
 rel-uxb-upload-cancel = Cancel upload
 rel-restart-now = Restart now
+
+# Group call whose call ended (Element: timeline|call_tile|tombstone|room|title).
+rel-call-group-ended = Group call ended
+
+# Own call nobody answered (Element: timeline|m.call.invite|no_answer).
+rel-call-no-answer = No answer

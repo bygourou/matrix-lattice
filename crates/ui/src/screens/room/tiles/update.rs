@@ -86,6 +86,7 @@ impl State {
             Message::LiveTick => {
                 let now = now_ms();
                 self.live_ends.retain(|end| *end > now);
+                self.calls.tick(now);
             }
             // The room view takes the stop before it reaches the tiles.
             Message::StopLiveLocation => {}
@@ -121,6 +122,12 @@ impl State {
         self.emoji.set_names(packs);
     }
 
+    /// Sets whether the room's group call runs (`None` while unknown): a group call start shows
+    /// as ended once it does not.
+    pub fn set_group_call_live(&mut self, live: Option<bool>) {
+        self.calls.set_group_live(live);
+    }
+
     /// Updates the tiles after the timeline of `room` changed: the groups, the pictures and
     /// the rich text of the new rows, and the work they need. The room view calls it after each
     /// diff with the whole list.
@@ -134,6 +141,7 @@ impl State {
         self.outbox
             .extend(self.maps.sync(items.iter().filter_map(map::location_uri)));
         self.live_ends = live_ends(items, now_ms());
+        self.calls.sync(items);
         self.rich.sync(items)
     }
 
@@ -340,7 +348,7 @@ impl State {
             Subscription::none()
         };
         // A live location that runs ends by the clock, not by an event: the tiles are drawn again.
-        let live = if self.live_ends.is_empty() {
+        let live = if self.live_ends.is_empty() && !self.calls.waiting() {
             Subscription::none()
         } else {
             iced::time::every(LIVE_TICK).map(|_| Message::LiveTick)

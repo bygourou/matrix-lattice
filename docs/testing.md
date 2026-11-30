@@ -42,3 +42,16 @@ all its steps): use a 600000 ms Bash timeout, and on `BUSY` (exit 75) just run t
 
 `tools/check -p app` builds app without its `calls`/`video`/`search-index` defaults (fast); `--ship` builds the
 release feature set. Run the full set once per group of merges (`tools/merge-lane` does), not after each commit.
+
+## Element Web with classic 1:1 calls
+
+`testing/element-web/config.json` (port 18081, the default for every lane) sets `element_call.use_exclusively`,
+so Element Web only places Element Call calls. To test the legacy `m.call.*` 1:1 VoIP, a second Element Web
+runs next to it on `http://localhost:18082` with `config.classic.json` (no `use_exclusively`; a direct message
+of two calls through `m.call.invite`, a room of three or more still uses Element Call). It is a compose
+profile, so the default stack is untouched:
+
+```bash
+cd testing && docker compose --profile classic up -d element-web-classic   # start
+docker compose --profile classic stop element-web-classic                  # stop (rm -f to remove)
+```

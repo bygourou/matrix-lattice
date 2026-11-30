@@ -9,6 +9,7 @@
 //! followed by the W0.7 tile overlays. The room view calls `regroup` after each diff and `view`
 //! for each visible row.
 
+mod calls;
 pub mod decorations;
 mod link_preview;
 pub mod location;
@@ -152,6 +153,8 @@ pub struct State {
     /// When each live location of the room that still runs ends, in milliseconds since the Unix
     /// epoch. Set by `sync`, trimmed by the clock tick, which stops when it is empty.
     live_ends: Vec<u64>,
+    /// What the call lines need beyond their events (see [`calls::Calls`]).
+    calls: calls::Calls,
 }
 
 /// The step of the clock of the animated pictures: the shortest GIF frame (20 ms), so that no
@@ -736,9 +739,14 @@ fn call_line(event: &EventItem, notice: CallNotice) -> String {
         .clone()
         .unwrap_or_else(|| event.sender.as_str().to_owned());
     match notice {
-        CallNotice::Started => t!("w16-call-started", name = name.as_str()),
+        CallNotice::Started | CallNotice::GroupStarted => {
+            t!("w16-call-started", name = name.as_str())
+        }
         CallNotice::Answered => t!("w16-call-answered", name = name.as_str()),
         CallNotice::Declined => t!("w16-call-declined", name = name.as_str()),
+        // Element: only the other side's events make a call missed; our own call nobody took is
+        // "No answer".
+        CallNotice::Missed if event.is_own => t!("rel-call-no-answer"),
         CallNotice::Missed => t!("w16-call-missed"),
         CallNotice::Ended => t!("w16-call-ended"),
     }
@@ -761,7 +769,7 @@ fn notice_text(
         TimelineContent::Membership(_)
         | TimelineContent::ProfileChange(_)
         | TimelineContent::State(_) => (state::line(event), state::detail(event)),
-        TimelineContent::Call { notice } => (call_line(event, *notice), None),
+        TimelineContent::Call { notice, .. } => (call_line(event, *notice), None),
         TimelineContent::Unsupported { description } => {
             (t!("w6-tile-unsupported"), notice::detail_of(description))
         }

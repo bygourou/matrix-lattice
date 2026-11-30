@@ -236,6 +236,13 @@ impl App {
                 .any(|summary| &summary.id == room && summary.is_encrypted);
             screen.set_encrypted(encrypted);
         }
+        // The open room's tiles show a group call start as ended once nobody is in the call.
+        let live = self
+            .call_room
+            .as_ref()
+            .and_then(|room| self.call_screens.get(room))
+            .and_then(CallScreen::group_call_live);
+        self.room.tiles.set_group_call_live(live);
         for cmd in cmds {
             self.send(cmd);
         }

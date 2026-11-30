@@ -14,3 +14,9 @@ rel-res-connecting = Connexion…
 # Annulation d’un envoi de fichier (× à côté d’un envoi en cours).
 rel-uxb-upload-cancel = Annuler l’envoi
 rel-restart-now = Redémarrer maintenant
+
+# Appel de groupe terminé.
+rel-call-group-ended = Appel de groupe terminé
+
+# Appel sortant sans réponse.
+rel-call-no-answer = Pas de réponse
