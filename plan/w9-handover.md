@@ -69,11 +69,13 @@ Em's manual pass -> tag v1.0.0 (Linux; Windows soon, macOS later; public announc
   files. Signing only on tags in a dedicated step; latest.json via packaging/tools/make_update_manifest.py.
   Unverified until a real tagged release (and repo public for downloads).
 - Running lanes (merge with `tools/merge-lane <branch>`, then `tools/prune-targets`):
-  - `lattice-rel-font` `ws/rel-mem` (sonnet, restarted): memory without UX loss; Cargo.toml profile
-    proposal goes in its report (lead applies).
+  - memory lane merged (01068be8): idle 125 -> 48 MB, peak ~275 -> ~230 MB; decoded pictures capped at
+    64 MiB off screen (QA: fast scroll back in a photo room, placeholder flash?). No Cargo.toml change.
+    Open: drive's headless renderer seems to be wgpu, not tiny-skia (docs/perf-readme.md may be wrong).
+  No lane running: next is the refactor wave.
   All other bug lanes (Q1-Q6) are merged: location (pin-drop map, full-precision beacons), polls
   (undisclosed tallies not reproducible, hidden correctly), 10k room new event 16 ms -> 1.7 ms.
-  Free worktrees: lattice-w11, lattice-w12, lattice-w15, lattice-w8, lattice-rel2, lattice-rel3.
+  Free worktrees: lattice-rel-font, lattice-w11, lattice-w12, lattice-w15, lattice-w8, lattice-rel2, lattice-rel3.
 - Pending Em decision: redacted thread replies show "Message deleted" in the main timeline after restart
   (needs Lattice-side thread membership storage) — in release-1.0.md "Known, not fixed".
 - Next after the lanes: refactor wave, then QA wave (include: settings tab scroll, IRC name width, upload
