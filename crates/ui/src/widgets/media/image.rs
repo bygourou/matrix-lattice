@@ -150,6 +150,26 @@ impl ImageView {
         }
     }
 
+    /// The memory of the decoded picture, in bytes: 0 while it loads, and when it failed.
+    pub fn decoded_bytes(&self) -> usize {
+        match &self.state {
+            State::Ready(player) => player.bytes(),
+            State::Loading | State::Failed => 0,
+        }
+    }
+
+    /// Drops the decoded picture to free its memory: the frame shows its placeholder again, until
+    /// [`ImageView::start`] decodes the file once more. An answer of an earlier decode still in
+    /// flight is ignored. Returns whether there was a picture to drop.
+    pub fn evict(&mut self) -> bool {
+        if !matches!(self.state, State::Ready(_)) {
+            return false;
+        }
+        self.generation += 1;
+        self.state = State::Loading;
+        true
+    }
+
     /// Whether the frame is on screen.
     pub fn is_visible(&self) -> bool {
         self.visible
