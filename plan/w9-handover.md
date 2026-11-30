@@ -78,6 +78,8 @@ Em's manual pass -> tag v1.0.0 (Linux; Windows soon, macOS later; public announc
   (needs Lattice-side thread membership storage) — in release-1.0.md "Known, not fixed".
 - Next after the lanes: refactor wave, then QA wave (include: settings tab scroll, IRC name width, upload
   cancel row, pin-drop map drag-to-pan and Share button below the fold on small windows, Restart now relaunch, update toast, space directory live refresh).
+- 10k append path + call lines: merged by hand (a6d8fa39); no test yet that a hangup arriving by append
+  closes the invite line. Add one in the refactor/QA wave.
 - Lessons today: resume of a subagent fails in Pi Web -> start fresh from the code on disk; never paste an
   old session's thinking into a new agent (API flags `reasoning_extraction`); agents must never grep $HOME
   (crawled ~/SeaDrive; rule now in docs/roles/brief.md). The shared test Synapse lost its data once mid-run
