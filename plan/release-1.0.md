@@ -16,7 +16,7 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
 - [ ] Tag v1.0.0, release workflow (Linux)
 
 ## Queued fix lanes (Em: every known bug is fixed before 1.0.0), started as running lanes finish
-- [~] Q1 threads: orphan thread stubs (C-14), blank timeline on re-entry (C-16) — sonnet
+- [x] Q1 threads: orphan thread stubs (C-14), blank timeline on re-entry (C-16) — sonnet
 - [x] Q2 E2EE UX: pre-device messages labelled distinctly; key-backup progress shown; 401/session-rejected
       state (repro through faultproxy with MAS proxied, then a clear "signed out, sign in again") — sonnet
 - [x] Q3 freshness: space directory refreshes while open; "Offline" shown/cleared faster than SDK retries
@@ -25,7 +25,7 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
       call interop with Element (test EW config without `use_exclusively`) — sonnet
 - [~] Q5 location: pin drop map (same tile source as the location view; no map configured = coordinates
       field), our shares carry full precision (check geo: URI and `m.location` content) — haiku
-- [ ] Q6 polls: undisclosed tallies live repro with Element Web as the voter; 10k-room new-event cost
+- [~] Q6 polls: undisclosed tallies live repro with Element Web as the voter; 10k-room new-event cost
       (sync only added rows, tiles/update.rs:121,362) — haiku + sonnet
 - [ ] Then: refactor wave (split the largest ui/core files so agents read less: right_panel/mod.rs,
       room/tiles/mod.rs, room/actions.rs, timeline/registry.rs, extras/store.rs...), measured by build
