@@ -31,6 +31,20 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
       room/tiles/mod.rs, room/actions.rs, timeline/registry.rs, extras/store.rs...), measured by build
       and check time, no behaviour change — RUNNING 2026-11-30: ws/ref-core, ws/ref-ui, ws/ref-ui2 (rules
       plan/pilots/refactor-common.md). Baseline in W13 T14; crate splits (T15) after 1.0
+- [ ] Bug batch 2 (sweep 2026-11-30 of plan/ + live-qa; start after the refactor lanes merge, same files):
+  - [ ] B1 threads: redacted thread reply shows "Message deleted" in main timeline after restart (Lattice-side
+        thread membership storage; lead's call per Em's "every known bug before 1.0") — sonnet
+  - [ ] B2 verification: E2EE X2 device-to-device SAS never starts; R4 3rd SAS try cancelled; re-run X3 — sonnet
+  - [ ] B3 resilience B5: 2 MB upload stuck "Sending…" after upload OK, 401 without re-auth state; E2EE C11
+        1988-char send hang (spell check rescans per key) — sonnet
+  - [ ] B4 spaces/rooms: X5 public child hidden in bob's explore; E5 "Unsupported event m.space.parent/child"
+        rows; C10 leave-space confirm clipped in the rail; RS C18 kicked user's room shows raw !id, "1 member" — haiku
+  - [ ] B5 misc: E2EE X5 pre-device UTD placeholder missing; call lobby shows "Default" on reopen (read the
+        stored device choice); test: hangup arriving by append closes the invite line — haiku
+  - [ ] B6 image bubble grey strip (drawn 8 px left of its frame) — sonnet, RUNNING ws/rel-image-strip
+  - [x] Wayland window share: limitation noted in CHANGELOG "Notes for v1"
+  - QA wave re-tests: resilience A5 (Offline timing), R-rel3-3 upload cancel, redaction reason R3, SAS R4/R8,
+    screen share tile, camera self-ending.
 - [ ] Then: full QA wave on the release build, all areas
 
 ## Later
