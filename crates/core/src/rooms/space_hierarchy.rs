@@ -5,27 +5,69 @@
 //! `load_more`. `load_more` is a command keyed by space, not by list, so it reaches the
 //! producer through the [`PAGERS`] registry.
 //!
+//! The hierarchy is a server-side walk, so a child added or removed later is not in it. While
+//! the list is open, the producer watches the `m.space.child` state events of the space in the
+//! sync updates, and after a quiet moment ([`Debounce`]) rebuilds the walk to the depth already
+//! loaded and resets the list when the rows changed.
+//!
 //! After each page request the producer reports where the pagination stands as a
 //! `RoomsEvt::SpaceChildrenPage` event (loading, idle, end or failed), so the UI never has
 //! to guess it from the list.
 
 use std::collections::{BTreeSet, HashMap};
-use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use eyeball_im::VectorDiff;
 use futures_util::StreamExt;
-use matrix_sdk::RoomState;
 use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk::ruma::room::RoomType;
+use matrix_sdk::ruma::serde::Raw;
+use matrix_sdk::sync::{RoomUpdate, State};
+use matrix_sdk::{Client, RoomState};
 use matrix_sdk_ui::spaces::room_list::SpaceRoomListPaginationState;
 use matrix_sdk_ui::spaces::{SpaceRoom, SpaceRoomList};
 use tokio::sync::Notify;
+use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::time::{Instant, sleep_until};
 
 use super::RoomsError;
 use crate::api::rooms::{HierarchyPage, Membership, RoomsEvt, SpaceChild};
 use crate::api::{Event, ListDiff, ListKey, ListSink, ListSubscription, MxcUri, RoomId, SinkState};
 use crate::ctx::CoreCtx;
+
+/// A change of the children of the space is followed by a refresh once no other one came for
+/// this long: adding many rooms sends several events, and they make one refresh.
+const REFRESH_QUIET: Duration = Duration::from_millis(500);
+/// A refresh waits at most this long after the first change of a burst, however many follow.
+const REFRESH_MAX: Duration = Duration::from_secs(3);
+
+/// When the pending refresh is due: [`REFRESH_QUIET`] after the last change, but no later than
+/// [`REFRESH_MAX`] after the first one of the burst.
+#[derive(Default)]
+struct Debounce {
+    /// The first and the last change since the last refresh.
+    pending: Option<(Instant, Instant)>,
+}
+
+impl Debounce {
+    /// A change happened at `now`.
+    fn touch(&mut self, now: Instant) {
+        let first = self.pending.map_or(now, |(first, _)| first);
+        self.pending = Some((first, now));
+    }
+
+    /// When the refresh is due, if a change is waiting.
+    fn due(&self) -> Option<Instant> {
+        self.pending
+            .map(|(first, last)| (last + REFRESH_QUIET).min(first + REFRESH_MAX))
+    }
+
+    /// The refresh runs: nothing waits any more.
+    fn clear(&mut self) {
+        self.pending = None;
+    }
+}
 
 /// What `load_more` and the producer of one space share.
 #[derive(Default)]
@@ -136,16 +178,23 @@ async fn produce(
         return;
     };
 
+    // Subscribed before the first page, so a change made meanwhile is not lost. A space the
+    // account has not joined has no state in the store and no updates: its list stays as loaded.
+    let mut room_updates = client
+        .get_room(&space_id)
+        .map(|room| room.subscribe_to_updates());
+    let mut debounce = Debounce::default();
+
     // Holding the list keeps its hierarchy walk alive for as long as the producer runs.
-    let room_list = SpaceRoomList::new(client, space_id).await;
+    let mut room_list = SpaceRoomList::new(client.clone(), space_id.clone()).await;
     // The first page is part of the first reset. A failure is reported; the list stays
     // empty until a `load_more` retries.
-    load_page(&room_list, &space, &ctx).await;
+    let mut pages = usize::from(load_page(&room_list, &space, &ctx).await);
 
     // Subscribed after the first page, so the snapshot and the batches that follow it
     // have no gap between them.
-    let (initial, updates) = room_list.subscribe_to_room_updates().await;
-    let mut updates = pin!(updates);
+    let (initial, batches) = room_list.subscribe_to_room_updates().await;
+    let mut updates = Box::pin(batches);
     // `full` mirrors the hierarchy of the SDK. `visible` is what the sink holds: the rows the
     // user has not hidden (W10). The hidden set is read before the first reset, so it is
     // never missed.
@@ -158,6 +207,7 @@ async fn produce(
     }
 
     loop {
+        let due = debounce.due();
         tokio::select! {
             batch = updates.next() => {
                 let Some(batch) = batch else { return };
@@ -170,7 +220,43 @@ async fn produce(
                     return;
                 }
             }
-            _ = pager.more.notified() => load_page(&room_list, &space, &ctx).await,
+            _ = pager.more.notified() => {
+                pages += usize::from(load_page(&room_list, &space, &ctx).await);
+            }
+            update = next_room_update(&mut room_updates) => match update {
+                Ok(update) => {
+                    if touches_children(&update) {
+                        debounce.touch(Instant::now());
+                    }
+                }
+                // Some updates were dropped: a child may have changed among them.
+                Err(RecvError::Lagged(_)) => debounce.touch(Instant::now()),
+                Err(RecvError::Closed) => room_updates = None,
+            },
+            () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                debounce.clear();
+                // A failed refresh keeps the rows shown; the next change tries again.
+                let Some((fresh, loaded)) = reload(&client, &space_id, pages).await else {
+                    continue;
+                };
+                let (initial, batches) = fresh.subscribe_to_room_updates().await;
+                room_list = fresh;
+                pages = loaded;
+                updates = Box::pin(batches);
+                full = initial.into_iter().map(to_vm).collect();
+                let rows = shown(&full, &hidden);
+                emit_page(&ctx, &space, if is_end(&room_list) {
+                    HierarchyPage::End
+                } else {
+                    HierarchyPage::Idle
+                });
+                if rows != visible {
+                    visible = rows.clone();
+                    if sink.reset(rows).await == SinkState::Closed {
+                        return;
+                    }
+                }
+            }
             changed = hidden_rx.changed() => {
                 if changed.is_err() {
                     return;
@@ -189,25 +275,83 @@ async fn produce(
     }
 }
 
+/// The next sync update of the space room; never resolves when there is no room to follow.
+async fn next_room_update(
+    updates: &mut Option<broadcast::Receiver<RoomUpdate>>,
+) -> Result<RoomUpdate, RecvError> {
+    match updates {
+        Some(updates) => updates.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Whether a sync update of the space carries an `m.space.child` event: a child added,
+/// changed (order, suggested) or removed (its content emptied).
+fn touches_children(update: &RoomUpdate) -> bool {
+    match update {
+        RoomUpdate::Joined { updates, .. } => {
+            let events = match &updates.state {
+                State::Before(events) | State::After(events) => events,
+            };
+            events.iter().any(is_child_event)
+                || updates
+                    .timeline
+                    .events
+                    .iter()
+                    .any(|event| is_child_event(event.raw()))
+        }
+        _ => false,
+    }
+}
+
+/// Whether a raw event is an `m.space.child` state event.
+fn is_child_event<T>(event: &Raw<T>) -> bool {
+    matches!(event.get_field::<String>("type"), Ok(Some(kind)) if kind == "m.space.child")
+}
+
+/// Builds the hierarchy walk of the space again from the first page, and loads as many pages as
+/// the list being replaced had (at least one), stopping at the end. The new walk replaces the
+/// old one only when all of it loaded, so a failure never leaves a half list.
+async fn reload(
+    client: &Client,
+    space_id: &OwnedRoomId,
+    pages: usize,
+) -> Option<(SpaceRoomList, usize)> {
+    let fresh = SpaceRoomList::new(client.clone(), space_id.clone()).await;
+    let mut loaded = 0;
+    while loaded < pages.max(1) && !is_end(&fresh) {
+        if let Err(err) = fresh.paginate().await {
+            tracing::warn!(%err, "space hierarchy: refresh failed");
+            return None;
+        }
+        loaded += 1;
+    }
+    Some((fresh, loaded))
+}
+
 /// Requests the next page and reports where the pagination of `space` stands: `Loading`
 /// while the request is in flight, then `Idle`, or `End` when no page is left. Once the end
 /// is reached no request is sent. A failed request is reported as `Failed`, and the SDK goes
-/// back to idle, so the next `load_more` asks again.
-async fn load_page(room_list: &SpaceRoomList, space: &RoomId, ctx: &CoreCtx) {
+/// back to idle, so the next `load_more` asks again. Returns whether a page was loaded.
+async fn load_page(room_list: &SpaceRoomList, space: &RoomId, ctx: &CoreCtx) -> bool {
     if is_end(room_list) {
         emit_page(ctx, space, HierarchyPage::End);
-        return;
+        return false;
     }
     emit_page(ctx, space, HierarchyPage::Loading);
-    let page = match room_list.paginate().await {
-        Ok(()) if is_end(room_list) => HierarchyPage::End,
-        Ok(()) => HierarchyPage::Idle,
+    let (page, loaded) = match room_list.paginate().await {
+        Ok(()) if is_end(room_list) => (HierarchyPage::End, true),
+        Ok(()) => (HierarchyPage::Idle, true),
         Err(err) => {
             tracing::warn!(%err, "space hierarchy: page request failed");
-            HierarchyPage::Failed(RoomsError::from_sdk(err).kind())
+            (
+                HierarchyPage::Failed(RoomsError::from_sdk(err).kind()),
+                false,
+            )
         }
     };
     emit_page(ctx, space, page);
+    loaded
 }
 
 /// Whether the hierarchy of the list has no page left to load.
@@ -974,6 +1118,164 @@ mod tests {
         })
         .await
         .expect("the hierarchy refilters within 5s");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn debounce_waits_for_a_quiet_moment_but_not_forever() {
+        let mut debounce = Debounce::default();
+        assert_eq!(debounce.due(), None);
+
+        let start = Instant::now();
+        debounce.touch(start);
+        assert_eq!(debounce.due(), Some(start + REFRESH_QUIET));
+
+        // Each new change pushes the refresh back...
+        tokio::time::advance(Duration::from_millis(300)).await;
+        debounce.touch(Instant::now());
+        assert_eq!(
+            debounce.due(),
+            Some(start + Duration::from_millis(300) + REFRESH_QUIET)
+        );
+
+        // ...but a steady stream of changes cannot hold it past the cap.
+        for _ in 0..20 {
+            tokio::time::advance(Duration::from_millis(400)).await;
+            debounce.touch(Instant::now());
+        }
+        assert_eq!(debounce.due(), Some(start + REFRESH_MAX));
+
+        debounce.clear();
+        assert_eq!(debounce.due(), None);
+    }
+
+    /// A raw `/sync` answer that puts `SPACE` in the joined rooms with `state` as its state.
+    fn sync_body(state: Vec<Value>) -> Value {
+        json!({
+            "next_batch": "s1",
+            "rooms": {"join": {SPACE: {"state": {"events": state}}}},
+        })
+    }
+
+    fn state_event(kind: &str, key: &str, content: Value) -> Value {
+        json!({
+            "type": kind,
+            "state_key": key,
+            "sender": "@alice:b.c",
+            "origin_server_ts": 1,
+            "event_id": format!("$evt-{kind}-{key}"),
+            "content": content,
+        })
+    }
+
+    /// The next answer of `/sync`, and a way to run one.
+    #[derive(Clone)]
+    struct SyncScript(Arc<Mutex<Value>>);
+
+    impl SyncScript {
+        async fn mount(server: &MatrixMockServer) -> Self {
+            let next = Arc::new(Mutex::new(sync_body(Vec::new())));
+            let answer = Arc::clone(&next);
+            Mock::given(method("GET"))
+                .and(path_regex(r"^/_matrix/client/v3/sync$"))
+                .respond_with(move |_: &wiremock::Request| {
+                    ResponseTemplate::new(200).set_body_json(answer.lock().unwrap().clone())
+                })
+                .mount(server.server())
+                .await;
+            Self(next)
+        }
+
+        /// Runs one `/sync` that answers `state` as the state of the space.
+        async fn run(&self, client: &Client, state: Vec<Value>) {
+            // A response with the token of the last one is skipped by the SDK.
+            static TOKEN: AtomicUsize = AtomicUsize::new(0);
+            let mut body = sync_body(state);
+            body["next_batch"] = json!(format!("s{}", TOKEN.fetch_add(1, Ordering::SeqCst)));
+            *self.0.lock().unwrap() = body;
+            client
+                .sync_once(matrix_sdk::config::SyncSettings::default())
+                .await
+                .expect("sync");
+        }
+    }
+
+    /// A child added to the open space shows up without reopening it, from one refresh for the
+    /// burst, and an unrelated state event of the space asks for none.
+    #[tokio::test]
+    async fn hierarchy_follows_children_added_while_open() {
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        let requests = Arc::new(AtomicUsize::new(0));
+        let children: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(vec![ALPHA]));
+        {
+            let (requests, children) = (Arc::clone(&requests), Arc::clone(&children));
+            mount_hierarchy(&server, move |_| {
+                requests.fetch_add(1, Ordering::SeqCst);
+                let children = children.lock().unwrap().clone();
+                let mut rooms = vec![chunk(SPACE, "Hierarchy", true, &children)];
+                rooms.extend(children.iter().map(|room| chunk(room, room, false, &[])));
+                ResponseTemplate::new(200).set_body_json(page(rooms, None))
+            })
+            .await;
+        }
+        let (events, _rx) = broadcast::channel(64);
+        let ctx = context(&server, events).await;
+        let client = ctx.client().expect("client");
+        let sync = SyncScript::mount(&server).await;
+        sync.run(&client, Vec::new()).await;
+
+        let handler = RoomsHandler::default();
+        let (sink, mut stream) = list_channel::<SpaceChild>(16);
+        handler
+            .subscribe_list(
+                ListSubscription::new(ListKey::SpaceChildren(RoomId::from(SPACE)), sink),
+                &ctx,
+            )
+            .await;
+        let mut list = Vec::new();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            fold_until_rooms(&mut stream, &mut list, &[ALPHA]),
+        )
+        .await
+        .expect("the first page arrives within 5s");
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+
+        // A state event that is not a child changes nothing and asks for nothing.
+        sync.run(
+            &client,
+            vec![state_event("m.room.topic", "", json!({"topic": "new"}))],
+        )
+        .await;
+
+        // Two children in one sync make one refresh.
+        children.lock().unwrap().extend([BETA, GAMMA]);
+        sync.run(
+            &client,
+            vec![
+                state_event("m.space.child", BETA, json!({"via": ["b.c"]})),
+                state_event("m.space.child", GAMMA, json!({"via": ["b.c"]})),
+            ],
+        )
+        .await;
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            fold_until_rooms(&mut stream, &mut list, &[ALPHA, BETA, GAMMA]),
+        )
+        .await
+        .expect("the new children arrive within 5s");
+        assert_eq!(requests.load(Ordering::SeqCst), 2);
+
+        // A child removed (its event emptied) goes away too.
+        children.lock().unwrap().retain(|room| *room != BETA);
+        sync.run(&client, vec![state_event("m.space.child", BETA, json!({}))])
+            .await;
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            fold_until_rooms(&mut stream, &mut list, &[ALPHA, GAMMA]),
+        )
+        .await
+        .expect("the removal arrives within 5s");
     }
 
     const R0: &str = "!r0:b.c";
