@@ -1,12 +1,16 @@
 //! 2.1 Sync service: builds and starts the `SyncService`, publishes its state, and
-//! restarts it after an error with a capped exponential backoff.
+//! restarts it after an error with a capped exponential backoff. When the sync fails, a probe of
+//! the homeserver tells an outage from a failed request without waiting for the SDK's retries.
 
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use futures_util::{Stream, StreamExt};
 use matrix_sdk::Client;
+use matrix_sdk::config::RequestConfig;
+use matrix_sdk::ruma::api::client::discovery::get_supported_versions;
 use matrix_sdk::ruma::{OwnedRoomId, RoomId as SdkRoomId};
 use matrix_sdk_ui::room_list_service::State as RoomListState;
 use matrix_sdk_ui::sync_service::{State, SyncService};
@@ -34,6 +38,14 @@ const STALL_AFTER: Duration = Duration::from_secs(40);
 /// come this long after the first failure: the service restarts at once, and one slow or failed
 /// request on a loaded machine is answered by the next one. A real outage shows this much later.
 const CONFIRM_AFTER: Duration = Duration::from_secs(10);
+/// While the sync is failing, the homeserver is probed this often (from the end of the last
+/// probe).
+const PROBE_EVERY: Duration = Duration::from_secs(2);
+/// A probe that has no answer after this long failed.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// Probes failing for this long, without one answering, make the outage real: `Offline` is
+/// published. Alone, a failed request or two is not: the next probe succeeds.
+const OFFLINE_AFTER: Duration = CONFIRM_AFTER;
 /// The stall timer firing this much later than it was set means the core's own runtime was
 /// starved (a heavy build on the same machine): a response may be queued behind the timer.
 const LATE_TIMER: Duration = Duration::from_secs(2);
@@ -54,7 +66,7 @@ async fn start_with(state: &RoomsState, ctx: &CoreCtx, client: Client) {
         return;
     }
     let stops_before_build = state.stops.load(Ordering::SeqCst);
-    let service = match SyncService::builder(client).build().await {
+    let service = match SyncService::builder(client.clone()).build().await {
         Ok(service) => Arc::new(service),
         Err(err) => {
             ctx.error(Area::Rooms, None, RoomsError::Sdk(err.to_string()).kind());
@@ -83,6 +95,7 @@ async fn start_with(state: &RoomsState, ctx: &CoreCtx, client: Client) {
     let states = service.state();
     let task = tokio::spawn(watch_states(
         Arc::clone(&service),
+        client,
         states,
         current,
         ctx.clone(),
@@ -165,6 +178,7 @@ fn phase(state: State) -> Phase {
 /// sync responses (see [`run_status`]). After an error it waits, then starts the service again.
 async fn watch_states(
     service: Arc<SyncService>,
+    client: Client,
     states: impl Stream<Item = State> + Unpin,
     mut current: watch::Receiver<Option<Arc<SyncService>>>,
     ctx: CoreCtx,
@@ -181,10 +195,26 @@ async fn watch_states(
         beats,
         gone,
         restart,
+        || reachable(&client),
         |status| publish(&ctx, status),
         STALL_AFTER,
     )
     .await;
+}
+
+/// Whether the homeserver answers `GET /_matrix/client/versions`: cheap, and needs no login.
+/// One attempt, no retry: the caller probes again. Goes through the SDK's HTTP client, so the
+/// proxy and certificates of the account apply.
+async fn reachable(client: &Client) -> bool {
+    let config = RequestConfig::new()
+        .disable_retry()
+        .timeout(PROBE_TIMEOUT)
+        .skip_auth();
+    client
+        .send(get_supported_versions::Request::new())
+        .with_request_config(config)
+        .await
+        .is_ok()
 }
 
 /// One item per successful sync response. The room list service sets its state after every
@@ -207,13 +237,19 @@ fn responses(service: &SyncService) -> impl Stream<Item = ()> + Unpin + use<> {
 /// the phases as they come, plus `Connecting` until the first response and `Stalled` when
 /// `stall_after` passes after a response (or after a restart) without the next. A failure
 /// (error or offline) is published only once it lasted [`CONFIRM_AFTER`] without a response (see
-/// [`Health::suspect`]). Runs until `gone` resolves. After an error it waits, then calls
+/// [`Health::suspect`]).
+///
+/// A failure also starts the probe of the homeserver (`probe`, every [`PROBE_EVERY`]): probes
+/// failing for [`OFFLINE_AFTER`] publish `Offline`, without waiting for the retries of the SDK,
+/// and the first probe that answers clears that `Offline` and restarts the sync at once (see
+/// [`Health::probed`]). Runs until `gone` resolves. After an error it waits, then calls
 /// `restart`.
-async fn run_status<R: Future<Output = ()>>(
+async fn run_status<R: Future<Output = ()>, P: Future<Output = bool>>(
     mut phases: impl Stream<Item = Phase> + Unpin,
     mut beats: impl Stream<Item = ()> + Unpin,
     gone: impl Future<Output = ()>,
     restart: impl Fn() -> R,
+    probe: impl Fn() -> P,
     emit: impl Fn(SyncStatus),
     stall_after: Duration,
 ) {
@@ -223,9 +259,22 @@ async fn run_status<R: Future<Output = ()>>(
     let mut restart_at: Option<Instant> = None;
     let mut health = Health::new(stall_after);
     let mut beats_open = true;
+    // The next probe is due at `next_probe`; one is in flight from the instant it holds.
+    let mut next_probe: Option<Instant> = None;
+    let mut in_flight: Option<InFlight<P>> = None;
     loop {
+        if health.armed {
+            if in_flight.is_none() && next_probe.is_none() {
+                next_probe = Some(Instant::now());
+            }
+        } else {
+            next_probe = None;
+            in_flight = None;
+        }
         let deadline = health.deadline;
         let confirm = health.confirm_at();
+        let offline = health.offline_at();
+        let probe_due = next_probe.filter(|_| in_flight.is_none());
         // Biased: once `stop` has replaced the service, its Idle state must not be published
         // here. A phase comes before a response: `Running` is set before the request is sent.
         let status = tokio::select! {
@@ -277,6 +326,28 @@ async fn run_status<R: Future<Output = ()>>(
             () = sleep_until(confirm.unwrap_or_else(Instant::now)), if confirm.is_some() => {
                 health.confirm()
             }
+            () = sleep_until(offline.unwrap_or_else(Instant::now)), if offline.is_some() => {
+                tracing::info!("sync: the homeserver did not answer the probes: offline");
+                health.offline()
+            }
+            () = sleep_until(probe_due.unwrap_or_else(Instant::now)), if probe_due.is_some() => {
+                next_probe = None;
+                in_flight = Some(InFlight { started: Instant::now(), probe: Box::pin(probe()) });
+                None
+            }
+            (started, answered) = probe_result(&mut in_flight), if in_flight.is_some() => {
+                in_flight = None;
+                next_probe = Some(Instant::now() + PROBE_EVERY);
+                let (status, back) = health.probed(answered, started, Instant::now());
+                if back {
+                    // The outage is over: no need to wait for the backoff of the retry.
+                    tracing::info!("sync: the homeserver answers again, restarting the sync");
+                    restart_at = None;
+                    backoff = INITIAL_BACKOFF;
+                    restart().await;
+                }
+                status
+            }
             () = sleep_until(restart_at.unwrap_or_else(Instant::now)), if restart_at.is_some() => {
                 restart_at = None;
                 restart().await;
@@ -286,6 +357,22 @@ async fn run_status<R: Future<Output = ()>>(
         if let Some(status) = status {
             emit(status);
         }
+    }
+}
+
+/// A probe running, and when it started.
+struct InFlight<P> {
+    started: Instant,
+    probe: Pin<Box<P>>,
+}
+
+/// The answer of the probe in flight, with its start; never resolves when none runs.
+async fn probe_result<P: Future<Output = bool>>(
+    in_flight: &mut Option<InFlight<P>>,
+) -> (Instant, bool) {
+    match in_flight {
+        Some(running) => (running.started, running.probe.as_mut().await),
+        None => std::future::pending().await,
     }
 }
 
@@ -304,6 +391,13 @@ struct Health {
     /// A failure not published yet: the latest status of it, and when the first one was seen. It
     /// is published at `since + CONFIRM_AFTER`, unless a response comes first.
     suspected: Option<(SyncStatus, Instant)>,
+    /// A failure is being probed: set by [`Health::suspect`], ended by a response, a probe that
+    /// answers, or a stop.
+    armed: bool,
+    /// When the probes that have failed since the last answer began to fail.
+    probe_failing: Option<Instant>,
+    /// A probe answered after `Offline`: the server is back, but no sync response yet.
+    reconnecting: bool,
 }
 
 impl Health {
@@ -315,6 +409,9 @@ impl Health {
             deadline: None,
             deferred: false,
             suspected: None,
+            armed: false,
+            probe_failing: None,
+            reconnecting: false,
         }
     }
 
@@ -333,7 +430,7 @@ impl Health {
         if self.last.as_ref().is_some_and(SyncStatus::is_degraded) {
             return None;
         }
-        self.show(if self.responded {
+        self.show(if self.responded && !self.reconnecting {
             SyncStatus::Running
         } else {
             SyncStatus::Connecting
@@ -346,6 +443,9 @@ impl Health {
         self.responded = true;
         self.deferred = false;
         self.suspected = None;
+        self.armed = false;
+        self.probe_failing = None;
+        self.reconnecting = false;
         self.deadline = Some(now + self.stall_after);
         self.show(SyncStatus::Running)
     }
@@ -373,6 +473,11 @@ impl Health {
     /// failure is already shown, the new one replaces it at once. No stall is reported meanwhile.
     fn suspect(&mut self, status: SyncStatus, now: Instant) -> Option<SyncStatus> {
         self.deadline = None;
+        self.armed = true;
+        // The probes already proved the outage: the error of a retry says nothing new.
+        if self.probe_failing.is_some() && self.last == Some(SyncStatus::Offline) {
+            return None;
+        }
         if self.last.as_ref().is_some_and(SyncStatus::is_degraded) {
             self.suspected = None;
             return self.show(status);
@@ -389,10 +494,60 @@ impl Health {
             .map(|(_, since)| *since + CONFIRM_AFTER)
     }
 
-    /// The failure suspected lasted: publishes it.
+    /// The failure suspected lasted: publishes it, unless the probes are failing: they decide
+    /// then ([`Health::offline`]), and the outage is shown as such, not as the error of one
+    /// request.
     fn confirm(&mut self) -> Option<SyncStatus> {
         let (status, _) = self.suspected.take()?;
+        if self.probe_failing.is_some() {
+            return None;
+        }
         self.show(status)
+    }
+
+    /// When the probes that fail have failed long enough to publish `Offline`.
+    fn offline_at(&self) -> Option<Instant> {
+        if !self.armed || self.last == Some(SyncStatus::Offline) {
+            return None;
+        }
+        self.probe_failing.map(|since| since + OFFLINE_AFTER)
+    }
+
+    /// The probes failed for [`OFFLINE_AFTER`] without an answer: the homeserver cannot be
+    /// reached. Replaces a failure shown or suspected.
+    fn offline(&mut self) -> Option<SyncStatus> {
+        self.suspected = None;
+        self.deadline = None;
+        self.show(SyncStatus::Offline)
+    }
+
+    /// A probe that began at `started` ended at `now`. Returns the status to publish, and
+    /// whether the homeserver is back after failing (the sync is to be restarted at once).
+    /// An answer clears `Offline` (as `Connecting`: the server answers, the sync not yet) and
+    /// ends the probing. A failure of the sync that the server answers (an error, a stall)
+    /// is not touched by it: only a sync response clears that.
+    fn probed(
+        &mut self,
+        answered: bool,
+        started: Instant,
+        now: Instant,
+    ) -> (Option<SyncStatus>, bool) {
+        if !self.armed {
+            return (None, false);
+        }
+        if !answered {
+            self.probe_failing.get_or_insert(started);
+            return (None, false);
+        }
+        let back = self.probe_failing.take().is_some();
+        self.armed = false;
+        if self.last != Some(SyncStatus::Offline) {
+            return (None, back);
+        }
+        self.reconnecting = true;
+        self.suspected = None;
+        self.deadline = self.responded.then(|| now + self.stall_after);
+        (self.show(SyncStatus::Connecting), back)
     }
 
     /// The service stopped: `status` replaces whatever was shown, and nothing pending is
@@ -400,6 +555,9 @@ impl Health {
     fn down(&mut self, status: SyncStatus) -> SyncStatus {
         self.deadline = None;
         self.suspected = None;
+        self.armed = false;
+        self.probe_failing = None;
+        self.reconnecting = false;
         self.last = Some(status.clone());
         status
     }
@@ -498,6 +656,9 @@ mod tests {
         beats: tokio::sync::mpsc::UnboundedSender<()>,
         statuses: tokio::sync::mpsc::UnboundedReceiver<SyncStatus>,
         restarts: Arc<std::sync::atomic::AtomicUsize>,
+        /// Whether the fake homeserver answers the probes, and how many were sent.
+        up: Arc<std::sync::atomic::AtomicBool>,
+        probes: Arc<std::sync::atomic::AtomicUsize>,
         gone: Option<tokio::sync::oneshot::Sender<()>>,
         task: tokio::task::JoinHandle<()>,
     }
@@ -517,6 +678,9 @@ mod tests {
         let (gone, gone_rx) = tokio::sync::oneshot::channel::<()>();
         let restarts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = Arc::clone(&restarts);
+        let up = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let probes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (answers, sent) = (Arc::clone(&up), Arc::clone(&probes));
         let task = tokio::spawn(run_status(
             from_channel(phases_rx),
             from_channel(beats_rx),
@@ -526,6 +690,10 @@ mod tests {
             move || {
                 counter.fetch_add(1, Ordering::SeqCst);
                 std::future::ready(())
+            },
+            move || {
+                sent.fetch_add(1, Ordering::SeqCst);
+                std::future::ready(answers.load(Ordering::SeqCst))
             },
             move |status| {
                 let _ = out.send(status);
@@ -537,6 +705,8 @@ mod tests {
             beats,
             statuses,
             restarts,
+            up,
+            probes,
             gone: Some(gone),
             task,
         }
@@ -678,6 +848,183 @@ mod tests {
         }
         assert!(matches!(h.next().await, SyncStatus::Error { .. }));
         assert_eq!(first.elapsed(), CONFIRM_AFTER);
+    }
+
+    impl Harness {
+        /// The sync runs and has answered once.
+        async fn healthy(&mut self) {
+            self.phases.send(Phase::Running).unwrap();
+            assert_eq!(self.next().await, SyncStatus::Connecting);
+            self.beats.send(()).unwrap();
+            assert_eq!(self.next().await, SyncStatus::Running);
+        }
+
+        /// Lets `d` pass in steps of at most a second, the task running in between (a single
+        /// `advance` would let it see the end of the interval only).
+        async fn pass(&mut self, d: Duration) {
+            for _ in 0..8 {
+                tokio::task::yield_now().await;
+            }
+            let end = Instant::now() + d;
+            while Instant::now() < end {
+                tokio::time::advance((end - Instant::now()).min(Duration::from_secs(1))).await;
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+            }
+        }
+
+        fn probes_sent(&self) -> usize {
+            self.probes.load(Ordering::SeqCst)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn offline_is_published_after_ten_seconds_of_failed_probes_and_cleared_by_the_first_answer()
+     {
+        let mut h = harness();
+        h.healthy().await;
+
+        h.up.store(false, Ordering::SeqCst);
+        let cut = Instant::now();
+        h.phases.send(Phase::Error("down".to_owned())).unwrap();
+        // Nothing for 9 s: the first probes fail, and a failure is not shown yet.
+        h.pass(OFFLINE_AFTER - Duration::from_secs(1)).await;
+        assert!(h.quiet().await);
+        assert_eq!(h.next().await, SyncStatus::Offline);
+        assert_eq!(cut.elapsed(), OFFLINE_AFTER);
+        // Shown once, not again, while the probes keep failing.
+        h.pass(Duration::from_secs(30)).await;
+        assert!(h.quiet().await);
+
+        // The server is back: the next probe clears it, long before any retry of the sync.
+        h.up.store(true, Ordering::SeqCst);
+        let back = Instant::now();
+        assert_eq!(h.next().await, SyncStatus::Connecting);
+        assert!(back.elapsed() <= PROBE_EVERY);
+        // Only a sync response says the sync works again.
+        h.beats.send(()).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Running);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_outage_that_ends_before_ten_seconds_never_flashes() {
+        let mut h = harness();
+        h.healthy().await;
+
+        h.up.store(false, Ordering::SeqCst);
+        h.phases.send(Phase::Error("blip".to_owned())).unwrap();
+        h.pass(OFFLINE_AFTER - Duration::from_secs(4)).await;
+        assert!(h.quiet().await);
+        h.up.store(true, Ordering::SeqCst);
+        h.pass(PROBE_EVERY + Duration::from_millis(1)).await;
+        h.beats.send(()).unwrap();
+        assert!(h.quiet().await);
+
+        // Nothing is published later, and the probing stopped with the answer.
+        let sent = h.probes_sent();
+        h.pass(OFFLINE_AFTER * 3).await;
+        assert!(h.quiet().await);
+        assert_eq!(h.probes_sent(), sent);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_answer_of_a_probe_restarts_the_sync_without_waiting_for_the_backoff() {
+        let mut h = harness();
+        h.healthy().await;
+
+        h.up.store(false, Ordering::SeqCst);
+        // Three failed restarts (after 1, 2 and 4 s), then a fourth failure: its retry is 8 s away.
+        for delay in [1, 2, 4] {
+            h.phases.send(Phase::Error("down".to_owned())).unwrap();
+            h.pass(Duration::from_secs(delay) + Duration::from_millis(100))
+                .await;
+            h.phases.send(Phase::Running).unwrap();
+        }
+        assert!(h.quiet().await);
+        let restarts = h.restarts.load(Ordering::SeqCst);
+        h.phases.send(Phase::Error("down".to_owned())).unwrap();
+        assert!(h.quiet().await);
+        assert_eq!(h.next().await, SyncStatus::Offline);
+        assert_eq!(h.restarts.load(Ordering::SeqCst), restarts);
+
+        h.up.store(true, Ordering::SeqCst);
+        assert_eq!(h.next().await, SyncStatus::Connecting);
+        // Restarted by the probe: the backoff of 8 s had not run out.
+        assert_eq!(h.restarts.load(Ordering::SeqCst), restarts + 1);
+        // And the next failure starts from the short backoff again.
+        h.phases.send(Phase::Error("again".to_owned())).unwrap();
+        h.pass(INITIAL_BACKOFF + Duration::from_millis(1)).await;
+        assert!(h.quiet().await);
+        assert_eq!(h.restarts.load(Ordering::SeqCst), restarts + 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_error_the_server_answers_is_an_error_and_a_probe_does_not_clear_it() {
+        let mut h = harness();
+        h.healthy().await;
+
+        // The probes answer, the sync keeps failing: Error after 10 s, as before.
+        let failed = Instant::now();
+        h.phases.send(Phase::Error("500".to_owned())).unwrap();
+        assert!(matches!(h.next().await, SyncStatus::Error { .. }));
+        assert_eq!(failed.elapsed(), CONFIRM_AFTER);
+
+        // Probing ended at the first answer: no polling of a server that is there.
+        let sent = h.probes_sent();
+        h.pass(OFFLINE_AFTER * 3).await;
+        assert!(h.quiet().await);
+        assert_eq!(h.probes_sent(), sent);
+        assert_eq!(sent, 1);
+        h.beats.send(()).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Running);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_error_does_not_replace_the_offline_the_probes_proved() {
+        let mut h = harness();
+        h.healthy().await;
+
+        h.up.store(false, Ordering::SeqCst);
+        h.phases.send(Phase::Error("down".to_owned())).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Offline);
+        // The retries of the sync fail on, each with its own error: still Offline, said once.
+        for _ in 0..3 {
+            h.pass(Duration::from_secs(3)).await;
+            h.phases.send(Phase::Running).unwrap();
+            h.phases.send(Phase::Error("down".to_owned())).unwrap();
+            assert!(h.quiet().await);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn probes_stop_with_the_watch_and_with_a_response() {
+        let mut h = harness();
+        h.healthy().await;
+        h.up.store(false, Ordering::SeqCst);
+        h.phases.send(Phase::Error("down".to_owned())).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Offline);
+        // One probe per interval while it fails.
+        let sent = h.probes_sent();
+        h.pass(PROBE_EVERY * 5).await;
+        assert!(h.quiet().await);
+        assert!(h.probes_sent() >= sent + 4);
+
+        // A response ends it, although the probes still fail.
+        h.beats.send(()).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Running);
+        let sent = h.probes_sent();
+        h.pass(PROBE_EVERY * 5).await;
+        assert!(h.quiet().await);
+        assert_eq!(h.probes_sent(), sent);
+
+        h.phases.send(Phase::Error("down".to_owned())).unwrap();
+        assert!(h.quiet().await);
+        drop(h.gone.take());
+        (&mut h.task).await.unwrap();
+        let sent = h.probes_sent();
+        h.pass(PROBE_EVERY * 5).await;
+        assert_eq!(h.probes_sent(), sent);
     }
 
     #[tokio::test(start_paused = true)]

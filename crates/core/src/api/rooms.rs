@@ -1196,9 +1196,15 @@ pub enum SyncStatus {
     /// Running, but the server stopped answering: no sync response for a while. Recovers to
     /// [`SyncStatus::Running`] with the next response.
     Stalled,
-    /// The network is unreachable; retrying.
+    /// The homeserver cannot be reached: after a sync failure, the core's own probes of it
+    /// (`/_matrix/client/versions`) failed for about 10 s. Published once, never for a failed
+    /// request or two. Cleared as soon as a probe answers: [`SyncStatus::Connecting`] until the
+    /// next sync response.
     Offline,
-    /// Sync failed; it is retried after a backoff of `retry_in_ms` (if a retry is planned).
+    /// Sync failed and the homeserver is still reachable (a rejected or failing sync). Not
+    /// published at once: the sync is restarted, and the failure is shown only when it lasted
+    /// about 10 s without a sync response. `retry_in_ms` is the backoff of the retry that was
+    /// planned when the failure happened. Cleared by the next sync response.
     Error {
         /// Message for logs and bug reports.
         message: String,
