@@ -10,6 +10,7 @@ pub mod edit_history;
 pub mod end_poll;
 pub mod forward;
 pub mod help;
+pub mod location_picker;
 pub mod report;
 pub mod share_location;
 pub mod source;
@@ -162,6 +163,19 @@ impl State {
         self.close();
         self.share_location.open(room, thread);
         self.shown = Some(Shown::ShareLocation);
+    }
+
+    /// Sets the tile server of the map of the share location dialog (`config.json`).
+    pub fn set_map_tiles(&mut self, tiles: Option<crate::host::MapTiles>) {
+        self.share_location.set_map_tiles(tiles);
+    }
+
+    /// Applies a core event to the map of the share location dialog: the tiles it asked for. The
+    /// task decodes them off the UI thread.
+    pub fn on_media(&mut self, event: &Event) -> iced::Task<Message> {
+        self.share_location
+            .on_media(event)
+            .map(Message::ShareLocation)
     }
 
     /// Closes the shown dialog. Commands already queued are still sent.

@@ -20,7 +20,8 @@ use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
 use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 use url::Url;
 
-use crate::host::{GeoPosition, PositionError};
+use crate::host::{GeoPosition, MapTiles, PositionError};
+use crate::screens::message_dialogs::location_picker::{self, Picker};
 use crate::screens::room::tiles::location::{Coordinates, parse_geo_uri};
 use crate::t;
 use crate::theme::{self, Tokens};
@@ -181,8 +182,10 @@ pub struct State {
     room: Option<RoomId>,
     /// The thread root the location is sent in, `None` for the main timeline.
     thread: Option<EventId>,
-    /// The place typed.
+    /// The place typed, or clicked on the map.
     place: String,
+    /// The map of the pin way, drawn when a tile server is configured.
+    picker: Picker,
     /// The description typed.
     description: String,
     /// The user tried to send a place that cannot be read.
@@ -230,6 +233,8 @@ pub enum Message {
     PlaceChanged(String),
     /// The user typed the description.
     DescriptionChanged(String),
+    /// The user used the map of the pin way: pan, zoom, or a click that drops the pin.
+    Map(location_picker::Msg),
     /// The user picked a way to share the location.
     ChoiceSelected(Choice),
     /// The user picked the duration of the live share.
@@ -248,6 +253,30 @@ impl State {
         self.reset();
         self.room = Some(room);
         self.thread = thread;
+        self.picker.reset();
+        let tiles = self.picker.sync();
+        self.outbox.extend(tiles);
+    }
+
+    /// Sets the tile server of the map of the pin way: `None` leaves the place to be typed.
+    pub fn set_map_tiles(&mut self, tiles: Option<MapTiles>) {
+        self.picker.set_config(tiles);
+    }
+
+    /// Applies a media event to the map: the tiles it asked for. The returned task decodes them off
+    /// the UI thread and answers with a [`Message::Map`].
+    pub fn on_media(&mut self, event: &Event) -> iced::Task<Message> {
+        match event {
+            Event::Media(evt) => self.picker.on_evt(evt).map(Message::Map),
+            Event::Error {
+                request: Some(request),
+                ..
+            } => {
+                self.picker.on_error(request);
+                iced::Task::none()
+            }
+            _ => iced::Task::none(),
+        }
     }
 
     /// Closes the dialog. Commands already queued are still sent, and a live share still awaited
@@ -341,6 +370,27 @@ impl State {
                 self.place = place;
                 self.invalid = false;
                 self.back_to_editing();
+                // A place typed moves the map to it.
+                if self.picker.is_on()
+                    && let Some(place) = parse_place(&self.place)
+                {
+                    self.picker.center_on(place);
+                    let tiles = self.picker.sync();
+                    self.outbox.extend(tiles);
+                }
+            }
+            Message::Map(message) => {
+                let clicked = self.picker.update(message);
+                if let Some(place) = clicked
+                    && !self.locked()
+                {
+                    // The full precision of the click, as Element sends it.
+                    self.place = format!("{}, {}", place.latitude, place.longitude);
+                    self.invalid = false;
+                    self.back_to_editing();
+                }
+                let tiles = self.picker.sync();
+                self.outbox.extend(tiles);
             }
             Message::DescriptionChanged(description) => {
                 self.description = description;
@@ -567,9 +617,16 @@ impl State {
         } else {
             place.on_submit(Message::Send)
         };
-        // No map is drawn in this dialog, so the place is typed: say so instead of showing nothing.
-        let no_map = text(t!("w11-location-no-map")).color(theme::active().colors.text_secondary);
-        column![Element::from(place), Element::from(no_map)]
+        // With a tile server the map is drawn above the field; without one the place is typed: say so
+        // instead of showing nothing.
+        let Some(map) = self.picker.view(parse_place(&self.place)) else {
+            let no_map =
+                text(t!("w11-location-no-map")).color(theme::active().colors.text_secondary);
+            return column![Element::from(place), Element::from(no_map)]
+                .spacing(theme::active().space.x2)
+                .into();
+        };
+        column![map.map(Message::Map), Element::from(place)]
             .spacing(theme::active().space.x2)
             .into()
     }
@@ -894,6 +951,111 @@ mod tests {
             parse_place("https://www.openstreetmap.org/#map=17/48.8566/2.3522"),
             paris
         );
+    }
+
+    fn with_map() -> State {
+        let mut state = State::default();
+        state.set_map_tiles(Some(MapTiles {
+            url_template: "https://tiles.example.org/{z}/{x}/{y}.png".to_owned(),
+            attribution: "© Example".to_owned(),
+        }));
+        state.open(room(), None);
+        state
+    }
+
+    /// The tile fetches in `commands`.
+    fn tile_fetches(commands: &[Command]) -> usize {
+        commands
+            .iter()
+            .filter(|command| matches!(command, Command::Media(_)))
+            .count()
+    }
+
+    /// A click on the map at `point`.
+    fn click_map(state: &mut State, point: iced::Point) {
+        use location_picker::Msg;
+        state.update(Message::Map(Msg::Moved(point)));
+        state.update(Message::Map(Msg::Pressed));
+        state.update(Message::Map(Msg::Released));
+    }
+
+    #[test]
+    fn map_dialog_asks_its_tiles_on_open() {
+        let mut state = with_map();
+        assert!(tile_fetches(&state.take_outbox()) > 0);
+    }
+
+    #[test]
+    fn no_map_without_a_tile_server_and_no_tile_request() {
+        let mut state = open();
+        assert!(state.take_outbox().is_empty());
+        state.update(Message::Map(location_picker::Msg::Zoom(1)));
+        state.update(Message::PlaceChanged("48.8566, 2.3522".to_owned()));
+        assert!(state.take_outbox().is_empty());
+        assert!(state.picker.view(None).is_none());
+    }
+
+    #[test]
+    fn click_on_the_map_fills_the_place_and_sends_it_at_full_precision() {
+        let mut state = with_map();
+        state.take_outbox();
+        click_map(&mut state, iced::Point::new(100.3, 77.7));
+        let (latitude, longitude) = {
+            let place = parse_place(&state.place).expect("the click is a place");
+            (place.latitude, place.longitude)
+        };
+        assert!(state.place.split(',').all(|part| part.trim().len() > 8));
+        state.update(Message::Send);
+        let commands = state.take_outbox();
+        let sent = commands
+            .iter()
+            .find_map(|command| match command {
+                Command::Timeline(TimelineCmd::SendLocation {
+                    latitude,
+                    longitude,
+                    ..
+                }) => Some((*latitude, *longitude)),
+                _ => None,
+            })
+            .expect("a location is sent");
+        assert_eq!(sent, (latitude, longitude), "the click is not rounded");
+    }
+
+    #[test]
+    fn second_click_moves_the_pin() {
+        let mut state = with_map();
+        click_map(&mut state, iced::Point::new(50.0, 50.0));
+        let first = state.place.clone();
+        click_map(&mut state, iced::Point::new(200.0, 150.0));
+        assert_ne!(state.place, first);
+    }
+
+    #[test]
+    fn dragging_the_map_does_not_drop_the_pin() {
+        use location_picker::Msg;
+        let mut state = with_map();
+        state.update(Message::Map(Msg::Moved(iced::Point::new(100.0, 100.0))));
+        state.update(Message::Map(Msg::Pressed));
+        state.update(Message::Map(Msg::Moved(iced::Point::new(160.0, 130.0))));
+        state.update(Message::Map(Msg::Released));
+        assert!(state.place.is_empty());
+    }
+
+    #[test]
+    fn typed_place_moves_the_map_and_asks_the_tiles_there() {
+        let mut state = with_map();
+        state.take_outbox();
+        state.update(Message::PlaceChanged("48.8566, 2.3522".to_owned()));
+        assert!(tile_fetches(&state.take_outbox()) > 0);
+    }
+
+    #[test]
+    fn click_is_ignored_while_the_send_is_awaited() {
+        let mut state = with_map();
+        state.update(Message::PlaceChanged("1, 2".to_owned()));
+        state.update(Message::Send);
+        click_map(&mut state, iced::Point::new(10.0, 10.0));
+        assert_eq!(state.place, "1, 2");
     }
 
     #[test]
