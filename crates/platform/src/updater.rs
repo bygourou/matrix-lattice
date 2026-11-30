@@ -1412,4 +1412,152 @@ mod tests {
         );
         assert_eq!(std::fs::read(&old).unwrap(), b"old");
     }
+
+    /// The manifest written by `packaging/tools/make_update_manifest.py` is what the updater reads:
+    /// its URLs, signature and format go through [`check_at`], the download, the signature check
+    /// and the install. The fake release has the layout of a GitHub release
+    /// (`/releases/download/<tag>/<asset>`) on a loopback server.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn manifest_tool_output_is_accepted_by_the_updater() {
+        let packages = tempfile::tempdir().unwrap();
+        for name in [
+            "lattice_9.9.9_amd64.AppImage",
+            "lattice_9.9.9_x64-setup.exe",
+            "Lattice.app.tar.gz",
+        ] {
+            std::fs::write(packages.path().join(name), TEST_PAYLOAD).unwrap();
+            let sig = packages.path().join(format!("{name}.sig"));
+            std::fs::write(sig, format!("{TEST_SIGNATURE}\n")).unwrap();
+        }
+        let (listener, port) = bind().await;
+        let repo = format!("http://127.0.0.1:{port}");
+        let manifest_file = packages.path().join("latest.json");
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packaging/tools/make_update_manifest.py");
+        let made = std::process::Command::new("python3")
+            .arg("-I")
+            .arg(&script)
+            .args([
+                "--tag",
+                "v9.9.9",
+                "--repo-url",
+                &repo,
+                "--pubkey",
+                TEST_PUBKEY,
+            ])
+            .arg("--out")
+            .arg(&manifest_file)
+            .arg(packages.path())
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+
+        spawn_server(
+            listener,
+            vec![
+                (
+                    "/releases/latest/download/latest.json",
+                    "200 OK",
+                    std::fs::read(&manifest_file).unwrap(),
+                ),
+                (
+                    "/releases/download/v9.9.9/lattice_9.9.9_amd64.AppImage",
+                    "200 OK",
+                    TEST_PAYLOAD.to_vec(),
+                ),
+            ],
+        );
+        let old = packages.path().join("installed.AppImage");
+        std::fs::write(&old, b"old").unwrap();
+        let config = UpdaterConfig {
+            manifest_url: format!("{repo}/releases/latest/download/latest.json"),
+            pubkey: TEST_PUBKEY.to_owned(),
+        };
+        let info = check_at(
+            &loopback_client(),
+            &config,
+            "1.0.0",
+            "linux-x86_64",
+            old.clone(),
+        )
+        .await
+        .unwrap()
+        .expect("a newer version");
+        assert_eq!(info.version, "9.9.9");
+
+        tokio::task::spawn_blocking(move || download_and_install(&info, |_, _| {}))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read(&old).unwrap(), TEST_PAYLOAD);
+
+        // The windows and macOS entries parse and name their own format.
+        for (target, wrong_os) in [("windows-x86_64", "windows"), ("macos-aarch64", "macos")] {
+            let text = std::fs::read(&manifest_file).unwrap();
+            let release: RemoteRelease = serde_json::from_slice(&text).unwrap();
+            let format = release.format(target).unwrap();
+            assert!(suits_os(wrong_os, format), "{target}: {format}");
+        }
+    }
+
+    /// The local end-to-end run (`packaging/tools/local_update_e2e.sh`): the real [`check`] and
+    /// [`download_and_install`] against a manifest and payload signed by a throw-away
+    /// cargo-packager key and served over loopback HTTP. Ignored: it needs that script's
+    /// environment (`APPIMAGE` names the file to replace).
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "run by packaging/tools/local_update_e2e.sh"]
+    async fn local_update_e2e() {
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+        let installed = PathBuf::from(var("APPIMAGE"));
+        let before = std::fs::read(&installed).unwrap();
+        let config = config(
+            Some(&var("LATTICE_E2E_MANIFEST_URL")),
+            Some(&var("LATTICE_E2E_PUBKEY")),
+        )
+        .unwrap()
+        .expect("config");
+        assert_eq!(availability(), Availability::Allowed);
+
+        let client = client(None).unwrap();
+        let info = check(&client, &config, "1.0.0")
+            .await
+            .unwrap()
+            .expect("a newer version");
+        assert_eq!(info.version, var("LATTICE_E2E_VERSION"));
+        println!("check: update {} offered", info.version);
+        // The current version is not older than the manifest's: nothing to offer.
+        assert!(
+            check(&client, &config, &info.version)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let result = tokio::task::spawn_blocking(move || download_and_install(&info, |_, _| {}))
+            .await
+            .unwrap();
+        match var("LATTICE_E2E_EXPECT").as_str() {
+            "installed" => {
+                result.unwrap();
+                let after = std::fs::read(&installed).unwrap();
+                assert_eq!(after, std::fs::read(var("LATTICE_E2E_PAYLOAD")).unwrap());
+                println!("download + verify + install: ok ({} bytes)", after.len());
+            }
+            "rejected" => {
+                assert!(
+                    matches!(result, Err(UpdateError::Download(_))),
+                    "got {result:?}"
+                );
+                assert_eq!(std::fs::read(&installed).unwrap(), before);
+                println!("tampered payload: rejected, installed file untouched");
+            }
+            other => panic!("LATTICE_E2E_EXPECT={other}"),
+        }
+    }
 }
