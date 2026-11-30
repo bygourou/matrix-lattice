@@ -27,6 +27,8 @@ use ui::host::{Host, HostEvent};
 use ui::screens::user_settings::desktop;
 
 fn main() -> anyhow::Result<()> {
+    // Allocator arenas and worker threads: before any thread starts (see `platform::memory`).
+    platform::memory::apply();
     #[cfg(all(feature = "drive", unix))]
     if let Some(options) = drive::options(&std::env::args().skip(1).collect::<Vec<_>>()) {
         return drive::run(options);
@@ -71,6 +73,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     let _enter = runtime.enter();
+    platform::memory::trim_periodically();
     let (host_tx, host_rx) = mpsc::unbounded_channel::<HostEvent>();
     if !cli.deep_links.is_empty() {
         let _ = host_tx.send(HostEvent::DeepLinks(cli.deep_links.clone()));

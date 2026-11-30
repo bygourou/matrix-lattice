@@ -32,10 +32,29 @@ const THUMBNAIL: ThumbnailSize = ThumbnailSize {
     crop: false,
 };
 
+/// Decoded pixels kept for the pictures that are not on screen (64 MiB, about 34 pictures of
+/// 800 x 600). Over it, the pictures seen longest ago are dropped and decoded again from the disk
+/// cache when they come back near the screen. The pictures on screen (with the rows around them)
+/// never count. Without the bound a room of 120 photos held 300 MB for as long as it was open.
+const MAX_OFFSCREEN_BYTES: usize = 64 * 1024 * 1024;
+
 /// The pictures of the timeline, by message, and the fetches in flight.
 #[derive(Default)]
 pub struct Media {
     views: HashMap<TimelineItemId, ImageView>,
+    /// What to fetch again for each picture, once its pixels were dropped.
+    sources: HashMap<TimelineItemId, (MediaRef, bool)>,
+    /// The pictures whose pixels were dropped, and not asked again yet.
+    evicted: HashSet<TimelineItemId>,
+    /// The blurred pictures among the rows on screen: not drawn, so not in `on_screen`, but their
+    /// pixels stay while the rows are in view (the user may reveal one).
+    blurred_in_view: HashSet<TimelineItemId>,
+    /// When each picture was last on screen: the value of `clock` then.
+    seen: HashMap<TimelineItemId, u64>,
+    /// Counts the changes of `on_screen`.
+    clock: u64,
+    /// The bound on the pixels of the pictures off screen, [`MAX_OFFSCREEN_BYTES`] when `None`.
+    max_offscreen: Option<usize>,
     /// The message each fetch in flight is for.
     requests: HashMap<RequestId, TimelineItemId>,
     /// Whether the animated pictures on screen play without a hover (the AUTOPLAY_GIFS setting).
@@ -103,6 +122,9 @@ impl Media {
     pub fn sync(&mut self, items: &[TimelineItem]) -> Vec<Command> {
         let live: HashSet<&TimelineItemId> = items.iter().map(|item| &item.id).collect();
         self.views.retain(|id, _| live.contains(id));
+        self.sources.retain(|id, _| live.contains(id));
+        self.evicted.retain(|id| live.contains(id));
+        self.seen.retain(|id, _| live.contains(id));
         self.requests.retain(|_, id| live.contains(id));
         self.videos = items.iter().filter_map(video_of).collect();
         self.fetch_new(items)
@@ -128,15 +150,83 @@ impl Media {
             let placeholder = need.blurhash.and_then(blurhash::placeholder);
             let view = ImageView::new(need.declared, MAX_FRAME, placeholder);
             self.views.insert(item.id.clone(), view);
-            let request = RequestId::next();
-            self.requests.insert(request, item.id.clone());
-            commands.push(Command::Media(MediaCmd::Fetch {
-                request,
-                source: need.source,
-                thumbnail: need.resize.then_some(THUMBNAIL),
-            }));
+            self.sources
+                .insert(item.id.clone(), (need.source.clone(), need.resize));
+            commands.push(self.fetch(item.id.clone(), need.source, need.resize));
         }
         commands
+    }
+
+    /// The fetch of the file of message `id`, answered by a media event for the new request.
+    fn fetch(&mut self, id: TimelineItemId, source: MediaRef, resize: bool) -> Command {
+        let request = RequestId::next();
+        self.requests.insert(request, id);
+        Command::Media(MediaCmd::Fetch {
+            request,
+            source,
+            thumbnail: resize.then_some(THUMBNAIL),
+        })
+    }
+
+    /// Whether the row of `id` is in view, drawn or blurred.
+    fn in_view(&self, id: &TimelineItemId) -> bool {
+        self.on_screen.contains(id) || self.blurred_in_view.contains(id)
+    }
+
+    /// Asks again for the pictures whose pixels were dropped and are back on screen (or in the
+    /// rows around it). The file comes from the disk cache of the core.
+    pub fn reload(&mut self) -> Vec<Command> {
+        if self.evicted.is_empty() {
+            return Vec::new();
+        }
+        let back: Vec<TimelineItemId> = self
+            .evicted
+            .iter()
+            .filter(|id| self.in_view(id))
+            .cloned()
+            .collect();
+        let mut commands = Vec::new();
+        for id in back {
+            self.evicted.remove(&id);
+            if let Some((source, resize)) = self.sources.get(&id).cloned() {
+                commands.push(self.fetch(id, source, resize));
+            }
+        }
+        commands
+    }
+
+    /// Drops the pixels of the pictures off screen, the ones seen longest ago first, until the
+    /// rest fits in the bound.
+    fn evict_off_screen(&mut self) {
+        let budget = self.max_offscreen.unwrap_or(MAX_OFFSCREEN_BYTES);
+        let mut total = 0usize;
+        for (id, view) in &self.views {
+            if !self.in_view(id) {
+                total = total.saturating_add(view.decoded_bytes());
+            }
+        }
+        if total <= budget {
+            return;
+        }
+        let mut candidates: Vec<(u64, TimelineItemId)> = self
+            .views
+            .iter()
+            .filter(|(id, view)| !self.in_view(id) && view.decoded_bytes() > 0)
+            .map(|(id, _)| (self.seen.get(id).copied().unwrap_or(0), id.clone()))
+            .collect();
+        candidates.sort_unstable_by_key(|(seen, _)| *seen);
+        for (_, id) in candidates {
+            if total <= budget {
+                break;
+            }
+            if let Some(view) = self.views.get_mut(&id) {
+                let bytes = view.decoded_bytes();
+                if view.evict() {
+                    total = total.saturating_sub(bytes);
+                    self.evicted.insert(id);
+                }
+            }
+        }
     }
 
     /// Applies a media event: the bytes of a fetch are decoded. The answer of an unknown
@@ -187,6 +277,7 @@ impl Media {
     pub fn update(&mut self, id: &TimelineItemId, message: ImageMessage) {
         if let Some(view) = self.views.get_mut(id) {
             view.update(message);
+            self.evict_off_screen();
         }
     }
 
@@ -205,7 +296,19 @@ impl Media {
     /// Sets the messages whose rows are on screen. The motion is brought in line with
     /// [`Media::set_motion`]; the inline videos with [`Media::sync_inline`].
     pub fn set_on_screen(&mut self, on_screen: HashSet<TimelineItemId>) {
+        self.clock += 1;
         self.on_screen = on_screen;
+        for id in self.on_screen.iter().chain(&self.blurred_in_view) {
+            if self.views.contains_key(id) {
+                self.seen.insert(id.clone(), self.clock);
+            }
+        }
+        self.evict_off_screen();
+    }
+
+    /// Sets the blurred pictures among the rows on screen, before [`Media::set_on_screen`].
+    pub fn set_blurred_in_view(&mut self, blurred: HashSet<TimelineItemId>) {
+        self.blurred_in_view = blurred;
     }
 
     /// Brings the inline videos in line with the screen. The first [`MAX_INLINE_VIDEOS`] videos
@@ -827,6 +930,116 @@ mod tests {
             view.load(&animated());
         }
         media
+    }
+
+    /// A media of the pictures `ids`, none decoded yet, with the bound at `budget`.
+    fn pictures(ids: &[&str], budget: usize) -> (Media, Vec<TimelineItem>) {
+        let items: Vec<TimelineItem> = ids.iter().map(|id| image_item(id)).collect();
+        let mut media = Media {
+            max_offscreen: Some(budget),
+            ..Media::default()
+        };
+        media.sync(&items);
+        (media, items)
+    }
+
+    /// Decodes the picture `id` (48 bytes) as the answer of a fetch would.
+    fn decode_now(media: &mut Media, id: &TimelineItemId) {
+        media.views.get_mut(id).expect("a view").load(&animated());
+    }
+
+    /// Three pictures `a`, `b`, `c` of 48 bytes under a bound of 60: `a` and `b` were on screen
+    /// in turn, then `c`, which pushed the off-screen pixels over the bound.
+    fn three_seen_in_turn() -> (Media, Vec<TimelineItemId>) {
+        let (mut media, items) = pictures(&["a", "b", "c"], 60);
+        let ids: Vec<TimelineItemId> = items.iter().map(|item| item.id.clone()).collect();
+        for id in &ids {
+            decode_now(&mut media, id);
+            media.set_on_screen(HashSet::from([id.clone()]));
+        }
+        (media, ids)
+    }
+
+    #[test]
+    fn pictures_off_screen_over_the_bound_are_dropped_oldest_first() {
+        let (media, ids) = three_seen_in_turn();
+        let [a, b, c] = [&ids[0], &ids[1], &ids[2]];
+        assert_eq!(
+            media.views[a].decoded_bytes(),
+            0,
+            "seen longest ago: dropped"
+        );
+        assert_eq!(
+            media.views[a].status(),
+            crate::widgets::media::image::Status::Loading
+        );
+        assert_eq!(media.views[b].decoded_bytes(), 48, "the next one fits");
+        assert_eq!(media.views[c].decoded_bytes(), 48, "on screen: kept");
+    }
+
+    #[test]
+    fn a_dropped_picture_is_fetched_again_when_it_comes_back() {
+        let (mut media, ids) = three_seen_in_turn();
+        assert!(media.reload().is_empty(), "nothing dropped is on screen");
+        media.requests.clear();
+        media.set_on_screen(HashSet::from([ids[0].clone()]));
+        let commands = media.reload();
+        let [
+            Command::Media(MediaCmd::Fetch {
+                request, thumbnail, ..
+            }),
+        ] = commands.as_slice()
+        else {
+            panic!("one fetch, got {commands:?}");
+        };
+        assert!(thumbnail.is_some(), "the same size as the first fetch");
+        assert_eq!(media.requests.get(request), Some(&ids[0]));
+        assert!(media.reload().is_empty(), "asked once");
+    }
+
+    #[test]
+    fn pictures_on_screen_are_kept_whatever_the_bound() {
+        let (mut media, items) = pictures(&["a", "b"], 0);
+        for item in &items {
+            decode_now(&mut media, &item.id);
+        }
+        media.set_on_screen(HashSet::from([items[0].id.clone()]));
+        assert_eq!(media.views[&items[0].id].decoded_bytes(), 48);
+        assert_eq!(media.views[&items[1].id].decoded_bytes(), 0);
+    }
+
+    #[test]
+    fn a_blurred_picture_in_view_keeps_its_pixels() {
+        let (mut media, items) = pictures(&["a", "b"], 0);
+        for item in &items {
+            decode_now(&mut media, &item.id);
+        }
+        media.set_blurred_in_view(HashSet::from([items[0].id.clone()]));
+        media.set_on_screen(HashSet::new());
+        assert_eq!(
+            media.views[&items[0].id].decoded_bytes(),
+            48,
+            "in view: kept"
+        );
+        assert_eq!(
+            media.views[&items[1].id].decoded_bytes(),
+            0,
+            "out of view: dropped"
+        );
+    }
+
+    #[test]
+    fn a_picture_decoded_off_screen_over_the_bound_is_dropped_at_once() {
+        let (mut media, items) = pictures(&["a"], 0);
+        let id = items[0].id.clone();
+        decode_now(&mut media, &id);
+        assert_eq!(media.views[&id].decoded_bytes(), 48);
+        media.evict_off_screen();
+        assert_eq!(media.views[&id].decoded_bytes(), 0);
+        assert!(
+            media.evicted.contains(&id),
+            "and asked again when it is back"
+        );
     }
 
     #[test]

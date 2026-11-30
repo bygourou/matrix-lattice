@@ -374,17 +374,20 @@ impl State {
     /// and each scroll. A blurred picture or video does not count: it is not drawn, so it does not
     /// play (an inline video would be fetched and decoded for nothing).
     pub fn set_on_screen(&mut self, items: &[TimelineItem], range: Range<usize>) {
-        let on_screen = items
-            .get(range)
-            .unwrap_or_default()
-            .iter()
-            .filter(|item| match &item.kind {
-                TimelineItemKind::Event(event) => !self.is_blurred(item, event),
-                TimelineItemKind::Virtual(_) => true,
-            })
-            .map(|item| item.id.clone())
-            .collect();
+        let (mut on_screen, mut blurred) = (HashSet::new(), HashSet::new());
+        for item in items.get(range).unwrap_or_default() {
+            match &item.kind {
+                TimelineItemKind::Event(event) if self.is_blurred(item, event) => {
+                    blurred.insert(item.id.clone());
+                }
+                _ => {
+                    on_screen.insert(item.id.clone());
+                }
+            }
+        }
+        self.media.set_blurred_in_view(blurred);
         self.media.set_on_screen(on_screen);
+        self.outbox.extend(self.media.reload());
         self.outbox.extend(self.media.sync_inline());
         self.sync_motion();
     }

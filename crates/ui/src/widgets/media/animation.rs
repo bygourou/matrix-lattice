@@ -75,6 +75,19 @@ impl Player {
         })
     }
 
+    /// The memory the decoded frames take, in bytes (RGBA).
+    pub fn bytes(&self) -> usize {
+        self.frames
+            .iter()
+            .map(|frame| match &frame.handle {
+                Handle::Rgba { width, height, .. } => (*width as usize)
+                    .saturating_mul(*height as usize)
+                    .saturating_mul(4),
+                _ => 0,
+            })
+            .sum()
+    }
+
     /// Whether there is more than one frame, so that the image moves.
     pub fn is_animated(&self) -> bool {
         self.frames.len() > 1
