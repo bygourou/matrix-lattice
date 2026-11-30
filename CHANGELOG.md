@@ -90,3 +90,4 @@ Electron and no web view.
 - Automatic updates for the AppImage, Windows and macOS builds (see Platform). The `.deb`, pacman and Flatpak builds are updated by their package manager.
 - Screen readers do not read the interface yet; the toolkit has no accessibility support.
 - Some controls cannot be reached with the Tab key yet.
+- Screen sharing on Wayland can list screens but often no windows: the capture library does not fully support Wayland window capture yet. Share a whole screen instead.
