@@ -19,7 +19,7 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
 - [~] Q1 threads: orphan thread stubs (C-14), blank timeline on re-entry (C-16) — sonnet
 - [~] Q2 E2EE UX: pre-device messages labelled distinctly; key-backup progress shown; 401/session-rejected
       state (repro through faultproxy with MAS proxied, then a clear "signed out, sign in again") — sonnet
-- [~] Q3 freshness: space directory refreshes while open; "Offline" shown/cleared faster than SDK retries
+- [x] Q3 freshness: space directory refreshes while open; "Offline" shown/cleared faster than SDK retries
       (own probe on /versions, debounced) — sonnet (after ws/rel-ux-a, same area)
 - [ ] Q4 calls: group call "ended" notice, missed-call notice without hangup (Element wording), classic 1:1
       call interop with Element (test EW config without `use_exclusively`) — sonnet
