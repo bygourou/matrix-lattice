@@ -125,9 +125,15 @@ fn enter_key(state: &State, problem: Option<KeyProblem>) -> Vec<Element<'_, Mess
         Some(KeyProblem::Other) => field.error(&t!("w6-recovery-key-other")),
         None => field,
     };
-    vec![
-        hint(t!("w6-recovery-enter-intro")),
-        field.into(),
+    // The SDK reports no counts while it unlocks the storage and imports the keys: the line is
+    // indeterminate, and shows from the press of Continue to the answer.
+    let restoring = state
+        .pending
+        .is_some()
+        .then(|| hint(t!("w11-recovery-restoring")));
+    let mut body = vec![hint(t!("w6-recovery-enter-intro")), field.into()];
+    body.extend(restoring);
+    body.extend([
         button::link(
             &t!("w11-forgot-recovery-key"),
             Some(Message::ForgotRecoveryKey),
@@ -141,7 +147,8 @@ fn enter_key(state: &State, problem: Option<KeyProblem>) -> Vec<Element<'_, Mess
             .into(),
             cancel(),
         ]),
-    ]
+    ]);
+    body
 }
 
 /// The new recovery key in a monospace line, with Copy, Save and "I've saved it". Locked: the

@@ -14,7 +14,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// The page, with fixtures `default` (choose a way to verify), `waiting` (the other device
 /// has not answered), `sas` (emoji), `sas_decimals`, `done`, `mismatched`, `cancelled`,
 /// `failed` (the core failed the flow), `incoming` (a request from another device, accepted),
-/// `enter_key`, `enter_key_error` (a rejected key), `recovery_progress`, `recovery_key` (the
+/// `enter_key`, `enter_key_error` (a rejected key), `enter_key_restoring` (the key was sent, the core
+/// restores the keys), `recovery_progress`, `recovery_key` (the
 /// new key, once), `reset_password` and `reset_browser`.
 pub fn page() -> Page {
     Page {
@@ -31,6 +32,7 @@ pub fn page() -> Page {
             "incoming",
             "enter_key",
             "enter_key_error",
+            "enter_key_restoring",
             "recovery_progress",
             "recovery_key",
             "reset_password",
@@ -107,6 +109,15 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                 request: Some(request),
                 kind: ErrorKind::Crypto,
             });
+            state
+        }
+        "enter_key_restoring" => {
+            let mut state = State::default();
+            state.start(Entry::EnterRecoveryKey);
+            let _ = state.update(Message::RecoveryKeyChanged(SecretString::from(
+                fixtures::WRONG_KEY,
+            )));
+            let _ = state.update(Message::SubmitRecoveryKey);
             state
         }
         "recovery_progress" => {
@@ -398,6 +409,17 @@ mod tests {
     fn rejected_key_shows_the_error() {
         let out = dump("enter_key_error");
         assert!(out.contains("That recovery key is not valid"), "{out}");
+    }
+
+    #[test]
+    fn sent_key_shows_the_restoring_line() {
+        let out = dump("enter_key_restoring");
+        assert!(out.contains("Restoring keys from backup"), "{out}");
+        // Before the key is sent, there is no such line.
+        assert!(
+            !dump("enter_key").contains("Restoring keys from backup"),
+            "the line shows before the key is sent"
+        );
     }
 
     #[test]

@@ -408,6 +408,8 @@ impl App {
             Intent::OpenUserSettings => {
                 self.user_settings.open(self.own_user().cloned());
                 self.user_settings.set_crypto_status(self.shell.crypto());
+                self.user_settings
+                    .set_backup_upload(self.shell.backup_upload());
                 self.user_settings.set_invites(self.invites());
                 self.overlay = Some(Overlay::UserSettings);
             }
@@ -416,6 +418,8 @@ impl App {
             Intent::OpenUserSettingsAt(section) => {
                 self.user_settings.open(self.own_user().cloned());
                 self.user_settings.set_crypto_status(self.shell.crypto());
+                self.user_settings
+                    .set_backup_upload(self.shell.backup_upload());
                 self.user_settings.set_invites(self.invites());
                 // The loads it queues go out with the other settings commands.
                 let _ = self

@@ -107,6 +107,7 @@ w11-encryption-recovery-incomplete = La récupération est activée, mais cet ap
 w11-encryption-backup-enabled = La sauvegarde des clés est activée.
 w11-encryption-backup-working = La sauvegarde des clés est en cours de configuration…
 w11-encryption-backup-downloading = Téléchargement des clés depuis la sauvegarde des clés…
+w11-encryption-backup-uploading = Sauvegarde des clés : { $uploaded } sur { $total }
 w11-encryption-backup-disabled = La sauvegarde des clés est désactivée.
 w11-encryption-set-up-recovery = Configurer la récupération
 w11-encryption-turn-off = Désactiver la récupération
@@ -587,6 +588,7 @@ w11-room-list-filters-hide = Afficher moins de filtres
 # Clé de récupération acceptée, mais cette session n'est pas encore vérifiée (stockage des clés désynchronisé).
 w11-recovery-unverified = Votre clé de récupération a déverrouillé l'historique de vos messages, mais cette session n'a pas pu être vérifiée : le stockage des clés n'est pas synchronisé avec l'identité actuelle de votre compte.
 w11-recovery-unverified-reset = Réinitialiser l'identité
+w11-recovery-restoring = Restauration des clés depuis la sauvegarde
 # --- task A ---
 w11-account-phone-remove-failed = Impossible de supprimer ce numéro de téléphone. Réessayez.
 w11-auth-sign-in-hint-both = Saisissez un nom d'utilisateur et un mot de passe pour vous connecter.

@@ -75,8 +75,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// status yet; `encryption_unverified`: this device not verified; `encryption_recovery_disabled`:
 /// recovery off; `encryption_recovery_incomplete`: recovery on, keys missing;
 /// `encryption_turn_off_confirm`: the turning off of recovery is asked;
-/// `encryption_turn_off_busy`: that turning off is in flight; `encryption_turn_off_failed`: that
-/// turning off was refused; `encryption_not_set_up`: no cross-signing yet; `encryption_dark`: the
+/// `encryption_backing_up`: 4 of 10 room keys uploaded to the key backup; `encryption_restoring`:
+/// keys being downloaded from the key backup (no counts); `encryption_turn_off_busy`: that turning
+/// off is in flight; `encryption_turn_off_failed`: that turning off was refused;
+/// `encryption_not_set_up`: no cross-signing yet; `encryption_dark`: the
 /// dark look; `encryption_export_form`: the export passphrases typed;
 /// `encryption_export_failed`: the export was refused; `encryption_import_form`: a file chosen and
 /// its passphrase typed; `encryption_import_done`: the keys imported), the Sessions tab
@@ -181,6 +183,8 @@ pub fn page() -> Page {
             "encryption_turn_off_confirm",
             "encryption_turn_off_busy",
             "encryption_turn_off_failed",
+            "encryption_backing_up",
+            "encryption_restoring",
             "encryption_not_set_up",
             "encryption_dark",
             "encryption_export_form",
@@ -298,6 +302,8 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "encryption_turn_off_confirm"
         | "encryption_turn_off_busy"
         | "encryption_turn_off_failed"
+        | "encryption_backing_up"
+        | "encryption_restoring"
         | "encryption_not_set_up"
         | "encryption_dark"
         | "encryption_export_form"
@@ -479,6 +485,12 @@ fn drive(page: &mut SettingsPage, fixture: &str) {
         "encryption_turn_off_busy" => {
             page.encryption(encryption::Message::AskTurnOff);
             let _ = page.encryption(encryption::Message::ConfirmTurnOff);
+        }
+        "encryption_backing_up" => {
+            page.answer(&Event::Crypto(CryptoEvt::BackupProgress {
+                uploaded: 4,
+                total: 10,
+            }));
         }
         "sessions_sign_out_form" => {
             page.sessions(sessions::Message::Toggle(
@@ -688,12 +700,18 @@ fn crypto_status(fixture: &str) -> Option<CryptoStatus> {
         | "encryption_turn_off_confirm"
         | "encryption_turn_off_busy"
         | "encryption_turn_off_failed"
+        | "encryption_backing_up"
         | "encryption_export_form"
         | "encryption_export_failed"
         | "encryption_import_form"
         | "encryption_import_done" => {
             Some(fixtures::crypto(Verified, Enabled, BackupStatus::Enabled))
         }
+        "encryption_restoring" => Some(fixtures::crypto(
+            Verified,
+            Enabled,
+            BackupStatus::Downloading,
+        )),
         "encryption_not_set_up" => Some(fixtures::crypto_not_set_up()),
         "encryption_unverified" => {
             Some(fixtures::crypto(Unverified, Enabled, BackupStatus::Enabled))
@@ -2299,6 +2317,22 @@ mod tests {
         assert!(out.contains("Turning off…"), "{out}");
         assert!(!out.contains("Turn off recovery"), "{out}");
         assert!(!out.contains("text \"Confirm\""), "{out}");
+    }
+
+    #[test]
+    fn encryption_backing_up_shows_the_count() {
+        let out = dump("encryption_backing_up");
+        assert!(out.contains("Backing up keys: 4 of 10"), "{out}");
+        assert!(!out.contains("Key backup is on."), "{out}");
+    }
+
+    #[test]
+    fn encryption_restoring_shows_the_download_without_counts() {
+        let out = dump("encryption_restoring");
+        assert!(
+            out.contains("Keys are being downloaded from the key backup…"),
+            "{out}"
+        );
     }
 
     #[test]

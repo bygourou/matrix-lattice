@@ -170,6 +170,7 @@ w11-encryption-recovery-incomplete = Recovery is on, but this device does not ha
 w11-encryption-backup-enabled = Key backup is on.
 w11-encryption-backup-working = Key backup is being set up…
 w11-encryption-backup-downloading = Keys are being downloaded from the key backup…
+w11-encryption-backup-uploading = Backing up keys: { $uploaded } of { $total }
 w11-encryption-backup-disabled = Key backup is off.
 w11-encryption-set-up-recovery = Set up recovery
 w11-encryption-enter-key = Enter recovery key
@@ -1058,6 +1059,7 @@ w11-room-list-filters-hide = Show fewer filters
 # Recovery key accepted, but this session is still not verified (key storage out of sync).
 w11-recovery-unverified = Your recovery key unlocked your message history, but this session could not be verified: the key storage is out of sync with your account's current identity.
 w11-recovery-unverified-reset = Reset identity
+w11-recovery-restoring = Restoring keys from backup
 # --- task A ---
 w11-account-phone-remove-failed = Could not remove this phone number. Try again.
 w11-auth-sign-in-hint-both = Enter a username and a password to sign in.
