@@ -102,6 +102,9 @@ pub struct Quotes {
     queued: VecDeque<Target>,
     /// The order of the last change of an entry.
     seq: u64,
+    /// Whether the last flush left events unasked (its budget ran out, or the cache was full): a
+    /// flush over the whole timeline is needed to ask them, not only over the new rows.
+    backlog: bool,
     /// Commands to send to the core, taken by the tiles.
     outbox: Vec<Command>,
 }
@@ -144,6 +147,51 @@ impl Quotes {
             }
         }
         self.set_enabled(on);
+    }
+
+    /// Like [`Quotes::sync`] for `items` that only grew at the end: the rows from `from` on are
+    /// new, the rows before it are unchanged. Reads and asks only the new rows, unless a flush
+    /// over the whole timeline is due (an event left unasked, or a failed one to retry).
+    pub fn append(&mut self, items: &[TimelineItem], from: usize, on: bool) {
+        if on != self.enabled {
+            self.sync(items, on);
+            return;
+        }
+        let first = self.order.len();
+        for item in items.iter().skip(from) {
+            let Some(body) = super::link_preview::body_of(item)
+                .filter(|body| may_hold_url(body) || body.contains("matrix:"))
+            else {
+                continue;
+            };
+            let targets = targets_of(item);
+            if !targets.is_empty() {
+                self.prints
+                    .insert(item.id.clone(), super::link_preview::body_print(body));
+                self.order.push(item.id.clone());
+                self.rows.insert(item.id.clone(), targets);
+            }
+        }
+        if !self.enabled {
+            return;
+        }
+        let full = self.backlog
+            || self
+                .entries
+                .values()
+                .any(|slot| matches!(slot.entry, Entry::Failed { .. }));
+        if full {
+            self.track(clock());
+            return;
+        }
+        let targets: Vec<Target> = self.order[first..]
+            .iter()
+            .rev()
+            .filter_map(|id| self.rows.get(id))
+            .flatten()
+            .cloned()
+            .collect();
+        self.track_targets(targets, clock());
     }
 
     /// Sets whether the cards are on. On, the events of the rows not asked yet are asked. Off,
@@ -205,9 +253,16 @@ impl Quotes {
             .flatten()
             .cloned()
             .collect();
+        self.track_targets(targets, now);
+    }
+
+    /// Asks the `targets` (nearest the bottom first), then sends what is queued.
+    fn track_targets(&mut self, targets: Vec<Target>, now: Instant) {
         let mut budget = ASKS_PER_FLUSH;
+        self.backlog = false;
         for target in targets {
             if budget == 0 {
+                self.backlog = true;
                 break;
             }
             let retry = match self.entries.get(&target).map(|slot| &slot.entry) {
@@ -219,6 +274,8 @@ impl Quotes {
             };
             if self.ask(target, retry) {
                 budget -= 1;
+            } else {
+                self.backlog = true;
             }
         }
         self.pump(now);

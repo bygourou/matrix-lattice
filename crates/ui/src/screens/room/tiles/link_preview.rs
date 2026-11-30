@@ -146,6 +146,29 @@ impl Previews {
         self.track();
     }
 
+    /// Like [`Previews::sync`] for `items` that only grew at the end: the rows from `from` on are
+    /// new, the rows before it are unchanged and were tracked already. Reads and tracks only the
+    /// new rows.
+    pub fn append(&mut self, items: &[TimelineItem], from: usize, on: bool) {
+        if on != self.enabled {
+            self.sync(items, on);
+            return;
+        }
+        let mut links: Vec<String> = Vec::new();
+        for item in items.iter().skip(from) {
+            let Some(body) = body_of(item).filter(|body| may_hold_url(body)) else {
+                continue;
+            };
+            let found = links_of(item);
+            if !found.is_empty() {
+                self.prints.insert(item.id.clone(), body_print(body));
+                links.extend(found.iter().cloned());
+                self.rows.insert(item.id.clone(), found);
+            }
+        }
+        self.track_links(links);
+    }
+
     /// Sets whether previews are on, and asks the links of the rows that are not asked yet.
     pub fn set_enabled(&mut self, on: bool) {
         self.enabled = on;
@@ -169,10 +192,17 @@ impl Previews {
             return;
         }
         let links: HashSet<String> = self.rows.values().flatten().cloned().collect();
-        for url in &links {
-            let url = url.clone();
+        self.track_links(links);
+    }
+
+    /// Asks the `links` not asked yet, and fetches the image of each answered preview once.
+    fn track_links(&mut self, links: impl IntoIterator<Item = String>) {
+        if !self.enabled {
+            return;
+        }
+        for url in links {
             if !self.entries.contains_key(&url) {
-                self.ask(url, &links);
+                self.ask(url);
                 continue;
             }
             let image = match self.entries.get(&url) {
@@ -190,9 +220,10 @@ impl Previews {
     }
 
     /// Asks the core for the preview of `url`, among the links of the rows `shown`.
-    fn ask(&mut self, url: String, shown: &HashSet<String>) {
+    fn ask(&mut self, url: String) {
         if self.entries.len() >= MAX_LINKS {
-            self.forget_answered(shown);
+            let shown: HashSet<String> = self.rows.values().flatten().cloned().collect();
+            self.forget_answered(&shown);
         }
         self.entries.insert(url.clone(), Entry::Pending);
         let request = RequestId::next();

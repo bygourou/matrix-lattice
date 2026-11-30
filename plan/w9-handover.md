@@ -71,13 +71,13 @@ Em's manual pass -> tag v1.0.0 (Linux; Windows soon, macOS later; public announc
 - Running lanes (merge with `tools/merge-lane <branch>`, then `tools/prune-targets`):
   - `lattice-rel-font` `ws/rel-mem` (sonnet, restarted): memory without UX loss; Cargo.toml profile
     proposal goes in its report (lead applies).
-  - `lattice-rel2` `ws/rel-location` (sonnet): pin-drop map, full-precision coordinates.
-  - `lattice-w11` `ws/rel-polls-10k` (sonnet): undisclosed poll repro with EW; 10k-room new-event cost.
-  Free worktrees: lattice-w12, lattice-w15, lattice-w8, lattice-rel3.
+  All other bug lanes (Q1-Q6) are merged: location (pin-drop map, full-precision beacons), polls
+  (undisclosed tallies not reproducible, hidden correctly), 10k room new event 16 ms -> 1.7 ms.
+  Free worktrees: lattice-w11, lattice-w12, lattice-w15, lattice-w8, lattice-rel2, lattice-rel3.
 - Pending Em decision: redacted thread replies show "Message deleted" in the main timeline after restart
   (needs Lattice-side thread membership storage) — in release-1.0.md "Known, not fixed".
 - Next after the lanes: refactor wave, then QA wave (include: settings tab scroll, IRC name width, upload
-  cancel row, Restart now relaunch, update toast, space directory live refresh).
+  cancel row, pin-drop map drag-to-pan and Share button below the fold on small windows, Restart now relaunch, update toast, space directory live refresh).
 - Lessons today: resume of a subagent fails in Pi Web -> start fresh from the code on disk; never paste an
   old session's thinking into a new agent (API flags `reasoning_extraction`); agents must never grep $HOME
   (crawled ~/SeaDrive; rule now in docs/roles/brief.md). The shared test Synapse lost its data once mid-run

@@ -142,7 +142,57 @@ impl State {
             .extend(self.maps.sync(items.iter().filter_map(map::location_uri)));
         self.live_ends = live_ends(items, now_ms());
         self.calls.sync(items);
+        self.mark_synced(items);
         self.rich.sync(items)
+    }
+
+    /// Like [`TileState::sync`] after rows were only added at the end of the list: `items[from..]`
+    /// are the new rows, and the rows before them are those of the last sync. Only the new rows
+    /// are read, so the cost does not grow with the room. Falls back to `sync` when the tiles
+    /// were not synced with exactly the `from` rows before.
+    pub fn sync_appended(
+        &mut self,
+        items: &[TimelineItem],
+        room: &RoomId,
+        from: usize,
+    ) -> Task<Message> {
+        let synced = from > 0
+            && from <= items.len()
+            && self.room.as_ref() == Some(room)
+            && self
+                .synced
+                .as_ref()
+                .is_some_and(|(len, last)| *len == from && *last == items[from - 1].id);
+        if !synced {
+            return self.sync(items, room);
+        }
+        let added = &items[from..];
+        self.regroup_appended(items, from);
+        self.outbox.extend(self.media.append(added));
+        self.outbox.extend(self.media.sync_inline());
+        self.outbox.extend(self.emoji.want(reaction_emoji(added)));
+        // The map tiles in use are those of all the rows: a new place needs the whole list.
+        if added.iter().any(|item| map::location_uri(item).is_some()) {
+            self.outbox
+                .extend(self.maps.sync(items.iter().filter_map(map::location_uri)));
+        }
+        // The call lines depend on the whole list (a later answer or hangup closes an invite).
+        if added.iter().any(|item| {
+            matches!(&item.kind, TimelineItemKind::Event(event)
+                if matches!(event.content, TimelineContent::Call { .. }))
+        }) {
+            self.calls.sync(items);
+        }
+        let now = now_ms();
+        self.live_ends.retain(|end| *end > now);
+        self.live_ends.extend(live_ends(added, now));
+        self.mark_synced(items);
+        self.rich.append(items, from)
+    }
+
+    /// Records the list the tiles were synced with.
+    fn mark_synced(&mut self, items: &[TimelineItem]) {
+        self.synced = items.last().map(|item| (items.len(), item.id.clone()));
     }
 
     /// Forgets the revealed pictures whose row is not in `items` any more.
@@ -400,6 +450,38 @@ impl State {
         self.hidden = hidden;
         self.previews.sync(items, self.previews_on());
         self.quotes.sync(items, self.quote_links);
+        self.forget_ended(items);
+    }
+
+    /// The part of [`TileState::regroup`] for rows added at the end (`items[from..]`): the groups,
+    /// the runs, the links and the quotes of the new rows only.
+    fn regroup_appended(&mut self, items: &[TimelineItem], from: usize) {
+        let added = &items[from..];
+        for item in added {
+            if hidden_by(item, &self.prefs) {
+                self.hidden.insert(item.id.clone());
+            }
+        }
+        let hidden = &self.hidden;
+        let shown_added = || added.iter().filter(|item| !hidden.contains(&item.id));
+        let before = items[..from]
+            .iter()
+            .rev()
+            .find(|item| !hidden.contains(&item.id));
+        self.groups.extend(shown_added());
+        if let Some(run) = self.groups.runs().last()
+            && run.ids.iter().any(|id| self.expanded.contains(id))
+        {
+            self.expanded.extend(run.ids.iter().cloned());
+        }
+        message::extend_continuations(&mut self.continuations, before, shown_added());
+        self.previews.append(items, from, self.previews_on());
+        self.quotes.append(items, from, self.quote_links);
+        self.forget_ended(items);
+    }
+
+    /// Drops the uploads and votes that ended, from the rows of `items`.
+    fn forget_ended(&mut self, items: &[TimelineItem]) {
         // An upload ends with its local echo: its progress is kept while the echo is sending.
         if !self.uploads.is_empty() {
             let sending: HashSet<&EventKey> = items

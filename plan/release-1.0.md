@@ -23,9 +23,9 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
       (own probe on /versions, debounced) — sonnet (after ws/rel-ux-a, same area)
 - [x] Q4 calls: group call "ended" notice, missed-call notice without hangup (Element wording), classic 1:1
       call interop with Element (test EW config without `use_exclusively`) — sonnet
-- [~] Q5 location: pin drop map (same tile source as the location view; no map configured = coordinates
+- [x] Q5 location: pin drop map (same tile source as the location view; no map configured = coordinates
       field), our shares carry full precision (check geo: URI and `m.location` content) — haiku
-- [~] Q6 polls: undisclosed tallies live repro with Element Web as the voter; 10k-room new-event cost
+- [x] Q6 polls: undisclosed tallies live repro with Element Web as the voter; 10k-room new-event cost
       (sync only added rows, tiles/update.rs:121,362) — haiku + sonnet
 - [ ] Then: refactor wave (split the largest ui/core files so agents read less: right_panel/mod.rs,
       room/tiles/mod.rs, room/actions.rs, timeline/registry.rs, extras/store.rs...), measured by build

@@ -1161,3 +1161,93 @@ fn live_tick_runs_only_while_a_live_location_runs_and_trims_the_ended() {
     let _ = state.sync(&[text_row("text", "hello")], &room());
     assert!(state.live_ends.is_empty());
 }
+
+/// A mixed timeline: membership runs (one grows past the split), messages of two senders, a
+/// message with a link and a hidden-by-prefs row.
+fn mixed_rows() -> Vec<TimelineItem> {
+    let from = |sender: &str, id: &str, body: &str| {
+        item_with_id(
+            id,
+            sender,
+            None,
+            TimelineContent::Message(MessageContent {
+                body: body.to_owned(),
+                formatted_html: None,
+                kind: MessageKind::Text,
+            }),
+        )
+    };
+    vec![
+        joined("@a:x"),
+        from("@alice:x", "m1", "one"),
+        from("@alice:x", "m2", "two https://example.org/a"),
+        from("@bob:x", "m3", "three"),
+        joined("@b:x"),
+        renamed("@b:x"),
+        joined("@c:x"),
+        from("@bob:x", "m4", "four"),
+        from("@bob:x", "m5", "five"),
+        joined("@d:x"),
+        joined("@e:x"),
+    ]
+}
+
+#[test]
+fn sync_appended_gives_the_same_tiles_as_a_full_sync_at_every_split() {
+    let rows = mixed_rows();
+    let mut full = State::default();
+    let _ = full.sync(&rows, &room());
+    for split in 1..rows.len() {
+        let mut state = State::default();
+        let _ = state.sync(&rows[..split], &room());
+        // The run that is open at the split may be expanded: it stays so when it grows.
+        let _ = state.sync_appended(&rows, &room(), split);
+        let ids = |state: &State| {
+            state
+                .groups
+                .runs()
+                .iter()
+                .map(|run| run.ids.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&state), ids(&full), "groups, split at {split}");
+        assert_eq!(
+            state.continuations, full.continuations,
+            "runs, split at {split}"
+        );
+        assert_eq!(state.hidden, full.hidden, "hidden, split at {split}");
+        assert_eq!(state.synced, full.synced, "synced, split at {split}");
+        for row in &rows {
+            assert_eq!(
+                state.groups.group_of(&row.id).map(|run| run.first.clone()),
+                full.groups.group_of(&row.id).map(|run| run.first.clone()),
+                "membership of {:?}, split at {split}",
+                row.id
+            );
+        }
+    }
+}
+
+#[test]
+fn sync_appended_keeps_an_expanded_run_expanded_when_it_grows() {
+    let rows = vec![joined("@a:x"), joined("@b:x"), joined("@c:x")];
+    let mut state = State::default();
+    let _ = state.sync(&rows[..2], &room());
+    state.expanded.insert(rows[0].id.clone());
+    let _ = state.sync_appended(&rows, &room(), 2);
+    assert!(state.expanded.contains(&rows[2].id));
+    assert!(!state.is_hidden(&rows[2]));
+}
+
+#[test]
+fn sync_appended_syncs_in_full_when_the_tiles_saw_other_rows() {
+    let rows = mixed_rows();
+    let mut state = State::default();
+    let _ = state.sync(&rows[..3], &room());
+    // The caller says 5 rows were there: the tiles saw 3, so everything is read again.
+    let _ = state.sync_appended(&rows, &room(), 5);
+    let mut full = State::default();
+    let _ = full.sync(&rows, &room());
+    assert_eq!(state.continuations, full.continuations);
+    assert_eq!(state.groups.runs().len(), full.groups.runs().len());
+}

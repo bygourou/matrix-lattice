@@ -77,35 +77,54 @@ struct Change {
 pub struct Groups {
     runs: Vec<Run>,
     member_of: HashMap<TimelineItemId, usize>,
+    /// The run being read at the end of the rows given so far; more rows can extend it.
+    open: Open,
+    /// Whether `open` is stored as the last of `runs` (it has two rows or more).
+    published: bool,
+}
+
+/// A run being read.
+#[derive(Debug, Default)]
+struct Open {
+    ids: Vec<TimelineItemId>,
+    /// One change per row; empty for a creation run.
+    changes: Vec<Change>,
+    /// The creator, when it is a creation run.
+    creator: Option<Creator>,
 }
 
 impl Groups {
     /// Finds the runs of `items`, in order (the tiles pass the rows they show).
     pub fn new<'a>(items: impl IntoIterator<Item = &'a TimelineItem>) -> Self {
         let mut groups = Self::default();
-        let mut run: Vec<&TimelineItem> = Vec::new();
-        // The creator of the open run, when it is a creation run.
-        let mut creator: Option<Creator> = None;
+        groups.extend(items);
+        groups
+    }
+
+    /// Reads `items` as the rows that follow the ones read before: the open run at the end goes
+    /// on over them when they continue it. The result is that of [`Groups::new`] over all the
+    /// rows, at the cost of the new rows.
+    pub fn extend<'a>(&mut self, items: impl IntoIterator<Item = &'a TimelineItem>) {
+        self.unpublish();
         for item in items {
-            let continues = match (&creator, run.is_empty()) {
+            let continues = match (&self.open.creator, self.open.ids.is_empty()) {
                 (Some(open), _) => continues_creation(item, &open.user),
                 (None, false) => is_grouped(item),
                 (None, true) => false,
             };
             if continues {
-                run.push(item);
+                self.push(item);
                 continue;
             }
-            groups.close(&mut run, creator.take());
+            self.close();
             if let Some(found) = created_by(item) {
-                creator = Some(found);
-                run.push(item);
+                self.open.creator = Some(found);
+                self.push(item);
             } else if is_grouped(item) {
-                run.push(item);
+                self.push(item);
             }
         }
-        groups.close(&mut run, creator.take());
-        groups
+        self.publish();
     }
 
     /// The runs, in timeline order.
@@ -120,29 +139,68 @@ impl Groups {
             .and_then(|&index| self.runs.get(index))
     }
 
-    /// Stores the run being read as a group when it has at least two rows. `creator` is set
-    /// for a creation run.
-    fn close(&mut self, run: &mut Vec<&TimelineItem>, creator: Option<Creator>) {
-        if run.len() >= 2 {
-            let index = self.runs.len();
-            for item in run.iter() {
-                self.member_of.insert(item.id.clone(), index);
-            }
-            let (kind, changes) = match creator {
-                Some(creator) => (Kind::Creation { name: creator.name }, Vec::new()),
-                None => (
-                    Kind::Membership,
-                    run.iter().filter_map(|item| change_of(item)).collect(),
-                ),
-            };
-            self.runs.push(Run {
-                first: run[0].id.clone(),
-                ids: run.iter().map(|item| item.id.clone()).collect(),
-                kind,
-                changes,
-            });
+    /// Adds a row to the open run.
+    fn push(&mut self, item: &TimelineItem) {
+        self.open.ids.push(item.id.clone());
+        if self.open.creator.is_none()
+            && let Some(change) = change_of(item)
+        {
+            self.open.changes.push(change);
         }
-        run.clear();
+    }
+
+    /// The open run as a stored run, when it has at least two rows.
+    fn to_run(&self) -> Option<Run> {
+        let open = &self.open;
+        if open.ids.len() < 2 {
+            return None;
+        }
+        let (kind, changes) = match &open.creator {
+            Some(creator) => (
+                Kind::Creation {
+                    name: creator.name.clone(),
+                },
+                Vec::new(),
+            ),
+            None => (Kind::Membership, open.changes.clone()),
+        };
+        Some(Run {
+            first: open.ids[0].clone(),
+            ids: open.ids.clone(),
+            kind,
+            changes,
+        })
+    }
+
+    /// Stores the open run, which stays open for more rows.
+    fn publish(&mut self) {
+        if let Some(run) = self.to_run() {
+            let index = self.runs.len();
+            for id in &run.ids {
+                self.member_of.insert(id.clone(), index);
+            }
+            self.runs.push(run);
+            self.published = true;
+        }
+    }
+
+    /// Takes the open run back out of the stored runs.
+    fn unpublish(&mut self) {
+        if self.published {
+            if let Some(run) = self.runs.pop() {
+                for id in &run.ids {
+                    self.member_of.remove(id);
+                }
+            }
+            self.published = false;
+        }
+    }
+
+    /// Ends the open run: stored as a group when it has at least two rows.
+    fn close(&mut self) {
+        self.publish();
+        self.published = false;
+        self.open = Open::default();
     }
 }
 
