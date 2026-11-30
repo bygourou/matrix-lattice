@@ -262,7 +262,8 @@ merge and the file tests):
 ## Auto-update (D29; D36c reversed: v1.0.0 ships with it)
 
 AppImage, Windows (NSIS) and macOS (arm64) releases check `latest.json` of the latest GitHub release and
-install a newer signed package after the user clicks Restart to update. The pieces:
+install a newer signed package after the user clicks Restart to update. The Windows `.msi` (per machine) never
+checks: its administrator manages it. The pieces:
 
 | Piece | Where |
 |---|---|
@@ -305,9 +306,16 @@ check, download, verify and install, then a tampered payload that must be refuse
 AppImage runtime sets `APPIMAGE`, and that each installer replaces itself (AppImage in place; NSIS passive
 install; `.app` swap). The download works only once the repository is public.
 
-Known gap: the WiX `.msi` is per machine and the updater installs the per-user NSIS setup, so an MSI install
-that updates itself would end up with a second, per-user copy. The two installers are not meant to be mixed
-(see Windows); the app does not yet tell them apart.
+**MSI installs never self-update.** The WiX `.msi` is per machine and the updater installs the per-user NSIS
+setup, so an MSI install that updated itself would end up with a second, per-user copy. The MSI therefore
+creates the folder `installed-by-msi` next to `lattice.exe` (`packaging/wix/machine-install.wxs`, added to the
+`wix` section by `fragmentPaths` and `componentRefs`). The installer owns it, so the uninstall removes it, and
+it exists only in a per-machine install, wherever the administrator put the folder. `platform::updater::availability`
+answers `MachineInstall` when it finds it, and then no check runs. The NSIS setup never creates it. Not checked
+(nothing here ran on Windows): that WiX 3 (cargo-packager 0.11.8) accepts the fragment (a `CreateFolder`
+component with no source file); that the folder goes with the uninstall; that an upgrade keeps it; and that the
+marker is found when the app runs from the MSI folder. The Help tab does not show the "managed by your
+administrator" text yet: the Updates section is hidden when the host has no updates, so it needs a UI change.
 
 ## Release (GitHub workflow)
 
