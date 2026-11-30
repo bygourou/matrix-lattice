@@ -1366,8 +1366,8 @@ async fn paginate_once(
         .map_err(|err| Failure::Timeline(err.into()))
 }
 
-/// How many SDK steps one `PaginateThread` may take to show something. A step loads one
-/// stored chunk or one `/relations` page: a few in a row can resolve gaps without showing a row.
+/// How many SDK steps one `PaginateThread` may take. A step loads one stored chunk or one
+/// `/relations` page: a few in a row can resolve gaps without showing a row.
 const MAX_THREAD_STEPS: usize = 16;
 
 /// The number of events (rows other than day dividers) `timeline` holds.
@@ -1379,20 +1379,22 @@ async fn event_count(timeline: &Timeline) -> usize {
         .count()
 }
 
-/// Paginates a thread timeline backwards until it holds more events than before or its start
-/// is reached. `Timeline::paginate_backwards` takes a single step on a thread (one stored
-/// chunk or one `/relations` page), and a step that only resolves a gap shows nothing and has
-/// not reached the start: answering after it leaves an empty thread that looks empty. `true`
+/// Paginates a thread timeline backwards until it gained `num_events` events or its start is
+/// reached. `Timeline::paginate_backwards` takes a single step on a thread (one stored chunk or
+/// one `/relations` page): a step that only resolves a gap shows nothing and has not reached
+/// the start, and one that loads a single page can leave the thread cut. Answering after one
+/// step leaves a thread that looks empty or partial, with nothing to ask for the rest. `true`
 /// when the start of the thread was reached.
 async fn paginate_thread_until_rows(timeline: &Timeline, num_events: u16) -> Result<bool, Failure> {
     let before = event_count(timeline).await;
+    let wanted = usize::from(num_events.max(1));
     let mut hit_start = false;
     for _ in 0..MAX_THREAD_STEPS {
         hit_start = timeline
             .paginate_backwards(num_events)
             .await
             .map_err(|err| Failure::Timeline(err.into()))?;
-        if hit_start || event_count(timeline).await > before {
+        if hit_start || event_count(timeline).await >= before + wanted {
             break;
         }
     }

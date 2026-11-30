@@ -1943,10 +1943,15 @@ async fn fill_until(
     .ok();
 }
 
-/// Serves the root of a thread and its relations in two pages: the first is empty and carries a
-/// token, as a server answers when it filtered the events of the page; the second, asked with
-/// that token, holds the replies and ends the thread.
-async fn mount_thread_in_pages(server: &MatrixMockServer, root: Value, replies: Vec<Value>) {
+/// Serves the root of a thread and its relations in two pages: the first, newest replies, carries
+/// a token (it may be empty, as a server answers when it filtered the events of the page); the
+/// second, asked with that token, holds the older replies and ends the thread.
+async fn mount_thread_in_pages(
+    server: &MatrixMockServer,
+    root: Value,
+    newest: Vec<Value>,
+    older: Vec<Value>,
+) {
     use wiremock::matchers::query_param;
     Mock::given(method("GET"))
         .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/event/[^/]+$"))
@@ -1958,7 +1963,7 @@ async fn mount_thread_in_pages(server: &MatrixMockServer, root: Value, replies: 
         .and(path_regex(relations))
         .and(query_param("from", "page2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "chunk": replies,
+            "chunk": older,
         })))
         .with_priority(1)
         .mount(server.server())
@@ -1966,7 +1971,7 @@ async fn mount_thread_in_pages(server: &MatrixMockServer, root: Value, replies: 
     Mock::given(method("GET"))
         .and(path_regex(relations))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "chunk": [],
+            "chunk": newest,
             "next_batch": "page2",
         })))
         .with_priority(5)
@@ -1986,6 +1991,7 @@ async fn paginate_thread_goes_on_until_the_thread_has_rows() {
     mount_thread_in_pages(
         &server,
         text(ROOT, "root"),
+        vec![],
         vec![thread_reply("$reply:localhost", ROOT, "reply")],
     )
     .await;
@@ -2033,6 +2039,70 @@ async fn paginate_thread_goes_on_until_the_thread_has_rows() {
         vec![
             EventKey::Remote(EventId::from(ROOT)),
             EventKey::Remote(EventId::from("$reply:localhost")),
+        ]
+    );
+}
+
+/// A thread shorter than a page is not left cut after the first `/relations` page: the replies of
+/// the page show, and the rest of the thread loads with them.
+#[tokio::test]
+async fn paginate_thread_loads_a_short_thread_whole() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, mut rx) = context(&client);
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    mount_thread_in_pages(
+        &server,
+        text(ROOT, "root"),
+        vec![thread_reply("$newer:localhost", ROOT, "newer")],
+        vec![thread_reply("$older:localhost", ROOT, "older")],
+    )
+    .await;
+    let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+    subscribe(
+        &reg,
+        ListSubscription::new(
+            ListKey::Thread {
+                room: room.clone(),
+                root: EventId::from(ROOT),
+            },
+            sink,
+        ),
+        &ctx,
+    )
+    .await;
+    let ListDiff::Reset(mut list) = next_diff(&mut stream).await else {
+        panic!("expected a snapshot");
+    };
+    let request = RequestId::next();
+
+    paginate_thread(&reg, request, room.clone(), EventId::from(ROOT), 20, &ctx).await;
+
+    let answer = await_event(&mut rx, TIMEOUT, |evt| match evt {
+        Event::Timeline(TimelineEvt::Paginated { request: got, .. }) => *got == request,
+        Event::Error {
+            request: Some(got), ..
+        } => *got == request,
+        _ => false,
+    })
+    .await;
+    assert!(
+        matches!(
+            answer,
+            Some(Event::Timeline(TimelineEvt::Paginated {
+                hit_start: true,
+                ..
+            }))
+        ),
+        "the answer came before the start of the thread: {answer:?}"
+    );
+    fill_until(&mut stream, &mut list, 3).await;
+    assert_eq!(
+        event_keys(&list),
+        vec![
+            EventKey::Remote(EventId::from(ROOT)),
+            EventKey::Remote(EventId::from("$older:localhost")),
+            EventKey::Remote(EventId::from("$newer:localhost")),
         ]
     );
 }
