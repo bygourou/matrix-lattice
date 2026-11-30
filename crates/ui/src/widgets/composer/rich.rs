@@ -123,11 +123,19 @@ pub struct Synced {
     pub pills: Vec<Range<usize>>,
 }
 
+/// A run of non-blank characters longer than this is a long word: edits inside it wait for the
+/// model (see [`RichModel::sync_text`]).
+const LONG_WORD: usize = 64;
+
 /// The rich-text model the composer drives. See the module docs for the offset rules.
 pub struct RichModel {
     model: ComposerModel<String>,
     /// Rendering of `model`. Rebuilt after each change of the content (see `refresh`).
     cache: Rendered,
+    /// The editor text the model has not been given yet (see [`LONG_WORD`]): `None` while the
+    /// model is in step with the editor. Every change of the model, and every read of its
+    /// content, catches up first.
+    lag: Option<String>,
 }
 
 impl Default for RichModel {
@@ -142,6 +150,7 @@ impl RichModel {
         Self {
             model: ComposerModel::new(),
             cache: walk("", 0),
+            lag: None,
         }
     }
 
@@ -159,7 +168,7 @@ impl RichModel {
 
     /// True when the model has no text (structure alone does not count).
     pub fn is_empty(&self) -> bool {
-        self.cache.model_len == 0
+        self.lag.is_none() && self.cache.model_len == 0
     }
 
     /// Applies a plain-text edit made in the editor and returns the display state.
@@ -175,6 +184,84 @@ impl RichModel {
     pub fn sync_text(&mut self, old: &str, new: &str) -> Synced {
         let new = new.replace('\u{a0}', " ");
         let (prefix, suffix) = common_affixes(old, &new);
+        let new_part = &new[prefix..new.len() - suffix];
+        // The model costs time in the square of the word it edits (wysiwyg re-reads the text from
+        // the word's start on every grapheme of it, on every edit): a 2000-letter word took
+        // minutes to type. Inside such a word of an unstyled text, the model is given the whole
+        // run at once, when something needs it, instead of each key.
+        if self.defers(&new, prefix, new_part) {
+            let caret = prefix + new_part.len();
+            self.lag = Some(new.clone());
+            return Synced {
+                text: new,
+                styles: Vec::new(),
+                caret,
+                pills: Vec::new(),
+            };
+        }
+        self.catch_up();
+        self.apply(old, &new);
+        let (text, styles) = self.display();
+        Synced {
+            text,
+            styles,
+            caret: self.caret(),
+            pills: self.cache.pills(),
+        }
+    }
+
+    /// Whether the edit of the text to `new` (`part` inserted at `at`, whatever it replaced) can
+    /// wait: it is made of non-blank characters inside a run of more than [`LONG_WORD`] of them,
+    /// and the text has no style and no pill, so the display is the text.
+    fn defers(&self, new: &str, at: usize, part: &str) -> bool {
+        if !self.cache.styles.is_empty()
+            || self.cache.segs.iter().any(|seg| seg.atomic)
+            || part.chars().any(char::is_whitespace)
+        {
+            return false;
+        }
+        let before = new[..at]
+            .chars()
+            .rev()
+            .take_while(|c| !c.is_whitespace())
+            .take(LONG_WORD)
+            .count();
+        let after = new[at + part.len()..]
+            .chars()
+            .take_while(|c| !c.is_whitespace())
+            .take(LONG_WORD)
+            .count();
+        before + part.chars().count() + after > LONG_WORD
+    }
+
+    /// Gives the model the text it lags behind (see [`LONG_WORD`]), as one edit.
+    fn catch_up(&mut self) {
+        if let Some(text) = self.lag.take() {
+            let old = self.cache.text.clone();
+            self.apply(&old, &text);
+        }
+    }
+
+    /// The model with the text it lags behind: itself, or a copy that has caught up.
+    fn caught_up(&self) -> std::borrow::Cow<'_, ComposerModel<String>> {
+        match &self.lag {
+            None => std::borrow::Cow::Borrowed(&self.model),
+            Some(text) => {
+                let mut copy = Self {
+                    model: self.model.clone(),
+                    cache: walk("", 0),
+                    lag: None,
+                };
+                copy.refresh();
+                copy.apply(&self.cache.text, text);
+                std::borrow::Cow::Owned(copy.model)
+            }
+        }
+    }
+
+    /// Replaces the model's text `old` (what its cache shows) by `new`, as one edit.
+    fn apply(&mut self, old: &str, new: &str) {
+        let (prefix, suffix) = common_affixes(old, new);
         let old_end = old.len() - suffix;
         let new_part = &new[prefix..new.len() - suffix];
         if prefix != old_end || !new_part.is_empty() {
@@ -186,78 +273,84 @@ impl RichModel {
             self.model.replace_text(new_part.to_string());
             self.refresh();
         }
-        let (text, styles) = self.display();
-        Synced {
-            text,
-            styles,
-            caret: self.caret(),
-            pills: self.cache.pills(),
-        }
     }
 
     /// Selects a display range (the cursor is at `end`).
     pub fn select(&mut self, start: usize, end: usize) {
+        self.catch_up();
         let (a, b) = self.cache.to_model_range(start.min(end), start.max(end));
         self.model.select(Location::from(a), Location::from(b));
     }
 
     pub fn bold(&mut self) {
+        self.catch_up();
         self.model.bold();
         self.refresh();
     }
 
     pub fn italic(&mut self) {
+        self.catch_up();
         self.model.italic();
         self.refresh();
     }
 
     pub fn strike_through(&mut self) {
+        self.catch_up();
         self.model.strike_through();
         self.refresh();
     }
 
     pub fn underline(&mut self) {
+        self.catch_up();
         self.model.underline();
         self.refresh();
     }
 
     pub fn inline_code(&mut self) {
+        self.catch_up();
         self.model.inline_code();
         self.refresh();
     }
 
     pub fn quote(&mut self) {
+        self.catch_up();
         self.model.quote();
         self.refresh();
     }
 
     pub fn code_block(&mut self) {
+        self.catch_up();
         self.model.code_block();
         self.refresh();
     }
 
     pub fn ordered_list(&mut self) {
+        self.catch_up();
         self.model.ordered_list();
         self.refresh();
     }
 
     pub fn unordered_list(&mut self) {
+        self.catch_up();
         self.model.unordered_list();
         self.refresh();
     }
 
     pub fn indent(&mut self) {
+        self.catch_up();
         self.model.indent();
         self.refresh();
     }
 
     pub fn unindent(&mut self) {
+        self.catch_up();
         self.model.unindent();
         self.refresh();
     }
 
     /// Links the selection to `url` (a scheme is added when missing).
     pub fn set_link(&mut self, url: &str) {
+        self.catch_up();
         self.model.set_link(url.to_string(), Vec::new());
         self.refresh();
     }
@@ -265,6 +358,7 @@ impl RichModel {
     /// Links the selection to `url`, replacing the selection by `text` first (the link dialog
     /// with no selection).
     pub fn set_link_with_text(&mut self, url: &str, text: &str) {
+        self.catch_up();
         self.model
             .set_link_with_text(url.to_string(), text.to_string(), Vec::new());
         self.refresh();
@@ -288,6 +382,7 @@ impl RichModel {
     /// as one model edit. Returns `false`, and changes no text, when the model refuses it (inside
     /// a link or a code block, or an invalid matrix URI).
     pub fn insert_mention(&mut self, start: usize, end: usize, url: &str, label: &str) -> bool {
+        self.catch_up();
         let before = self.cache.text.clone();
         self.select(start, end);
         self.model
@@ -302,16 +397,19 @@ impl RichModel {
     }
 
     pub fn remove_links(&mut self) {
+        self.catch_up();
         self.model.remove_links();
         self.refresh();
     }
 
     pub fn undo(&mut self) {
+        self.catch_up();
         self.model.undo();
         self.refresh();
     }
 
     pub fn redo(&mut self) {
+        self.catch_up();
         self.model.redo();
         self.refresh();
     }
@@ -359,18 +457,23 @@ impl RichModel {
         if self.is_empty() {
             None
         } else {
-            Some(self.model.get_content_as_message_html())
+            Some(self.caught_up().get_content_as_message_html())
         }
     }
 
     /// The plain text of the model (no markers, one `\n` per block boundary).
     pub fn plain_text(&self) -> String {
+        // A text that lags has no style and no pill, so its display is its plain text: no model
+        // is run for it, as this is asked on every key.
+        if let Some(text) = &self.lag {
+            return text.clone();
+        }
         self.model.get_content_as_plain_text()
     }
 
     /// Mentions in the content, for `m.mentions`.
     pub fn mentions(&self) -> Mentions {
-        let state = self.model.get_mentions_state();
+        let state = self.caught_up().get_mentions_state();
         let sorted = |set: std::collections::HashSet<String>| {
             let mut v: Vec<String> = set.into_iter().collect();
             v.sort();
@@ -895,6 +998,57 @@ mod tests {
                 Vec::new(),
             );
         });
+    }
+
+    /// Types `text` one char at a time, as the keyboard does, and returns the last display.
+    fn type_each(m: &mut RichModel, text: &str) -> Synced {
+        let mut shown = m.display().0;
+        let mut last = None;
+        for c in text.chars() {
+            let mut next = shown.clone();
+            next.push(c);
+            last = Some(m.sync_text(&shown, &next));
+            shown = next;
+        }
+        last.expect("some text")
+    }
+
+    #[test]
+    fn long_word_typing_gives_the_same_html_as_a_paste() {
+        let text = format!("hi {}", "x".repeat(300));
+        let mut typed = RichModel::new();
+        let synced = type_each(&mut typed, &text);
+        assert_eq!(synced.text, text);
+        assert_eq!(synced.caret, text.len());
+        let mut pasted = RichModel::new();
+        edit(&mut pasted, &text);
+        assert_eq!(typed.message_html(), pasted.message_html());
+        assert_eq!(typed.plain_text(), text);
+        assert!(!typed.is_empty());
+    }
+
+    #[test]
+    fn long_word_edits_catch_up_before_the_model_is_used() {
+        let word = "y".repeat(100);
+        let mut m = RichModel::new();
+        type_each(&mut m, &word);
+        // Backspace twice inside the long word, then bold the whole text.
+        let shown = m.display().0;
+        let mut cut = word.clone();
+        cut.truncate(98);
+        let synced = m.sync_text(&shown, &cut);
+        assert_eq!((synced.text.as_str(), synced.caret), (cut.as_str(), 98));
+        m.select(0, 98);
+        m.bold();
+        assert_eq!(html(&m), format!("<strong>{cut}</strong>"));
+    }
+
+    #[test]
+    fn short_words_go_to_the_model_at_once() {
+        let mut m = RichModel::new();
+        type_each(&mut m, "word word word word");
+        assert!(m.lag.is_none());
+        assert_eq!(html(&m), "word word word word");
     }
 
     #[test]
