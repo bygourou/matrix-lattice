@@ -1196,9 +1196,9 @@ pub enum SyncStatus {
     /// Running, but the server stopped answering: no sync response for a while. Recovers to
     /// [`SyncStatus::Running`] with the next response.
     Stalled,
-    /// The homeserver cannot be reached: after a sync failure, the core's own probes of it
-    /// (`/_matrix/client/versions`) failed for about 10 s. Published once, never for a failed
-    /// request or two. Cleared as soon as a probe answers: [`SyncStatus::Connecting`] until the
+    /// The homeserver cannot be reached: after a sync failure, or a quiet sync, the core's own
+    /// probes of it (`/_matrix/client/versions`) failed for about 10 s. Published once, never
+    /// for a failed request or two. Cleared as soon as a probe answers: [`SyncStatus::Connecting`] until the
     /// next sync response.
     Offline,
     /// Sync failed and the homeserver is still reachable (a rejected or failing sync). Not

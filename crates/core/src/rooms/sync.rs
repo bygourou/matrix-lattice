@@ -41,6 +41,11 @@ const CONFIRM_AFTER: Duration = Duration::from_secs(10);
 /// While the sync is failing, the homeserver is probed this often (from the end of the last
 /// probe).
 const PROBE_EVERY: Duration = Duration::from_secs(2);
+/// No sync response for this long also starts the probes, as a failure does. A cut network does not
+/// end the long poll in flight (the server answers an idle one only after 30 s, see
+/// [`STALL_AFTER`]), so the sync reports nothing for up to that long. A healthy idle account is
+/// probed once per quiet stretch, and the answer ends the probing until the next response.
+const SILENT_AFTER: Duration = Duration::from_secs(15);
 /// A probe that has no answer after this long failed.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Probes failing for this long, without one answering, make the outage real: `Offline` is
@@ -239,7 +244,8 @@ fn responses(service: &SyncService) -> impl Stream<Item = ()> + Unpin + use<> {
 /// (error or offline) is published only once it lasted [`CONFIRM_AFTER`] without a response (see
 /// [`Health::suspect`]).
 ///
-/// A failure also starts the probe of the homeserver (`probe`, every [`PROBE_EVERY`]): probes
+/// A failure, or [`SILENT_AFTER`] without a response, also starts the probe of the homeserver
+/// (`probe`, every [`PROBE_EVERY`]): probes
 /// failing for [`OFFLINE_AFTER`] publish `Offline`, without waiting for the retries of the SDK,
 /// and the first probe that answers clears that `Offline` and restarts the sync at once (see
 /// [`Health::probed`]). Runs until `gone` resolves. After an error it waits, then calls
@@ -274,6 +280,7 @@ async fn run_status<R: Future<Output = ()>, P: Future<Output = bool>>(
         let deadline = health.deadline;
         let confirm = health.confirm_at();
         let offline = health.offline_at();
+        let silent = health.silent_deadline();
         let probe_due = next_probe.filter(|_| in_flight.is_none());
         // Biased: once `stop` has replaced the service, its Idle state must not be published
         // here. A phase comes before a response: `Running` is set before the request is sent.
@@ -329,6 +336,10 @@ async fn run_status<R: Future<Output = ()>, P: Future<Output = bool>>(
             () = sleep_until(offline.unwrap_or_else(Instant::now)), if offline.is_some() => {
                 tracing::info!("sync: the homeserver did not answer the probes: offline");
                 health.offline()
+            }
+            () = sleep_until(silent.unwrap_or_else(Instant::now)), if silent.is_some() => {
+                health.silent();
+                None
             }
             () = sleep_until(probe_due.unwrap_or_else(Instant::now)), if probe_due.is_some() => {
                 next_probe = None;
@@ -398,6 +409,8 @@ struct Health {
     probe_failing: Option<Instant>,
     /// A probe answered after `Offline`: the server is back, but no sync response yet.
     reconnecting: bool,
+    /// When the silence since the last response starts the probes ([`SILENT_AFTER`]).
+    silent_at: Option<Instant>,
 }
 
 impl Health {
@@ -412,6 +425,7 @@ impl Health {
             armed: false,
             probe_failing: None,
             reconnecting: false,
+            silent_at: None,
         }
     }
 
@@ -446,6 +460,7 @@ impl Health {
         self.armed = false;
         self.probe_failing = None;
         self.reconnecting = false;
+        self.silent_at = Some(now + SILENT_AFTER);
         self.deadline = Some(now + self.stall_after);
         self.show(SyncStatus::Running)
     }
@@ -454,6 +469,11 @@ impl Health {
     /// runtime was starved, not the server silent: a response may be waiting behind the timer,
     /// so the stall is judged once more after [`CONFIRM_AFTER`], and published only then.
     fn stalled(&mut self, now: Instant) -> Option<SyncStatus> {
+        // The probes found the server unreachable: that is more than a stall, and stays shown.
+        if self.armed && self.last == Some(SyncStatus::Offline) {
+            self.deadline = None;
+            return None;
+        }
         let late = self
             .deadline
             .is_some_and(|deadline| now.saturating_duration_since(deadline) > LATE_TIMER);
@@ -474,6 +494,7 @@ impl Health {
     fn suspect(&mut self, status: SyncStatus, now: Instant) -> Option<SyncStatus> {
         self.deadline = None;
         self.armed = true;
+        self.silent_at = None;
         // The probes already proved the outage: the error of a retry says nothing new.
         if self.probe_failing.is_some() && self.last == Some(SyncStatus::Offline) {
             return None;
@@ -503,6 +524,17 @@ impl Health {
             return None;
         }
         self.show(status)
+    }
+
+    /// When the silence since the last response starts the probes.
+    fn silent_deadline(&self) -> Option<Instant> {
+        self.silent_at
+    }
+
+    /// No response for [`SILENT_AFTER`]: probes the server, as a failure of the sync does.
+    fn silent(&mut self) {
+        self.silent_at = None;
+        self.armed = true;
     }
 
     /// When the probes that fail have failed long enough to publish `Offline`.
@@ -558,6 +590,7 @@ impl Health {
         self.armed = false;
         self.probe_failing = None;
         self.reconnecting = false;
+        self.silent_at = None;
         self.last = Some(status.clone());
         status
     }
@@ -921,11 +954,67 @@ mod tests {
         h.beats.send(()).unwrap();
         assert!(h.quiet().await);
 
-        // Nothing is published later, and the probing stopped with the answer.
+        // Nothing is published later, and the probing stopped with the answer: the only probe
+        // left is the one of the quiet stretch after the response.
         let sent = h.probes_sent();
         h.pass(OFFLINE_AFTER * 3).await;
         assert!(h.quiet().await);
+        assert_eq!(h.probes_sent(), sent + 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_healthy_sync_is_probed_once_per_quiet_stretch_and_publishes_nothing() {
+        let mut h = harness();
+        h.healthy().await;
+        let sent = h.probes_sent();
+
+        // An idle long poll: nothing for 30 s. One probe, at 15 s, which answers.
+        h.pass(SILENT_AFTER - Duration::from_secs(1)).await;
         assert_eq!(h.probes_sent(), sent);
+        h.pass(Duration::from_secs(16)).await;
+        assert_eq!(h.probes_sent(), sent + 1);
+        assert!(h.quiet().await);
+
+        // The response ends the stretch; the next one is probed again.
+        h.beats.send(()).unwrap();
+        h.pass(SILENT_AFTER + Duration::from_secs(1)).await;
+        assert_eq!(h.probes_sent(), sent + 2);
+        assert!(h.quiet().await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cut_network_is_found_while_the_long_poll_is_still_pending() {
+        let mut h = harness();
+        h.healthy().await;
+
+        // The poll in flight neither answers nor fails: no phase, no response.
+        let last_response = Instant::now();
+        h.pass(Duration::from_secs(5)).await;
+        h.up.store(false, Ordering::SeqCst);
+        assert_eq!(h.next().await, SyncStatus::Offline);
+        assert_eq!(last_response.elapsed(), SILENT_AFTER + OFFLINE_AFTER);
+
+        // Not turned into a stall later, and cleared by the first answer.
+        h.pass(STALL_AFTER).await;
+        assert!(h.quiet().await);
+        h.up.store(true, Ordering::SeqCst);
+        assert_eq!(h.next().await, SyncStatus::Connecting);
+        // The poll is answered at last.
+        h.beats.send(()).unwrap();
+        assert_eq!(h.next().await, SyncStatus::Running);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_response_inside_the_ten_seconds_of_failed_probes_publishes_nothing() {
+        let mut h = harness();
+        h.healthy().await;
+        h.up.store(false, Ordering::SeqCst);
+
+        // The probes start failing at 15 s; the poll ends at 22 s with an answer: no flash.
+        h.pass(SILENT_AFTER + Duration::from_secs(7)).await;
+        h.beats.send(()).unwrap();
+        h.pass(OFFLINE_AFTER * 2).await;
+        assert!(h.quiet().await);
     }
 
     #[tokio::test(start_paused = true)]
