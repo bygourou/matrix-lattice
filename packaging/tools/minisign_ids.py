@@ -42,3 +42,15 @@ def pubkey_id(pubkey):
 def signature_id(signature):
     """Hex key id of a base64 minisign signature (the content of a `.sig` file)."""
     return _id(signature, "the signature", (b"Ed", b"ED"), 74)
+
+
+if __name__ == "__main__":
+    # CI guard: `LATTICE_UPDATE_PUBKEY=... python3 -I minisign_ids.py` fails unless the variable is a
+    # minisign public key. Prints the key id (public).
+    import os
+    import sys
+
+    try:
+        print(f"update public key ok, key id {pubkey_id(os.environ.get('LATTICE_UPDATE_PUBKEY', ''))}")
+    except KeyError_ as err:
+        sys.exit(f"LATTICE_UPDATE_PUBKEY (repository variable): {err}")

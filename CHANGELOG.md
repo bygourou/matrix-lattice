@@ -79,10 +79,14 @@ Electron and no web view.
 - Desktop notifications, and links that open in Lattice (`matrix:` and `lattice:`).
 - A system tray icon on Linux (not in the Flatpak build).
 - Interface in English and French.
+- Automatic updates for the AppImage, Windows (setup `.exe`) and macOS builds: Lattice checks the latest
+  release in the background, tells you when a new version is available and installs it only when you
+  choose Restart to update (also under Settings › Help & About › Check for update). Updates are signed
+  and checked before they are installed.
 
 ### Notes for v1
 
 - Not included, by design: widgets and integration managers, Jitsi, the sticker picker and analytics.
-- No automatic updates. Download new versions from the release page.
+- Automatic updates for the AppImage, Windows and macOS builds (see Platform). The `.deb`, pacman and Flatpak builds are updated by their package manager.
 - Screen readers do not read the interface yet; the toolkit has no accessibility support.
 - Some controls cannot be reached with the Tab key yet.
