@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use matrix_sdk::ruma::TransactionId;
-use matrix_sdk::{AuthSession, Client, ClientBuilder, ThreadingSupport};
+use matrix_sdk::{AuthSession, Client, ClientBuilder, SqliteStoreConfig, ThreadingSupport};
 use serde::{Deserialize, Serialize};
 
 use crate::api::settings::{ProxyError, check_proxy_url};
@@ -596,7 +596,10 @@ pub(super) async fn build_client(
     tokio::fs::create_dir_all(store_dir).await?;
     let builder = client_builder(exclude_insecure, config.proxy.as_deref())
         .homeserver_url(homeserver_url)
-        .sqlite_store(store_dir, Some(passphrase))
+        .sqlite_store_with_config_and_cache_path(
+            SqliteStoreConfig::with_low_memory_config(store_dir).passphrase(Some(passphrase)),
+            None::<&Path>,
+        )
         .handle_refresh_tokens();
     Ok(with_search_index(builder, config, user_id)
         .await
