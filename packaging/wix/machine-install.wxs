@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Marks a per-machine (.msi) install. The folder installed-by-msi is created next to lattice.exe
+  and owned by the installer, so the uninstall removes it. The app looks for it next to its exe
+  (crates/platform/src/updater.rs, machine_installed) and then never updates itself: the
+  administrator manages a per-machine install. The per-user .exe setup does not create it.
+
+  Referenced by packager.json (wix.fragmentPaths and wix.componentRefs). The folder name must
+  stay equal to MSI_MARKER_DIR in updater.rs.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+    <Fragment>
+        <DirectoryRef Id="INSTALLDIR">
+            <Directory Id="MachineInstallMarkerDir" Name="installed-by-msi" />
+        </DirectoryRef>
+        <DirectoryRef Id="MachineInstallMarkerDir">
+            <Component Id="MachineInstallMarker" Guid="*">
+                <CreateFolder />
+            </Component>
+        </DirectoryRef>
+    </Fragment>
+</Wix>

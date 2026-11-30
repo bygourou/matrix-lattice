@@ -54,6 +54,12 @@
   "wix": {
     "languages": [
       "en-US"
+    ],
+    "fragmentPaths": [
+      "wix/machine-install.wxs"
+    ],
+    "componentRefs": [
+      "MachineInstallMarker"
     ]
   },
   "linux": {

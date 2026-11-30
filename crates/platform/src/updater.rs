@@ -1,8 +1,10 @@
 //! Automatic updates: checks a signed update manifest, downloads the update, verifies its minisign
 //! signature, installs it and relaunches. Off unless a public key is known (config file, else the
 //! one baked in at build time), and never for Flatpak, Snap, deb, pacman or other distro packages
-//! (their package manager updates them): on Linux only an AppImage updates itself. The manifest URL
-//! is the config file's, else the one baked in at build time, else [`DEFAULT_MANIFEST_URL`].
+//! (their package manager updates them): on Linux only an AppImage updates itself. A Windows `.msi`
+//! install (per machine, deployed by an administrator) never does: see [`machine_installed`].
+//! The manifest URL is the config file's, else the one baked in at build time, else
+//! [`DEFAULT_MANIFEST_URL`].
 //!
 //! The download and the install come from `cargo-packager-updater`. `Updater::check` is never
 //! called: on Linux it sets an environment variable, which is unsound next to other threads.
@@ -17,7 +19,7 @@
 use std::cell::Cell;
 use std::ffi::OsString;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cargo_packager_updater::{
@@ -61,6 +63,9 @@ pub enum Availability {
     Snap,
     /// A distro package manager updates the app.
     DistroPackage,
+    /// The Windows Installer (per machine, `.msi`) installed the app: the administrator manages its
+    /// updates (see [`machine_installed`]).
+    MachineInstall,
     /// No update package exists for this OS and architecture.
     UnsupportedOs,
 }
@@ -70,14 +75,17 @@ pub fn availability() -> Availability {
     availability_from(
         |key| std::env::var_os(key),
         option_env!("LATTICE_PACKAGED_BY_DISTRO").is_some(),
+        machine_installed(),
     )
 }
 
 /// The availability rule. A sandbox or a package manager wins over the self-update. On Linux only
 /// an AppImage updates itself: the deb, pacman and source builds go through their package manager.
+/// A per-machine install (`machine_install`) never updates itself: its administrator deploys it.
 pub fn availability_from(
     env: impl Fn(&str) -> Option<OsString>,
     distro_build: bool,
+    machine_install: bool,
 ) -> Availability {
     if env("FLATPAK_ID").is_some() {
         Availability::Flatpak
@@ -87,11 +95,37 @@ pub fn availability_from(
         || (cfg!(target_os = "linux") && env("APPIMAGE").is_none_or(|path| path.is_empty()))
     {
         Availability::DistroPackage
+    } else if machine_install {
+        Availability::MachineInstall
     } else if cargo_packager_updater::target().is_none() {
         Availability::UnsupportedOs
     } else {
         Availability::Allowed
     }
+}
+
+/// The folder the `.msi` creates next to `lattice.exe` (`packaging/wix/machine-install.wxs`). The
+/// installer owns it, so it exists only where the Windows Installer put the app, in the folder the
+/// administrator chose, and the uninstall removes it. The per-user `.exe` setup never creates it.
+const MSI_MARKER_DIR: &str = "installed-by-msi";
+
+/// Whether the Windows Installer (`.msi`, per machine) installed this copy of the app: the marker
+/// folder is next to the running exe. Always false off Windows, where no `.msi` is built.
+pub fn machine_installed() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::current_exe().is_ok_and(|exe| exe.parent().is_some_and(marker_in))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+/// Whether `dir` holds the marker folder. A file of that name does not count.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn marker_in(dir: &Path) -> bool {
+    dir.join(MSI_MARKER_DIR).is_dir()
 }
 
 /// The updater settings that are present: a manifest URL and a public key.
@@ -737,26 +771,32 @@ mod tests {
     #[test]
     fn availability_flatpak_wins() {
         let env = env(vec![("FLATPAK_ID", "org.example.Lattice"), ("SNAP", "1")]);
-        assert_eq!(availability_from(env, true), Availability::Flatpak);
+        assert_eq!(availability_from(env, true, false), Availability::Flatpak);
     }
 
     #[test]
     fn availability_snap() {
         let env = env(vec![("SNAP", "/snap/lattice/1")]);
-        assert_eq!(availability_from(env, false), Availability::Snap);
+        assert_eq!(availability_from(env, false, false), Availability::Snap);
     }
 
     #[test]
     fn availability_distro_build() {
         let env = env(Vec::new());
-        assert_eq!(availability_from(env, true), Availability::DistroPackage);
+        assert_eq!(
+            availability_from(env, true, false),
+            Availability::DistroPackage
+        );
     }
 
     #[test]
     #[cfg(target_os = "linux")]
     fn availability_linux_without_appimage_is_distro() {
         let env = env(Vec::new());
-        assert_eq!(availability_from(env, false), Availability::DistroPackage);
+        assert_eq!(
+            availability_from(env, false, false),
+            Availability::DistroPackage
+        );
     }
 
     /// The deb and the pacman package come from the same Linux job and the same binary as the
@@ -772,20 +812,66 @@ mod tests {
             vec![("HOME", "/home/user"), ("XDG_SESSION_TYPE", "wayland")],
         ] {
             assert_eq!(
-                availability_from(env(vars), false),
+                availability_from(env(vars), false, false),
                 Availability::DistroPackage
             );
         }
         // A sandbox wins over an AppImage variable.
         let flatpak = env(vec![("FLATPAK_ID", "x"), ("APPIMAGE", "/a.AppImage")]);
-        assert_eq!(availability_from(flatpak, false), Availability::Flatpak);
+        assert_eq!(
+            availability_from(flatpak, false, false),
+            Availability::Flatpak
+        );
     }
 
     #[test]
     #[cfg(target_os = "linux")]
     fn availability_appimage_allowed() {
         let env = env(vec![("APPIMAGE", "/home/user/Lattice.AppImage")]);
-        assert_eq!(availability_from(env, false), Availability::Allowed);
+        assert_eq!(availability_from(env, false, false), Availability::Allowed);
+    }
+
+    /// A per-machine (`.msi`) install never updates itself, whatever else the environment says
+    /// (an AppImage variable included), and the sandboxes and distro builds still answer first.
+    #[test]
+    fn availability_machine_install_never_updates() {
+        let appimage = env(vec![("APPIMAGE", "/home/user/Lattice.AppImage")]);
+        assert_eq!(
+            availability_from(appimage, false, true),
+            Availability::MachineInstall
+        );
+        let flatpak = env(vec![("FLATPAK_ID", "x")]);
+        assert_eq!(
+            availability_from(flatpak, false, true),
+            Availability::Flatpak
+        );
+        let distro = env(vec![("APPIMAGE", "/a.AppImage")]);
+        assert_eq!(
+            availability_from(distro, true, true),
+            Availability::DistroPackage
+        );
+    }
+
+    /// Without the marker, an AppImage-style install still updates itself.
+    #[test]
+    fn availability_without_marker_is_not_machine_install() {
+        let env = env(vec![("APPIMAGE", "/home/user/Lattice.AppImage")]);
+        assert_eq!(availability_from(env, false, false), Availability::Allowed);
+    }
+
+    /// The marker is a folder: the installer's `installed-by-msi` next to the exe. A file of the
+    /// same name, or no folder at all, means no MSI install. Tested on every OS (the rule is not
+    /// Windows-only, only the lookup of the exe is).
+    #[test]
+    fn marker_is_a_folder_next_to_the_exe() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!marker_in(dir.path()));
+        std::fs::create_dir(dir.path().join(MSI_MARKER_DIR)).unwrap();
+        assert!(marker_in(dir.path()));
+
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join(MSI_MARKER_DIR), b"").unwrap();
+        assert!(!marker_in(other.path()));
     }
 
     #[test]
