@@ -27,3 +27,6 @@ itself gives the task, the files to write, and the report length.
 10. Report in the line count the brief gives.
 11. Live checks (`tools/drive`): use fresh users per task (`--user <name> --fresh`). Never
     reset the alice/bob keys. Stop only your own sessions at the end (`tools/drive stop <name>`); never `stop --all`, other lanes share the machine.
+
+Searching: grep/find only inside your worktree, `reference/` and `~/.cargo/registry/src/*/<crate>*`.
+A recursive search of `$HOME` crawls network drives (~/SeaDrive) and can run for hours.
