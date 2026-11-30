@@ -1,0 +1,225 @@
+//! Themes, the status and mod-choice settings, and the bundled theme table.
+
+use super::*;
+
+/// The scope of BlurMedia: every room and direct message.
+pub const BLUR_SCOPE_EVERYWHERE: &str = "everywhere";
+/// The scope of BlurMedia: every room, but not the direct messages.
+pub const BLUR_SCOPE_NON_DM: &str = "non-dm";
+
+/// A choice of a mod that is not a feature: a value among a few, stored per account. The
+/// feature the choice belongs to may be off: the value is kept anyway.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ModChoice {
+    /// Which images and videos are blurred by the BlurMedia feature: `everywhere` or `non-dm`.
+    BlurMediaScope,
+}
+
+impl ModChoice {
+    /// Every choice, in the order the UI lists them.
+    pub const ALL: [ModChoice; 1] = [ModChoice::BlurMediaScope];
+
+    /// The stable key of the choice, as stored on disk (under `choice.<key>`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::BlurMediaScope => "blur-media-scope",
+        }
+    }
+
+    /// The choice with this key, `None` for an unknown key.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.key() == key)
+    }
+
+    /// The value the choice has when none was stored.
+    pub fn default_value(self) -> &'static str {
+        match self {
+            Self::BlurMediaScope => BLUR_SCOPE_EVERYWHERE,
+        }
+    }
+
+    /// The values the choice accepts, the default first.
+    pub fn values(self) -> &'static [&'static str] {
+        match self {
+            Self::BlurMediaScope => &[BLUR_SCOPE_EVERYWHERE, BLUR_SCOPE_NON_DM],
+        }
+    }
+}
+
+/// The presence mode the user forces from the own avatar (W10 status control). `Automatic` forces
+/// nothing: the presence is the client's own. The others force Online, Away, Busy or Offline. Stored
+/// per account.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StatusMode {
+    /// No forced presence.
+    #[default]
+    Automatic,
+    /// Forced online.
+    Online,
+    /// Forced away.
+    Away,
+    /// Forced busy.
+    Busy,
+    /// Forced offline.
+    Offline,
+}
+
+impl StatusMode {
+    /// Every mode, in the order the UI lists them.
+    pub const ALL: [StatusMode; 5] = [
+        StatusMode::Automatic,
+        StatusMode::Online,
+        StatusMode::Away,
+        StatusMode::Busy,
+        StatusMode::Offline,
+    ];
+
+    /// The stable key of the mode, as stored on disk.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Automatic => "automatic",
+            Self::Online => "online",
+            Self::Away => "away",
+            Self::Busy => "busy",
+            Self::Offline => "offline",
+        }
+    }
+
+    /// The mode with this key, `None` for an unknown key.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.key() == key)
+    }
+}
+
+/// The bundled themes: their stable IDs and names, in their first order. They are added to the
+/// store on the first read of the themes, after the user's themes. They cannot be renamed, edited
+/// or deleted; their enabled state and position can change.
+pub const THEME_BUNDLED: [(&str, &str); 3] = [
+    ("bundled:oled", "OLED"),
+    ("bundled:tokyo-night", "Tokyo Night"),
+    ("bundled:vibrant-glass", "Vibrant Glass"),
+];
+/// The largest theme in bytes: the text sent with a command, or the file fetched from a URL.
+pub const THEME_MAX_BYTES: usize = 1024 * 1024;
+/// The longest theme name, in characters, once trimmed.
+pub const THEME_NAME_MAX_CHARS: usize = 100;
+
+/// Whether `id` is the ID of a bundled theme.
+pub fn is_bundled_theme(id: &str) -> bool {
+    THEME_BUNDLED.iter().any(|(bundled, _)| *bundled == id)
+}
+
+/// The text of a theme: its JSON, or a file fetched from a URL. Its `Debug` prints the length
+/// only, so a logged command or event never shows the theme.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ThemeText(pub String);
+
+impl std::fmt::Debug for ThemeText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ThemeText")
+            .field("len", &self.0.len())
+            .finish()
+    }
+}
+
+/// The URL of a theme file. Its `Debug` prints the host only: the path and the query stay out of
+/// logs.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ThemeUrl(pub String);
+
+impl std::fmt::Debug for ThemeUrl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let host = url::Url::parse(&self.0)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned));
+        f.debug_struct("ThemeUrl").field("host", &host).finish()
+    }
+}
+
+/// The largest background image in bytes, as sent with [`ExtrasCmd::SetThemeBackground`].
+pub const THEME_IMAGE_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+/// The format of a theme background image. The core checks that the bytes start with the
+/// signature of the format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThemeImageFormat {
+    /// PNG.
+    Png,
+    /// JPEG.
+    Jpeg,
+}
+
+/// A theme background image: the file bytes and their format. Its `Debug` prints the format and
+/// the size only, never the bytes.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThemeImage {
+    /// The image file, as it is.
+    #[serde(with = "image_bytes")]
+    pub bytes: Arc<Vec<u8>>,
+    /// The format the bytes are in.
+    pub format: ThemeImageFormat,
+}
+
+impl std::fmt::Debug for ThemeImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ThemeImage")
+            .field("format", &self.format)
+            .field("len", &self.bytes.len())
+            .finish()
+    }
+}
+
+/// Serde for the shared bytes of a [`ThemeImage`]: a plain byte sequence.
+mod image_bytes {
+    use std::sync::Arc;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    /// Writes the bytes as a sequence.
+    pub fn serialize<S: Serializer>(
+        bytes: &Arc<Vec<u8>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        bytes.as_slice().serialize(serializer)
+    }
+
+    /// Reads a sequence of bytes.
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Arc<Vec<u8>>, D::Error> {
+        Vec::<u8>::deserialize(deserializer).map(Arc::new)
+    }
+}
+
+/// A theme of the account, in list order.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredTheme {
+    /// The stable ID: `bundled:<name>` for a bundled theme, a generated one otherwise.
+    pub id: String,
+    /// The name the user sees.
+    pub name: String,
+    /// Whether the theme is applied.
+    pub enabled: bool,
+    /// Whether the theme ships with the app: it cannot be renamed, edited or deleted.
+    pub bundled: bool,
+    /// The theme text. Empty for a bundled theme, whose content is built into the app.
+    pub json: ThemeText,
+    /// The absolute path of the background image file, when the theme has one. Its `Debug` does
+    /// not show it.
+    pub background: Option<PathBuf>,
+}
+
+impl std::fmt::Debug for StoredTheme {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredTheme")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("enabled", &self.enabled)
+            .field("bundled", &self.bundled)
+            .field("json", &self.json)
+            .field("has_background", &self.background.is_some())
+            .finish()
+    }
+}
