@@ -34,10 +34,10 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
 - [ ] Bug batch 2 (sweep 2026-11-30 of plan/ + live-qa; start after the refactor lanes merge, same files):
   - [ ] B1 threads: redacted thread reply shows "Message deleted" in main timeline after restart (Lattice-side
         thread membership storage; lead's call per Em's "every known bug before 1.0") — sonnet
-  - [ ] B2 verification: E2EE X2 device-to-device SAS never starts; R4 3rd SAS try cancelled; re-run X3 — sonnet
+  - [x] B2 (db211c6f, stale open requests cancelled before a new one; live re-test X2/R4) verification: E2EE X2 device-to-device SAS never starts; R4 3rd SAS try cancelled; re-run X3 — sonnet
   - [~] B3 (ws/rel-b3-upload, aafc342b, needs live re-test: encrypted room slow upload; SDK hardcodes 30 s there) resilience B5: 2 MB upload stuck "Sending…" after upload OK, 401 without re-auth state; E2EE C11
         1988-char send hang (spell check rescans per key) — sonnet
-  - [ ] B4 spaces/rooms: X5 public child hidden in bob's explore; E5 "Unsupported event m.space.parent/child"
+  - [~] B4 (ws/rel-b4-spaces; X5 not reproducible in code, probably server /hierarchy: live repro in QA wave) spaces/rooms: X5 public child hidden in bob's explore; E5 "Unsupported event m.space.parent/child"
         rows; C10 leave-space confirm clipped in the rail; RS C18 kicked user's room shows raw !id, "1 member" — haiku
   - [ ] B5 misc: E2EE X5 pre-device UTD placeholder missing; call lobby shows "Default" on reopen (read the
         stored device choice); test: hangup arriving by append closes the invite line — haiku
