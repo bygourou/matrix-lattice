@@ -874,6 +874,120 @@ mod tests {
         assert_eq!(got.ok(), Some(true));
     }
 
+    /// Cancels an attachment while its upload is in flight (the server answers after 30 s): the
+    /// echo leaves the timeline, and no event is ever sent.
+    async fn cancel_during_upload(encrypted: bool, name: &str, mime: &str, bytes: Vec<u8>) {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        if encrypted {
+            server
+                .mock_room_state_encryption()
+                .encrypted()
+                .mount()
+                .await;
+        } else {
+            server.mock_room_state_encryption().plain().mount().await;
+        }
+        server
+            .mock_media_config()
+            .ok(uint!(10_000_000))
+            .mount()
+            .await;
+        server
+            .mock_authenticated_media_config()
+            .ok(uint!(10_000_000))
+            .mount()
+            .await;
+        server
+            .mock_upload()
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_secs(30))
+                    .set_body_json(json!({"content_uri": "mxc://localhost/pixel"})),
+            )
+            .mount()
+            .await;
+        server
+            .mock_room_send()
+            .ok(event_id!("$never:localhost"))
+            .expect(0)
+            .mount()
+            .await;
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let timeline = registry::current(&reg, &ctx, &room).await.unwrap();
+        let mut up = upload(RequestId::next(), name, mime);
+        up.bytes = bytes;
+        send(&reg, up, &ctx).await;
+
+        // The upload request is on the wire, and the echo is there.
+        let in_flight = tokio::time::timeout(TIMEOUT, async {
+            loop {
+                let requests = server.server().received_requests().await;
+                let uploading = requests
+                    .iter()
+                    .flatten()
+                    .any(|request| request.url.path().contains("/upload"));
+                let items: Vec<_> = timeline.items().await.iter().cloned().collect();
+                let echo = items.iter().any(|item| {
+                    item.as_event()
+                        .is_some_and(|event| event.transaction_id().is_some())
+                });
+                if uploading && echo {
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(in_flight.is_ok(), "the upload never started");
+        let items: Vec<_> = timeline.items().await.iter().cloned().collect();
+        let key = items
+            .iter()
+            .filter_map(|item| item.as_event())
+            .find_map(|event| {
+                event
+                    .transaction_id()
+                    .map(|txn| EventKey::Local(txn.to_string()))
+            })
+            .expect("a local echo");
+
+        let request = RequestId::next();
+        crate::timeline::queue::cancel(&reg, request, room.clone(), key, &ctx).await;
+
+        let done = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Done { .. }))
+        })
+        .await;
+        assert_eq!(done, Some(Event::Timeline(TimelineEvt::Done { request })));
+        let gone = tokio::time::timeout(TIMEOUT, async {
+            loop {
+                let items: Vec<_> = timeline.items().await.iter().cloned().collect();
+                if !items.iter().any(|item| item.as_event().is_some()) {
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(gone.is_ok(), "the echo is still there");
+    }
+
+    #[tokio::test]
+    async fn cancel_aborts_upload_in_flight_in_a_plain_room() {
+        cancel_during_upload(false, "doc.bin", "application/octet-stream", vec![1, 2, 3]).await;
+    }
+
+    #[tokio::test]
+    async fn cancel_aborts_upload_in_flight_in_an_encrypted_room() {
+        cancel_during_upload(true, "doc.bin", "application/octet-stream", vec![1, 2, 3]).await;
+    }
+
+    #[tokio::test]
+    async fn cancel_aborts_image_upload_in_flight() {
+        cancel_during_upload(false, "big.png", "image/png", big_png()).await;
+    }
+
     #[tokio::test]
     async fn file_over_the_server_limit_is_rejected() {
         let (server, client) = logged_in_room().await;

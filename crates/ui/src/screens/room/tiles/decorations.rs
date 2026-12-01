@@ -14,7 +14,8 @@ use iced::widget::{column, container, image, progress_bar, row, space};
 use iced::{Alignment, Border, Color, Element, Length};
 use lattice_core::api::crypto::{EventShield, ShieldReason};
 use lattice_core::api::timeline::{
-    EventItem, EventKey, ReactionGroup, ReplyPreview, SendState, ThreadSummary, TimelineCmd,
+    EventItem, EventKey, MessageContent, MessageKind, ReactionGroup, ReplyPreview, SendState,
+    ThreadSummary, TimelineCmd, TimelineContent,
 };
 use lattice_core::api::{Command, EventId, RequestId, RoomId, UserId};
 
@@ -446,7 +447,9 @@ fn send_status<'a>(
     tokens: &Tokens,
 ) -> Option<Element<'a, app::Message>> {
     match state {
-        SendState::Sending => Some(match upload {
+        // An attachment shows its Cancel from the moment it is sent, before the first progress
+        // update (the thumbnail upload, a slow start): the progress then reads 0%.
+        SendState::Sending => Some(match upload.or(is_attachment(event).then_some(0)) {
             Some(progress) => uploading_row(event, progress, tokens),
             None => text(t!("w6-deco-sending"))
                 .size(tokens.font.size_body_xs)
@@ -495,6 +498,22 @@ fn send_status<'a>(
         }
         SendState::Sent => None,
     }
+}
+
+/// Whether the event is an attachment (a picture, a file, a sound, a voice message or a video),
+/// which uploads before it is sent.
+fn is_attachment(event: &EventItem) -> bool {
+    matches!(
+        &event.content,
+        TimelineContent::Message(MessageContent {
+            kind: MessageKind::Image(_)
+                | MessageKind::File(_)
+                | MessageKind::Audio(_)
+                | MessageKind::Voice(_)
+                | MessageKind::Video(_),
+            ..
+        })
+    )
 }
 
 /// The upload of an attachment: a progress bar at `percent` (0 to 100), and Cancel.
@@ -666,9 +685,7 @@ pub fn receipt_overflow(count: usize) -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::timeline::{
-        MessageContent, MessageKind, ReplyDetails, ThreadSummary, TimelineContent, TimelineItemKind,
-    };
+    use lattice_core::api::timeline::{ReplyDetails, TimelineItemKind};
 
     use super::super::testing::item;
     use super::*;
@@ -933,15 +950,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn uploading_row_has_a_cancel_control() {
+    /// The accessible labels of the send status line of `event` sending, with `upload` progress.
+    fn status_labels(event: &EventItem, upload: Option<u32>) -> Vec<String> {
         use iced::advanced::renderer::Headless;
         use iced_test::runtime::user_interface::{Cache, UserInterface};
 
         let tokens = Tokens::light();
-        let event = event_with(|event| event.send_state = Some(SendState::Sending));
-        let row =
-            send_status(&event, &SendState::Sending, Some(40), &tokens).expect("an uploading row");
+        let row = send_status(event, &SendState::Sending, upload, &tokens).expect("a status row");
         let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
@@ -956,6 +971,59 @@ mod tests {
         );
         let mut names = Names::default();
         ui.operate(&renderer, &mut names);
-        assert!(names.0.contains(&t!("rel-uxb-upload-cancel")));
+        names.0
+    }
+
+    /// A sending echo of a picture, a file, a sound, a voice message or a video.
+    fn attachment_echo(kind: MessageKind) -> EventItem {
+        event_with(|event| {
+            event.send_state = Some(SendState::Sending);
+            event.content = TimelineContent::Message(MessageContent {
+                body: "photo.png".to_owned(),
+                formatted_html: None,
+                kind,
+            });
+        })
+    }
+
+    #[test]
+    fn uploading_row_has_a_cancel_control() {
+        let event = event_with(|event| event.send_state = Some(SendState::Sending));
+        assert!(status_labels(&event, Some(40)).contains(&t!("rel-uxb-upload-cancel")));
+    }
+
+    #[test]
+    fn attachment_without_progress_has_a_cancel_control() {
+        let media = || lattice_core::api::media::MediaRef {
+            uri: lattice_core::api::MxcUri::from("mxc://x/a"),
+            source_json: "{}".to_owned(),
+        };
+        let file = || lattice_core::api::timeline::FileInfo {
+            source: media(),
+            filename: None,
+            size: None,
+            mimetype: None,
+        };
+        let image = MessageKind::Image(lattice_core::api::timeline::ImageInfo {
+            source: media(),
+            thumbnail: None,
+            width: None,
+            height: None,
+            blurhash: None,
+            mimetype: None,
+        });
+        for kind in [image, MessageKind::File(file()), MessageKind::Audio(file())] {
+            let event = attachment_echo(kind);
+            assert!(
+                status_labels(&event, None).contains(&t!("rel-uxb-upload-cancel")),
+                "{event:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sending_text_has_no_upload_cancel() {
+        let event = event_with(|event| event.send_state = Some(SendState::Sending));
+        assert!(!status_labels(&event, None).contains(&t!("rel-uxb-upload-cancel")));
     }
 }
