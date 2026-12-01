@@ -68,18 +68,31 @@ const RETRY_BASE: Duration = Duration::from_millis(20);
 /// Longest delay between two automatic re-enables of the same room.
 const RETRY_MAX: Duration = Duration::from_secs(15);
 
-/// Delay before the re-enable that follows the `failures`-th recoverable error in a row.
-fn retry_delay(failures: u32) -> Duration {
-    RETRY_BASE
-        .saturating_mul(1 << failures.saturating_sub(1).min(8))
-        .min(RETRY_MAX)
+/// Recoverable errors in a row, without a successful send, after which a room's queue is left
+/// disabled. A slow upload in an encrypted room hits the SDK's 30 s timeout every time: without
+/// a cap it would restart forever, the row never staying failed.
+const MAX_AUTO_RETRIES: u32 = 3;
+
+/// Delay before the re-enable that follows the `failures`-th recoverable error in a row, or
+/// `None` once `failures` reaches `MAX_AUTO_RETRIES`: the echo stays failed, for Retry or Cancel.
+fn retry_delay(failures: u32) -> Option<Duration> {
+    if failures >= MAX_AUTO_RETRIES {
+        return None;
+    }
+    Some(
+        RETRY_BASE
+            .saturating_mul(1 << failures.saturating_sub(1).min(8))
+            .min(RETRY_MAX),
+    )
 }
 
 /// Starts reporting the client's send queue errors: each one disables the room's queue, so each
 /// emits `SendQueue { enabled: false }`. A recoverable error (network down, 5xx, 429) leaves the
 /// echoes queued but the SDK does not send them again until the queue is re-enabled: this watch
 /// re-enables it after a growing delay, so messages sent while offline go out by themselves once
-/// the server answers again. The delay restarts after a successful send. An unrecoverable error
+/// the server answers again, at most `MAX_AUTO_RETRIES` times in a row: after that the echo stays
+/// failed (the SDK reports it as a recoverable failure, so the row offers Retry and Cancel), and
+/// the user's Retry starts the count again. The delay restarts after a successful send. An unrecoverable error
 /// wedges its echo: that one waits for the user's Retry. Registered under
 /// `timeline.queue_errors`; a later call replaces the watch. Does nothing without a logged-in
 /// client.
@@ -108,7 +121,10 @@ pub(super) async fn start_error_watch(ctx: &CoreCtx) {
                         if error.is_recoverable {
                             let count = failures.entry(error.room_id.clone()).or_insert(0);
                             *count = count.saturating_add(1);
-                            let delay = retry_delay(*count);
+                            let Some(delay) = retry_delay(*count) else {
+                                tracing::warn!(room = %error.room_id, "send queue left disabled after repeated recoverable errors");
+                                continue;
+                            };
                             let client = client.clone();
                             let ctx = watch_ctx.clone();
                             reenables.spawn(async move {
@@ -126,6 +142,13 @@ pub(super) async fn start_error_watch(ctx: &CoreCtx) {
                     Ok(SendQueueUpdate {
                         room_id,
                         update: RoomSendQueueUpdate::SentEvent { .. },
+                    }) => {
+                        failures.remove(&room_id);
+                    }
+                    // The user's Retry: a fresh count for that room.
+                    Ok(SendQueueUpdate {
+                        room_id,
+                        update: RoomSendQueueUpdate::RetryEvent { .. },
                     }) => {
                         failures.remove(&room_id);
                     }
@@ -244,6 +267,14 @@ mod tests {
     use crate::timeline::send;
 
     const TIMEOUT: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn retry_delay_grows_then_gives_up_at_the_cap() {
+        assert_eq!(retry_delay(1), Some(RETRY_BASE));
+        assert_eq!(retry_delay(2), Some(RETRY_BASE * 2));
+        assert_eq!(retry_delay(MAX_AUTO_RETRIES), None);
+        assert_eq!(retry_delay(u32::MAX), None);
+    }
 
     const ROOM: &str = "!room:localhost";
 
