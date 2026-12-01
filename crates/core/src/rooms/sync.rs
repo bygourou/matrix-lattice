@@ -32,8 +32,11 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const STABLE_AFTER: Duration = Duration::from_secs(60);
 /// No sync response for this long is a stall. The server answers an idle long poll after 30 s
 /// (the SDK's poll timeout, which `SyncService` does not let us change), so the margin covers a
-/// slow network without flagging a healthy idle server.
-const STALL_AFTER: Duration = Duration::from_secs(40);
+/// slow network without flagging a healthy idle server. Measured on the `slow` preset (2-5 s per
+/// request): a long poll lasts 32-35 s, and one that meets an expired token (401, the SDK
+/// refreshes it and sends the request again) 40 s and a bit, which flashed `Stalled` for a
+/// moment with 40 s here.
+const STALL_AFTER: Duration = Duration::from_secs(50);
 /// A failure of the sync service (an error, or offline) is shown only when no response has
 /// come this long after the first failure: the service restarts at once, and one slow or failed
 /// request on a loaded machine is answered by the next one. A real outage shows this much later.
@@ -44,17 +47,22 @@ const PROBE_EVERY: Duration = Duration::from_secs(1);
 /// No sync response for this long also starts the probes, as a failure does. A cut network does not
 /// end the long poll in flight (the server answers an idle one only after 30 s, see
 /// [`STALL_AFTER`]), so the sync reports nothing for up to that long. A healthy idle account is
-/// probed once per quiet stretch, and the answer ends the probing until the next response.
+/// probed all along the quiet stretch (this first, then every [`QUIET_PROBE_EVERY`]) until the next
+/// response: a cut can come at any moment of the stretch, not only in its first seconds.
 const SILENT_AFTER: Duration = Duration::from_secs(4);
+/// While the silence goes on and the probes answer, the next one is sent this long after the
+/// answer. A cut found by it shows `Offline` at most `QUIET_PROBE_EVERY + OFFLINE_AFTER` (10 s)
+/// after the cut when the probes fail at once, wherever in the stretch the cut falls.
+const QUIET_PROBE_EVERY: Duration = Duration::from_secs(5);
 /// A probe that has no answer after this long failed. Above the slowest answer of a loaded but
 /// alive server (the `slow` preset delays up to 5 s): a slow server must not look down.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
 /// Probes failing for this long, counted from the END of the first failed probe, and at least
 /// [`OFFLINE_FAILURES`] in a row, without one answering, make the outage real: `Offline` is
 /// published. Alone, a failed request is not: the next probe succeeds. A cut whose probes fail
-/// at once (reset, refused) shows `Offline` after about `SILENT_AFTER + OFFLINE_AFTER` (9 s,
-/// the target being 10 s); one whose probes hang shows it after the second timeout, about
-/// `SILENT_AFTER + 2 * PROBE_TIMEOUT + PROBE_EVERY` (17 s).
+/// at once (reset, refused) shows `Offline` after at most `QUIET_PROBE_EVERY + OFFLINE_AFTER`
+/// (10 s, the target); one whose probes hang shows it after the second timeout, up to
+/// `QUIET_PROBE_EVERY + 2 * PROBE_TIMEOUT + PROBE_EVERY` (18 s).
 const OFFLINE_AFTER: Duration = Duration::from_secs(5);
 /// Failed probes in a row needed for `Offline`: one timeout is never an outage.
 const OFFLINE_FAILURES: u32 = 2;
@@ -567,7 +575,7 @@ impl Health {
     /// A probe ended at `now`. Returns the status to publish, and
     /// whether the homeserver is back after failing (the sync is to be restarted at once).
     /// An answer clears `Offline` (as `Connecting`: the server answers, the sync not yet) and
-    /// ends the probing. A failure of the sync that the server answers (an error, a stall)
+    /// pauses the probing for [`QUIET_PROBE_EVERY`]. A failure of the sync that the server answers (an error, a stall)
     /// is not touched by it: only a sync response clears that.
     fn probed(&mut self, answered: bool, now: Instant) -> (Option<SyncStatus>, bool) {
         if !self.armed {
@@ -583,6 +591,9 @@ impl Health {
         let back = self.probe_failing.take().is_some();
         self.probe_failures = 0;
         self.armed = false;
+        // No response yet: the next probe comes in [`QUIET_PROBE_EVERY`], a cut may come
+        // any time before the poll ends. A response ends the quiet stretch (`beat`).
+        self.silent_at = Some(now + QUIET_PROBE_EVERY);
         if self.last != Some(SyncStatus::Offline) {
             return (None, back);
         }
