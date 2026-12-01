@@ -42,3 +42,54 @@ C16 | ok | steps: extra: Features > Streamer mode ON; reopen; back OFF | expecte
 - `tools/drive stop` is top-level only; `<name> stop` returns "unknown command".
 - `tools/drive ls` still listed bob as up for a moment after `stop`.
 - Resizing the window to 700 px moves every click target; I put it back to 1280x800.
+
+## Release QA wave (2026-12-01)
+Date: 2026-12-01   Commit: e4cf290e   Tester: pi QA (claude-haiku-5-5)
+Sessions: ns-a (user nsa), ns-b (user nsb; used for the invite-rule check). Row numbers R1–R16 follow C1–C16; R17–R19 are the extra checks (700x600 tab scroll, IRC long name, update toast).
+R1 | ok | steps: [C1] User menu > All settings; list tabs | expected: settings open with the tabs | got: 14 tabs: Account, Notifications, Preferences, Sidebar, Security & Privacy, Encryption, Sessions, Appearance, Desktop, Voice & Video, Keyboard, Labs, Help & About, Features | shot: -
+R2 | BUG(med) | steps: [C2] Account > Display name: select all, delete; Save | expected: refused, or the name kept; no crash | got: empty name saved; after Escape and reopen Account shows "Not set" (Save was enabled on the empty field) | shot: target/drive/ns-a/shots/064-us-c2-reopen.png
+R3 | ok | steps: [C3] Display name "Ünï 🙂 שלום"; Save | expected: saved; new name shows | got: saved; avatar "Ü"; emoji and Hebrew render | shot: target/drive/ns-a/shots/066-us-c3-unicode.png
+R4 | BUG(low) | steps: [C4] Display name = 200 chars ("abcdefghij" x20); Save; open a room | expected: saved or refused with a message; no crash | got: saved with no length limit or message; the name runs past the window's right edge in the room timeline (no wrap, no ellipsis); no crash | shot: target/drive/ns-a/shots/067-us-c4-long-name-fresh.png
+R5 | ok | steps: [C5] Appearance > Theme: Dark, Light, Match system | expected: window colours change each time | got: Dark and Light repaint the window; Match system restored | shot: target/drive/ns-a/shots/112-us-c5-dark2.png, target/drive/ns-a/shots/113-us-c5-light2.png
+R6 | ok | steps: [C6] Appearance > Text size: 125%, then 100% | expected: text scales; settings stay readable | got: whole UI scales; nav labels wrap ("Security & Privacy") but are readable; restored to 100% | shot: target/drive/ns-a/shots/116-us-c6-125b.png
+R7 | ok | steps: [C7] Notifications: session toggle "Enable desktop notifications for this session" OFF then ON (also checked via notifications C9/C10) | expected: toggle reflects each click | got: reflects clicks; the notification behaviour matches | shot: target/drive/ns-b/shots/033-us-c7-notifications2.png
+R8 | ok | steps: [C8] Sessions; read the current device | expected: this session listed as current; no crash | got: current device listed; no rename control found (not a check requirement; no rename attempted) | shot: target/drive/ns-a/shots/034-us-c8-sessions2.png
+R9 | SKIP | steps: [C9] Help & About: look for "Submit debug logs" | expected: control off (no bug server) or a confirmation | got: no "Submit debug logs" control in this build (Help & About: versions, links, legal, Advanced > homeserver only) | shot: target/drive/ns-a/shots/035-us-c9-helpabout.png
+R10 | ok | steps: [C10] Covered by extra check R17 (700x600; 700x800 not re-run) | expected: every tab reachable; no clipped labels | got: all 14 tabs reachable at 700x600 through the nav scroll; none cut off | shot: target/drive/ns-a/shots/059-us-x1-features-700.png
+R11 | ok | steps: [C11] Escape; reopen Settings; click Features (last tab) | expected: settings open; last tab works | got: Escape closes; reopen works; Features shows its sub-tabs | shot: target/drive/ns-a/shots/089-us-c11-features.png
+R12 | ok | steps: [C12] Five tab clicks in one batch (no wait) | expected: final tab shows; no crash | got: Appearance is the final tab; no crash | shot: target/drive/ns-a/shots/090-us-c12-batch.png
+R13 | ok | steps: [C13] Preferences > Timeline: 10 switches OFF in one batch; reopen; restore ON | expected: each click registers and persists | got: all 10 OFF after reopen; restored ON | shot: target/drive/ns-a/shots/093-us-c13-off.png, target/drive/ns-a/shots/095-us-c13-reopen2.png
+R14 | ok | steps: [C14] ns-a Security > "Allow users to invite you" OFF; ns-b invites @nsa to a room; ns-a ON; ns-b invites again | expected: OFF: invite refused; ON: invite received | got: OFF: "Could not invite @nsa:localhost. Try again."; ON: "Invited 1 person." and ns-a's invite list shows the invite | shot: target/drive/ns-b/shots/048-us-c14-invite-sent.png, target/drive/ns-b/shots/050-us-c14-invite-on.png, target/drive/ns-a/shots/106-us-c14-a-on.png
+R15 | ok | steps: [C15] Labs: Developer mode, Show hidden events, Dehydrated devices ON; `tools/drive restart ns-a`; reopen Labs; repeated after a second restart | expected: all three stay ON | got: all three ON after both restarts (the 2026-11-28 BUG(med) did not reproduce); restored OFF afterwards (shot 110 shows all OFF) | shot: target/drive/ns-a/shots/108-us-c15-after-restart.png, target/drive/ns-a/shots/109-us-c15-after-restart2.png, target/drive/ns-a/shots/110-us-c15-restored-off.png
+R16 | ok | steps: [C16] Features > Streamer mode ON; open a room; then OFF | expected: names, avatars and previews hidden outside the open room; settings usable | got: room names, previews and avatars masked outside the open room; message bodies visible; restored on OFF | shot: target/drive/ns-a/shots/133-us-c16-on-room.png, target/drive/ns-a/shots/136-us-c16-off-room.png
+R17 | ok | steps: [extra 1] Resize to 700x600; scroll every settings tab to its last item | expected: each tab scrolls to its last item; nothing cut off | got: all 14 tabs scroll to the last item | shot: target/drive/ns-a/shots/040-us-x1-700-start.png, target/drive/ns-a/shots/059-us-x1-features-700.png
+R18 | BUG(low) | steps: [extra 2] Appearance > Message layout: IRC; Account > display name "nsa-irc-long-display-name-check-xyz"; Save; open ns-qa | expected: name column shows the name without truncation | got: name column truncated to "nsa-irc-long-di…" | shot: target/drive/ns-a/shots/125-us-x2-irc-room.png
+R19 | SKIP | steps: [extra 3] Update toast and "Restart now" | expected: toast shown when an update is offered; "Restart now" restarts the app | got: the harness has no way to offer an update. The updater feature is not in the default build (crates/app/Cargo.toml:25), and a loopback manifest needs a build with LATTICE_UPDATE_MANIFEST_URL / LATTICE_UPDATE_PUBKEY, which was not done (no builds this wave) | shot: -
+
+## Bug notes
+- R2 (med, wrong result with a workaround): display name can be saved empty. Repro: Account > Display name: select all, delete; click Save (enabled). Expected: refused, or the previous name kept. Got: saved; the field is blank with Save disabled (shot target/drive/ns-a/shots/063-us-c2-saved-empty.png); after Escape and reopen Account shows "Not set" (shot 064). Workaround: type a name. Name restored to "nsa" (shot 065).
+- R4 (low, cosmetic): 200-char display name saves with no length limit or message and runs past the window edge in the room timeline. Repro: Account > Display name = 200 chars > Save > open a room. Expected: saved or refused with a message. Got: shot target/drive/ns-a/shots/067-us-c4-long-name-fresh.png; the 2026-11-28 repro is target/drive/user-settings-alice/shots/017-c4-long-name-repro2.png. Name restored to "nsa" (shot 068).
+- R18 (low, cosmetic): in the IRC layout the name column truncates a long display name ("nsa-irc-long-di…"). Repro: Appearance > Message layout: IRC; Account > name "nsa-irc-long-display-name-check-xyz" > Save; open ns-qa. Expected: full name shown (or wrapped). Got: truncated in the name column (shot 125); the account heading shows the full name (shot 124). Restored to Modern layout (shot 127) and name "nsa" (shot 129). One stray selection of "Message bubbles" (shot 122) was reverted before the IRC step.
+
+## Restore (checked before stopping)
+- Account display name "nsa"; Appearance: Match system, Modern, 100 %; Labs all OFF (shot 110); Preferences > Timeline all ON; Security "Allow users to invite you" ON; Streamer mode OFF (shot 136).
+
+## Harness notes
+- `tools/drive restart ns-a` keeps data and position; used for C15.
+- Clicking Save on an empty field is enabled (C2); the tree does not show toggle state, so screenshots were used for each toggle.
+- In the IRC layout the Account name field sits at a different y-position than in Modern (about 369 vs 478); coordinate clicks missed once before the field was found.
+
+## Release QA wave: re-test of fixes on ws/qa-int (2026-12-01)
+Date: 2026-12-01   Commit: 2b32e691 (ws/qa-int, worktree lattice-qa-int)   Tester: pi agent (claude-haiku-5-5)   Sessions: fx-a (fxa), fx-b (fxb), both --fresh; fx-c unused
+F5 | ok | steps: fxb Settings > Account > Profile > Display name: select all, delete (field shows "Not set"); read Save state; close Settings; reopen | expected: Save disabled or no request sent; name persists after reopen | got: with the field empty Save is greyed out and no request was made. After reopening, the field shows "fxb" and Save is disabled. Earlier ns-a R2 (empty name saved) did not reproduce | shot: /tmp/qa/evidence/fx-b/010-f5-profile-before.png, /tmp/qa/evidence/fx-b/011-f5-cleared.png, /tmp/qa/evidence/fx-b/012-f5-reopened.png
+F6 | ok | steps: python3 -I generated a 200-char name (first 200 chars of "QAlong-name-" repeated); set as fxb's display name with Save (avatar shows "Q"). fxb sent "f6 long name check" in the fxa DM. Checked fxb's own timeline and fxa's timeline in Modern, Bubble and IRC | expected: Modern and Bubble sender line one line with an ellipsis; IRC truncation near 16 chars expected | got: Modern (fxb's own view and fxa's view): sender line is one line ending in "…". Bubble (fxa view): one line ending in "...". IRC (fxa view): truncated to "QAlong-name-..." as expected | shot: /tmp/qa/evidence/fx-b/014-f6-saved.png, /tmp/qa/evidence/fx-b/016-f6-b-sent.png, /tmp/qa/evidence/fx-b/017-f6-bubble.png, /tmp/qa/evidence/fx-a/024-f6-a-bubble.png, /tmp/qa/evidence/fx-a/025-f6-a-irc.png
+
+### Notes (not BUG)
+- F6 (outside the sender-line check): the membership row "... changed their display name to ..." wraps to 4 lines at 200 chars in both Modern and Bubble. This is not the sender line.
+
+### Restore
+- fxb display name is still the 200-char name (session stopped with --fresh). fxa is unchanged ("fxa").
+- fxa and fxb message layout were changed to Bubble and IRC for the checks, then set back to Modern by clicks. The Modern restore was not re-screenshotted.
+
+### Harness notes
+- The Appearance tab shows Message layout radio buttons (Modern, IRC, Message bubbles) at fixed coordinates: Modern y≈384, IRC y≈412, Bubbles y≈441 at 1280x800.

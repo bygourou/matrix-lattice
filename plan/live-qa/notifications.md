@@ -51,3 +51,47 @@ Bug note (R1, not filed): a call ringing while nrb has the DM open shows the toa
 - The file's steps used General. I used nt-qa (private) for the group-room lines, per the README isolation rule. Stated in each line.
 - Unplanned: I flipped the session toggle once by mistake (C-keyword step) and set it back on before C-keyword tests; I opened calls-qa by accident (no Join). Neither changed results after restore; C9 first attempt had a confound (redone).
 - Stopped both sessions with plain `stop` (not `--fresh`) to keep the shots.
+
+## Release QA wave (2026-12-01)
+Date: 2026-12-01   Commit: e4cf290e   Tester: pi QA (claude-haiku-5-5)
+Sessions: ns-a (user nsa), ns-b (user nsb), both --fresh. Room ns-qa (private) for the room checks; DM with nsb for DM checks. Row numbers R1–R26 follow the C-checks in order; R27–R29 are the extra checks (invite/join/leave, reaction, open-DM). Recorded text format: "ns-qa / nsa: <body>".
+R1 | ok | steps: [C1] ns-b: notifications (clear first) | expected: "OK no notifications" | got: "OK no notifications" | shot: -
+R2 | ok | steps: [C2] ns-b in DM, not viewing ns-qa; ns-a sends in ns-qa; ns-b: notifications | expected: "ns-qa / nsa: <body>" recorded | got: recorded | shot: -
+R3 | ok | steps: [C3] ns-b not viewing ns-qa; ns-a sends a message with @nsb mention in ns-qa; ns-b: notifications | expected: notification for the mention | got: recorded | shot: -
+R4 | ok | steps: [C4] ns-b viewing ns-qa; ns-a sends 7 messages in ns-qa; ns-b: notifications | expected: no notification for the room being viewed | got: 7 of 7 suppressed; the 2026-11-28 intermittent case did not recur | shot: target/drive/ns-b/shots/040-c4-final.png
+R5 | ok | steps: [C5] ns-b: ns-qa level "Off"; ns-a sends a plain message in ns-qa; ns-b: notifications | expected: no notification | got: none | shot: target/drive/ns-b/shots/007-c5-off.png
+R6 | ok | steps: [C6] ns-a sends ~1000-char body in ns-qa; ns-b: notifications | expected: body clipped; no crash | got: clipped to ~60 chars; no crash | shot: -
+R7 | ok | steps: [C7] ns-a sends a message with emoji and Hebrew text; ns-b: notifications | expected: text recorded intact | got: intact | shot: -
+R8 | ok | steps: [C8] ns-a sends five messages in a burst; ns-b: notifications | expected: all five recorded, in order | got: five recorded, in order | shot: -
+R9 | ok | steps: [C9] ns-b: Settings > Notifications > "Enable desktop notifications for this session" OFF; ns-b in DM; ns-a sends in ns-qa; ns-b: notifications | expected: nothing recorded | got: "OK no notifications" | shot: target/drive/ns-b/shots/009-c9-off-clean.png
+R10 | ok | steps: [C10] ns-b: toggle back ON; ns-b in DM; ns-a sends in ns-qa; ns-b: notifications | expected: recorded | got: recorded | shot: target/drive/ns-b/shots/010-c10-on-clean.png
+R11 | ok | steps: [C11] ns-a sends in the DM with nsb; ns-b not in DM; ns-b: notifications | expected: DM notification | got: "nsa / nsa: ns-notif-11b dm hello" | shot: target/drive/ns-b/shots/042-c11-dm.png
+R12 | ok | steps: [C12] ns-b: ns-qa level "@mentions & keywords"; ns-a sends a plain message in ns-qa | expected: no notification for a plain message | got: suppressed | shot: target/drive/ns-b/shots/011-c12-level.png
+R13 | ok | steps: [C13] ns-b: keyword "lattice-kw" added; ns-a sends a message containing it in ns-qa | expected: keyword notification | got: recorded | shot: target/drive/ns-b/shots/012-c13-kw.png
+R14 | ok | steps: [C14] ns-b: ns-qa level "@mentions & keywords"; ns-a sends a message mentioning @nsb | expected: mention notification | got: recorded | shot: -
+R15 | ok | steps: [C15] ns-b: ns-qa level "Off"; ns-a sends a mention of @nsb in ns-qa | expected: no notification, even for the mention | got: none | shot: -
+R16 | ok | steps: [C16] ns-b viewing ns-qa; ns-a sends a message in ns-qa | expected: no notification for the viewed room | got: suppressed | shot: target/drive/ns-b/shots/020-c16-viewing.png
+R17 | ok | steps: [C17] ns-b: room list badges after C12–C14 | expected: ns-qa badge = unread count | got: ns-qa badge 3 | shot: target/drive/ns-b/shots/013-c17-badges.png
+R18 | ok | steps: [C18] ns-b: "Unread" filter, then "Mentions" filter | expected: Unread lists rooms with unread; Mentions lists only rooms with a mention | got: both filters show only ns-qa | shot: target/drive/ns-b/shots/015-c18-mentions.png
+R19 | ok | steps: [C19] ns-b: rclick ns-qa > "Mark as read" | expected: badge clears; room leaves the Unread list | got: cleared | shot: target/drive/ns-b/shots/017-c19-marked.png
+R20 | ok | steps: [C20] ns-b: rclick ns-qa > "Mark as unread" | expected: unread marker on ns-qa | got: unread marker shown | shot: target/drive/ns-b/shots/019-c20-marked-unread.png
+R21 | SKIP | steps: [C21] ns-a: created space ns-space with room nt-space-room (ns-a rail "+" > Create a space; room created inside the space). ns-a: invited nsb to nt-space-room (accepted by ns-b). ns-a: space icon rclick > Invite > @nsb (sent: "Invited 1 person."). ns-b: rail/Home checked for the space | expected: the space icon on ns-b shows an unread badge for an unread room inside the space | got: not reached. ns-b never showed the space icon in its rail (about 15 s after the space invite); the unread-badge check could not be run. Cause not established | shot: target/drive/ns-b/shots/070-c21-b-rail3.png, target/drive/ns-a/shots/160-c21-space-invite-sent.png
+R22 | ok | steps: [C22] ns-b: Features > Streamer mode ON; ns-a sends in DM and ns-qa; ns-b: notifications text read; then OFF | expected: names hidden in notification text while ON | got: "•••••• / ••••••: New message" while ON; "ns-qa / nsa: ns-notif-22i streamer off hi nsb" with the mode OFF | shot: target/drive/ns-b/shots/031-c22-streamer-on4.png
+R23 | ok | steps: [C23] ns-b types in ns-qa composer without sending; ns-a: wait "typing" | expected: ns-a shows "nsb is typing…" | got: shown on ns-a | shot: target/drive/ns-a/shots/005-c23-typing.png
+R24 | ok | steps: [C24] ns-b opens ns-qa at the bottom; ns-a checks receipt under its last message | expected: ns-b's read receipt under the last message | got: receipt shown | shot: target/drive/ns-a/shots/006-c24-receipt.png
+R25 | ok | steps: [C25] (a) ns-a starts a video call in the DM while ns-b is in the DM: toast only, no desktop notification (ns-a ring from earlier still active: confound). (b) clean retry R1: ns-b in another room; ns-a starts a voice call in the DM; ns-b: notifications | expected: a call notification with useful text, or none | got: (b) "nsa / nsa: Incoming call" recorded. (a) toast only, no desktop notification | shot: target/drive/ns-b/shots/041-r1-call-away.png
+R26 | ok | steps: [C26] ns-b: ns-qa > Room settings > Notifications: was "@mentions & keywords" (set during C12); set to "Match default setting"; ns-a sends a plain message in ns-qa | expected: falls back to the default; plain message notifies | got: "ns-qa / nsa: ns-notif-26 match default plain" recorded | shot: target/drive/ns-b/shots/035-c26-roomnotif.png
+R27 | ok | steps: [extra: invite/join/leave] ns-a: created notif-r-shared, invited nsb; ns-b: accepted, then left (context menu Leave); ns-a: notifications after the join and after the leave | expected: no notification on ns-a for another user's invite, join or leave | got: "OK no notifications" after join and after leave | shot: target/drive/ns-b/shots/051-r2-b-invite.png, target/drive/ns-b/shots/056-r2-b-left.png
+R28 | ok | steps: [extra: reaction] ns-a: in notif-r-shared; ns-a sent "notif-r-3b react target 2" in the DM; ns-b reacted 👍 on it; ns-a: notifications | expected: no notification for the reaction | got: "OK no notifications"; 👍 1 on the target. The first attempt (ns-a was in the DM during the reaction; shots 057–061) is not valid and is not counted | shot: target/drive/ns-b/shots/064-r3b-b-reacted.png, target/drive/ns-a/shots/148-r3b-a-after.png
+R29 | ok | steps: [extra: open DM] ns-b: DM with nsa open; ns-a sent "notif-r-4b open room dm" in the DM; ns-b: notifications | expected: message shows; no notification for the open room | got: message on screen; "OK no notifications" | shot: target/drive/ns-b/shots/065-r4-b-open.png
+
+## Bug notes
+- No BUG rows in this wave.
+- R21 (SKIP): the space invite reached ns-b's room list (nt-space-room accepted), but the space itself never appeared in ns-b's rail within about 15 s. Repro: ns-a rail rclick on the ns-space icon > Invite > @nsb:localhost > Invite; ns-b: watch the rail. Expected: space icon appears; if not accepted, an invite is listed. Got: no space icon, no pending invite. This may be a real join gap or a harness timing issue; not confirmed. Follow-up: check ns-b's Home invites list and whether a manual reload shows the space.
+- R25 (first attempt): not counted as a result for the voice call. The video-ring result in (a) is not used as a finding: the ring from the first attempt was still active. The clean retry (b) is the result.
+
+## Harness notes
+- Room list "+" creates rooms in the Home list; the space rail "+" (34,132) starts "Create a space". The room-list sort menu (…) only changes sort order and is not an invite.
+- Space invite is the rail icon's right-click menu > "Invite" (not in the room-list menu). Dialog title "Invite to ns-space".
+- `tools/drive ns-b wait` needs a text argument (`wait "text" 10`).
+- Stopped both sessions with `--fresh` at the end.

@@ -32,3 +32,30 @@ C-16 | BUG(low) | steps: bob: switch from thpo-qa to a DM and back, then open th
 - Scrolling inside the Create poll modal is needed to reach "Create poll" and "Cancel" (scroll -10 at 635,500).
 - Room info "Threads" sub-view persisted across opens; use "Back" to reach Room info.
 - Both sessions to be stopped with `stop --fresh` at the end.
+
+## Release QA wave (2026-12-01)
+Date: 2026-12-01 Commit: e4cf290e Tester: Claude (claude-haiku-5-5)
+Sessions: qa2-a (qa2a), qa2-b (qa2b); room "qa2-polls" (private, created by qa2a, joined by qa2b)
+R1 | ok | steps: qa2-a: Attachment > "Poll"; tree | expected: poll composer opens | got: "Create a poll" with Question, Answer 1/2, Add an answer, Poll type | shot: target/drive/qa2-a/shots/001-polls-c1-composer.png
+R2 | ok | steps: qa2-a: "Lunch?", "Pizza", "Soup"; scroll; "Create poll" | expected: poll with two options, 0 votes | got: poll posted, "Based on 0 votes" | shot: target/drive/qa2-a/shots/002-polls-c2-created.png
+R3 | ok | steps: qa2-b: wait "Lunch?"; click "Pizza" | expected: vote counts (1) on both sides | got: qa2b sees "Based on 1 vote"; qa2a sees "Based on 1 vote" | shot: target/drive/qa2-b/shots/001-polls-c3-bob.png
+R4 | ok | steps: qa2-b: click "Soup" after "Pizza" | expected: vote moves, not duplicated | got: qa2a sees Pizza 0, Soup 1, "Based on 1 vote" | shot: target/drive/qa2-a/shots/004-polls-c4-alice.png
+R5 | ok | steps: qa2-a: message menu > "End poll" > confirm; qa2-b clicks "Soup" | expected: poll ends; votes frozen; late vote does nothing | got: "Final result, based on 1 vote", Pizza marked Winner; qa2-b's late click changed nothing | shot: target/drive/qa2-a/shots/005-polls-c5-ended.png, target/drive/qa2-b/shots/002-polls-c5-bob.png
+R6 | ok | steps: qa2-a: empty Question, answers filled; scroll; "Create poll" | expected: refused, nothing sent | got: "Write a question." inline; nothing sent (first click missed, re-click refused) | shot: target/drive/qa2-a/shots/008-polls-c6-error.png
+R7 | ok | steps: qa2-a: "Add an answer" until it stops | expected: refused at the limit with a message, or all shown | got: stops at 20; "A poll has at most 20 answers." shown (the low bug from 2374089 does not reproduce) | shot: target/drive/qa2-a/shots/009-polls-c7-state.png
+R8 | ok | steps: qa2-a: question "Été 🙂 שלום ?", options "א", "🙂" | expected: text intact on both sides | got: intact on qa2a and qa2b (see harness note: sent from a stale modal) | shot: target/drive/qa2-a/shots/010-polls-c8-after-send.png, target/drive/qa2-b/shots/003-polls-c8-bob.png
+R9 | ok | steps: qa2-a: 493-char question; options "Yes", "No" | expected: sent and wrapped, or refused with message | got: sent, wrapped over lines, "Based on 0 votes" | shot: target/drive/qa2-a/shots/011-polls-c9-timeline.png
+R10 | ok | steps: qa2-b: on open poll "Lunch2?" click "Pizza" twice (two commands) | expected: one vote, no duplicate | got: "Based on 1 vote", Pizza checked once; second click changed nothing | shot: target/drive/qa2-b/shots/006-polls-c16-bob-reopen.png (shows Lunch2? with 1 vote)
+R11 | ok | steps: qa2-a: open poll, question "C11 cancel me" plus answer, scroll, "Cancel" | expected: nothing sent | got: modal closed; find "C11 cancel me" = 0 matches | shot: none (tree-verified)
+R12 | SKIP | steps: qa2-a: open composer, scroll to bottom, look for multiple choice | expected: single/multiple choice switch | got: only "Open poll" / "Closed poll"; no multiple-choice option exists | shot: target/drive/qa2-a/shots/013-polls-c13-closed-selected.png
+R13 | ok | steps: qa2-a: "Secret?" with "Closed poll" (A, B); qa2-b votes "A"; both sides look while open | expected: undisclosed poll hides tallies until it ends | got: qa2b sees "Results are hidden until the poll ends." with A checked and no bars; qa2a (no vote) sees "Vote to see the results. Results are hidden until the poll ends." No tallies on either side. Does not reproduce the med bug from 2374089 | shot: target/drive/qa2-a/shots/015-polls-c13-alice-open.png, target/drive/qa2-b/shots/004-polls-c13-bob-open.png
+R14 | ok | steps: qa2-a: Room info > Polls; check Active and Past tabs | expected: open polls in Active, ended in Past | got: Active lists Secret?, Lunch2?, C9, Été; Past lists "Lunch?" | shot: target/drive/qa2-a/shots/017-polls-c14-active.png, target/drive/qa2-a/shots/018-polls-c14-past.png
+R15 | ok | steps: qa2-b: create "Bob poll?" (Red, Blue); qa2-a waits, clicks "Red" | expected: qa2a sees poll; vote counts on qa2b's side | got: qa2a sees poll and vote ("Based on 1 vote"); qa2b sees "Based on 1 vote" | shot: target/drive/qa2-a/shots/019-polls-c15-alice.png, target/drive/qa2-b/shots/005-polls-c15-bob.png
+R16 | ok | steps: qa2-b: switch to a new room "qa2-tmp" and back to qa2-polls | expected: timeline shows latest messages on opening | got: latest messages visible on reopen; no blank timeline (not reproduced; the low bug from 2374089 does not show here) | shot: target/drive/qa2-b/shots/006-polls-c16-bob-reopen.png
+
+Bugs: none in this wave for polls. (R12 is SKIP: no multiple-choice feature to test.)
+
+Harness notes:
+- My first "Cancel" in the 20-answer modal missed (the button was scrolled out of view), so I typed R8's content into that stale modal and clicked "Create poll". The poll that posted was the R8 content, with the 17 blank answers dropped. Not an app bug, but R8 was not run on a clean composer.
+- qa2-b created a throwaway room "qa2-tmp" for R16. It is in qa2b's account; left in place.
+- The Create poll button and Cancel sit at the bottom of the modal; scroll -10 at 635,450 before clicking them.

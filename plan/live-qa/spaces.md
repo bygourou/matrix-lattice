@@ -51,3 +51,49 @@ E5 | ok | steps: alice: open sp-room-in-space in sp-public, right-click it > Mov
 - `find "+"` matches "Ctrl + K", so text search for the + is misleading; use the tree's icon buttons.
 - The "Add to space" and "Move to space" dialogs list radios in a different order per count of spaces; check the tree before clicking.
 - Sessions: spaces-alice and spaces-bob were started with --fresh and stopped at the end.
+
+## Release QA wave (2026-12-01)
+Date: 2026-12-01 Commit: e4cf290e Tester: QA agent (claude-haiku-5-5)
+Sessions: sp-r-a (spra), sp-r-b (sprb), both --fresh, stopped at the end.
+
+R1 | ok | steps: spra: + > Create a space "sp-r-space" (address #sp-r-space:localhost), clear the default rooms, Create; in the space "Create new room" "sp-r-pub" with visibility Public room and address sp-r-pub; "Add to space…" for private room "sp-r-priv" (no address); space Settings > Visibility (Public) and General > "Published in the room directory" checked. sprb: Explore public rooms; then rail right-click sp-r-space > Explore rooms | expected: sp-r-pub listed with a Join button; sp-r-priv not listed | got: space explore lists sp-r-pub ("1 member", Join) and not sp-r-priv; Explore public rooms lists sp-r-space and sp-r-pub, both with Join. The child's directory publish was not toggled by me; it showed up in the directory anyway | shot: target/drive/sp-r-b/shots/001-r1-b-directory.png, 003-r1-b-space-explore.png, target/drive/sp-r-a/shots/025-r1-space-published.png
+R2 | ok | steps: sprb: rail right-click sp-r-space > Leave space | expected: confirm fully visible; Cancel keeps the space; Leave removes it | got: dialog "Leave space / Leave sp-r-space?" with Cancel and Leave fully inside the window (not clipped). Cancel: space still in rail. Leave: space gone from rail. Side effect, see bug notes | shot: target/drive/sp-r-b/shots/004-r2-leave-dialog.png, 005-r2-after-cancel.png, 006-r2-after-leave.png
+R3 | SKIP (partial) | steps: spra: "Add to space…" on sp-r-priv (add), then space explore > Remove on sp-r-priv (remove, no confirm step). Checked timelines of sp-r-priv and sp-r-pub, Expand on | expected: no "Unsupported event" rows for m.space.child / m.space.parent | got: child timelines show no unsupported rows (sp-r-priv after add: created, joined, settings, E2E, rename). Not checked: the space's own timeline, where m.space.child lives. Not reachable in this build: rail click opens the room list, the room-list header and "..." do not open a space home, and Ctrl+K only finds the child rooms | shot: target/drive/sp-r-a/shots/027-r3-priv-timeline-expanded.png, 044-r3-pub-expanded.png, 036-r3-remove-child.png
+R4 | BUG(low) | steps: spra: New room "sp-r-kick", Invite @sprb:localhost; sprb: Accept, opens sp-r-kick; spra: Members > sprb > Remove from room > Confirm; sprb: sp-r-kick still open | expected: room name shown; member count correct; a clear kicked state (notice, composer read-only or replaced) | got: header "sp-r-kick" (name shown, not an id); room info "1 member" (correct). Got: no kicked notice or "You were removed" banner; the composer stays enabled; the room drops from sprb's Home list; the timeline row reads "spra removed @sprb:localhost" (raw MXID) | shot: target/drive/sp-r-b/shots/010-r4-b-after-kick.png, 011-r4-b-room-info.png, target/drive/sp-r-a/shots/042-r4-a-after-kick.png
+
+## Bug notes (2026-12-01)
+- R2 (low): sprb's "Leave space" also left sp-r-pub, a child room sprb had joined via the space explore. The dialog did not mention child rooms. sprb's Home list is then empty, and the open timeline is titled "Empty room" with "2 membership changes: sprb joined, sprb left". Expected: the room is named sp-r-pub, or the leave is mentioned in the dialog. Shot sp-r-b 004, 006.
+- Join from space explore (low, same as the "Bob join" note above): right after Join, sp-r-pub opens titled "Empty room" with an "E" avatar (sprb's shot 002). It is still "Empty room" after the room later drops out of the list. Shot sp-r-b 002.
+- R4 (low): after a kick, the open room shows no kicked state. The composer is still enabled and there is no "You were removed" notice or rejoin option. The room leaves the Home list silently. Shot sp-r-b 010.
+- R4 (cosmetic): the timeline row "spra removed @sprb:localhost" shows the raw MXID, not the display name. Shot sp-r-b 010.
+- R3 (not verified): m.space.child/m.space.parent rows in the space's own timeline are unchecked. Needs a way to open the space home in this build.
+
+## Harness notes (2026-12-01)
+- Space home could not be opened: the rail click, room-list header, "..." and Ctrl+K all failed to show the space's own timeline. R3 is partial because of this.
+- The "Published in the room directory" checkbox is in Space Settings > General, under Addresses. For the child, I did not toggle it, and it still appeared in the directory.
+- The drive "Invite" dialog needs a click on the result row (@sprb:localhost) before the Invite button is enabled.
+
+## Release QA wave: re-test of fixes on ws/qa-int (2026-12-01)
+Date: 2026-12-01   Commit: 2b32e691 (ws/qa-int, worktree lattice-qa-int)   Tester: pi agent (claude-haiku-5-5)   Sessions: fx-a (fxa), fx-b (fxb), both --fresh; fx-c unused
+F3 | BUG(low) | steps: fxa New room "fx-kick-room" (encrypted); invite @fxb:localhost; fxb accepts and opens the room; fxa People > fxb > Remove from room, reason "QA kick reason f3", Confirm; fxb opens the room; fxa expands the summary row | expected: fxb sees "You were removed ... by fxa", the reason, and Join; no composer; timeline row uses the display name | got: fxb shows "You were removed from fx-kick-room by fxa", "Reason: QA kick reason f3", a Join button, and no composer. Expanded fxa row reads "fxa removed fxb" with the reason (display name, correct). Collapsed summary row on fxa reads "3 membership changes: ... @fxb:localhost was removed" (raw MXID) | shot: /tmp/qa/evidence/fx-b/007-f3-b-joined.png, /tmp/qa/evidence/fx-b/008-f3-b-kicked.png, /tmp/qa/evidence/fx-a/010-f3-a-after-kick.png, /tmp/qa/evidence/fx-a/011-f3-a-timeline-expanded.png
+F4 | ok | steps: fxa created space "fx-space" (cleared the default child names), then created public room "fx-child" in the space (Room visibility Public room, address fx-child). fxa rail right-click fx-space > Leave space; read dialog; Leave; checked Home | expected: dialog says "You stay in the rooms you joined in this space."; joined child room stays | got: dialog reads "Leave fx-space?" / "You stay in the rooms you joined in this space." / Cancel / Leave. After Leave the space is gone from the rail; fx-child stays in Home and opens with its timeline. Caveat: fxa created fx-child, so this is the creator's child room; the fxb invite to fx-space never arrived, so the joiner path was not tested | shot: /tmp/qa/evidence/fx-a/021-f4-leave-dialog.png, /tmp/qa/evidence/fx-a/022-f4-after-leave.png
+
+### BUG notes
+F3 (low): the collapsed membership summary shows the raw MXID for the kicked user
+- Repro: fxa removes fxb from fx-kick-room with a reason. On fxa, the timeline shows a collapsed summary "3 membership changes: ... @fxb:localhost was removed". Expand it.
+- Expected: the summary uses the display name ("fxb was removed"), like the expanded row.
+- Got: the summary shows "@fxb:localhost was removed". The expanded row shows "fxa removed fxb" with the reason. The kicked state on fxb is correct.
+
+### Harness notes
+- fxa sent an invite of fxb to fx-space. The exact confirmation text was not recorded in this run.
+- fxb never showed the space or an invite in its Home list after about 10 s, so the F4 joiner path (earlier spaces.md R2 bug, child room dropped when a joiner leaves) was NOT re-tested. This is the main gap in F4.
+
+## Release QA wave: re-test of fixes on ws/qa-int (2026-12-01)
+Date: 2026-12-01   Commit: 2b32e691 (ws/qa-int; worktree HEAD now f28f8648)   Tester: pi agent (claude-haiku-5-5)   Sessions: fy-a (fya), fy-b (fyb), both --fresh
+G5 | ok | steps: fya creates private room "fy-grp-room"; invites fyb (accept); fya kicks fyb with reason "QA G5 kick reason"; fya re-invites fyb; fyb accepts; fyb "Leave" the room; then collapsed and expanded on both fya and fyb | expected: collapsed summary uses display names, not @user:server; avatar row ok; expanded rows show names | got: collapsed after kick, both sides: "5 membership changes: fyb was invited, fyb accepted the invitation, fyb was removed"; after fyb left, both sides: "6 membership changes: fyb left, fyb was invited, fyb accepted the invitation, fyb was removed". Avatar row: one small avatar (fyb's), no raw IDs. Expanded rows on both: "fya invited fyb", "fyb accepted the invitation", "fya removed fyb", "Reason: QA G5 kick reason", "fya invited fyb", "fyb accepted the invitation", "fyb left the room". Re-tests F3 | shot: /tmp/qa/evidence/fy-a/006-G5-a-collapsed.png, /tmp/qa/evidence/fy-a/007-G5-a-collapsed-final.png, /tmp/qa/evidence/fy-a/008-G5-expanded.png, /tmp/qa/evidence/fy-b/005-G5-b-collapsed.png, /tmp/qa/evidence/fy-b/007-G5-b-collapsed-final.png, /tmp/qa/evidence/fy-b/008-G5-expanded.png
+
+### Notes
+- G5 (low, observation): the collapsed summary lists each phrase once. A run of 5 changes that includes two invites and two accepts reads "fyb was invited, fyb accepted the invitation, fyb was removed", so the second invite/accept is not shown in the summary (the expanded rows show all five). Could be intended dedupe; flagged, not confirmed as a bug.
+- G5 (cosmetic): with the People panel open on fya (1280 px), the summary's "Expand" link is clipped at the right edge ("Exp"). Shot /tmp/qa/evidence/fy-a/006-G5-a-collapsed.png.
+- G5 (observation): after fyb leaves, fyb's room list drops "fy-grp-room" but the open timeline stays titled "fy-grp-room".
+- Logs: no panic/abort lines in fy-a/log or fy-b/log.

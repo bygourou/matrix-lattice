@@ -41,3 +41,51 @@ C-5 | SKIP | steps: alice: Attachment; Voice message | expected: voice recording
 - A mistake of mine: an early click accepted bob's invite to "Random" (a shared room, not media-qa). I did not decline it. Bob is still joined to Random. Someone should leave it.
 - Other testers' sessions (timeline-alice, timeline-bob, user-settings-alice) were running; I did not touch them. I did not run `tools/drive build` or cargo, and I edited no files except this report.
 - Stopped: media-alice and media-bob (see final message).
+
+## Release QA wave (2026-12-01)
+Date: 2026-12-01 Commit: e4cf290e Tester: qa-agent (claude-haiku-5-5)
+Sessions: qa1-a (--user qa1a --fresh), qa1-b (--user qa1b --fresh); stopped with --fresh at the end. Room: qa1-qa. Test files: target/qa-media/.
+R1 | ok | steps: qa1-a: click qa1-qa; Attachment (858,769); File (872,621); pick third.png; send (928,712) | expected: image shows as a thumbnail in alice's timeline | got: chip "third.png 40 KB"; sent; thumbnail in timeline | shot: target/drive/qa1-a/shots/034-m1-sent2.png
+R2 | ok | steps: qa1-b: click qa1-qa | expected: bob sees the thumbnail | got: thumbnail under qa1a's message | shot: target/drive/qa1-b/shots/019-m-bob2.png
+R3 | ok | steps: qa1-b: click thumbnail (535,665); shot; key escape | expected: lightbox opens; Escape closes | got: header "qa1a / Tue, 1 Dec 2026, 15:06:25" with Zoom out/in, Fit, rotate, Forward, Save, Close; Escape closed it (no Zoom labels) | shot: target/drive/qa1-b/shots/020-m-bob-lb2.png
+R4 | SKIP | steps: unreadable file (locked.png) | expected: toast; nothing attached | got: not run in this pass | shot: -
+R5 | SKIP | steps: attach three files; check order | expected: sent order = composer order | got: not run in this pass (2026-11-28 C5 BUG open) | shot: -
+R6 | ok | steps: qa1-a: attach gradient.png; click "Remove attachment" (610,686); type "qa1-m6 text after remove"; send. Repeat with second.png and "qa1-m6b remove check" | expected: attachment removed; only text sent | got: text sent with no image in both valid tries. 2026-11-28 C6 (med) reproduced 2 of 3 tries; not reproduced in these 2. Intermittent, so do not treat as fixed on this evidence | shot: target/drive/qa1-a/shots/031-m6-b-after.png, target/drive/qa1-a/shots/032-m6c-after.png
+R7 | SKIP | steps: drop gradient.png on window | expected: attached like the paperclip | got: not run in this pass | shot: -
+R8 | SKIP | steps: pick empty.bin | expected: refused, toast, no crash | got: not run in this pass | shot: -
+R9 | SKIP | steps: pick "ünï 🙂.png"; send | expected: name intact | got: not run in this pass | shot: -
+R10 | SKIP | steps: attach; Escape; check for Cancel | expected: nothing sent; attachment dropped | got: not exercised. A "Cancel" button did appear above the composer when a chip was present (qa1-a shot 033), which 2026-11-28 C10 said was absent | shot: target/drive/qa1-a/shots/033-m1-sent.png
+R11 | SKIP | steps: qa1-b: open lightbox on third.png; Save (1201,34); pick save-r2b.png (empty file) | expected: file saved, toast | got: 0 bytes written, no toast, on two tries (save-r2.png, save-r2b.png). qa1-b log has "401 UnknownToken" at 15:07 local, same minute. Cause not confirmed (harness pick, or session auth) | shot: target/drive/qa1-b/shots/024-m-bob-saved4.png
+R12 | SKIP | steps: reconnect and check history | expected: image shows after restart | got: not run in this pass | shot: -
+R13 | SKIP | steps: five sends in a row | expected: all arrive | got: not run in this pass | shot: -
+R14 | SKIP | steps: pick big.bin (20 MB) send and download | expected: intact | got: not run in this pass | shot: -
+R15 | SKIP | steps: photo.jpg and anim.gif send | expected: both arrive | got: not run in this pass | shot: -
+R16 | SKIP | steps: lightbox next/prev (arrow keys) | expected: moves between images | got: not run in this pass | shot: -
+R17 | SKIP | steps: room menu "Export chat" | expected: export dialog | got: not run in this pass | shot: -
+R18 | SKIP | steps: Attachment → Voice message | expected: recording starts | got: not run; 2026-11-28 build toast said voice is unsupported | shot: -
+R2-4 | ok | steps: media-r-a: drop locked.png (chmod 000) on the window | expected: toast "These files could not be attached (unreadable or larger than 100 MB)"; nothing attached | got: toast "These files could not be attached (unreadable or larger than 100 MB): locked.png"; no chip ("Remove attachment" count 0) | shot: target/drive/media-r-a/shots/001-r4-locked.png
+R2-5 | ok | steps: media-r-a: Attachment; pick gradient.png second.png third.png; File; Send message | expected: sent order = composer order | got: composer chips gradient, second, third; timeline after send: gradient (320x200), second (200x200), third (160x120). Matches composer order; 2026-11-28 C5 not reproduced (one try) | shot: target/drive/media-r-a/shots/003-r5-order2.png
+R2-7 | ok | steps: media-r-a: drop gradient.png on the window | expected: attached like the paperclip | got: chip "gradient.png 104 KB" with Remove attachment and Cancel | shot: target/drive/media-r-a/shots/004-r7-drop.png
+R2-8 | ok | steps: media-r-a: pick empty.bin; Attachment; File | expected: refused with toast; no crash | got: toast "empty.bin is empty and was not attached."; no chip; nothing sent | shot: target/drive/media-r-a/shots/005-r8-empty.png
+R2-9 | ok | steps: media-r-a: pick "ünï 🙂.png"; File; Send message | expected: name intact in composer and timeline | got: chip "ünï 🙂.png 104 KB"; sent; bob's room-list preview and Files panel show "ünï 🙂.png" intact | shot: target/drive/media-r-a/shots/007-r9-sent.png, target/drive/media-r-b/shots/001-r9-bob.png
+R2-12 | ok | steps: media-r-b: tools/drive restart media-r-b; click media-r-qa | expected: images sent before restart show after restart | got: the pre-restart images (gradient, second, third, ünï) render decrypted; no "verify this device" placeholder found (0 matches). Used restart, not stop + start, so the new-device case of 2026-11-28 C12 is not retested | shot: target/drive/media-r-b/shots/002-r12-restart.png
+R2-13 | ok | steps: media-r-a: attach gradient.png + Send message, five times in a row | expected: all five arrive; no crash | got: five sends, no toast; bob's Files panel lists 7 gradient.png (1 from R2-5 + 1 single + 5 in this run), so all arrived | shot: target/drive/media-r-b/shots/009-r15-files.png
+R2-14 | ok | steps: media-r-a: pick big.bin (20 MB); File; Send message. media-r-b: Jump to latest; Download (pick target/qa-media/big-save-target.bin) | expected: 20 MB sends and downloads intact | got: sent; toast "Saved big-save-target.bin"; 20971520 bytes; cmp-identical to big.bin. Alice sent big.bin twice (see Harness notes) | shot: target/drive/media-r-b/shots/006-r14-download.png
+R2-15 | ok (partial) | steps: media-r-a: pick photo.jpg anim.gif; File; Send message. media-r-b: check timeline | expected: both arrive; JPG renders as a thumbnail | got: both arrived (bob's room-list preview "anim.gif"); photo.jpg thumbnail at 15:20 (lightbox 15:20:59). The 1x1 anim.gif dot was not located in the timeline | shot: target/drive/media-r-b/shots/007-r15-bob.png, target/drive/media-r-b/shots/010-r15-lb.png
+R2-16 | BUG(low) | steps: media-r-b: lightbox on the 15:20:59 image; key Right; key Left; hover (30,400) and (1250,400) | expected: next/previous moves between the room's images | got: no prev/next control; arrows do nothing; header stays "Tue, 1 Dec 2026, 15:20:59". Same as 2026-11-28 C-3 | shot: target/drive/media-r-b/shots/012-r16-lb-edges.png
+R2-17 | SKIP | steps: media-r-a: right-click media-r-qa (room menu); Room info | expected: export dialog with formats | got: no "Export chat" in the room menu (Mark as unread, Favourite, Low priority, Add to space…, Move to space…, Copy room link, Report room, Leave) or Room info (2 members … Share room, Invite). Same as 2026-11-28 C-4 | shot: target/drive/media-r-a/shots/012-r17-rmenu2.png
+R2-18 | SKIP | steps: media-r-a: Attachment; Voice message | expected: voice recording starts | got: toast "voice messages are not supported in this build"; no recording. Same as 2026-11-28 C-5 | shot: target/drive/media-r-a/shots/017-r18-voice.png
+R2-11 | ok (not reproduced) | steps: media-r-b: lightbox on the 15:20:59 image; Save (1202,34); pick target/qa-media/save-r3.png (empty); repeat with save-r3b.png | expected: file saved, no error | got: both saves wrote 11264 bytes, cmp-identical to photo.jpg; no toast seen in either. Save path: crates/core/src/media/save.rs:43-53 → fetch::ensure_cached (authenticated get_media_content, fetch.rs:109/198) → copy or decrypt to the picked path. Used the photo, not third.png | shot: target/drive/media-r-b/shots/014-r11-after-save.png
+
+## Bug notes
+- R6: 2026-11-28 C6 (med) not reproduced in 2 tries at e4cf290e. Keep open until a retest reproduces or clears it.
+- R11: the lightbox Save failure is unconfirmed. Do not file it as a bug until the 401 in the qa1-b log is ruled in or out.
+- R16 (low): same as 2026-11-28 C-3. No prev/next in the lightbox; arrows and edge hover do nothing.
+- R11 (pass 2): not reproduced. Two Saves in the lightbox each wrote 11264 bytes, identical to photo.jpg. Saves added no log lines. The bob log has two 401 "Token is not active" lines (14:17:07Z, 14:22:19Z); the second is before the first Save. The qa1-b 0-byte result and its 401 are still unconfirmed.
+- R5: the 2026-11-28 C5 order bug did not reproduce (one try; timeline matched composer order).
+
+## Harness notes
+- Composer buttons: Attachment (858,769), File item (872,621) in the 1280x800 window. Send button moves to about (928,712) when a chip is present.
+- A click on the File item by text was blocked by the open menu; use coordinates.
+- Pass 2 (2026-12-01): alice (media-r-a) sent big.bin twice. The second send came from a mis-sequenced command of the tester's own, not a designed step. R14 used either copy; both are 20 MB.
+- Pass 2: the first pick of save-r3.png was an empty file created with touch in target/qa-media/. The same applies to save-r3b.png.

@@ -34,3 +34,30 @@ C-x5 | SKIP | steps: room context menu "Add to space…" / "Move to space…" / 
 - Screenshots sometimes show the previous state after a click (C2 first shots); a `sleep` before `shot` was needed.
 - General is shared with other testers, so its timeline and previews change constantly (C11, C15 counts are noisy). Other testers' rooms were not touched.
 - The space wizard pre-added rooms (C-x2), which I could not confirm.
+
+## Release QA wave (2026-12-01)
+Date: 2026-12-01 Commit: e4cf290e Tester: qa-agent (claude-haiku-5-5)
+Sessions: qa1-a (--user qa1a --fresh), qa1-b (--user qa1b --fresh); both stopped with --fresh at the end
+R1 | ok | steps: qa1-a sends 5 messages + "qa1-14 offline check"; qa1-b: tree/shot Home list | expected: room row with latest preview and time; DM row listed | got: qa1-qa row shows latest preview and time; DM row "qa1a" listed | shot: target/drive/qa1-b/shots/025-rl-people-b.png
+R2 | ok | steps: qa1-b: click "Unread" (on), shot, click "Unread" (off) | expected: list filters to unread rooms, then returns to all | got: pill solid, qa1-qa listed with badge 5 and "qa1-11 msg 5"; all rooms again when off | shot: target/drive/qa1-b/shots/005-unread-b.png
+R3 | ok | steps: qa1-b: click "People" | expected: only DMs | got: only DM "qa1a" listed; the People-empty bug from 2026-11-28 (C3) did not reproduce | shot: target/drive/qa1-b/shots/025-rl-people-b.png
+R4 | ok | steps: qa1-b: click "Rooms" | expected: rooms only, pill active | got: Rooms pill active and list changed (pill state checked; list contents not re-read) | shot: target/drive/qa1-b/shots/004-rooms-b.png
+R5 | ok | steps: qa1-b: "Show all filters"; context menu "Favourite" on qa1-qa; Favourites filter | expected: qa1-qa under Favourites | got: Favourites lists qa1-qa | shot: target/drive/qa1-b/shots/007-fav-b.png
+R6 | ok | steps: qa1-b: Search, type "qa1-q", then "zzqx" | expected: matches for "qa1-q"; empty state for "zzqx" | got: "qa1-q" matches qa1-qa; "zzqx" shows "No results" | shot: target/drive/qa1-b/shots/008-c6-b.png
+R7 | SKIP | steps: qa1-b: Search, 300-char "q..." query | expected: no crash; result or empty state | got: shot taken while switcher still showed "Searching..."; switcher closed before the final state could be read. Not confirmed | shot: target/drive/qa1-b/shots/009-c7-b.png
+R8 | SKIP | steps: qa1-b: Search, type "Été 🙂 שלום" | expected: runs; text intact; no crash | got: text intact in input and in the "Search messages for ..." entry; shot taken while "Searching..."; final state not read | shot: target/drive/qa1-b/shots/010-c8-b.png
+R9 | ok | steps: qa1-b: Add → "New room" → Cancel | expected: "Create a room" dialog opens and cancels | got: dialog opens and cancels; no new room | shot: target/drive/qa1-b/shots/011-c9-b.png
+R10 | ok | steps: resize 700x800, shot, then 1280x800 | expected: names and times intact; layout restored at 1280 | got: names and times intact at 700; "qa1-11 msg 5" still findable; restored at 1280 | shot: target/drive/qa1-b/shots/012-c13-b.png
+R11 | ok | steps: qa1-b: rclick "qa1-qa" | expected: room context menu opens | got: menu opens (items not enumerated) | shot: target/drive/qa1-b/shots/006-ctx-b.png
+R12 | ok | steps: stop qa1-b; qa1-a sends "qa1-14 offline check"; start qa1-b --user qa1b; click qa1-qa | expected: message shows after reconnect | got: message on screen 178 ms after reopen; session restored, no crash | shot: target/drive/qa1-b/shots/013-c15-b.png
+R13 | ok | steps: qa1-a: "qa1-x1 line one" + Shift+Enter + "line two" | expected: both lines delivered; preview one row | got: delivered intact to qa1-b; qa1-a list preview is one row "qa1-x1 line one line two" (no overflow) | shot: target/drive/qa1-a/shots/025-m-attach.png, target/drive/qa1-b/shots/014-x1-b.png
+R14 | ok | steps: qa1-a: Room info → Invite qa1b; qa1-b: click "qa1-qa", Accept | expected: row shows "Invited"; Accept joins | got: "Invited" row; Accept joined; membership line "qa1b was invited, qa1b accepted the invitation" | shot: target/drive/qa1-b/shots/002-joined.png
+R15 | ok | steps: qa1-a: Add → create space "qa1-space" | expected: space created and selectable | got: space bar shows qa1-space | shot: target/drive/qa1-a/shots/012-space-made.png
+R16 | SKIP | steps: qa1-a: threads icon in space bar | expected: popup with "No unread threads" | got: popup opens; "No unread threads" text not matched (closest "Unread"/"Threads"); not confirmed | shot: target/drive/qa1-a/shots/013-threads-a.png
+
+## Bug notes
+- None confirmed in this pass. Earlier BUGs not reproduced here: C3 (People empty), C11 (unread badge missing for bob). C4 (Escape does not collapse filters) and C5/C-x4/C-x5 (right-click, hover, favourite from the menu) were not run.
+
+## Harness notes
+- tree output is capped at 20 lines; use shot + find for lower list rows.
+- Shots taken while the switcher shows "Searching..." can close before the final state is seen (R7, R8).

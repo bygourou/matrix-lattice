@@ -26,3 +26,24 @@ C10 | ok | steps: bob: send "findme qa" in General; alice: search "findme" | exp
 
 Re-check Commit fe7593f   Date: 2026-11-29   Tester: rc1-qa (Claude, claude-haiku-5-5)   Sessions: rc1-a (rc1a), rc1-b (rc1b)
 R4 | ok | steps: rc1-a: Ctrl+K, typed "rc1-r4 hello": clicked "Search messages for “rc1-r4 hello”" → message panel "No messages found". Then Ctrl+K, 300-char query (rc1-r4- + 293 x): switcher showed the "Search messages for …" entry and "No results", no blank area; clicked the entry → "No messages found"; closed, opened the room; UI responsive | expected: entry shown and working; 300 chars: no blank area, no crash, UI usable | got: as expected, no crash; the earlier blank-area issue (C4) did not reproduce | shot: target/drive/rc1-a/shots/014-r4-300chars.png
+
+## Release QA wave (2026-12-01)
+Date: 2026-12-01 Commit: e4cf290e Tester: qa-agent (claude-haiku-5-5)
+Sessions: qa1-a (qa1a), qa1-b (qa1b), both --fresh; stopped with --fresh at the end. Room used: qa1-qa (private, qa1a admin, qa1b joined); messages "qa1-11 msg 1..5" sent by qa1a.
+R1 | ok | steps: qa1-a: Ctrl+K (Search); type "msg 3" | expected: a route into message search (2026-11-28 C1 said switcher returned no message hits) | got: switcher shows "Search messages for "msg 3"" entry plus "No results" for messages directly; the entry is the route to message hits | shot: target/drive/qa1-a/shots/022-s-ctrlk.png
+R2 | ok | steps: qa1-a: room search panel, "This room", type "msg 3" | expected: hit "qa1-11 msg 3" | got: hit "qa1-11 msg 3" (context "qa1a: qa1-11 msg 4"). The earlier find miss was a text-match artifact; the shot shows the hit | shot: target/drive/qa1-a/shots/014-s-msg3.png
+R3 | ok | steps: qa1-b: room search "msg 3" | expected: bob sees the same hit | got: same hit "qa1-11 msg 3" | shot: target/drive/qa1-b/shots/016-m-bob.png
+R4 | ok | steps: qa1-a: "zzzz-no-match" | expected: empty state, no crash | got: "No messages found" | shot: target/drive/qa1-a/shots/015-s-nomatch.png
+R5 | ok | steps: qa1-a: "Été 🙂 שלום" | expected: runs; text intact; no crash | got: "No messages found"; text intact | shot: target/drive/qa1-a/shots/016-s-unicode.png
+R6 | ok | steps: qa1-a: 300-char query | expected: no crash; empty state | got: "No messages found"; no crash | shot: target/drive/qa1-a/shots/017-s-300.png
+R7 | ok | steps: qa1-a: Enter on empty query | expected: placeholder; no crash | got: "Type a query and press Enter to search." | shot: target/drive/qa1-a/shots/018-s-empty.png
+R8 | ok | steps: qa1-a: click "qa1-11 msg 3" result | expected: room opens at the message | got: room opens with "qa1-11 msg 3" found on screen. First click missed; the retry at the result position worked | shot: target/drive/qa1-a/shots/023-s-open-at2.png
+R9 | ok | steps: qa1-a: "msg 3" results shown, then type "x" | expected: old hits cleared, no stale list | got: old hits cleared when "x" typed (2026-11-28 C8 did not reproduce) | shot: target/drive/qa1-a/shots/020-s-stale.png
+R10 | ok | steps: qa1-a: "All rooms" scope | expected: results across rooms | got: "All rooms" returns results | shot: target/drive/qa1-a/shots/024-s-all2.png
+R11 | ok | steps: qa1-a: Ctrl+K, type "msg 3" then Escape | expected: Escape closes; no crash | got: switcher closes | shot: target/drive/qa1-a/shots/022-s-ctrlk.png
+
+## Bug notes
+- None confirmed in this pass. 2026-11-28 C1 (switcher message hits) is now a route to message search, not a direct hit list; logged as R1 ok. 2026-11-28 C4 (300-char blank area) and C8 (stale results) did not reproduce here.
+
+## Harness notes
+- The switcher's "Searching..." state can be on screen when a shot is taken; wait before reading.
