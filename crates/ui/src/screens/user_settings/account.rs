@@ -538,12 +538,14 @@ impl State {
     }
 
     /// Saves the display name in the field, as typed (the core trims it). Nothing is sent before
-    /// the profile is read, or when the field still shows the saved name.
+    /// the profile is read, when the field still shows the saved name, or when it is blank (Element
+    /// requires a display name, so the saved one is kept).
     fn save_name(&mut self, outbox: &mut Vec<Command>) {
         let Load::Loaded(profile) = &self.profile else {
             return;
         };
         if self.name_busy()
+            || self.name_draft.trim().is_empty()
             || self.name_draft == profile.display_name.as_deref().unwrap_or_default()
         {
             return;
@@ -725,7 +727,7 @@ impl State {
                     .into(),
                 );
                 let saved = profile.display_name.clone().unwrap_or_default();
-                let changed = self.name_draft != saved;
+                let changed = self.name_draft != saved && !self.name_draft.trim().is_empty();
                 let save_label = if busy_name {
                     t!("w11-account-saving")
                 } else {
