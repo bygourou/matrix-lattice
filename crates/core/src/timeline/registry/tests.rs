@@ -763,6 +763,48 @@ async fn live_redaction_keeps_its_sender_and_reason() {
     assert_eq!(redaction.reason.as_deref(), Some("spam reason"));
 }
 
+/// An undecryptable message sent before this device existed, as the server returns it.
+fn historical_utd(id: &str) -> Value {
+    json!({
+        "type": "m.room.encrypted",
+        "event_id": id,
+        "sender": "@alice:localhost",
+        "origin_server_ts": 1_700_000_000_000u64,
+        "content": {
+            "algorithm": "m.megolm.v1.aes-sha2",
+            "ciphertext": "AwgAEnBGv",
+            "sender_key": "Gp4QmZp5y1g6Rj9T3kmXwRZdv4wAjOTxU9mqh1A9GBY",
+            "session_id": "Sess",
+            "device_id": "DEV"
+        }
+    })
+}
+
+#[tokio::test]
+async fn historical_utd_reaches_the_live_list() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+    subscribe(
+        &reg,
+        ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+        &ctx,
+    )
+    .await;
+    let ListDiff::Reset(mut list) = next_diff(&mut stream).await else {
+        panic!("expected a snapshot");
+    };
+    sync_once_scoped(&server, &client, json!([historical_utd("$old:localhost")])).await;
+    fill_until(&mut stream, &mut list, 1).await;
+    assert!(
+        has_event(&list, "$old:localhost"),
+        "the historical UTD is not in the list: {:?}",
+        event_keys(&list)
+    );
+}
+
 #[tokio::test]
 async fn paginate_backwards_reports_hit_start() {
     let (server, client) = logged_in_room().await;

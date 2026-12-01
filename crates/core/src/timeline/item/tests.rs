@@ -842,6 +842,33 @@ async fn undecryptable_message_gives_a_reason() {
 }
 
 #[tokio::test]
+async fn historical_utd_is_kept_in_live_timeline() {
+    let (_server, client, timeline) = timeline_with(vec![json!({
+        "type": "m.room.encrypted",
+        "event_id": "$historical:localhost",
+        "sender": "@alice:localhost",
+        "origin_server_ts": 1_700_000_000_000u64,
+        "unsigned": { "membership": "leave" },
+        "content": {
+            "algorithm": "m.megolm.v1.aes-sha2",
+            "ciphertext": "AwgAEnBGv",
+            "sender_key": "Gp4QmZp5y1g6Rj9T3kmXwRZdv4wAjOTxU9mqh1A9GBY",
+            "session_id": "Sess",
+            "device_id": "DEV"
+        }
+    })])
+    .await;
+    let own = client.user_id().expect("logged in").to_owned();
+
+    let events = event_items(&timeline, &own).await;
+
+    assert!(
+        events.iter().any(|e| remote(e, "$historical:localhost")),
+        "historical UTD dropped: {events:?}"
+    );
+}
+
+#[tokio::test]
 async fn join_gives_the_display_name() {
     let (_server, client, timeline) = timeline_with(vec![json!({
         "type": "m.room.member",
