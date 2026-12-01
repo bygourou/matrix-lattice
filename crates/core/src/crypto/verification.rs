@@ -69,6 +69,30 @@ impl Trackers {
     fn clear(&self) {
         lock(&self.flows).clear();
     }
+
+    /// The followed flows with `user`.
+    fn of_user(&self, user: &str) -> Vec<VerificationFlow> {
+        let flows = lock(&self.flows);
+        flows.iter().filter(|f| f.user.0 == user).cloned().collect()
+    }
+}
+
+/// Cancels the flows with `user` that are still alive before a new request goes out. The SDK
+/// cancels BOTH requests when a second one with the same user starts while another is open, so
+/// a stale one (unanswered, abandoned, or stuck mid-SAS) would kill the new request at once.
+/// Ended flows are forgotten.
+async fn cancel_stale(client: &Client, trackers: &Trackers, user: &str) {
+    for flow in trackers.of_user(user) {
+        let Some(request) = request_of(client, &flow).await else {
+            trackers.remove(&flow);
+            continue;
+        };
+        if request.is_done() || request.is_cancelled() {
+            trackers.remove(&flow);
+        } else if let Err(err) = request.cancel().await {
+            tracing::warn!(error = %err, "verification: cancelling a stale request failed");
+        }
+    }
 }
 
 /// The handlers registered on one client.
@@ -157,6 +181,7 @@ async fn request_device(
             return ctx.error(Area::Crypto, Some(request), ErrorKind::Crypto);
         }
     };
+    cancel_stale(client, &flows.trackers, own.as_str()).await;
     match device.request_verification().await {
         Ok(sent) => started(request, sent, flows, ctx),
         Err(err) => report(Some(request), ctx, CryptoError::from(err)),
@@ -189,6 +214,7 @@ async fn request_user(
     let Some(identity) = identity else {
         return ctx.error(Area::Crypto, Some(request), ErrorKind::NotFound);
     };
+    cancel_stale(client, &flows.trackers, target.as_str()).await;
     match identity.request_verification().await {
         Ok(sent) => started(request, sent, flows, ctx),
         Err(RequestVerificationError::Sdk(err)) => {
@@ -1032,5 +1058,54 @@ mod tests {
                 }),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn stale_request_is_cancelled_before_a_new_one_with_the_same_user() {
+        let server = MatrixMockServer::new().await;
+        server.mock_crypto_endpoints_preset().await;
+        let (alice, _bob) = server.set_up_alice_and_bob_for_encryption().await;
+        server.mock_send_to_device().ok().mount().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, _rx) = ctx_with_client(dir.path(), Some(alice.clone()));
+        let flows = Flows::default();
+        watch(&flows, &ctx).await;
+        sync_with(
+            &server,
+            &alice,
+            vec![to_device_request(BOB, "$stale", ms_ago(Duration::ZERO))],
+            vec![],
+        )
+        .await;
+        let user = matrix_sdk::ruma::UserId::parse(BOB).unwrap();
+        let stale = alice
+            .encryption()
+            .get_verification_request(&user, "$stale")
+            .await
+            .unwrap();
+        assert!(!stale.is_cancelled());
+
+        cancel_stale(&alice, &flows.trackers, BOB).await;
+
+        assert!(stale.is_cancelled());
+        // Another user's flows are left alone.
+        assert!(flows.trackers.of_user(ALICE).is_empty());
+    }
+
+    #[tokio::test]
+    async fn cancel_stale_forgets_ended_flows() {
+        let server = MatrixMockServer::new().await;
+        server.mock_crypto_endpoints_preset().await;
+        let (alice, _bob) = server.set_up_alice_and_bob_for_encryption().await;
+        let flows = Flows::default();
+        let gone = VerificationFlow {
+            user: UserId::from(BOB),
+            flow_id: "$gone".to_owned(),
+        };
+        flows.trackers.insert(&gone);
+
+        cancel_stale(&alice, &flows.trackers, BOB).await;
+
+        assert!(flows.trackers.of_user(BOB).is_empty());
     }
 }
