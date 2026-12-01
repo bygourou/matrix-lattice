@@ -1,0 +1,7 @@
+#!/bin/sh
+# rustc wrapper set by tools/cargo: sccache with the environment its cache was built with.
+# sccache 0.19 aborts when CARGO_INCREMENTAL=1 (or CARGO_BUILD_INCREMENTAL=1) is in its
+# environment and hashes every CARGO_* variable into its keys, so it always gets
+# CARGO_INCREMENTAL=0 here. Cargo has already read the real value: workspace crates are
+# compiled incrementally (sccache passes them through uncached), dependencies stay cache hits.
+exec env -u CARGO_BUILD_INCREMENTAL CARGO_INCREMENTAL=0 sccache "$@"

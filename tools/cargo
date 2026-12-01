@@ -12,7 +12,7 @@
 # All builds share one systemd slice whose memory cap (LATTICE_BUILD_TOTAL_MEM, 10G) holds
 # for every slot together: if two builds outgrow it, one is killed (exit 137), never the machine.
 # Env: LATTICE_BUILD_SLOTS (2), LATTICE_BUILD_JOBS (8), LATTICE_BUILD_MEM (8G per build),
-#      LATTICE_BUILD_CPU (800% = 8 cores, applied with systemd),
+#      LATTICE_BUILD_CPU (800% = 8 cores, applied with systemd), LATTICE_INCREMENTAL (1; 0 = off),
 #      LATTICE_LOCK_WAIT (540, stays under the 600 s Bash tool limit),
 #      LATTICE_BUILD_TIMEOUT (1800 s per command, 3600 s for --exec which covers a whole check).
 set -uo pipefail
@@ -80,8 +80,14 @@ if [ "${LATTICE_SLOT_HELD:-}" != 1 ]; then
 fi
 export LATTICE_SLOT_HELD=1
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${LATTICE_BUILD_JOBS:-8}}
-# Incremental data grew to 10-15 GB per worktree and sccache can't use it (D13).
-export CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}
+# Incremental compilation: cargo applies it to workspace crates only (dependencies stay sccache
+# hits); a one-file edit then rebuilds core/ui in ~1/3 of the time. tools/sccache-wrap keeps
+# CARGO_INCREMENTAL away from sccache (it aborts on =1 and hashes CARGO_* into its keys).
+# Cost: ~4 GB of target/debug/incremental per crate checked. LATTICE_INCREMENTAL=0 turns it off.
+if [ -z "${CARGO_INCREMENTAL:-}" ]; then
+  if [ "${LATTICE_INCREMENTAL:-1}" = 0 ]; then export CARGO_INCREMENTAL=0; else export CARGO_INCREMENTAL=1; fi
+fi
+export RUSTC_WRAPPER=${RUSTC_WRAPPER-$(cd "$(dirname "$0")" && pwd)/sccache-wrap}
 # mold and the test harness otherwise use every core, whatever the job count.
 export MOLD_JOBS=${MOLD_JOBS:-1} RUST_TEST_THREADS=${RUST_TEST_THREADS:-4}
 # livekit's webrtc-sys needs clang >= 21 (W8); `calls` is on by default (D32), so every build.
