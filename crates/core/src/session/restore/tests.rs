@@ -7,7 +7,8 @@ use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::*;
-use crate::api::{ErrorKind, RequestId, SessionCmd};
+use crate::api::rooms::SyncStatus;
+use crate::api::{ErrorKind, RequestId, RoomsEvt, SessionCmd};
 use crate::ctx::AreaHandler;
 use crate::ports::{AccountSlot, CoreConfig, SecretStore};
 use crate::session::SessionHandler;
@@ -539,6 +540,111 @@ async fn tokens_refreshed_are_persisted_to_keyring() {
     shut_down(&ctx);
 }
 
+/// Restores a session that has a refresh token, whose `whoami` answers 200 once (the restore),
+/// then `status`/`body`; the refresh succeeds, as MAS does when only the access token is revoked.
+async fn restored_then_rejected(
+    ctx: &CoreCtx,
+    rx: &mut broadcast::Receiver<Event>,
+    status: u16,
+    body: Value,
+) -> MatrixMockServer {
+    let server = bare_server().await;
+    Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/account/whoami"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "user_id": USER,
+            "device_id": DEVICE,
+        })))
+        .up_to_n_times(1)
+        .mount(server.server())
+        .await;
+    mock_whoami(&server, status, body).await;
+    Mock::given(method("POST"))
+        .and(path("/_matrix/client/v3/refresh"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "new-token",
+            "refresh_token": "new-refresh",
+        })))
+        .mount(server.server())
+        .await;
+    seed_saved(
+        ctx,
+        SavedSession {
+            refresh_token: Some("old-refresh".to_owned()),
+            ..saved_session(&server.server().uri())
+        },
+    )
+    .await;
+    restore(ctx, RequestId::next()).await;
+    answer(rx).await;
+    assert!(ctx.client().is_some(), "not restored");
+    server
+}
+
+#[tokio::test]
+async fn degraded_sync_with_token_rejected_after_refresh_signs_out() {
+    // The refresh works, the retried request is rejected again: the SDK broadcasts nothing.
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut rx) = ctx_with(test_util::test_config(dir.path()));
+    let _server = restored_then_rejected(&ctx, &mut rx, 401, unknown_token_body(false)).await;
+
+    ctx.emit(Event::Rooms(RoomsEvt::SyncState(SyncStatus::Offline)));
+
+    let got = await_event(&mut rx, TIMEOUT, |evt| {
+        matches!(evt, Event::Session(SessionEvt::LoggedOut { request: None }))
+    })
+    .await;
+    assert!(got.is_some(), "no LoggedOut event");
+    assert!(ctx.client().is_none());
+    assert_eq!(store::load_all(&ctx).await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn degraded_sync_with_soft_logout_after_refresh_offers_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut rx) = ctx_with(test_util::test_config(dir.path()));
+    let _server = restored_then_rejected(&ctx, &mut rx, 401, unknown_token_body(true)).await;
+
+    ctx.emit(Event::Rooms(RoomsEvt::SyncState(SyncStatus::Error {
+        message: "401".to_owned(),
+        retry_in_ms: None,
+    })));
+
+    let got = await_event(&mut rx, TIMEOUT, |evt| {
+        matches!(
+            evt,
+            Event::Session(SessionEvt::SoftLogout { request: None, .. })
+        )
+    })
+    .await;
+    assert!(got.is_some(), "no SoftLogout event");
+    assert!(ctx.client().is_none());
+    assert_eq!(store::load_all(&ctx).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn degraded_sync_with_server_error_keeps_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut rx) = ctx_with(test_util::test_config(dir.path()));
+    let _server = restored_then_rejected(
+        &ctx,
+        &mut rx,
+        503,
+        json!({ "errcode": "M_UNKNOWN", "error": "down" }),
+    )
+    .await;
+
+    ctx.emit(Event::Rooms(RoomsEvt::SyncState(SyncStatus::Offline)));
+
+    let got = await_event(&mut rx, Duration::from_millis(500), |evt| {
+        matches!(evt, Event::Session(_))
+    })
+    .await;
+    assert!(got.is_none(), "{got:?}");
+    assert!(ctx.client().is_some());
+    shut_down(&ctx);
+}
+
 #[tokio::test]
 async fn lagged_receiver_repersists_the_current_tokens() {
     let server = server_with_login().await;
@@ -566,7 +672,14 @@ async fn lagged_receiver_repersists_the_current_tokens() {
     tx.send(SessionChange::UnknownToken(rejection(true)))
         .unwrap();
 
-    run(ctx.clone(), client, changes, SessionLock::default()).await;
+    run(
+        ctx.clone(),
+        client,
+        changes,
+        ctx.subscribe_events(),
+        SessionLock::default(),
+    )
+    .await;
 
     let saved = store::read_session(&ctx, &user).await.unwrap().unwrap();
     assert_eq!(saved.access_token, fresh.access_token);

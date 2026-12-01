@@ -75,9 +75,15 @@ PRESETS = {
     # proxied), so the rejection shows on the retry.
     "revoked": {"down": False, "rules": [
         {"prefix": "/_matrix/client/v3", "error_rate": 1.0, "error_status": [401],
+         "error_errcode": "M_UNKNOWN_TOKEN", "soft_logout": False},
+        # sliding sync lives under /unstable (not /v3)
+        {"prefix": "/_matrix/client/unstable", "error_rate": 1.0, "error_status": [401],
          "error_errcode": "M_UNKNOWN_TOKEN", "soft_logout": False}]},
     "revoked-soft": {"down": False, "rules": [
         {"prefix": "/_matrix/client/v3", "error_rate": 1.0, "error_status": [401],
+         "error_errcode": "M_UNKNOWN_TOKEN", "soft_logout": True},
+        # sliding sync lives under /unstable (not /v3)
+        {"prefix": "/_matrix/client/unstable", "error_rate": 1.0, "error_status": [401],
          "error_errcode": "M_UNKNOWN_TOKEN", "soft_logout": True}]},
     # Media paths the SDK uses: /_matrix/media/{v3,v1}/{upload,create,download,thumbnail,...} (also
     # the resumable upload PUT) and the authenticated /_matrix/client/v1/media/{download,thumbnail}.

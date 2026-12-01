@@ -70,7 +70,7 @@ impl State {
                 None => self.own_row(item, event, room, ext, ctx, &tokens),
                 Some(run) if run.first == item.id => {
                     let open = self.expanded.contains(&item.id);
-                    let header = summary::header(run, open, &tokens);
+                    let header = summary::header(run, open, &self.member_names, &tokens);
                     if open {
                         column![header, self.own_row(item, event, room, ext, ctx, &tokens)].into()
                     } else {
@@ -113,6 +113,7 @@ impl State {
                     continuation: self.continuations.contains(&item.id),
                     hovered: self.hovered.as_ref() == Some(&item.id),
                     thread_link: !self.thread_view,
+                    waiting: self.waiting.contains(&event.key),
                 };
                 let mut body: Element<'a, Message> = match notice {
                     Some((line, _)) => text(line)

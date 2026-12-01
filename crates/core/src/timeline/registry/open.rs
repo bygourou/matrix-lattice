@@ -98,10 +98,15 @@ pub(in crate::timeline) fn hides_call_signalling(event_type: &str) -> bool {
     )
 }
 
-/// Whether `event_type` is a legacy call outcome the SDK hides by default (a decline, or an end
-/// with or without a timeout). The timeline keeps it so that it shows as a call notice.
+/// Whether `event_type` is a legacy call outcome the SDK hides by default (an answer, a decline,
+/// or an end with or without a timeout). The timeline keeps it so that it shows as a call notice.
+/// The answer is kept for the tiles to know the call was taken (they draw no row for it): without
+/// it a hangup after a connected call read as a caller's cancel.
 pub(in crate::timeline) fn shows_call_outcome(event_type: &str) -> bool {
-    matches!(event_type, "m.call.reject" | "m.call.hangup")
+    matches!(
+        event_type,
+        "m.call.answer" | "m.call.reject" | "m.call.hangup"
+    )
 }
 
 /// Builds a timeline of `sdk_room` with the SDK focus `focus`. Undecryptable events are

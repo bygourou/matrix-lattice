@@ -429,6 +429,7 @@ mod tests {
     fn leave_confirm_asks_before_leaving() {
         let out = dump("leave_confirm");
         assert!(out.contains("Leave Work?"), "{out}");
+        assert!(out.contains("You stay in the rooms you joined"), "{out}");
         assert!(out.contains("Cancel"), "{out}");
     }
 

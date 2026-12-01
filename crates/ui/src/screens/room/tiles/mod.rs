@@ -119,6 +119,9 @@ pub struct State {
     /// The upload of the attachments being sent, by local echo: bytes sent (never more than the
     /// total) and bytes total.
     uploads: HashMap<EventKey, (u64, u64)>,
+    /// The own echoes still sending behind an earlier own echo that failed: the send queue of
+    /// the room does not send them before that one is retried or cancelled.
+    waiting: HashSet<EventKey>,
     /// The votes of the user sent and not yet shown by their polls, by poll. Kept until the
     /// poll shows the choice sent, or until the core answers with an error. Reset by `clear`.
     votes: HashMap<EventKey, poll::Pending>,
@@ -249,7 +252,8 @@ fn live_ends(items: &[TimelineItem], now_ms: u64) -> Vec<u64> {
 /// a join or a leave of the user, a display name or avatar change, a removed message. A kick
 /// is always shown. A removed message that has a thread stays, as its thread still shows it.
 /// The space relations (`m.space.child`, `m.space.parent`) are always hidden: they are state of
-/// the space tree, and element-web draws no row for them.
+/// the space tree, and element-web draws no row for them. A call answer is kept in the timeline
+/// for the call lines (see `calls`) but draws no row either.
 fn hidden_by(item: &TimelineItem, prefs: &DisplayPrefs) -> bool {
     let TimelineItemKind::Event(event) = &item.kind else {
         return false;
@@ -277,6 +281,7 @@ fn hidden_by(item: &TimelineItem, prefs: &DisplayPrefs) -> bool {
                 || (change.avatar.is_some() && !prefs.show_avatar_changes)
         }
         TimelineContent::Redacted => !prefs.show_redactions && event.thread_summary.is_none(),
+        TimelineContent::Call { notice, .. } => *notice == CallNotice::Answered,
         TimelineContent::State(StateChange::Other(event_type))
         | TimelineContent::Invalid { event_type, .. }
         | TimelineContent::Unsupported {
@@ -783,7 +788,7 @@ fn notice_text(
         TimelineContent::UnableToDecrypt { reason, cause } => notice::utd(cause, reason),
         TimelineContent::Membership(_)
         | TimelineContent::ProfileChange(_)
-        | TimelineContent::State(_) => (state::line(event), state::detail(event)),
+        | TimelineContent::State(_) => (state::line(event, names), state::detail(event)),
         TimelineContent::Call { notice, .. } => (call_line(event, *notice), None),
         TimelineContent::Unsupported { description } => {
             (t!("w6-tile-unsupported"), notice::detail_of(description))

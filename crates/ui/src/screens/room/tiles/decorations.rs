@@ -14,7 +14,8 @@ use iced::widget::{column, container, image, progress_bar, row, space};
 use iced::{Alignment, Border, Color, Element, Length};
 use lattice_core::api::crypto::{EventShield, ShieldReason};
 use lattice_core::api::timeline::{
-    EventItem, EventKey, ReactionGroup, ReplyPreview, SendState, ThreadSummary, TimelineCmd,
+    EventItem, EventKey, MessageContent, MessageKind, ReactionGroup, ReplyPreview, SendState,
+    ThreadSummary, TimelineCmd, TimelineContent,
 };
 use lattice_core::api::{Command, EventId, RequestId, RoomId, UserId};
 
@@ -203,7 +204,8 @@ fn shield_text(reason: ShieldReason) -> String {
 }
 
 /// The reactions row, the send status, the thread link and the read receipt avatars, drawn
-/// under the body. `upload` is the percent of the attachment being uploaded, if any.
+/// under the body. `upload` is the percent of the attachment being uploaded, if any. `waiting` is
+/// whether the event waits for an earlier message of the room that failed (see [`send_status`]).
 /// `thread_link` is whether the thread summary link is drawn (not in the thread view).
 /// `show_receipts` is whether the read receipt avatars are drawn (the account setting).
 /// `emoji` is the image and the `:shortcode:` of a custom emoji, for the reaction keys that are
@@ -211,6 +213,7 @@ fn shield_text(reason: ShieldReason) -> String {
 pub fn below<'a>(
     event: &EventItem,
     upload: Option<u32>,
+    waiting: bool,
     thread_link: bool,
     show_receipts: bool,
     emoji: &dyn Fn(&str) -> Custom,
@@ -220,8 +223,8 @@ pub fn below<'a>(
     if !event.reactions.is_empty() {
         lines.push(reactions(&event.key, &event.reactions, emoji, tokens));
     }
-    if let Some(line) =
-        visible_send_state(event).and_then(|state| send_status(event, state, upload, tokens))
+    if let Some(line) = visible_send_state(event)
+        .and_then(|state| send_status(event, state, upload, waiting, tokens))
     {
         lines.push(line);
     }
@@ -431,32 +434,38 @@ fn visible_send_state(event: &EventItem) -> Option<&SendState> {
     }
 }
 
-/// The actions of a failed send as `(retry, cancel)`: Retry only when the failure is
-/// recoverable (network, rate limit), Cancel always.
-pub fn failed_actions(recoverable: bool) -> (bool, bool) {
-    (recoverable, true)
+/// The actions of a failed send as `(retry, cancel)`: both always. A failure the SDK calls
+/// unrecoverable (a refused or unauthorised request) blocks every later message of the room until
+/// it is retried or cancelled, so Retry must stay: it is how the rest goes out, in order.
+pub fn failed_actions() -> (bool, bool) {
+    (true, true)
 }
 
 /// The send status line: "Sending…", the upload of an attachment with its progress and Cancel,
-/// or "Failed to send" with Retry and Cancel.
+/// or "Failed to send" with Retry and Cancel. A message still sending while `waiting` for an
+/// earlier failed one says so, instead of a "Sending…" that never ends.
 fn send_status<'a>(
     event: &EventItem,
     state: &SendState,
     upload: Option<u32>,
+    waiting: bool,
     tokens: &Tokens,
 ) -> Option<Element<'a, app::Message>> {
     match state {
-        SendState::Sending => Some(match upload {
+        // An attachment shows its Cancel from the moment it is sent, before the first progress
+        // update (the thumbnail upload, a slow start): the progress then reads 0%.
+        SendState::Sending => Some(match upload.or(is_attachment(event).then_some(0)) {
             Some(progress) => uploading_row(event, progress, tokens),
+            None if waiting => text(t!("rel-qa3-send-waiting"))
+                .size(tokens.font.size_body_xs)
+                .color(tokens.colors.text_secondary)
+                .into(),
             None => text(t!("w6-deco-sending"))
                 .size(tokens.font.size_body_xs)
                 .color(tokens.colors.text_secondary)
                 .into(),
         }),
-        SendState::Failed {
-            reason,
-            recoverable,
-        } => {
+        SendState::Failed { reason, .. } => {
             // The size of the links beside it, so the line reads as one.
             let failed = text(t!("w6-deco-failed"))
                 .size(tokens.font.size_body_md)
@@ -466,7 +475,7 @@ fn send_status<'a>(
             } else {
                 tooltip::tooltip(failed, reason, Position::Top)
             };
-            let (retry, cancel) = failed_actions(*recoverable);
+            let (retry, cancel) = failed_actions();
             let mut line: Vec<Element<'a, app::Message>> = vec![failed];
             if retry {
                 line.push(
@@ -495,6 +504,22 @@ fn send_status<'a>(
         }
         SendState::Sent => None,
     }
+}
+
+/// Whether the event is an attachment (a picture, a file, a sound, a voice message or a video),
+/// which uploads before it is sent.
+fn is_attachment(event: &EventItem) -> bool {
+    matches!(
+        &event.content,
+        TimelineContent::Message(MessageContent {
+            kind: MessageKind::Image(_)
+                | MessageKind::File(_)
+                | MessageKind::Audio(_)
+                | MessageKind::Voice(_)
+                | MessageKind::Video(_),
+            ..
+        })
+    )
 }
 
 /// The upload of an attachment: a progress bar at `percent` (0 to 100), and Cancel.
@@ -666,9 +691,7 @@ pub fn receipt_overflow(count: usize) -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::timeline::{
-        MessageContent, MessageKind, ReplyDetails, ThreadSummary, TimelineContent, TimelineItemKind,
-    };
+    use lattice_core::api::timeline::{ReplyDetails, TimelineItemKind};
 
     use super::super::testing::item;
     use super::*;
@@ -765,8 +788,7 @@ mod tests {
 
     #[test]
     fn failed_unrecoverable_offers_no_retry() {
-        assert_eq!(failed_actions(true), (true, true));
-        assert_eq!(failed_actions(false), (false, true));
+        assert_eq!(failed_actions(), (true, true));
     }
 
     #[test]
@@ -933,15 +955,14 @@ mod tests {
         }
     }
 
-    #[test]
-    fn uploading_row_has_a_cancel_control() {
+    /// The accessible labels of the send status line of `event` sending, with `upload` progress.
+    fn status_labels(event: &EventItem, upload: Option<u32>) -> Vec<String> {
         use iced::advanced::renderer::Headless;
         use iced_test::runtime::user_interface::{Cache, UserInterface};
 
         let tokens = Tokens::light();
-        let event = event_with(|event| event.send_state = Some(SendState::Sending));
         let row =
-            send_status(&event, &SendState::Sending, Some(40), &tokens).expect("an uploading row");
+            send_status(event, &SendState::Sending, upload, false, &tokens).expect("a status row");
         let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
@@ -956,6 +977,59 @@ mod tests {
         );
         let mut names = Names::default();
         ui.operate(&renderer, &mut names);
-        assert!(names.0.contains(&t!("rel-uxb-upload-cancel")));
+        names.0
+    }
+
+    /// A sending echo of a picture, a file, a sound, a voice message or a video.
+    fn attachment_echo(kind: MessageKind) -> EventItem {
+        event_with(|event| {
+            event.send_state = Some(SendState::Sending);
+            event.content = TimelineContent::Message(MessageContent {
+                body: "photo.png".to_owned(),
+                formatted_html: None,
+                kind,
+            });
+        })
+    }
+
+    #[test]
+    fn uploading_row_has_a_cancel_control() {
+        let event = event_with(|event| event.send_state = Some(SendState::Sending));
+        assert!(status_labels(&event, Some(40)).contains(&t!("rel-uxb-upload-cancel")));
+    }
+
+    #[test]
+    fn attachment_without_progress_has_a_cancel_control() {
+        let media = || lattice_core::api::media::MediaRef {
+            uri: lattice_core::api::MxcUri::from("mxc://x/a"),
+            source_json: "{}".to_owned(),
+        };
+        let file = || lattice_core::api::timeline::FileInfo {
+            source: media(),
+            filename: None,
+            size: None,
+            mimetype: None,
+        };
+        let image = MessageKind::Image(lattice_core::api::timeline::ImageInfo {
+            source: media(),
+            thumbnail: None,
+            width: None,
+            height: None,
+            blurhash: None,
+            mimetype: None,
+        });
+        for kind in [image, MessageKind::File(file()), MessageKind::Audio(file())] {
+            let event = attachment_echo(kind);
+            assert!(
+                status_labels(&event, None).contains(&t!("rel-uxb-upload-cancel")),
+                "{event:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sending_text_has_no_upload_cancel() {
+        let event = event_with(|event| event.send_state = Some(SendState::Sending));
+        assert!(!status_labels(&event, None).contains(&t!("rel-uxb-upload-cancel")));
     }
 }

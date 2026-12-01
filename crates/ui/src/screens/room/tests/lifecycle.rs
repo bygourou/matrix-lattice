@@ -484,6 +484,101 @@ fn set_summary_ignores_other_rooms() {
     assert!(state.timeline_room().is_some());
 }
 
+/// The removal answer the core gives for the request `command` carries.
+fn removal_answer(command: &Command, banned: bool) -> Event {
+    let Command::Rooms(RoomsCmd::GetRemoval { request, room }) = command else {
+        panic!("not a removal request: {command:?}");
+    };
+    Event::Rooms(RoomsEvt::Removal {
+        request: *request,
+        room: room.clone(),
+        removal: Some(lattice_core::api::rooms::Removal {
+            banned,
+            actor: UserId::from("@spra:lattice.test"),
+            actor_name: "spra".to_owned(),
+            reason: Some("spam".to_owned()),
+        }),
+    })
+}
+
+#[test]
+fn joined_room_dropped_from_the_list_shows_the_removal() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    state.take_outbox();
+    // A kick: the room leaves the list, no `Left` summary ever arrives.
+    state.on_missing_from_list();
+    let outbox = state.take_outbox();
+    let [ask] = outbox.as_slice() else {
+        panic!("one removal request, got {outbox:?}");
+    };
+    let _ = state.on_event(&removal_answer(ask, false));
+    assert_eq!(
+        state.room.as_ref().map(|room| room.membership),
+        Some(Membership::Left),
+        "the open room is shown as left: the invite screen, no composer"
+    );
+    assert!(state.timeline_room().is_none());
+    assert!(
+        state
+            .take_outbox()
+            .iter()
+            .any(|command| matches!(command, Command::Timeline(TimelineCmd::Close { .. })))
+    );
+}
+
+#[test]
+fn a_ban_while_open_shows_banned() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    state.take_outbox();
+    state.on_missing_from_list();
+    let ask = state.take_outbox().remove(0);
+    let _ = state.on_event(&removal_answer(&ask, true));
+    assert_eq!(
+        state.room.as_ref().map(|room| room.membership),
+        Some(Membership::Banned)
+    );
+}
+
+#[test]
+fn room_missing_from_the_list_but_still_joined_stays_open() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    state.take_outbox();
+    // A scope or filter change drops the room from the list: the core answers "nobody".
+    state.on_missing_from_list();
+    let Some(Command::Rooms(RoomsCmd::GetRemoval { request, room })) =
+        state.take_outbox().into_iter().next()
+    else {
+        panic!("a removal request");
+    };
+    let _ = state.on_event(&Event::Rooms(RoomsEvt::Removal {
+        request,
+        room,
+        removal: None,
+    }));
+    assert_eq!(
+        state.room.as_ref().map(|room| room.membership),
+        Some(Membership::Joined)
+    );
+    assert!(state.timeline_room().is_some());
+}
+
+#[test]
+fn missing_from_the_list_is_probed_once_until_listed_again() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    state.take_outbox();
+    state.on_missing_from_list();
+    state.on_missing_from_list();
+    assert_eq!(state.take_outbox().len(), 1);
+    state.set_summary(joined("!design:lattice.test"));
+    state.take_outbox();
+    state.on_missing_from_list();
+    assert_eq!(state.take_outbox().len(), 1);
+}
+
 #[test]
 fn invited_to_joined_watches_typing() {
     let mut state = State::default();

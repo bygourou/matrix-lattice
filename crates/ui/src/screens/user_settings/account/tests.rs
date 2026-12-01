@@ -576,6 +576,19 @@ fn save_name_is_refused_when_unchanged() {
 }
 
 #[test]
+fn save_name_is_refused_when_blank() {
+    for blank in ["", "   "] {
+        let (mut state, _) = loaded();
+        let mut outbox = Vec::new();
+        let _ = state.update(Message::NameDraft(blank.to_owned()), &mut outbox);
+
+        let _ = state.update(Message::SaveName, &mut outbox);
+
+        assert!(outbox.is_empty(), "no request for {blank:?}");
+    }
+}
+
+#[test]
 fn threepids_reload_failure_keeps_list() {
     let (mut state, _) = loaded();
     let mut outbox = Vec::new();

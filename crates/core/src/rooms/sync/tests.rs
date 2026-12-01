@@ -30,6 +30,9 @@ struct Harness {
     /// Whether the fake homeserver answers the probes, and how many were sent.
     up: Arc<std::sync::atomic::AtomicBool>,
     probes: Arc<std::sync::atomic::AtomicUsize>,
+    /// How late (ms) the fake homeserver answers a probe; from `PROBE_TIMEOUT` on, the probe
+    /// times out instead, as the real one does.
+    delay_ms: Arc<std::sync::atomic::AtomicU64>,
     gone: Option<tokio::sync::oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -52,6 +55,8 @@ fn harness() -> Harness {
     let up = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let probes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (answers, sent) = (Arc::clone(&up), Arc::clone(&probes));
+    let delay_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let late = Arc::clone(&delay_ms);
     let task = tokio::spawn(run_status(
         from_channel(phases_rx),
         from_channel(beats_rx),
@@ -64,7 +69,18 @@ fn harness() -> Harness {
         },
         move || {
             sent.fetch_add(1, Ordering::SeqCst);
-            std::future::ready(answers.load(Ordering::SeqCst))
+            let (answers, late) = (Arc::clone(&answers), Arc::clone(&late));
+            async move {
+                let delay = Duration::from_millis(late.load(Ordering::SeqCst));
+                if delay >= PROBE_TIMEOUT {
+                    tokio::time::sleep(PROBE_TIMEOUT).await;
+                    return false;
+                }
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
+                answers.load(Ordering::SeqCst)
+            }
         },
         move |status| {
             let _ = out.send(status);
@@ -78,6 +94,7 @@ fn harness() -> Harness {
         restarts,
         up,
         probes,
+        delay_ms,
         gone: Some(gone),
         task,
     }
@@ -251,14 +268,15 @@ impl Harness {
 }
 
 #[tokio::test(start_paused = true)]
-async fn offline_is_published_after_ten_seconds_of_failed_probes_and_cleared_by_the_first_answer() {
+async fn offline_is_published_after_five_seconds_of_failed_probes_and_cleared_by_the_first_answer()
+{
     let mut h = harness();
     h.healthy().await;
 
     h.up.store(false, Ordering::SeqCst);
     let cut = Instant::now();
     h.phases.send(Phase::Error("down".to_owned())).unwrap();
-    // Nothing for 9 s: the first probes fail, and a failure is not shown yet.
+    // Nothing before OFFLINE_AFTER: the first probes fail, and a failure is not shown yet.
     h.pass(OFFLINE_AFTER - Duration::from_secs(1)).await;
     assert!(h.quiet().await);
     assert_eq!(h.next().await, SyncStatus::Offline);
@@ -278,45 +296,149 @@ async fn offline_is_published_after_ten_seconds_of_failed_probes_and_cleared_by_
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_outage_that_ends_before_ten_seconds_never_flashes() {
+async fn an_outage_that_ends_before_the_offline_delay_never_flashes() {
     let mut h = harness();
     h.healthy().await;
 
     h.up.store(false, Ordering::SeqCst);
     h.phases.send(Phase::Error("blip".to_owned())).unwrap();
-    h.pass(OFFLINE_AFTER - Duration::from_secs(4)).await;
+    h.pass(OFFLINE_AFTER - Duration::from_secs(3)).await;
     assert!(h.quiet().await);
     h.up.store(true, Ordering::SeqCst);
     h.pass(PROBE_EVERY + Duration::from_millis(1)).await;
     h.beats.send(()).unwrap();
     assert!(h.quiet().await);
 
-    // Nothing is published later, and the probing stopped with the answer: the only probe
-    // left is the one of the quiet stretch after the response.
+    // Nothing is published later; the quiet stretch after the response is probed at the
+    // pace of SILENT_AFTER, then QUIET_PROBE_EVERY (at 4, 9 and 14 s).
     let sent = h.probes_sent();
-    h.pass(OFFLINE_AFTER * 3).await;
+    h.pass(Duration::from_secs(15)).await;
     assert!(h.quiet().await);
-    assert_eq!(h.probes_sent(), sent + 1);
+    assert_eq!(h.probes_sent(), sent + 3);
+}
+
+/// R5: a cut whose probes fail at once shows `Offline` within ~10 s; the probes need two
+/// failures (a single slow request is not an outage), the timeout is above the slowest answer
+/// of the `slow` preset (5 s), and a probe that answers clears it within ~2 s.
+#[test]
+fn offline_delays_meet_the_ten_second_target() {
+    assert!(SILENT_AFTER + OFFLINE_AFTER <= Duration::from_secs(10));
+    assert!(QUIET_PROBE_EVERY + OFFLINE_AFTER <= Duration::from_secs(10));
+    assert!(PROBE_TIMEOUT > Duration::from_secs(5));
+    assert!(PROBE_EVERY <= Duration::from_secs(2));
+}
+
+/// G5: an idle long poll of the `slow` preset lasts 32-35 s, 40 s and a bit when an expired
+/// token makes the SDK send it again (observed live: 40.1 s): that is no stall.
+#[test]
+fn the_stall_margin_covers_a_slow_long_poll_with_a_token_refresh() {
+    assert!(STALL_AFTER >= Duration::from_secs(30 + 5 + 5 + 5));
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_quiet_healthy_sync_is_probed_once_per_quiet_stretch_and_publishes_nothing() {
+async fn a_probe_that_times_out_once_then_answers_never_publishes_offline() {
+    let mut h = harness();
+    h.healthy().await;
+
+    // The first probe (at SILENT_AFTER) hangs until its timeout, the next ones answer.
+    h.delay_ms
+        .store(PROBE_TIMEOUT.as_millis() as u64, Ordering::SeqCst);
+    h.pass(SILENT_AFTER + Duration::from_secs(1)).await;
+    h.delay_ms.store(0, Ordering::SeqCst);
+    // Far past the window a single failure used to need (OFFLINE_AFTER from its start).
+    h.pass(PROBE_TIMEOUT + OFFLINE_AFTER * 3).await;
+    assert!(h.quiet().await);
+    assert!(h.probes_sent() >= 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_failed_probe_alone_never_publishes_offline_however_long_it_took() {
+    let mut h = harness();
+    h.healthy().await;
+    h.up.store(false, Ordering::SeqCst);
+    h.delay_ms
+        .store(PROBE_TIMEOUT.as_millis() as u64, Ordering::SeqCst);
+    h.phases.send(Phase::Error("down".to_owned())).unwrap();
+
+    // First probe fails at PROBE_TIMEOUT, the window then runs OFFLINE_AFTER from there, but
+    // the second probe has not ended: nothing yet.
+    h.pass(PROBE_TIMEOUT + OFFLINE_AFTER).await;
+    assert!(h.quiet().await);
+    // The second probe ends at PROBE_EVERY + 2 * PROBE_TIMEOUT: now it is an outage.
+    assert_eq!(h.next().await, SyncStatus::Offline);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_answering_two_to_five_seconds_late_never_publishes_offline() {
+    let mut h = harness();
+    h.healthy().await;
+
+    // The `slow` preset: every request delayed 2-5 s, still answered. Both for the silence
+    // probes and for the probes of a failing sync.
+    for (round, delay) in [2_000, 3_500, 5_000, 2_500, 4_500].into_iter().enumerate() {
+        h.delay_ms.store(delay, Ordering::SeqCst);
+        if round % 2 == 0 {
+            h.phases.send(Phase::Error("slow".to_owned())).unwrap();
+            h.pass(Duration::from_secs(2)).await;
+            h.phases.send(Phase::Running).unwrap();
+            h.beats.send(()).unwrap();
+        }
+        h.pass(SILENT_AFTER + OFFLINE_AFTER * 2).await;
+        assert!(h.quiet().await, "round {round}");
+        h.beats.send(()).unwrap();
+        assert!(h.quiet().await, "round {round}");
+    }
+    assert!(h.probes_sent() >= 5);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quiet_healthy_sync_is_probed_all_along_the_quiet_stretch_and_publishes_nothing() {
     let mut h = harness();
     h.healthy().await;
     let sent = h.probes_sent();
 
-    // An idle long poll: nothing for 30 s. One probe, at 15 s, which answers.
+    // An idle long poll: nothing for 30 s. A probe at SILENT_AFTER, then one every
+    // QUIET_PROBE_EVERY after its answer; all answer.
     h.pass(SILENT_AFTER - Duration::from_secs(1)).await;
     assert_eq!(h.probes_sent(), sent);
-    h.pass(Duration::from_secs(16)).await;
+    h.pass(Duration::from_secs(2)).await;
     assert_eq!(h.probes_sent(), sent + 1);
+    h.pass(QUIET_PROBE_EVERY).await;
+    assert_eq!(h.probes_sent(), sent + 2);
+    h.pass(Duration::from_secs(20)).await;
+    assert_eq!(h.probes_sent(), sent + 6);
     assert!(h.quiet().await);
 
     // The response ends the stretch; the next one is probed again.
     h.beats.send(()).unwrap();
     h.pass(SILENT_AFTER + Duration::from_secs(1)).await;
-    assert_eq!(h.probes_sent(), sent + 2);
+    assert_eq!(h.probes_sent(), sent + 7);
     assert!(h.quiet().await);
+}
+
+/// G4: live, a cut after the first silence probe of the stretch had answered was seen only when
+/// the long poll ended (up to 30 s later): the probing had stopped. Wherever in a 30 s quiet
+/// stretch the cut falls, `Offline` shows within 10 s of it.
+#[tokio::test(start_paused = true)]
+async fn a_cut_anywhere_in_the_quiet_stretch_shows_offline_within_ten_seconds() {
+    for cut_at in [0, 1, 3, 4, 5, 6, 8, 9, 10, 13, 14, 15, 19, 24, 29] {
+        let mut h = harness();
+        h.healthy().await;
+
+        h.pass(Duration::from_secs(cut_at)).await;
+        h.up.store(false, Ordering::SeqCst);
+        let cut = Instant::now();
+        assert_eq!(h.next().await, SyncStatus::Offline, "cut at {cut_at}");
+        assert!(
+            cut.elapsed() <= Duration::from_secs(10),
+            "cut at {cut_at}: offline after {:?}",
+            cut.elapsed()
+        );
+        // The long poll ending with an error later changes nothing.
+        h.phases.send(Phase::Error("reset".to_owned())).unwrap();
+        h.pass(Duration::from_secs(3)).await;
+        assert!(h.quiet().await, "cut at {cut_at}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -326,10 +448,11 @@ async fn a_cut_network_is_found_while_the_long_poll_is_still_pending() {
 
     // The poll in flight neither answers nor fails: no phase, no response.
     let last_response = Instant::now();
-    h.pass(Duration::from_secs(5)).await;
+    h.pass(SILENT_AFTER - Duration::from_secs(2)).await;
     h.up.store(false, Ordering::SeqCst);
     assert_eq!(h.next().await, SyncStatus::Offline);
     assert_eq!(last_response.elapsed(), SILENT_AFTER + OFFLINE_AFTER);
+    assert!(last_response.elapsed() <= Duration::from_secs(10));
 
     // Not turned into a stall later, and cleared by the first answer.
     h.pass(STALL_AFTER).await;
@@ -342,14 +465,17 @@ async fn a_cut_network_is_found_while_the_long_poll_is_still_pending() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_response_inside_the_ten_seconds_of_failed_probes_publishes_nothing() {
+async fn a_response_inside_the_offline_delay_of_failed_probes_publishes_nothing() {
     let mut h = harness();
     h.healthy().await;
     h.up.store(false, Ordering::SeqCst);
 
-    // The probes start failing at 15 s; the poll ends at 22 s with an answer: no flash.
-    h.pass(SILENT_AFTER + Duration::from_secs(7)).await;
+    // The probes start failing at SILENT_AFTER; the poll answers before they have failed for
+    // OFFLINE_AFTER: no flash.
+    h.pass(SILENT_AFTER + OFFLINE_AFTER - Duration::from_secs(2))
+        .await;
     h.beats.send(()).unwrap();
+    h.up.store(true, Ordering::SeqCst);
     h.pass(OFFLINE_AFTER * 2).await;
     assert!(h.quiet().await);
 }
@@ -360,8 +486,9 @@ async fn the_answer_of_a_probe_restarts_the_sync_without_waiting_for_the_backoff
     h.healthy().await;
 
     h.up.store(false, Ordering::SeqCst);
-    // Three failed restarts (after 1, 2 and 4 s), then a fourth failure: its retry is 8 s away.
-    for delay in [1, 2, 4] {
+    // Two failed restarts (after 1 and 2 s), then a third failure: its retry is 4 s away, later
+    // than the probes' `Offline`.
+    for delay in [1, 2] {
         h.phases.send(Phase::Error("down".to_owned())).unwrap();
         h.pass(Duration::from_secs(delay) + Duration::from_millis(100))
             .await;
@@ -376,7 +503,7 @@ async fn the_answer_of_a_probe_restarts_the_sync_without_waiting_for_the_backoff
 
     h.up.store(true, Ordering::SeqCst);
     assert_eq!(h.next().await, SyncStatus::Connecting);
-    // Restarted by the probe: the backoff of 8 s had not run out.
+    // Restarted by the probe: the backoff of 4 s had not run out.
     assert_eq!(h.restarts.load(Ordering::SeqCst), restarts + 1);
     // And the next failure starts from the short backoff again.
     h.phases.send(Phase::Error("again".to_owned())).unwrap();
@@ -396,12 +523,12 @@ async fn an_error_the_server_answers_is_an_error_and_a_probe_does_not_clear_it()
     assert!(matches!(h.next().await, SyncStatus::Error { .. }));
     assert_eq!(failed.elapsed(), CONFIRM_AFTER);
 
-    // Probing ended at the first answer: no polling of a server that is there.
+    // A server that answers is probed at the slow pace only (QUIET_PROBE_EVERY), not at the
+    // pace of a failing one (PROBE_EVERY), and nothing is published by it.
     let sent = h.probes_sent();
     h.pass(OFFLINE_AFTER * 3).await;
     assert!(h.quiet().await);
-    assert_eq!(h.probes_sent(), sent);
-    assert_eq!(sent, 1);
+    assert_eq!(h.probes_sent() - sent, 3);
     h.beats.send(()).unwrap();
     assert_eq!(h.next().await, SyncStatus::Running);
 }
@@ -440,7 +567,7 @@ async fn probes_stop_with_the_watch_and_with_a_response() {
     h.beats.send(()).unwrap();
     assert_eq!(h.next().await, SyncStatus::Running);
     let sent = h.probes_sent();
-    h.pass(PROBE_EVERY * 5).await;
+    h.pass(SILENT_AFTER - Duration::from_secs(1)).await;
     assert!(h.quiet().await);
     assert_eq!(h.probes_sent(), sent);
 

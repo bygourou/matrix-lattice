@@ -3,9 +3,12 @@
 //! Each sentence is one Fluent message with the names as arguments (`$actor` first, then
 //! `$user`). Names come from the event only: the target's display name from the membership
 //! event when it has one, else the sender's display name when the sender is the subject, else
-//! the user id.
+//! the display name the tiles know for the user (room members, names seen on earlier events:
+//! a user who left or was removed is no longer a member), else the user id.
 
 use crate::theme::fonts::text;
+use std::collections::HashMap;
+
 use iced::Element;
 use iced::widget::{column, container, row};
 use lattice_core::api::UserId;
@@ -21,18 +24,36 @@ use crate::theme::Tokens;
 /// Name shown for `user` in `event`: the display name of the sender when `user` is the sender
 /// (the only display name the event carries), the user id otherwise.
 pub fn name(event: &EventItem, user: &UserId) -> String {
-    let shown = match &event.sender_name {
-        Some(name) if *user == event.sender => name.clone(),
-        _ => user.as_str().to_owned(),
+    name_in(event, user, &HashMap::new())
+}
+
+/// Like [`name`], with the known display names (by user ID) tried before the user id.
+pub fn name_in(event: &EventItem, user: &UserId, names: &HashMap<String, String>) -> String {
+    let own = event
+        .sender_name
+        .as_deref()
+        .filter(|_| *user == event.sender);
+    resolve_name(own, user, names)
+}
+
+/// The name shown for `user`: `own` (what the row gives), else the known display name, else the
+/// user id.
+pub fn resolve_name(own: Option<&str>, user: &UserId, names: &HashMap<String, String>) -> String {
+    let shown = match own {
+        Some(name) => name,
+        None => names
+            .get(user.as_str())
+            .filter(|name| !name.trim().is_empty())
+            .map_or(user.as_str(), String::as_str),
     };
-    streamer::name(&shown).into_owned()
+    streamer::name(shown).into_owned()
 }
 
 /// The one-line text of a membership, profile or state event. Other contents give an empty
 /// string (they are drawn by their own tile).
-pub fn line(event: &EventItem) -> String {
+pub fn line(event: &EventItem, names: &HashMap<String, String>) -> String {
     match &event.content {
-        TimelineContent::Membership(change) => membership(event, change),
+        TimelineContent::Membership(change) => membership(event, change, names),
         TimelineContent::ProfileChange(change) => profile(event, change),
         TimelineContent::State(change) => state(event, change),
         _ => String::new(),
@@ -54,11 +75,15 @@ pub fn detail(event: &EventItem) -> Option<String> {
 }
 
 /// Name shown for the target of a membership change: its display name from the event when
-/// that is set and not blank, else [`name`].
-pub fn target_name(event: &EventItem, change: &MembershipChange) -> String {
+/// that is set and not blank, else the known display names, else the user id.
+fn target_name_in(
+    event: &EventItem,
+    change: &MembershipChange,
+    names: &HashMap<String, String>,
+) -> String {
     match &change.user_name {
         Some(name) if !name.trim().is_empty() => streamer::name(name).into_owned(),
-        _ => name(event, &change.user),
+        _ => name_in(event, &change.user, names),
     }
 }
 
@@ -81,9 +106,13 @@ pub fn view<'a>(
         .into()
 }
 
-fn membership(event: &EventItem, change: &MembershipChange) -> String {
-    let user = target_name(event, change);
-    let actor = name(event, &event.sender);
+fn membership(
+    event: &EventItem,
+    change: &MembershipChange,
+    names: &HashMap<String, String>,
+) -> String {
+    let user = target_name_in(event, change, names);
+    let actor = name_in(event, &event.sender, names);
     match change.change {
         MembershipKind::Joined => t!("w6-tile-joined-room", user = user),
         MembershipKind::Left => t!("w6-tile-left-room", user = user),
@@ -222,6 +251,11 @@ mod tests {
         }
     }
 
+    /// The line of `event` when no display name is known beyond the event's own.
+    fn line_of(event: &EventItem) -> String {
+        line(event, &HashMap::new())
+    }
+
     fn membership_event(sender: &str, user: &str, kind: MembershipKind) -> EventItem {
         event(
             sender,
@@ -249,9 +283,9 @@ mod tests {
                 }),
             )
         };
-        assert_eq!(line(&invite(Some("Bobby"))), "Alice invited Bobby");
-        assert_eq!(line(&invite(None)), "Alice invited @bob:x");
-        assert_eq!(line(&invite(Some("  "))), "Alice invited @bob:x");
+        assert_eq!(line_of(&invite(Some("Bobby"))), "Alice invited Bobby");
+        assert_eq!(line_of(&invite(None)), "Alice invited @bob:x");
+        assert_eq!(line_of(&invite(Some("  "))), "Alice invited @bob:x");
     }
 
     #[test]
@@ -274,13 +308,13 @@ mod tests {
     #[test]
     fn joined_line_names_the_user() {
         let e = membership_event("@alice:x", "@alice:x", MembershipKind::Joined);
-        assert_eq!(line(&e), "Alice joined the room");
+        assert_eq!(line_of(&e), "Alice joined the room");
     }
 
     #[test]
     fn invite_names_the_sender_then_the_target() {
         let e = membership_event("@alice:x", "@bob:x", MembershipKind::Invited);
-        assert_eq!(line(&e), "Alice invited @bob:x");
+        assert_eq!(line_of(&e), "Alice invited @bob:x");
     }
 
     #[test]
@@ -295,8 +329,18 @@ mod tests {
                 user_name: None,
             }),
         );
-        assert_eq!(line(&e), "Alice removed @bob:x");
+        assert_eq!(line_of(&e), "Alice removed @bob:x");
         assert_eq!(detail(&e).as_deref(), Some("Reason: spam"));
+    }
+
+    #[test]
+    fn kick_line_uses_the_known_name_of_the_removed_user() {
+        let e = membership_event("@alice:x", "@bob:x", MembershipKind::Kicked);
+        let names = HashMap::from([("@bob:x".to_owned(), "Bobby".to_owned())]);
+        assert_eq!(line(&e, &names), "Alice removed Bobby");
+        // A blank known name is no name.
+        let blank = HashMap::from([("@bob:x".to_owned(), " ".to_owned())]);
+        assert_eq!(line(&e, &blank), "Alice removed @bob:x");
     }
 
     #[test]
@@ -310,7 +354,7 @@ mod tests {
                 avatar: None,
             }),
         );
-        assert_eq!(line(&e), "Alice changed their display name to Alice");
+        assert_eq!(line_of(&e), "Alice changed their display name to Alice");
     }
 
     #[test]
@@ -324,7 +368,7 @@ mod tests {
                 avatar: Some(None),
             }),
         );
-        assert_eq!(line(&e), "Alice removed their profile picture");
+        assert_eq!(line_of(&e), "Alice removed their profile picture");
     }
 
     #[test]
@@ -339,7 +383,7 @@ mod tests {
             }),
         );
         assert_eq!(
-            line(&e),
+            line_of(&e),
             "Alice changed their display name to Alice and removed their profile picture"
         );
     }
@@ -366,7 +410,7 @@ mod tests {
             Some("Alice"),
             TimelineContent::State(StateChange::Name(Some("Team".to_owned()))),
         );
-        assert_eq!(line(&e), "Alice changed the room name to Team");
+        assert_eq!(line_of(&e), "Alice changed the room name to Team");
     }
 
     #[test]

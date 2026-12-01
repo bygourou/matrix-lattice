@@ -72,6 +72,8 @@ pub struct Place {
     pub hovered: bool,
     /// The row offers its thread summary link.
     pub thread_link: bool,
+    /// The row is still sending behind an earlier message of the room that failed.
+    pub waiting: bool,
 }
 
 /// A message tile: `body` (the rich text, the picture, the file) in the layout the account chose
@@ -137,6 +139,7 @@ fn group<'a>(
     lines = lines.push(body_row).push(decorations::below(
         event,
         upload,
+        place.waiting,
         place.thread_link,
         prefs.show_read_receipts,
         emoji,
@@ -223,6 +226,7 @@ fn irc<'a>(
     lines = lines.push(decorations::below(
         event,
         upload,
+        place.waiting,
         place.thread_link,
         prefs.show_read_receipts,
         emoji,
@@ -255,6 +259,7 @@ fn bubble<'a>(
     inside = inside.push(decorations::below(
         event,
         upload,
+        place.waiting,
         place.thread_link,
         prefs.show_read_receipts,
         emoji,
@@ -634,6 +639,7 @@ mod tests {
                         continuation,
                         hovered,
                         thread_link: false,
+                        waiting: false,
                     };
                     render(event, place, &prefs);
                 }
@@ -650,6 +656,7 @@ mod tests {
                 continuation: false,
                 hovered: true,
                 thread_link: false,
+                waiting: false,
             },
             &plain,
         );
@@ -672,5 +679,66 @@ mod tests {
         assert_eq!(body(event), "Hello");
         assert_eq!(event.sender, UserId::from("@alice:x"));
         assert!(matches!(event.key, EventKey::Remote(_)));
+    }
+
+    /// A tile of a 200-character name with no space, in a column `width` px wide, rendered: the
+    /// name's widget stays inside the column in every layout that shows a name line.
+    fn name_bounds_width(layout: MessageLayout, width: f32) -> f32 {
+        let long = "abcdefghij".repeat(20);
+        let row = item("@long:x", Some(&long), TimelineContent::Redacted);
+        let TimelineItemKind::Event(event) = &row.kind else {
+            panic!("an event row");
+        };
+        let prefs = DisplayPrefs {
+            layout,
+            ..DisplayPrefs::default()
+        };
+        let place = Place {
+            continuation: false,
+            hovered: false,
+            thread_link: false,
+            waiting: false,
+        };
+        let tokens = Tokens::light();
+        let body: Element<'_, app::Message> = iced::widget::text("hi").into();
+        let tile = view(
+            event,
+            place,
+            body,
+            None,
+            &prefs,
+            &|_| Custom {
+                image: None,
+                name: None,
+            },
+            &tokens,
+        );
+        let framed: Element<'_, app::Message> = container(tile).width(Length::Fixed(width)).into();
+        let mut sim = iced_test::simulator(framed);
+        sim.find(long.as_str())
+            .expect("the name is shown")
+            .bounds()
+            .width
+    }
+
+    #[test]
+    fn a_long_sender_name_stays_inside_the_column_in_the_group_layout() {
+        let width = name_bounds_width(MessageLayout::Group, 400.0);
+        assert!(width > 0.0 && width <= 400.0, "name is {width} px wide");
+    }
+
+    #[test]
+    fn a_long_sender_name_stays_inside_the_column_in_the_bubble_layout() {
+        let width = name_bounds_width(MessageLayout::Bubble, 400.0);
+        assert!(width > 0.0 && width <= 400.0, "name is {width} px wide");
+    }
+
+    #[test]
+    fn a_long_sender_name_stays_inside_the_name_column_in_the_irc_layout() {
+        let width = name_bounds_width(MessageLayout::Irc, 400.0);
+        assert!(
+            width > 0.0 && width <= IRC_NAME_WIDTH,
+            "name is {width} px wide"
+        );
     }
 }
