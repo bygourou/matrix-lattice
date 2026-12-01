@@ -20,3 +20,5 @@ rel-call-group-ended = Appel de groupe terminé
 
 # Appel sortant sans réponse.
 rel-call-no-answer = Pas de réponse
+# File d’envoi : message envoyé après un message en échec.
+rel-qa3-send-waiting = En attente du message précédent…

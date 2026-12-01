@@ -72,6 +72,8 @@ pub struct Place {
     pub hovered: bool,
     /// The row offers its thread summary link.
     pub thread_link: bool,
+    /// The row is still sending behind an earlier message of the room that failed.
+    pub waiting: bool,
 }
 
 /// A message tile: `body` (the rich text, the picture, the file) in the layout the account chose
@@ -137,6 +139,7 @@ fn group<'a>(
     lines = lines.push(body_row).push(decorations::below(
         event,
         upload,
+        place.waiting,
         place.thread_link,
         prefs.show_read_receipts,
         emoji,
@@ -223,6 +226,7 @@ fn irc<'a>(
     lines = lines.push(decorations::below(
         event,
         upload,
+        place.waiting,
         place.thread_link,
         prefs.show_read_receipts,
         emoji,
@@ -255,6 +259,7 @@ fn bubble<'a>(
     inside = inside.push(decorations::below(
         event,
         upload,
+        place.waiting,
         place.thread_link,
         prefs.show_read_receipts,
         emoji,
@@ -634,6 +639,7 @@ mod tests {
                         continuation,
                         hovered,
                         thread_link: false,
+                        waiting: false,
                     };
                     render(event, place, &prefs);
                 }
@@ -650,6 +656,7 @@ mod tests {
                 continuation: false,
                 hovered: true,
                 thread_link: false,
+                waiting: false,
             },
             &plain,
         );

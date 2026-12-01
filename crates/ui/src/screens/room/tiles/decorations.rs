@@ -203,7 +203,8 @@ fn shield_text(reason: ShieldReason) -> String {
 }
 
 /// The reactions row, the send status, the thread link and the read receipt avatars, drawn
-/// under the body. `upload` is the percent of the attachment being uploaded, if any.
+/// under the body. `upload` is the percent of the attachment being uploaded, if any. `waiting` is
+/// whether the event waits for an earlier message of the room that failed (see [`send_status`]).
 /// `thread_link` is whether the thread summary link is drawn (not in the thread view).
 /// `show_receipts` is whether the read receipt avatars are drawn (the account setting).
 /// `emoji` is the image and the `:shortcode:` of a custom emoji, for the reaction keys that are
@@ -211,6 +212,7 @@ fn shield_text(reason: ShieldReason) -> String {
 pub fn below<'a>(
     event: &EventItem,
     upload: Option<u32>,
+    waiting: bool,
     thread_link: bool,
     show_receipts: bool,
     emoji: &dyn Fn(&str) -> Custom,
@@ -220,8 +222,8 @@ pub fn below<'a>(
     if !event.reactions.is_empty() {
         lines.push(reactions(&event.key, &event.reactions, emoji, tokens));
     }
-    if let Some(line) =
-        visible_send_state(event).and_then(|state| send_status(event, state, upload, tokens))
+    if let Some(line) = visible_send_state(event)
+        .and_then(|state| send_status(event, state, upload, waiting, tokens))
     {
         lines.push(line);
     }
@@ -431,32 +433,36 @@ fn visible_send_state(event: &EventItem) -> Option<&SendState> {
     }
 }
 
-/// The actions of a failed send as `(retry, cancel)`: Retry only when the failure is
-/// recoverable (network, rate limit), Cancel always.
-pub fn failed_actions(recoverable: bool) -> (bool, bool) {
-    (recoverable, true)
+/// The actions of a failed send as `(retry, cancel)`: both always. A failure the SDK calls
+/// unrecoverable (a refused or unauthorised request) blocks every later message of the room until
+/// it is retried or cancelled, so Retry must stay: it is how the rest goes out, in order.
+pub fn failed_actions() -> (bool, bool) {
+    (true, true)
 }
 
 /// The send status line: "Sending…", the upload of an attachment with its progress and Cancel,
-/// or "Failed to send" with Retry and Cancel.
+/// or "Failed to send" with Retry and Cancel. A message still sending while `waiting` for an
+/// earlier failed one says so, instead of a "Sending…" that never ends.
 fn send_status<'a>(
     event: &EventItem,
     state: &SendState,
     upload: Option<u32>,
+    waiting: bool,
     tokens: &Tokens,
 ) -> Option<Element<'a, app::Message>> {
     match state {
         SendState::Sending => Some(match upload {
             Some(progress) => uploading_row(event, progress, tokens),
+            None if waiting => text(t!("rel-qa3-send-waiting"))
+                .size(tokens.font.size_body_xs)
+                .color(tokens.colors.text_secondary)
+                .into(),
             None => text(t!("w6-deco-sending"))
                 .size(tokens.font.size_body_xs)
                 .color(tokens.colors.text_secondary)
                 .into(),
         }),
-        SendState::Failed {
-            reason,
-            recoverable,
-        } => {
+        SendState::Failed { reason, .. } => {
             // The size of the links beside it, so the line reads as one.
             let failed = text(t!("w6-deco-failed"))
                 .size(tokens.font.size_body_md)
@@ -466,7 +472,7 @@ fn send_status<'a>(
             } else {
                 tooltip::tooltip(failed, reason, Position::Top)
             };
-            let (retry, cancel) = failed_actions(*recoverable);
+            let (retry, cancel) = failed_actions();
             let mut line: Vec<Element<'a, app::Message>> = vec![failed];
             if retry {
                 line.push(
@@ -765,8 +771,7 @@ mod tests {
 
     #[test]
     fn failed_unrecoverable_offers_no_retry() {
-        assert_eq!(failed_actions(true), (true, true));
-        assert_eq!(failed_actions(false), (false, true));
+        assert_eq!(failed_actions(), (true, true));
     }
 
     #[test]
@@ -940,8 +945,8 @@ mod tests {
 
         let tokens = Tokens::light();
         let event = event_with(|event| event.send_state = Some(SendState::Sending));
-        let row =
-            send_status(&event, &SendState::Sending, Some(40), &tokens).expect("an uploading row");
+        let row = send_status(&event, &SendState::Sending, Some(40), false, &tokens)
+            .expect("an uploading row");
         let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
