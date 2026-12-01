@@ -119,6 +119,9 @@ pub struct State {
     /// The upload of the attachments being sent, by local echo: bytes sent (never more than the
     /// total) and bytes total.
     uploads: HashMap<EventKey, (u64, u64)>,
+    /// The own echoes still sending behind an earlier own echo that failed: the send queue of
+    /// the room does not send them before that one is retried or cancelled.
+    waiting: HashSet<EventKey>,
     /// The votes of the user sent and not yet shown by their polls, by poll. Kept until the
     /// poll shows the choice sent, or until the core answers with an error. Reset by `clear`.
     votes: HashMap<EventKey, poll::Pending>,

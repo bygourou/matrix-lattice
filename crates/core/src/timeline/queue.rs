@@ -73,10 +73,19 @@ const RETRY_MAX: Duration = Duration::from_secs(15);
 /// a cap it would restart forever, the row never staying failed.
 const MAX_AUTO_RETRIES: u32 = 3;
 
+/// Whether the homeserver answered the failed request with an error (a 5xx, a 429): the SDK
+/// already sent that request 3 times, 0.5 s and 1 s apart, before reporting the error, so
+/// those are the attempts. A failure that got no answer (network down, timeout) cost no server.
+fn server_answered(error: &matrix_sdk::Error) -> bool {
+    error.as_ruma_api_error().is_some()
+}
+
 /// Delay before the re-enable that follows the `failures`-th recoverable error in a row, or
-/// `None` once `failures` reaches `MAX_AUTO_RETRIES`: the echo stays failed, for Retry or Cancel.
-fn retry_delay(failures: u32) -> Option<Duration> {
-    if failures >= MAX_AUTO_RETRIES {
+/// `None` once the echo is to stay failed, for Retry or Cancel: when the server `answered` with
+/// an error (a request is 3 attempts of the SDK, so another round would make 6, then 9: R-resr-1),
+/// or when `failures` reaches `MAX_AUTO_RETRIES` without an answer.
+fn retry_delay(failures: u32, answered: bool) -> Option<Duration> {
+    if answered || failures >= MAX_AUTO_RETRIES {
         return None;
     }
     Some(
@@ -92,7 +101,7 @@ fn retry_delay(failures: u32) -> Option<Duration> {
 /// re-enables it after a growing delay, so messages sent while offline go out by themselves once
 /// the server answers again, at most `MAX_AUTO_RETRIES` times in a row: after that the echo stays
 /// failed (the SDK reports it as a recoverable failure, so the row offers Retry and Cancel), and
-/// the user's Retry starts the count again. The delay restarts after a successful send. An unrecoverable error
+/// the user's Retry starts the count again. The delay restarts after a successful send. An error the server answered (a 5xx) is not re-enabled at all: the SDK already tried 3 times. An unrecoverable error
 /// wedges its echo: that one waits for the user's Retry. Registered under
 /// `timeline.queue_errors`; a later call replaces the watch. Does nothing without a logged-in
 /// client.
@@ -121,7 +130,8 @@ pub(super) async fn start_error_watch(ctx: &CoreCtx) {
                         if error.is_recoverable {
                             let count = failures.entry(error.room_id.clone()).or_insert(0);
                             *count = count.saturating_add(1);
-                            let Some(delay) = retry_delay(*count) else {
+                            let answered = server_answered(&error.error);
+                            let Some(delay) = retry_delay(*count, answered) else {
                                 tracing::warn!(room = %error.room_id, "send queue left disabled after repeated recoverable errors");
                                 continue;
                             };
@@ -270,10 +280,16 @@ mod tests {
 
     #[test]
     fn retry_delay_grows_then_gives_up_at_the_cap() {
-        assert_eq!(retry_delay(1), Some(RETRY_BASE));
-        assert_eq!(retry_delay(2), Some(RETRY_BASE * 2));
-        assert_eq!(retry_delay(MAX_AUTO_RETRIES), None);
-        assert_eq!(retry_delay(u32::MAX), None);
+        assert_eq!(retry_delay(1, false), Some(RETRY_BASE));
+        assert_eq!(retry_delay(2, false), Some(RETRY_BASE * 2));
+        assert_eq!(retry_delay(MAX_AUTO_RETRIES, false), None);
+        assert_eq!(retry_delay(u32::MAX, false), None);
+    }
+
+    #[test]
+    fn an_error_the_server_answered_is_not_retried_by_the_queue() {
+        // The SDK sent the request 3 times already: 3 attempts in all, not 9.
+        assert_eq!(retry_delay(1, true), None);
     }
 
     const ROOM: &str = "!room:localhost";
@@ -599,19 +615,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn queued_messages_go_out_once_the_server_is_back() {
+    async fn a_failed_send_holds_the_later_ones_until_retry_then_all_go_out_in_order() {
         let (server, client) = logged_in_room().await;
         let (_dir, ctx, mut rx) = context(&client);
         server.mock_room_state_encryption().plain().mount().await;
-        // The server is down until the test flips `up`; `delivered` counts accepted sends.
+        // The server is down until the test flips `up`; `attempts` counts every PUT, `order`
+        // the bodies accepted.
         let up = Arc::new(AtomicBool::new(false));
-        let delivered = Arc::new(AtomicUsize::new(0));
-        let (is_up, count) = (up.clone(), delivered.clone());
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let order = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let (is_up, count, accepted) = (up.clone(), attempts.clone(), order.clone());
         server
             .mock_room_send()
-            .respond_with(move |_: &Request| {
+            .respond_with(move |request: &Request| {
+                count.fetch_add(1, Ordering::SeqCst);
                 if is_up.load(Ordering::SeqCst) {
-                    count.fetch_add(1, Ordering::SeqCst);
+                    if let Ok(mut bodies) = accepted.lock() {
+                        bodies.push(String::from_utf8_lossy(&request.body).into_owned());
+                    }
                     sent()
                 } else {
                     unavailable()
@@ -637,7 +658,8 @@ mod tests {
             )
             .await;
         }
-        // The first send fails for good (after the SDK's own retries): the queue stops.
+        // The first send fails: the queue stops, after the SDK's own 3 requests and no more
+        // (R-resr-1: a 503 was sent 9 times).
         let stopped = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(
                 evt,
@@ -646,12 +668,30 @@ mod tests {
         })
         .await;
         assert!(stopped.is_some(), "the queue never stopped");
-        assert_eq!(delivered.load(Ordering::SeqCst), 0);
-
-        // The server comes back. Nobody clicks Retry.
-        up.store(true, Ordering::SeqCst);
-
         let timeline = registry::current(&reg, &ctx, &room).await.unwrap();
+        let failed = |items: &[Arc<TimelineItem>]| {
+            local_states(items)
+                .iter()
+                .any(|state| matches!(state, EventSendState::SendingFailed { .. }))
+        };
+        assert!(wait_for(&timeline, failed).await, "the echo never failed");
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+
+        // The server comes back, but the queue does not restart by itself: the second message
+        // waits behind the failed one (the UI says so), nothing is sent out of order.
+        up.store(true, Ordering::SeqCst);
+        let before = local_states(&items_of(&timeline).await);
+        assert!(
+            before
+                .iter()
+                .any(|state| matches!(state, EventSendState::NotSentYet { .. })),
+            "the second message must stay queued"
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+
+        // Retry on the failed row sends both, first before second.
+        let key = local_key(&items_of(&timeline).await).expect("a local echo");
+        retry(&reg, RequestId::next(), room.clone(), key, &ctx).await;
         let both_sent = |items: &[Arc<TimelineItem>]| {
             let states = local_states(items);
             states.len() == 2
@@ -661,13 +701,11 @@ mod tests {
         };
         assert!(
             wait_for(&timeline, both_sent).await,
-            "the queued messages were not sent again by themselves"
+            "Retry did not send the queued messages"
         );
-        assert_eq!(
-            delivered.load(Ordering::SeqCst),
-            2,
-            "each message must be sent exactly once"
-        );
+        let bodies = order.lock().unwrap().clone();
+        assert_eq!(bodies.len(), 2, "each message must be sent exactly once");
+        assert!(bodies[0].contains("first") && bodies[1].contains("second"));
     }
 
     #[tokio::test]

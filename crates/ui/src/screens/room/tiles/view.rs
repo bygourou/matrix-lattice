@@ -113,6 +113,7 @@ impl State {
                     continuation: self.continuations.contains(&item.id),
                     hovered: self.hovered.as_ref() == Some(&item.id),
                     thread_link: !self.thread_view,
+                    waiting: self.waiting.contains(&event.key),
                 };
                 let mut body: Element<'a, Message> = match notice {
                     Some((line, _)) => text(line)

@@ -485,6 +485,7 @@ impl State {
 
     /// Drops the uploads and votes that ended, from the rows of `items`.
     fn forget_ended(&mut self, items: &[TimelineItem]) {
+        self.waiting = waiting_behind_failed(items);
         // An upload ends with its local echo: its progress is kept while the echo is sending.
         if !self.uploads.is_empty() {
             let sending: HashSet<&EventKey> = items
@@ -563,4 +564,28 @@ impl State {
             None => false,
         }
     }
+}
+
+/// The keys of the own echoes that are sending behind an own echo that failed, in list order. The
+/// send queue keeps the order of a room: a failed message holds back every later one until it is
+/// retried or cancelled.
+fn waiting_behind_failed(items: &[TimelineItem]) -> HashSet<EventKey> {
+    let mut failed = false;
+    let mut waiting = HashSet::new();
+    for item in items {
+        let TimelineItemKind::Event(event) = &item.kind else {
+            continue;
+        };
+        if !event.is_own {
+            continue;
+        }
+        match event.send_state {
+            Some(SendState::Failed { .. }) => failed = true,
+            Some(SendState::Sending) if failed => {
+                waiting.insert(event.key.clone());
+            }
+            _ => {}
+        }
+    }
+    waiting
 }

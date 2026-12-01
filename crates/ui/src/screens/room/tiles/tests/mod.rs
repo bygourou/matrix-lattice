@@ -1313,3 +1313,55 @@ fn a_hangup_appended_closes_the_invite_call_line() {
         "@a:x started a call"
     );
 }
+
+/// An own local echo `id` in `send_state`.
+fn echo(id: &str, send_state: SendState) -> TimelineItem {
+    let mut row = item_with_id("e", "@me:x", None, TimelineContent::Redacted);
+    row.id = TimelineItemId(id.to_owned());
+    if let TimelineItemKind::Event(event) = &mut row.kind {
+        event.key = EventKey::Local(id.to_owned());
+        event.is_own = true;
+        event.send_state = Some(send_state);
+    }
+    row
+}
+
+#[test]
+fn echoes_after_a_failed_one_are_waiting_for_it() {
+    let failed = SendState::Failed {
+        recoverable: false,
+        reason: "401".to_owned(),
+    };
+    let items = vec![
+        echo("sent", SendState::Sent),
+        echo("a", failed),
+        echo("b", SendState::Sending),
+        echo("c", SendState::Sending),
+    ];
+    let mut state = State::default();
+    state.regroup(&items);
+    assert!(!state.waiting.contains(&EventKey::Local("a".to_owned())));
+    assert!(state.waiting.contains(&EventKey::Local("b".to_owned())));
+    assert!(state.waiting.contains(&EventKey::Local("c".to_owned())));
+
+    // Retry or Cancel of the failed one: nothing waits any more.
+    let items = vec![
+        echo("sent", SendState::Sent),
+        echo("b", SendState::Sending),
+        echo("c", SendState::Sending),
+    ];
+    state.regroup(&items);
+    assert!(state.waiting.is_empty());
+}
+
+#[test]
+fn echoes_before_a_failed_one_are_not_waiting() {
+    let failed = SendState::Failed {
+        recoverable: true,
+        reason: String::new(),
+    };
+    let items = vec![echo("a", SendState::Sending), echo("b", failed)];
+    let mut state = State::default();
+    state.regroup(&items);
+    assert!(state.waiting.is_empty());
+}
