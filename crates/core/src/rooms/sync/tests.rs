@@ -30,6 +30,9 @@ struct Harness {
     /// Whether the fake homeserver answers the probes, and how many were sent.
     up: Arc<std::sync::atomic::AtomicBool>,
     probes: Arc<std::sync::atomic::AtomicUsize>,
+    /// How late (ms) the fake homeserver answers a probe; from `PROBE_TIMEOUT` on, the probe
+    /// times out instead, as the real one does.
+    delay_ms: Arc<std::sync::atomic::AtomicU64>,
     gone: Option<tokio::sync::oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -52,6 +55,8 @@ fn harness() -> Harness {
     let up = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let probes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (answers, sent) = (Arc::clone(&up), Arc::clone(&probes));
+    let delay_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let late = Arc::clone(&delay_ms);
     let task = tokio::spawn(run_status(
         from_channel(phases_rx),
         from_channel(beats_rx),
@@ -64,7 +69,18 @@ fn harness() -> Harness {
         },
         move || {
             sent.fetch_add(1, Ordering::SeqCst);
-            std::future::ready(answers.load(Ordering::SeqCst))
+            let (answers, late) = (Arc::clone(&answers), Arc::clone(&late));
+            async move {
+                let delay = Duration::from_millis(late.load(Ordering::SeqCst));
+                if delay >= PROBE_TIMEOUT {
+                    tokio::time::sleep(PROBE_TIMEOUT).await;
+                    return false;
+                }
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
+                answers.load(Ordering::SeqCst)
+            }
         },
         move |status| {
             let _ = out.send(status);
@@ -78,6 +94,7 @@ fn harness() -> Harness {
         restarts,
         up,
         probes,
+        delay_ms,
         gone: Some(gone),
         task,
     }
@@ -300,15 +317,70 @@ async fn an_outage_that_ends_before_the_offline_delay_never_flashes() {
     assert_eq!(h.probes_sent(), sent + 1);
 }
 
-/// R5: a cut found by the silence shows `Offline` within ~10 s; the probes still need several
-/// failures (a single slow request, `PROBE_TIMEOUT`, is not an outage), and a probe that
-/// answers clears it within ~2 s.
+/// R5: a cut whose probes fail at once shows `Offline` within ~10 s; the probes need two
+/// failures (a single slow request is not an outage), the timeout is above the slowest answer
+/// of the `slow` preset (5 s), and a probe that answers clears it within ~2 s.
 #[test]
 fn offline_delays_meet_the_ten_second_target() {
     assert!(SILENT_AFTER + OFFLINE_AFTER <= Duration::from_secs(10));
-    assert!(OFFLINE_AFTER > PROBE_TIMEOUT);
-    assert!(PROBE_EVERY + PROBE_TIMEOUT <= Duration::from_secs(4));
+    assert!(PROBE_TIMEOUT > Duration::from_secs(5));
     assert!(PROBE_EVERY <= Duration::from_secs(2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_probe_that_times_out_once_then_answers_never_publishes_offline() {
+    let mut h = harness();
+    h.healthy().await;
+
+    // The first probe (at SILENT_AFTER) hangs until its timeout, the next ones answer.
+    h.delay_ms
+        .store(PROBE_TIMEOUT.as_millis() as u64, Ordering::SeqCst);
+    h.pass(SILENT_AFTER + Duration::from_secs(1)).await;
+    h.delay_ms.store(0, Ordering::SeqCst);
+    // Far past the window a single failure used to need (OFFLINE_AFTER from its start).
+    h.pass(PROBE_TIMEOUT + OFFLINE_AFTER * 3).await;
+    assert!(h.quiet().await);
+    assert!(h.probes_sent() >= 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_failed_probe_alone_never_publishes_offline_however_long_it_took() {
+    let mut h = harness();
+    h.healthy().await;
+    h.up.store(false, Ordering::SeqCst);
+    h.delay_ms
+        .store(PROBE_TIMEOUT.as_millis() as u64, Ordering::SeqCst);
+    h.phases.send(Phase::Error("down".to_owned())).unwrap();
+
+    // First probe fails at PROBE_TIMEOUT, the window then runs OFFLINE_AFTER from there, but
+    // the second probe has not ended: nothing yet.
+    h.pass(PROBE_TIMEOUT + OFFLINE_AFTER).await;
+    assert!(h.quiet().await);
+    // The second probe ends at PROBE_EVERY + 2 * PROBE_TIMEOUT: now it is an outage.
+    assert_eq!(h.next().await, SyncStatus::Offline);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_answering_two_to_five_seconds_late_never_publishes_offline() {
+    let mut h = harness();
+    h.healthy().await;
+
+    // The `slow` preset: every request delayed 2-5 s, still answered. Both for the silence
+    // probes and for the probes of a failing sync.
+    for (round, delay) in [2_000, 3_500, 5_000, 2_500, 4_500].into_iter().enumerate() {
+        h.delay_ms.store(delay, Ordering::SeqCst);
+        if round % 2 == 0 {
+            h.phases.send(Phase::Error("slow".to_owned())).unwrap();
+            h.pass(Duration::from_secs(2)).await;
+            h.phases.send(Phase::Running).unwrap();
+            h.beats.send(()).unwrap();
+        }
+        h.pass(SILENT_AFTER + OFFLINE_AFTER * 2).await;
+        assert!(h.quiet().await, "round {round}");
+        h.beats.send(()).unwrap();
+        assert!(h.quiet().await, "round {round}");
+    }
+    assert!(h.probes_sent() >= 5);
 }
 
 #[tokio::test(start_paused = true)]
