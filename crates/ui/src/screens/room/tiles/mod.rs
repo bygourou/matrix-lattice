@@ -252,7 +252,8 @@ fn live_ends(items: &[TimelineItem], now_ms: u64) -> Vec<u64> {
 /// a join or a leave of the user, a display name or avatar change, a removed message. A kick
 /// is always shown. A removed message that has a thread stays, as its thread still shows it.
 /// The space relations (`m.space.child`, `m.space.parent`) are always hidden: they are state of
-/// the space tree, and element-web draws no row for them.
+/// the space tree, and element-web draws no row for them. A call answer is kept in the timeline
+/// for the call lines (see `calls`) but draws no row either.
 fn hidden_by(item: &TimelineItem, prefs: &DisplayPrefs) -> bool {
     let TimelineItemKind::Event(event) = &item.kind else {
         return false;
@@ -280,6 +281,7 @@ fn hidden_by(item: &TimelineItem, prefs: &DisplayPrefs) -> bool {
                 || (change.avatar.is_some() && !prefs.show_avatar_changes)
         }
         TimelineContent::Redacted => !prefs.show_redactions && event.thread_summary.is_none(),
+        TimelineContent::Call { notice, .. } => *notice == CallNotice::Answered,
         TimelineContent::State(StateChange::Other(event_type))
         | TimelineContent::Invalid { event_type, .. }
         | TimelineContent::Unsupported {

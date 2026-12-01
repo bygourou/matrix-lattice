@@ -1971,7 +1971,7 @@ fn legacy_call_outcomes_are_kept_and_the_invite_needs_no_help() {
     use super::shows_call_outcome;
     assert!(shows_call_outcome("m.call.reject"));
     assert!(shows_call_outcome("m.call.hangup"));
-    assert!(!shows_call_outcome("m.call.answer"));
+    assert!(shows_call_outcome("m.call.answer"));
     assert!(!shows_call_outcome("m.call.candidates"));
     assert!(!shows_call_outcome("org.matrix.msc3401.call.member"));
 }
