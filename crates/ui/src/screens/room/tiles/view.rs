@@ -70,7 +70,7 @@ impl State {
                 None => self.own_row(item, event, room, ext, ctx, &tokens),
                 Some(run) if run.first == item.id => {
                     let open = self.expanded.contains(&item.id);
-                    let header = summary::header(run, open, &tokens);
+                    let header = summary::header(run, open, &self.member_names, &tokens);
                     if open {
                         column![header, self.own_row(item, event, room, ext, ctx, &tokens)].into()
                     } else {

@@ -29,15 +29,24 @@ pub fn name(event: &EventItem, user: &UserId) -> String {
 
 /// Like [`name`], with the known display names (by user ID) tried before the user id.
 pub fn name_in(event: &EventItem, user: &UserId, names: &HashMap<String, String>) -> String {
-    let shown = match &event.sender_name {
-        Some(name) if *user == event.sender => name.clone(),
-        _ => names
+    let own = event
+        .sender_name
+        .as_deref()
+        .filter(|_| *user == event.sender);
+    resolve_name(own, user, names)
+}
+
+/// The name shown for `user`: `own` (what the row gives), else the known display name, else the
+/// user id.
+pub fn resolve_name(own: Option<&str>, user: &UserId, names: &HashMap<String, String>) -> String {
+    let shown = match own {
+        Some(name) => name,
+        None => names
             .get(user.as_str())
             .filter(|name| !name.trim().is_empty())
-            .cloned()
-            .unwrap_or_else(|| user.as_str().to_owned()),
+            .map_or(user.as_str(), String::as_str),
     };
-    streamer::name(&shown).into_owned()
+    streamer::name(shown).into_owned()
 }
 
 /// The one-line text of a membership, profile or state event. Other contents give an empty
@@ -66,12 +75,7 @@ pub fn detail(event: &EventItem) -> Option<String> {
 }
 
 /// Name shown for the target of a membership change: its display name from the event when
-/// that is set and not blank, else [`name`].
-pub fn target_name(event: &EventItem, change: &MembershipChange) -> String {
-    target_name_in(event, change, &HashMap::new())
-}
-
-/// Like [`target_name`], with the known display names tried before the user id.
+/// that is set and not blank, else the known display names, else the user id.
 fn target_name_in(
     event: &EventItem,
     change: &MembershipChange,
