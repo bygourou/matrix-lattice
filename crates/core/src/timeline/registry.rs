@@ -12,6 +12,7 @@ use std::time::Duration;
 use eyeball_im::VectorDiff;
 use futures_util::{Stream, StreamExt};
 use matrix_sdk::Client;
+use matrix_sdk::ruma::events::AnySyncTimelineEvent;
 use matrix_sdk::ruma::{OwnedEventId, OwnedUserId};
 use matrix_sdk_ui::timeline::{
     RoomExt, Timeline, TimelineEventFocusThreadMode, TimelineEventItemId, TimelineFocus,
@@ -30,6 +31,7 @@ use crate::crypto::UtdHook;
 use crate::ctx::CoreCtx;
 
 use super::poll_end::{CheckTasks, EndChecks, PollEnds};
+use super::thread_members::ThreadMembers;
 use super::{TimelineError, item};
 
 /// How many timelines stay open, most recent first. Rooms with a running list do not
@@ -636,6 +638,7 @@ impl Registry {
                 target.clone(),
                 self.utd_hook(ctx, &client),
                 show_hidden,
+                Arc::clone(ctx.thread_members()),
             )
             .await;
             let timeline = match built {
@@ -665,8 +668,14 @@ impl Registry {
             let focus = TimelineFocus::Thread {
                 root_event_id: root.clone(),
             };
-            let built =
-                build_focused(&sdk_room, focus, self.utd_hook(ctx, &client), show_hidden).await;
+            let built = build_focused(
+                &sdk_room,
+                focus,
+                self.utd_hook(ctx, &client),
+                show_hidden,
+                None,
+            )
+            .await;
             let timeline = match built {
                 Ok(timeline) => timeline,
                 Err(err) => {

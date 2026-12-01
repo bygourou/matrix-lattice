@@ -53,6 +53,7 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE themes (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, enabled INTEGER NOT NULL, position INTEGER NOT NULL, json TEXT NOT NULL)",
     "CREATE TABLE timed_mutes (room TEXT PRIMARY KEY NOT NULL, previous_mode TEXT NOT NULL, until_ms INTEGER)",
     "CREATE TABLE text_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, position INTEGER NOT NULL, pattern TEXT NOT NULL, replacement TEXT NOT NULL, is_regex INTEGER NOT NULL, enabled INTEGER NOT NULL)",
+    "CREATE TABLE thread_members (event_id TEXT PRIMARY KEY NOT NULL, room_id TEXT NOT NULL, root_id TEXT NOT NULL)",
 ];
 
 /// A timed mute of the store: the notification mode the room had before (as a key of the mute
@@ -481,6 +482,40 @@ impl ExtrasStore {
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
         })
+    }
+
+    /// Remembers that each `(room, event, root)` is a reply of thread `root`. A redaction strips
+    /// the relation from an event, so this is the only record of its thread afterwards.
+    pub(crate) fn remember_thread_replies(
+        &self,
+        replies: &[(RoomId, EventId, EventId)],
+    ) -> Result<(), ExtrasError> {
+        self.with_transaction(|tx| {
+            let mut stmt = tx.prepare_cached(
+                "INSERT OR REPLACE INTO thread_members (event_id, room_id, root_id) VALUES (?1, ?2, ?3)",
+            )?;
+            for (room, event, root) in replies {
+                stmt.execute(params![event.as_str(), room.as_str(), root.as_str()])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The root of the thread `event` of `room` replied to, when it was remembered.
+    pub(crate) fn thread_root_of(
+        &self,
+        room: &RoomId,
+        event: &EventId,
+    ) -> Result<Option<EventId>, ExtrasError> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT root_id FROM thread_members WHERE event_id = ?1 AND room_id = ?2",
+                params![event.as_str(), room.as_str()],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+        })
+        .map(|root| root.map(EventId))
     }
 
     /// The forced presence mode of the account. Automatic when none was chosen or the stored key is

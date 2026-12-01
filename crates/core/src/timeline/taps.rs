@@ -70,6 +70,15 @@ pub(crate) fn attach(client: &Client, ctx: &CoreCtx) -> Attachment {
             let ctx = message_ctx.clone();
             let account = message_account.clone();
             async move {
+                if let Some(Relation::Thread(thread)) = &event.content.relates_to {
+                    ctx.thread_members()
+                        .remember(
+                            RoomId::from(room.room_id().as_str()),
+                            EventId::from(event.event_id.as_str()),
+                            EventId::from(thread.event_id.as_str()),
+                        )
+                        .await;
+                }
                 ctx.publish_tap(message_tap(room.room_id(), &event, account));
             }
         });

@@ -64,6 +64,7 @@ pub(in crate::timeline) async fn build(
     target: Option<OwnedEventId>,
     utd: Arc<UtdHookManager>,
     show_hidden: bool,
+    members: Arc<ThreadMembers>,
 ) -> Result<Arc<Timeline>, TimelineError> {
     let focus = match target {
         Some(target) => TimelineFocus::Event {
@@ -79,7 +80,7 @@ pub(in crate::timeline) async fn build(
             hide_threaded_events: true,
         },
     };
-    build_focused(sdk_room, focus, utd, show_hidden).await
+    build_focused(sdk_room, focus, utd, show_hidden, Some(members)).await
 }
 
 /// Whether `event_type` is call signalling that the timeline hides, as Element does: the legacy
@@ -105,27 +106,40 @@ pub(in crate::timeline) fn shows_call_outcome(event_type: &str) -> bool {
 
 /// Builds a timeline of `sdk_room` with the SDK focus `focus`. Undecryptable events are
 /// reported through `utd`. With `show_hidden` every event is kept (the SDK default filter
-/// is replaced), otherwise the SDK default filter applies.
+/// is replaced), otherwise the SDK default filter applies. With `members` (a room timeline, not a
+/// thread) a redacted event that was a thread reply is dropped: the redaction stripped its
+/// relation, so the SDK cannot tell, and it belongs to the thread view.
 pub(in crate::timeline) async fn build_focused(
     sdk_room: &matrix_sdk::Room,
     focus: TimelineFocus,
     utd: Arc<UtdHookManager>,
     show_hidden: bool,
+    members: Option<Arc<ThreadMembers>>,
 ) -> Result<Arc<Timeline>, TimelineError> {
+    let room_id = RoomId::from(sdk_room.room_id().as_str());
+    let in_thread = move |event: &AnySyncTimelineEvent| {
+        members.as_ref().is_some_and(|members| {
+            event.is_redacted()
+                && members
+                    .root_of(&room_id, &EventId::from(event.event_id().as_str()))
+                    .is_some()
+        })
+    };
     let builder = sdk_room
         .timeline_builder()
         .with_focus(focus)
         .with_unable_to_decrypt_hook(utd);
     let builder = if show_hidden {
-        builder.event_filter(|_event, _rules| true)
+        builder.event_filter(move |event, _rules| !in_thread(event))
     } else {
-        builder.event_filter(|event, rules| {
+        builder.event_filter(move |event, rules| {
             let event_type = event.event_type().to_string();
             // The SDK drops a stable poll start: it is let through, and `stable_poll` shows it.
             (default_event_filter(event, rules)
                 || shows_call_outcome(&event_type)
                 || super::super::stable_poll::is_new_start(event))
                 && !hides_call_signalling(&event_type)
+                && !in_thread(event)
         })
     };
     let timeline = builder.build().await?;
@@ -152,6 +166,7 @@ pub(in crate::timeline) async fn open(
         reg.focus_of(room),
         reg.utd_hook(ctx, &client),
         show_hidden,
+        Arc::clone(ctx.thread_members()),
     )
     .await?;
     Ok(reg.keep(room, timeline, show_hidden, generation))
@@ -176,7 +191,14 @@ pub(in crate::timeline) async fn open_thread(
         root_event_id: root.clone(),
     };
     let show_hidden = hidden_events_shown(ctx).await;
-    let timeline = build_focused(&sdk_room, focus, reg.utd_hook(ctx, &client), show_hidden).await?;
+    let timeline = build_focused(
+        &sdk_room,
+        focus,
+        reg.utd_hook(ctx, &client),
+        show_hidden,
+        None,
+    )
+    .await?;
     Ok(reg.keep_thread(room, root, timeline, show_hidden, generation))
 }
 

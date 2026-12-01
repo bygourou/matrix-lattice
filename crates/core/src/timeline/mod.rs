@@ -25,6 +25,7 @@ mod stable_poll;
 mod state;
 pub(crate) mod taps;
 mod thread;
+pub(crate) mod thread_members;
 
 use crate::api::{Event, ListSubscription, TimelineCmd, TimelineEvt};
 use crate::ctx::{AreaHandler, CoreCtx};

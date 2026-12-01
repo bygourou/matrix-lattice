@@ -125,6 +125,8 @@ struct Inner {
     /// The tap handlers attached to the current client, with the late-decryption task (see
     /// `set_client`). Dropping it detaches both. A std `Mutex`: it is only held for a few sync calls.
     tap_guards: Mutex<Option<Attachment>>,
+    /// Which events are thread replies (see `ThreadMembers`).
+    thread_members: Arc<crate::timeline::thread_members::ThreadMembers>,
     /// The latest frame of every video track (calls), sent to the UI through the handle, with the
     /// writer that owns each entry.
     video: VideoChannel,
@@ -184,6 +186,7 @@ impl CoreCtx {
                 hidden_rooms: watch::Sender::new(Arc::default()),
                 timeline_rooms: watch::Sender::new(Arc::default()),
                 tap_guards: Mutex::default(),
+                thread_members: Arc::default(),
             }),
         }
     }
@@ -335,6 +338,11 @@ impl CoreCtx {
             request,
             kind,
         });
+    }
+
+    /// The thread membership store of this core.
+    pub(crate) fn thread_members(&self) -> &Arc<crate::timeline::thread_members::ThreadMembers> {
+        &self.inner.thread_members
     }
 
     /// Subscribes to the internal taps.
