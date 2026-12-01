@@ -1,7 +1,8 @@
 //! Call lines that depend on more than their own event, as Element's call tiles do: a group call
 //! shows as started only while the room's call runs and while it is the room's latest one (else
 //! "Group call ended"), and a 1:1 invite nobody answered or hung up shows as missed once its
-//! lifetime has elapsed.
+//! lifetime has elapsed, or its caller hung up before anyone answered (missed for the callee, "No
+//! answer" for the caller).
 
 use std::collections::HashSet;
 
@@ -22,6 +23,8 @@ pub(super) struct Calls {
     pending: Vec<(TimelineItemId, u64)>,
     /// Invites whose lifetime elapsed with no answer, hangup or decline.
     expired: HashSet<TimelineItemId>,
+    /// Hangups of the caller of an invite, sent before any answer or decline.
+    cancelled: HashSet<TimelineItemId>,
 }
 
 impl Calls {
@@ -35,6 +38,10 @@ impl Calls {
         self.latest_group = None;
         let mut closed: HashSet<&str> = HashSet::new();
         let mut invites: Vec<(&TimelineItemId, &str, u64)> = Vec::new();
+        // The caller of each invite, by call id; the calls answered or declined; the hangups.
+        let mut callers: Vec<(&str, &str)> = Vec::new();
+        let mut taken: HashSet<&str> = HashSet::new();
+        let mut hangups: Vec<(&TimelineItemId, &str, &str)> = Vec::new();
         for item in items {
             let TimelineItemKind::Event(event) = &item.kind else {
                 continue;
@@ -50,6 +57,9 @@ impl Calls {
             match notice {
                 CallNotice::GroupStarted => self.latest_group = Some(item.id.clone()),
                 CallNotice::Started => {
+                    if let Some(id) = call_id {
+                        callers.push((id, event.sender.as_str()));
+                    }
                     if let (Some(id), Some(life)) = (call_id, lifetime_ms) {
                         invites.push((&item.id, id, event.timestamp_ms.saturating_add(*life)));
                     }
@@ -57,10 +67,26 @@ impl Calls {
                 _ => {
                     if let Some(id) = call_id {
                         closed.insert(id);
+                        match notice {
+                            CallNotice::Answered | CallNotice::Declined => {
+                                taken.insert(id);
+                            }
+                            CallNotice::Ended => {
+                                hangups.push((&item.id, id, event.sender.as_str()))
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }
         }
+        self.cancelled = hangups
+            .into_iter()
+            .filter(|(_, call, sender)| {
+                !taken.contains(call) && callers.contains(&(*call, *sender))
+            })
+            .map(|(row, _, _)| row.clone())
+            .collect();
         self.pending.clear();
         self.expired.clear();
         let now = now_ms();
@@ -110,6 +136,9 @@ impl Calls {
                 }
             }
             CallNotice::Started if self.expired.contains(&item.id) => {
+                call_line(event, CallNotice::Missed)
+            }
+            CallNotice::Ended if self.cancelled.contains(&item.id) => {
                 call_line(event, CallNotice::Missed)
             }
             notice => call_line(event, notice),
@@ -245,5 +274,35 @@ mod tests {
         }
         assert_eq!(line(&calls, &own, CallNotice::Missed, 2), "No answer");
         assert_eq!(line(&calls, &hangup, CallNotice::Missed, 2), "Missed call");
+    }
+
+    #[test]
+    fn caller_hangup_before_an_answer_reads_missed_for_the_callee_and_no_answer_for_the_caller() {
+        let invite = call("@a:x", CallNotice::Started, Some("c1"), Some(30_000));
+        let hangup = call("@a:x", CallNotice::Ended, Some("c1"), None);
+        let mut own = hangup.clone();
+        if let TimelineItemKind::Event(event) = &mut own.kind {
+            event.is_own = true;
+        }
+        let mut calls = Calls::default();
+        calls.sync(&[invite, hangup.clone()]);
+        assert_eq!(line(&calls, &hangup, CallNotice::Ended, 2), "Missed call");
+        assert_eq!(line(&calls, &own, CallNotice::Ended, 2), "No answer");
+    }
+
+    #[test]
+    fn hangup_after_an_answer_or_by_the_callee_stays_call_ended() {
+        let invite = call("@a:x", CallNotice::Started, Some("c1"), Some(30_000));
+        let answer = call("@b:x", CallNotice::Answered, Some("c1"), None);
+        let hangup = call("@a:x", CallNotice::Ended, Some("c1"), None);
+        let mut calls = Calls::default();
+        calls.sync(&[invite.clone(), answer, hangup.clone()]);
+        assert_eq!(line(&calls, &hangup, CallNotice::Ended, 2), "Call ended");
+        let callee_hangup = call("@b:x", CallNotice::Ended, Some("c1"), None);
+        calls.sync(&[invite, callee_hangup.clone()]);
+        assert_eq!(
+            line(&calls, &callee_hangup, CallNotice::Ended, 2),
+            "Call ended"
+        );
     }
 }
