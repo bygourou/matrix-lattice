@@ -40,17 +40,18 @@ const STALL_AFTER: Duration = Duration::from_secs(40);
 const CONFIRM_AFTER: Duration = Duration::from_secs(10);
 /// While the sync is failing, the homeserver is probed this often (from the end of the last
 /// probe).
-const PROBE_EVERY: Duration = Duration::from_secs(2);
+const PROBE_EVERY: Duration = Duration::from_secs(1);
 /// No sync response for this long also starts the probes, as a failure does. A cut network does not
 /// end the long poll in flight (the server answers an idle one only after 30 s, see
 /// [`STALL_AFTER`]), so the sync reports nothing for up to that long. A healthy idle account is
 /// probed once per quiet stretch, and the answer ends the probing until the next response.
-const SILENT_AFTER: Duration = Duration::from_secs(15);
-/// A probe that has no answer after this long failed.
+const SILENT_AFTER: Duration = Duration::from_secs(4);
+/// A probe that has no answer after this long failed. A cut found by the silence shows `Offline`
+/// after at most `SILENT_AFTER + OFFLINE_AFTER` (9 s), the target being 10 s.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Probes failing for this long, without one answering, make the outage real: `Offline` is
 /// published. Alone, a failed request or two is not: the next probe succeeds.
-const OFFLINE_AFTER: Duration = CONFIRM_AFTER;
+const OFFLINE_AFTER: Duration = Duration::from_secs(5);
 /// The stall timer firing this much later than it was set means the core's own runtime was
 /// starved (a heavy build on the same machine): a response may be queued behind the timer.
 const LATE_TIMER: Duration = Duration::from_secs(2);
