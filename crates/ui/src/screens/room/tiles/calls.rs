@@ -305,4 +305,25 @@ mod tests {
             "Call ended"
         );
     }
+
+    /// The timeline of a connected Lattice-to-Lattice call, as the core delivers it: the invite
+    /// of the caller, the answer of the callee (kept by the core, it has no row), the caller's
+    /// hangup. The candidates and the answer selection are filtered out by the core.
+    #[test]
+    fn connected_call_hung_up_by_the_caller_reads_call_ended_and_the_answer_has_no_row() {
+        let invite = call("@a:x", CallNotice::Started, Some("c1"), Some(60_000));
+        let answer = call("@b:x", CallNotice::Answered, Some("c1"), None);
+        let hangup = call("@a:x", CallNotice::Ended, Some("c1"), None);
+        let mut own = hangup.clone();
+        if let TimelineItemKind::Event(event) = &mut own.kind {
+            event.is_own = true;
+        }
+        let mut calls = Calls::default();
+        calls.sync(&[invite, answer.clone(), hangup.clone()]);
+        assert_eq!(line(&calls, &hangup, CallNotice::Ended, 2), "Call ended");
+        assert_eq!(line(&calls, &own, CallNotice::Ended, 2), "Call ended");
+        let prefs = crate::display_prefs::DisplayPrefs::default();
+        assert!(super::super::hidden_by(&answer, &prefs));
+        assert!(!super::super::hidden_by(&hangup, &prefs));
+    }
 }
