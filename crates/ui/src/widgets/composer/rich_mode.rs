@@ -35,6 +35,13 @@ impl State {
         (!body.is_empty()).then(|| (format, body.to_owned()))
     }
 
+    /// Whether [`State::scheduled_text`] gives a message in rich mode, without building its HTML:
+    /// no attachments and a text that is not blank. The HTML of a long word costs seconds (the
+    /// model catches up with it), and the view asks this on every frame.
+    pub fn rich_text_to_schedule(&self) -> bool {
+        self.is_rich() && self.attachments.is_empty() && !self.plain_text().trim().is_empty()
+    }
+
     /// Switches rich mode on or off. On, the model is built from the text (`sync_text` from
     /// empty), so the text becomes the display text of the model. Off, the editor gets the plain
     /// text of the model, the styles are cleared and the undo history restarts from that text.

@@ -302,7 +302,17 @@ impl State {
     }
 
     /// Whether the schedule menu offers the composer's message (see `scheduled_message`).
+    ///
+    /// Asked on every frame, so in rich mode it does not build the message: its HTML makes the
+    /// rich model re-read the whole text, which took seconds for a 2000-letter word. The rich text
+    /// is a message whenever it is not blank (its HTML is never empty).
     pub(super) fn schedulable(&self) -> bool {
+        if self.editor.is_rich() {
+            return matches!(self.mode, Mode::Normal)
+                && self.thread.is_none()
+                && self.room.is_some()
+                && self.editor.rich_text_to_schedule();
+        }
         self.scheduled_message().is_some()
     }
 
