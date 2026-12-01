@@ -29,7 +29,10 @@ use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId, UserId};
 
 use drag::Drag;
 
+use crate::app;
+use crate::screens::extras::streamer;
 use crate::t;
+use crate::widgets::modal;
 use crate::widgets::virtual_list::{self, State as ListState};
 
 /// Screen state.
@@ -968,6 +971,33 @@ impl State {
     /// Renders the space bar: the Home button, then the spaces as a tree.
     pub fn view_bar(&self) -> Element<'_, Message> {
         bar::view(self)
+    }
+
+    /// The leave confirmation of the space whose leave waits, as a dialog for the app to lay
+    /// over the window: the rail is too narrow to hold it. `None` when no leave waits.
+    pub fn leave_dialog(&self) -> Option<modal::Dialog<'_, app::Message>> {
+        let space = self.confirm_leave.as_ref()?;
+        let name = self
+            .index
+            .get(space)
+            .and_then(|&at| self.spaces.get(at))
+            .map_or_else(|| space.as_str().to_owned(), |space| space.name.clone());
+        let question = iced::widget::text(t!(
+            "w6-spaces-leave-confirm",
+            name = streamer::name(&name).into_owned()
+        ));
+        Some(
+            modal::Dialog::new(t!("w6-spaces-leave"), question)
+                .secondary(
+                    t!("w6-spaces-cancel"),
+                    Some(app::Message::Spaces(Message::CancelLeave)),
+                )
+                .primary(
+                    t!("w6-spaces-leave-action"),
+                    Some(app::Message::Spaces(Message::ConfirmLeave)),
+                )
+                .destructive_primary(true),
+        )
     }
 
     /// Whether a page of the main pane is open: the explore page or the create form. The app

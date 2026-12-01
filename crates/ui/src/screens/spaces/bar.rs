@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use crate::theme::fonts::text;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button::{self, Status};
-use iced::widget::{Column, Space, button as button_widget, container, responsive, row, stack};
+use iced::widget::{Column, Space, button as button_widget, container, responsive, stack};
 use iced::{Background, Border, Element, Length, Padding};
 use lattice_core::api::RoomId;
 use lattice_core::api::rooms::{SpaceScope, SpaceSummary};
@@ -25,7 +25,6 @@ use crate::theme::{self, Tokens};
 use crate::widgets::accessible;
 use crate::widgets::avatar::{self, Avatar};
 use crate::widgets::badge::{self, Kind};
-use crate::widgets::button as action;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::menu::{self, ContextMenuState, Item, Menu};
 use crate::widgets::separator;
@@ -401,44 +400,14 @@ fn edge_line<'a>(edge: Vertical) -> Element<'a, Message> {
         .into()
 }
 
-/// The status lines of the bar, also shown on the explore page: the question of a leave that
-/// waits (`Leave {name}?` with Leave and Cancel), and the failure of the last leave. `None` when
-/// there is neither.
+/// The status lines of the bar, also shown on the explore page: the failure of the last leave.
+/// The question of a leave that waits is a dialog over the window (see [`State::leave_dialog`]).
+/// `None` when there is no failure.
 pub fn status(state: &State) -> Option<Element<'_, Message>> {
     let tokens = theme::active();
     let colors = &tokens.colors;
     let mut lines = Column::new().spacing(tokens.space.x2);
     let mut any = false;
-    if let Some(space) = &state.confirm_leave {
-        let name = state
-            .index
-            .get(space)
-            .and_then(|&at| state.spaces.get(at))
-            .map_or_else(|| space.as_str().to_owned(), |space| space.name.clone());
-        let question = text(t!(
-            "w6-spaces-leave-confirm",
-            name = streamer::name(&name).into_owned()
-        ))
-        .size(tokens.font.size_body_sm)
-        .color(colors.text_primary);
-        let answers = row![
-            action::sized(
-                action::Kind::DestructivePrimary,
-                &t!("w6-spaces-leave-action"),
-                Some(Message::ConfirmLeave),
-                action::Size::Small,
-            ),
-            action::sized(
-                action::Kind::Secondary,
-                &t!("w6-spaces-cancel"),
-                Some(Message::CancelLeave),
-                action::Size::Small,
-            ),
-        ]
-        .spacing(tokens.space.x2);
-        lines = lines.push(question).push(answers);
-        any = true;
-    }
     if state.leave_failed {
         let failed = text(t!("w6-spaces-leave-failed"))
             .size(tokens.font.size_body_sm)

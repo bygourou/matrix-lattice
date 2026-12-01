@@ -10,6 +10,7 @@ use lattice_core::api::rooms::{HierarchyPage, RoomAccess, RoomsCmd, RoomsEvt};
 use lattice_core::api::{Area, Command, ErrorKind, Event, ListDiff, RequestId, RoomId};
 use ui::app;
 use ui::screens::spaces::{Intent, Message, State};
+use ui::widgets::modal;
 
 use crate::fixtures::screens::spaces as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
@@ -307,7 +308,16 @@ impl PageView for SpacesPage {
         } else {
             self.state.view_bar()
         };
-        element.map(app::Message::Spaces).map(PageMsg::new)
+        // The app lays the leave confirmation over the window; the page does the same.
+        let element = match self.state.leave_dialog() {
+            Some(dialog) => modal::modal(
+                element.map(app::Message::Spaces),
+                dialog,
+                Some(app::Message::Spaces(Message::CancelLeave)),
+            ),
+            None => element.map(app::Message::Spaces),
+        };
+        element.map(PageMsg::new)
     }
 
     /// Applies one of the spaces messages and logs it. The task it returns is not run (the
