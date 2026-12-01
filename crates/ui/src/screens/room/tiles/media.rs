@@ -15,7 +15,6 @@ use lattice_core::api::timeline::{
 use lattice_core::api::{Command, MediaCmd, MediaEvt, MxcUri, RequestId};
 
 use super::Message;
-use crate::widgets::media::blurhash;
 use crate::widgets::media::image::{ImageView, Message as ImageMessage, decode_first_frame};
 use crate::widgets::media::video_player::{ControlMessage, SharedPlayer, VideoPlayer, VideoSource};
 
@@ -147,8 +146,11 @@ impl Media {
             let Some(need) = need_of(item) else {
                 continue;
             };
-            let placeholder = need.blurhash.and_then(blurhash::placeholder);
-            let view = ImageView::new(need.declared, MAX_FRAME, placeholder);
+            let view = ImageView::new(need.declared, MAX_FRAME, None);
+            let view = match need.blurhash {
+                Some(hash) => view.with_blurhash(hash),
+                None => view,
+            };
             self.views.insert(item.id.clone(), view);
             self.sources
                 .insert(item.id.clone(), (need.source.clone(), need.resize));
@@ -294,10 +296,16 @@ impl Media {
     }
 
     /// Sets the messages whose rows are on screen. The motion is brought in line with
-    /// [`Media::set_motion`]; the inline videos with [`Media::sync_inline`].
+    /// [`Media::set_motion`]; the inline videos with [`Media::sync_inline`]. The pictures on
+    /// screen that still load get their blur at the size of the frame.
     pub fn set_on_screen(&mut self, on_screen: HashSet<TimelineItemId>) {
         self.clock += 1;
         self.on_screen = on_screen;
+        for id in &self.on_screen {
+            if let Some(view) = self.views.get_mut(id) {
+                view.ensure_sized();
+            }
+        }
         for id in self.on_screen.iter().chain(&self.blurred_in_view) {
             if self.views.contains_key(id) {
                 self.seen.insert(id.clone(), self.clock);
