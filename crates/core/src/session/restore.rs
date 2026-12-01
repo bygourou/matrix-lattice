@@ -1,15 +1,18 @@
 //! Session restore at app start, soft-logout re-authentication, and the watcher that follows the
 //! running client's session changes (refreshed tokens, rejected tokens).
 
+use std::time::Duration;
+
 use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::authentication::oauth::{ClientId, OAuthSession, UserSession};
 use matrix_sdk::ruma::api::error::{ErrorKind as MatrixErrorKind, UnknownTokenErrorData};
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId};
 use matrix_sdk::{AuthSession, Client, HttpError, SessionChange, SessionMeta, SessionTokens};
 use tokio::sync::broadcast::{self, error::RecvError, error::TryRecvError};
+use tokio::time::{Instant, sleep_until};
 
 use crate::api::session::{Account, Password};
-use crate::api::{Area, Event, RequestId, SessionEvt};
+use crate::api::{Area, Event, RequestId, RoomsEvt, SessionEvt};
 use crate::ctx::CoreCtx;
 use crate::ports::AccountSlot;
 
@@ -205,33 +208,86 @@ pub(super) fn watch(
     changes: broadcast::Receiver<SessionChange>,
     lock: SessionLock,
 ) {
-    let task = tokio::spawn(run(ctx.clone(), client, changes, lock));
+    // Subscribed here, so a status published right after the watcher starts is not missed.
+    let events = ctx.subscribe_events();
+    let task = tokio::spawn(run(ctx.clone(), client, changes, events, lock));
     ctx.replace_task(WATCH_TASK, task.abort_handle());
 }
+
+/// How often a failing sync re-checks the session, when the check could not decide.
+const RECHECK_EVERY: Duration = Duration::from_secs(30);
 
 /// Follows the session changes until the session ends. Each change is applied under the session
 /// lock: a logout or login that holds the lock never sees a change half-applied, and a watcher
 /// waiting for it is ended by the abort that logout sends.
+///
+/// The SDK broadcasts a rejection only when the request could not be retried after a refresh
+/// (no refresh token, or the refresh refused). When the refresh succeeds and the retried request
+/// is rejected again, it only returns the error: nothing is broadcast and the session looks
+/// merely offline. So a degraded sync status also makes the watcher ask the server itself
+/// ([`rejected_session`]), now and every [`RECHECK_EVERY`] while the sync stays degraded.
 async fn run(
     ctx: CoreCtx,
     client: Client,
     mut changes: broadcast::Receiver<SessionChange>,
+    mut events: broadcast::Receiver<Event>,
     lock: SessionLock,
 ) {
+    let mut degraded = false;
+    let mut check_at: Option<Instant> = None;
+    let mut events_open = true;
     loop {
-        match changes.recv().await {
-            // A lagged receiver may have missed a refresh: saving the current tokens is always right.
-            Ok(SessionChange::TokensRefreshed) | Err(RecvError::Lagged(_)) => {
-                let _guard = lock.lock().await;
-                persist_tokens(&ctx, &client).await;
+        tokio::select! {
+            change = changes.recv() => match change {
+                // A lagged receiver may have missed a refresh: saving the current tokens is always right.
+                Ok(SessionChange::TokensRefreshed) | Err(RecvError::Lagged(_)) => {
+                    let _guard = lock.lock().await;
+                    persist_tokens(&ctx, &client).await;
+                }
+                Ok(SessionChange::UnknownToken(data)) => {
+                    let _guard = lock.lock().await;
+                    on_unknown_token(&ctx, client, data.soft_logout).await;
+                    return;
+                }
+                Err(RecvError::Closed) => return,
+            },
+            event = events.recv(), if events_open => match event {
+                Ok(Event::Rooms(RoomsEvt::SyncState(status))) => {
+                    let now_degraded = status.is_degraded();
+                    // Only a change to degraded starts the check: the status is published once.
+                    if now_degraded && !degraded {
+                        check_at = Some(Instant::now());
+                    } else if !now_degraded {
+                        check_at = None;
+                    }
+                    degraded = now_degraded;
+                }
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => events_open = false,
+            },
+            () = sleep_until(check_at.unwrap_or_else(Instant::now)), if check_at.is_some() => {
+                check_at = Some(Instant::now() + RECHECK_EVERY);
+                if let Some(data) = rejected_session(&client).await {
+                    let _guard = lock.lock().await;
+                    on_unknown_token(&ctx, client, data.soft_logout).await;
+                    return;
+                }
             }
-            Ok(SessionChange::UnknownToken(data)) => {
-                let _guard = lock.lock().await;
-                on_unknown_token(&ctx, client, data.soft_logout).await;
-                return;
-            }
-            Err(RecvError::Closed) => return,
         }
+    }
+}
+
+/// Asks the server whether it still accepts the session (`whoami`, which the SDK sends after a
+/// token refresh when it needs one). `Some` when the answer is `M_UNKNOWN_TOKEN`: the token is
+/// refused even after that refresh. Any other failure (no network, a server error) decides
+/// nothing.
+async fn rejected_session(client: &Client) -> Option<UnknownTokenErrorData> {
+    match client.whoami().await {
+        Err(err) => match err.client_api_error_kind() {
+            Some(MatrixErrorKind::UnknownToken(data)) => Some(data.clone()),
+            _ => None,
+        },
+        Ok(_) => None,
     }
 }
 
