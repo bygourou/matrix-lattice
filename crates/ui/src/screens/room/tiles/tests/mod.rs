@@ -1,7 +1,7 @@
 use lattice_core::api::media::MediaRef;
 use lattice_core::api::timeline::{
     FileInfo, ImageInfo, MembershipChange, MembershipKind, MessageContent, MessageKind, Poll,
-    PollAnswer, PollKind, ProfileChange, TimelineContent, VirtualItem,
+    PollAnswer, PollKind, ProfileChange, StateChange, TimelineContent, VirtualItem,
 };
 use std::path::PathBuf;
 
@@ -125,6 +125,32 @@ fn profile_changes_hidden_by_their_own_switch() {
     };
     assert!(with_prefs(no_names, &rows).is_hidden(&rows[0]));
     assert!(!with_prefs(no_avatars, &rows).is_hidden(&rows[0]));
+}
+
+#[test]
+fn space_relations_are_never_shown() {
+    let relation = |content| item("@a:x", None, content);
+    let rows = vec![
+        relation(TimelineContent::Invalid {
+            event_type: "m.space.parent".to_owned(),
+            error: "empty content".to_owned(),
+        }),
+        relation(TimelineContent::Unsupported {
+            description: "m.space.child".to_owned(),
+        }),
+        relation(TimelineContent::State(StateChange::Other(
+            "m.space.child".to_owned(),
+        ))),
+        relation(TimelineContent::Invalid {
+            event_type: "m.broken".to_owned(),
+            error: "bad json".to_owned(),
+        }),
+    ];
+    let state = with_prefs(DisplayPrefs::default(), &rows);
+    assert!(state.is_hidden(&rows[0]));
+    assert!(state.is_hidden(&rows[1]));
+    assert!(state.is_hidden(&rows[2]));
+    assert!(!state.is_hidden(&rows[3]));
 }
 
 #[test]

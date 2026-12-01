@@ -47,7 +47,7 @@ use lattice_core::api::rooms::Member;
 use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{
     CallNotice, EventItem, EventKey, FileInfo as CoreFileInfo, LiveLocationInfo, MembershipKind,
-    MessageKind, SendState, TimelineCmd, TimelineContent, TimelineEvt, TimelineItem,
+    MessageKind, SendState, StateChange, TimelineCmd, TimelineContent, TimelineEvt, TimelineItem,
     TimelineItemId, TimelineItemKind, VirtualItem,
 };
 use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
@@ -248,6 +248,8 @@ fn live_ends(items: &[TimelineItem], now_ms: u64) -> Vec<u64> {
 /// Whether the account settings hide `item` from the timeline (element-web's shouldHideEvent):
 /// a join or a leave of the user, a display name or avatar change, a removed message. A kick
 /// is always shown. A removed message that has a thread stays, as its thread still shows it.
+/// The space relations (`m.space.child`, `m.space.parent`) are always hidden: they are state of
+/// the space tree, and element-web draws no row for them.
 fn hidden_by(item: &TimelineItem, prefs: &DisplayPrefs) -> bool {
     let TimelineItemKind::Event(event) = &item.kind else {
         return false;
@@ -275,8 +277,18 @@ fn hidden_by(item: &TimelineItem, prefs: &DisplayPrefs) -> bool {
                 || (change.avatar.is_some() && !prefs.show_avatar_changes)
         }
         TimelineContent::Redacted => !prefs.show_redactions && event.thread_summary.is_none(),
+        TimelineContent::State(StateChange::Other(event_type))
+        | TimelineContent::Invalid { event_type, .. }
+        | TimelineContent::Unsupported {
+            description: event_type,
+        } => is_space_relation(event_type),
         _ => false,
     }
+}
+
+/// Whether `event_type` is one of the space relations, which the timeline does not show.
+fn is_space_relation(event_type: &str) -> bool {
+    matches!(event_type, "m.space.child" | "m.space.parent")
 }
 
 /// The custom emoji keys of the reactions of `items`, to ask the core for.
