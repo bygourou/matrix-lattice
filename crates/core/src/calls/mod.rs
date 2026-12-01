@@ -567,11 +567,15 @@ impl CallsHandler {
     async fn list_audio_devices(&self, ctx: &CoreCtx, request: RequestId) {
         let (inputs, outputs) = media::list_audio_devices().await;
         let cameras = media::list_cameras(ctx.camera()).await;
+        let chosen = self.audio_settings();
         ctx.emit(Event::Calls(CallsEvt::AudioDevices {
             request,
             inputs,
             outputs,
             cameras,
+            selected_input: chosen.input,
+            selected_output: chosen.output,
+            selected_camera: self.camera_device(),
         }));
     }
 

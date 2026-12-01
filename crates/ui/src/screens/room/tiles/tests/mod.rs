@@ -1277,3 +1277,39 @@ fn sync_appended_syncs_in_full_when_the_tiles_saw_other_rows() {
     assert_eq!(state.continuations, full.continuations);
     assert_eq!(state.groups.runs().len(), full.groups.runs().len());
 }
+
+#[test]
+fn a_hangup_appended_closes_the_invite_call_line() {
+    let call = |sender: &str, notice, id: &str, life| {
+        item(
+            sender,
+            None,
+            TimelineContent::Call {
+                notice,
+                call_id: Some(id.to_owned()),
+                lifetime_ms: life,
+            },
+        )
+    };
+    // The invite's lifetime is long elapsed (timestamp 0): alone, it reads as missed.
+    let invite = call("@a:x", CallNotice::Started, "c1", Some(30_000));
+    let hangup = call("@a:x", CallNotice::Ended, "c1", None);
+    let rows = vec![invite.clone(), hangup];
+    let mut state = State::default();
+    let _ = state.sync(&rows[..1], &room());
+    assert_eq!(
+        state
+            .calls
+            .line(&invite, event_of(&invite), CallNotice::Started, 2),
+        "Missed call"
+    );
+
+    let _ = state.sync_appended(&rows, &room(), 1);
+
+    assert_eq!(
+        state
+            .calls
+            .line(&invite, event_of(&invite), CallNotice::Started, 2),
+        "@a:x started a call"
+    );
+}

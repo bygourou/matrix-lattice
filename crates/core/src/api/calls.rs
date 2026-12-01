@@ -264,6 +264,12 @@ pub enum CallsEvt {
         outputs: Vec<AudioDeviceVm>,
         /// The cameras, ids for `SetCameraDevice`; empty without a camera source.
         cameras: Vec<AudioDeviceVm>,
+        /// The microphone chosen earlier (its [`AudioDeviceVm::id`]); `None` is the system default.
+        selected_input: Option<String>,
+        /// The speaker chosen earlier; `None` is the system default.
+        selected_output: Option<String>,
+        /// The camera chosen earlier; `None` is the default camera.
+        selected_camera: Option<String>,
     },
     /// Answer to [`CallsCmd::SetAudioSettings`].
     AudioSettingsSet {

@@ -602,11 +602,37 @@ fn audio_devices_fill_lobby_lists() {
         inputs: vec![mic.clone()],
         outputs: Vec::new(),
         cameras: Vec::new(),
+        selected_input: None,
+        selected_output: None,
+        selected_camera: None,
     }));
     let lobby = state.lobby.as_ref();
     assert_eq!(lobby.map(|lobby| lobby.inputs.clone()), Some(vec![mic]));
     assert!(lobby.is_some_and(|lobby| lobby.outputs.is_empty()));
     assert!(lobby.is_some_and(|lobby| lobby.devices_request.is_none()));
+}
+
+#[test]
+fn audio_devices_restore_the_earlier_choice() {
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Audio));
+    let request = match only_command(&mut state) {
+        Command::Calls(CallsCmd::ListAudioDevices { request }) => request,
+        other => panic!("expected ListAudioDevices, got {other:?}"),
+    };
+    state.on_event(&Event::Calls(CallsEvt::AudioDevices {
+        request,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        cameras: Vec::new(),
+        selected_input: Some("mic-1".to_owned()),
+        selected_output: Some("spk-1".to_owned()),
+        selected_camera: Some("cam-1".to_owned()),
+    }));
+    let lobby = state.lobby.as_ref().expect("the lobby is open");
+    assert_eq!(lobby.input.as_deref(), Some("mic-1"));
+    assert_eq!(lobby.output.as_deref(), Some("spk-1"));
+    assert_eq!(lobby.camera.as_deref(), Some("cam-1"));
 }
 
 #[test]
@@ -630,6 +656,9 @@ fn audio_devices_fill_lobby_cameras() {
         inputs: Vec::new(),
         outputs: Vec::new(),
         cameras: vec![camera.clone()],
+        selected_input: None,
+        selected_output: None,
+        selected_camera: None,
     }));
     assert_eq!(
         state.lobby.as_ref().map(|lobby| lobby.cameras.clone()),
