@@ -192,6 +192,8 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     // once, and the fetches are not sent anywhere.
     let _ = state.sync(&items, &room);
     state.set_prefs(prefs_of(fixture), &items);
+    // The room view marks the rows on screen after each list change; the page shows them all.
+    state.set_on_screen(&items, 0..items.len());
     answer_previews(
         &mut state,
         fixture == "locations_map_failed",
