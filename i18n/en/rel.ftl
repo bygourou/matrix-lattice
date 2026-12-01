@@ -20,3 +20,6 @@ rel-call-group-ended = Group call ended
 
 # Own call nobody answered (Element: timeline|m.call.invite|no_answer).
 rel-call-no-answer = No answer
+
+# Leave space dialog: leaving the space leaves none of its rooms (Element: "Don't leave any rooms").
+rel-fix-leave-space-keeps-rooms = You stay in the rooms you joined in this space.

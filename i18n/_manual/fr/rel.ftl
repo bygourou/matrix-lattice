@@ -20,3 +20,6 @@ rel-call-group-ended = Appel de groupe terminé
 
 # Appel sortant sans réponse.
 rel-call-no-answer = Pas de réponse
+
+# Dialogue Quitter l’espace : seul l’espace est quitté, pas ses salons.
+rel-fix-leave-space-keeps-rooms = Vous restez dans les salons que vous avez rejoints dans cet espace.
