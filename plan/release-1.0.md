@@ -35,7 +35,7 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
   - [ ] B1 threads: redacted thread reply shows "Message deleted" in main timeline after restart (Lattice-side
         thread membership storage; lead's call per Em's "every known bug before 1.0") — sonnet
   - [ ] B2 verification: E2EE X2 device-to-device SAS never starts; R4 3rd SAS try cancelled; re-run X3 — sonnet
-  - [ ] B3 resilience B5: 2 MB upload stuck "Sending…" after upload OK, 401 without re-auth state; E2EE C11
+  - [~] B3 (ws/rel-b3-upload, aafc342b, needs live re-test: encrypted room slow upload; SDK hardcodes 30 s there) resilience B5: 2 MB upload stuck "Sending…" after upload OK, 401 without re-auth state; E2EE C11
         1988-char send hang (spell check rescans per key) — sonnet
   - [ ] B4 spaces/rooms: X5 public child hidden in bob's explore; E5 "Unsupported event m.space.parent/child"
         rows; C10 leave-space confirm clipped in the rail; RS C18 kicked user's room shows raw !id, "1 member" — haiku
