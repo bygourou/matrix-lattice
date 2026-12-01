@@ -13,3 +13,5 @@ rel-uxb-upload-cancel = Annuler l’envoi
 rel-restart-now = Redémarrer maintenant
 rel-call-group-ended = Appel de groupe terminé
 rel-call-no-answer = Pas de réponse
+rel-qa3-send-waiting = En attente du message précédent…
+rel-fix-leave-space-keeps-rooms = Vous restez dans les salons que vous avez rejoints dans cet espace.
