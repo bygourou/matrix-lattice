@@ -71,3 +71,31 @@ fn paste_2000_chars_is_fast() {
     assert_eq!(state.editor.text(), text);
     assert!(elapsed.as_secs() < 2, "paste took {elapsed:?}");
 }
+
+/// Rich mode: a message that is one 2000-character word (C11: the rich model took minutes to
+/// follow such a word key by key) is typed in budget, and goes out whole.
+#[test]
+fn typing_a_2000_char_word_in_rich_mode_is_fast() {
+    let mut state = open();
+    let _ = state.update(Message::ToggleRich);
+    let word = "x".repeat(1992);
+    let text = format!("e2ee-11 {word}");
+    let start = Instant::now();
+    type_text(&mut state, &text);
+    let typed = start.elapsed();
+    assert_eq!(state.editor.text(), text);
+    let start = Instant::now();
+    send(&mut state);
+    let sent = start.elapsed();
+    assert!(typed.as_secs() < 2, "typing took {typed:?}");
+    assert!(sent.as_secs() < 2, "send took {sent:?}");
+    let bodies: Vec<String> = messages(&mut state)
+        .into_iter()
+        .filter_map(|cmd| match cmd {
+            TimelineCmd::SendText { body, .. } => Some(body),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert!(bodies[0].contains(&word), "the whole word is sent");
+}
