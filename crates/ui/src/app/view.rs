@@ -79,6 +79,15 @@ impl App {
             }
             None => base,
         };
+        // The space's leave confirmation: over the whole window, not in the 68 px rail.
+        let base = match self.spaces.leave_dialog() {
+            Some(dialog) => modal::modal(
+                base,
+                dialog,
+                Some(Message::Spaces(screens::spaces::Message::CancelLeave)),
+            ),
+            None => base,
+        };
         match self.overlay {
             None => base,
             // Full-window: the lightbox covers the shell (it draws its own background).

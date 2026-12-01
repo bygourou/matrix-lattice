@@ -582,6 +582,21 @@ fn leave_asks_confirm_before_sending() {
 }
 
 #[test]
+fn leave_confirm_is_a_dialog_until_answered() {
+    let mut state = joined_state();
+    assert!(state.leave_dialog().is_none());
+    let _ = state.update(Message::Leave(RoomId::from("!a:x")));
+    let labels = state
+        .leave_dialog()
+        .expect("the leave dialog")
+        .button_labels()
+        .len();
+    assert_eq!(labels, 2);
+    let _ = state.update(Message::CancelLeave);
+    assert!(state.leave_dialog().is_none());
+}
+
+#[test]
 fn confirm_leave_sends_leave() {
     let mut state = joined_state();
     let _ = state.update(Message::Leave(RoomId::from("!a:x")));
