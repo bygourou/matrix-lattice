@@ -160,3 +160,34 @@ fn banner_asks_for_the_room_scheduled_messages() {
         [Intent::OpenScheduled(sent_room)] if *sent_room == room()
     ));
 }
+
+/// A rich composer open on the room with `text` typed.
+fn typed_rich(text: &str) -> State {
+    let mut state = open();
+    let _ = state.update(Message::ToggleRich);
+    type_text(&mut state, text);
+    state
+}
+
+#[test]
+fn rich_text_is_schedulable_unless_blank() {
+    assert!(typed_rich("hi there").schedulable());
+    assert!(!typed_rich("").schedulable());
+    assert!(!typed_rich("   ").schedulable());
+}
+
+#[test]
+fn schedulable_stays_cheap_on_a_2000_letter_word_in_rich_mode() {
+    // The view asks `schedulable` on every frame. Building the HTML of the word made the rich
+    // model re-read it letter by letter (seconds), so each frame (each `tree`) took seconds.
+    let state = typed_rich(&"x".repeat(2000));
+    let start = std::time::Instant::now();
+    for _ in 0..20 {
+        assert!(state.schedulable());
+    }
+    let took = start.elapsed();
+    assert!(
+        took < std::time::Duration::from_millis(100),
+        "20 asks took {took:?}"
+    );
+}
