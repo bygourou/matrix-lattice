@@ -112,6 +112,10 @@ pub struct State {
     read_marker: Option<usize>,
     /// The open room, as the room list last reported it.
     room: Option<RoomSummary>,
+    /// Whether the room list held the open room at its last report. The list drops the rooms
+    /// the user is no longer in (a kick or a ban never reaches the view as a `Left` summary), so
+    /// a joined room that leaves the list is probed for a removal (see `on_missing_from_list`).
+    listed: bool,
     /// The invite / join screen, for a room we are not in.
     invite: invite::State,
     /// The backwards pagination in flight.
@@ -197,6 +201,7 @@ impl Default for State {
             typing_names: Vec::new(),
             read_marker: None,
             room: None,
+            listed: false,
             invite: invite::State::default(),
             paginate_request: None,
             settings_request: None,
@@ -418,6 +423,7 @@ impl State {
             self.request_permissions(room.id.clone());
         }
         self.room = Some(room);
+        self.listed = true;
     }
 
     /// The events pinned in the open room, as the core last listed them.
@@ -678,6 +684,7 @@ impl State {
         let id = room.id.clone();
         self.tiles.set_encrypted(room.is_encrypted);
         self.room = Some(room);
+        self.listed = true;
         if removed {
             let command = self.invite.request_removal(id.clone());
             self.outbox.push(command);
@@ -689,6 +696,37 @@ impl State {
                 .push(Command::Timeline(TimelineCmd::WatchTyping { room: id })),
             _ => {}
         }
+    }
+
+    /// The open room is not in the room list any more. The list keeps only the rooms the user is
+    /// in, so a joined room that vanished may be one the user was removed from: asks the core who
+    /// removed them (it answers "nobody" for a room the user is still in, as when the scope or
+    /// the filter changed). Asked once per time the room leaves the list.
+    pub fn on_missing_from_list(&mut self) {
+        let Some(open) = self.room.as_ref() else {
+            return;
+        };
+        if !self.listed || open.membership != Membership::Joined {
+            return;
+        }
+        self.listed = false;
+        let command = self.invite.request_removal(open.id.clone());
+        self.outbox.push(command);
+    }
+
+    /// Shows the open room as removed: a kick (`Left`) or a ban, with the notice and the Join
+    /// button of the invite screen, and no timeline nor composer. The removal came from the core.
+    fn show_removed(&mut self, banned: bool) {
+        let Some(open) = self.room.as_mut() else {
+            return;
+        };
+        open.membership = if banned {
+            Membership::Banned
+        } else {
+            Membership::Left
+        };
+        let id = open.id.clone();
+        self.leave_timeline(id);
     }
 
     /// The account display settings the view uses.

@@ -133,6 +133,7 @@ impl State {
     /// diff with the whole list.
     pub fn sync(&mut self, items: &[TimelineItem], room: &RoomId) -> Task<Message> {
         self.room = Some(room.clone());
+        self.learn_names(items);
         self.regroup(items);
         self.prune_revealed(items);
         self.outbox.extend(self.media.sync(items));
@@ -167,6 +168,7 @@ impl State {
             return self.sync(items, room);
         }
         let added = &items[from..];
+        self.learn_names(added);
         self.regroup_appended(items, from);
         self.outbox.extend(self.media.append(added));
         self.outbox.extend(self.media.sync_inline());
@@ -267,15 +269,35 @@ impl State {
 
     /// Tells the tiles the members of the open room: the names of who removed a message.
     pub fn set_member_names(&mut self, members: &[Member]) {
-        self.member_names = members
-            .iter()
-            .filter_map(|member| {
+        self.member_names
+            .extend(members.iter().filter_map(|member| {
                 member
                     .display_name
                     .as_ref()
                     .map(|name| (member.id.as_str().to_owned(), name.clone()))
-            })
-            .collect();
+            }));
+    }
+
+    /// Learns the display names the rows carry (a sender's, a membership target's), for the users
+    /// the member list does not hold any more (who left or was removed) and for a closed member
+    /// panel. A name already known is kept: the member list is the newer source.
+    fn learn_names(&mut self, items: &[TimelineItem]) {
+        for item in items {
+            let TimelineItemKind::Event(event) = &item.kind else {
+                continue;
+            };
+            let mut learn = |user: &lattice_core::api::UserId, name: Option<&String>| {
+                if let Some(name) = name.filter(|name| !name.trim().is_empty()) {
+                    self.member_names
+                        .entry(user.as_str().to_owned())
+                        .or_insert_with(|| name.clone());
+                }
+            };
+            learn(&event.sender, event.sender_name.as_ref());
+            if let TimelineContent::Membership(change) = &event.content {
+                learn(&change.user, change.user_name.as_ref());
+            }
+        }
     }
 
     /// Records a crypto event for the verification request cards.

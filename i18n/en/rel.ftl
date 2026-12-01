@@ -22,3 +22,6 @@ rel-call-group-ended = Group call ended
 rel-call-no-answer = No answer
 # Send queue: a message sent after one that failed.
 rel-qa3-send-waiting = Waiting for the previous message…
+
+# Leave space dialog: leaving the space leaves none of its rooms (Element: "Don't leave any rooms").
+rel-fix-leave-space-keeps-rooms = You stay in the rooms you joined in this space.

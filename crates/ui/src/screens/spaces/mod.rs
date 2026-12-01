@@ -982,10 +982,16 @@ impl State {
             .get(space)
             .and_then(|&at| self.spaces.get(at))
             .map_or_else(|| space.as_str().to_owned(), |space| space.name.clone());
-        let question = iced::widget::text(t!(
-            "w6-spaces-leave-confirm",
-            name = streamer::name(&name).into_owned()
-        ));
+        // Leaving a space leaves only the space (one `Leave`): its rooms stay joined. The
+        // dialog says so, as Element's "Don't leave any rooms" choice does.
+        let question = iced::widget::column![
+            iced::widget::text(t!(
+                "w6-spaces-leave-confirm",
+                name = streamer::name(&name).into_owned()
+            )),
+            iced::widget::text(t!("rel-fix-leave-space-keeps-rooms")),
+        ]
+        .spacing(crate::theme::active().space.x2);
         Some(
             modal::Dialog::new(t!("w6-spaces-leave"), question)
                 .secondary(
