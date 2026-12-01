@@ -95,6 +95,48 @@ async fn set_audio_settings_is_stored_and_answered() {
     assert_eq!(handler.audio_settings(), settings);
 }
 
+#[tokio::test]
+async fn list_audio_devices_reports_the_stored_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = CoreCtx::new(test_config(dir.path()), broadcast::Sender::new(16));
+    let mut events = ctx.subscribe_events();
+    let handler = CallsHandler::default();
+    let settings = AudioSettings {
+        input: Some("mic-2".to_owned()),
+        output: Some("spk-2".to_owned()),
+    };
+    handler
+        .handle(
+            CallsCmd::SetAudioSettings {
+                request: RequestId::next(),
+                settings,
+            },
+            &ctx,
+        )
+        .await;
+    let request = RequestId::next();
+
+    handler
+        .handle(CallsCmd::ListAudioDevices { request }, &ctx)
+        .await;
+
+    let event = await_event(&mut events, Duration::from_secs(5), |event| {
+        matches!(event, Event::Calls(CallsEvt::AudioDevices { .. }))
+    })
+    .await
+    .expect("the devices are answered");
+    assert!(
+        matches!(
+            &event,
+            Event::Calls(CallsEvt::AudioDevices { selected_input, selected_output, selected_camera, .. })
+                if selected_input.as_deref() == Some("mic-2")
+                    && selected_output.as_deref() == Some("spk-2")
+                    && selected_camera.is_none()
+        ),
+        "{event:?}"
+    );
+}
+
 #[cfg(not(feature = "calls"))]
 #[tokio::test]
 async fn list_audio_devices_without_calls_feature_is_empty() {
@@ -115,7 +157,7 @@ async fn list_audio_devices_without_calls_feature_is_empty() {
     assert!(
         matches!(
             &event,
-            Event::Calls(CallsEvt::AudioDevices { request: answered, inputs, outputs, cameras })
+            Event::Calls(CallsEvt::AudioDevices { request: answered, inputs, outputs, cameras, .. })
                 if *answered == request && inputs.is_empty() && outputs.is_empty() && cameras.is_empty()
         ),
         "{event:?}"

@@ -74,6 +74,20 @@ impl Device {
     }
 }
 
+/// The device lists of an `AudioDevices` answer.
+pub(super) struct Devices<'a> {
+    pub(super) inputs: &'a [AudioDeviceVm],
+    pub(super) outputs: &'a [AudioDeviceVm],
+    pub(super) cameras: &'a [AudioDeviceVm],
+}
+
+/// The devices chosen earlier, from an `AudioDevices` answer (`None`: the default).
+pub(super) struct Chosen<'a> {
+    pub(super) input: &'a Option<String>,
+    pub(super) output: &'a Option<String>,
+    pub(super) camera: &'a Option<String>,
+}
+
 impl CallScreen {
     /// Whether the lobby of the call is open.
     pub fn in_lobby(&self) -> bool {
@@ -228,9 +242,8 @@ impl CallScreen {
     pub(super) fn audio_devices(
         &mut self,
         request: RequestId,
-        inputs: &[AudioDeviceVm],
-        outputs: &[AudioDeviceVm],
-        cameras: &[AudioDeviceVm],
+        devices: Devices<'_>,
+        chosen: Chosen<'_>,
     ) {
         let Some(lobby) = self.lobby.as_mut() else {
             return;
@@ -239,9 +252,13 @@ impl CallScreen {
             return;
         }
         lobby.devices_request = None;
-        lobby.inputs = inputs.to_vec();
-        lobby.outputs = outputs.to_vec();
-        lobby.cameras = cameras.to_vec();
+        lobby.inputs = devices.inputs.to_vec();
+        lobby.outputs = devices.outputs.to_vec();
+        lobby.cameras = devices.cameras.to_vec();
+        // The dropdowns open on the choice made earlier, not on "Default".
+        lobby.input = chosen.input.clone();
+        lobby.output = chosen.output.clone();
+        lobby.camera = chosen.camera.clone();
     }
 
     /// The answer to a camera choice of the lobby: the device is stored, the choice is done.

@@ -370,6 +370,9 @@ impl CallPage {
                     inputs: self.hardware.devices.inputs.clone(),
                     outputs: self.hardware.devices.outputs.clone(),
                     cameras: self.hardware.devices.cameras.clone(),
+                    selected_input: None,
+                    selected_output: None,
+                    selected_camera: None,
                 })]
             }
             Command::Calls(CallsCmd::SetAudioSettings { request, .. }) => {

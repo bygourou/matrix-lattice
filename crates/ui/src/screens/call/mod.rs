@@ -563,7 +563,22 @@ impl CallScreen {
                 inputs,
                 outputs,
                 cameras,
-            } => self.audio_devices(*request, inputs, outputs, cameras),
+                selected_input,
+                selected_output,
+                selected_camera,
+            } => self.audio_devices(
+                *request,
+                lobby::Devices {
+                    inputs,
+                    outputs,
+                    cameras,
+                },
+                lobby::Chosen {
+                    input: selected_input,
+                    output: selected_output,
+                    camera: selected_camera,
+                },
+            ),
             CallsEvt::AudioSettingsSet { request } => self.audio_settings_set(*request),
             CallsEvt::CameraDeviceSet { request } => self.camera_device_set(*request),
             _ => {}
