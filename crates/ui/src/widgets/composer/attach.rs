@@ -1,0 +1,162 @@
+use super::*;
+
+impl State {
+    /// The attachments, oldest first. Cloning them shares the bytes.
+    pub fn attachments(&self) -> Vec<Attachment> {
+        self.attachments
+            .iter()
+            .map(|chip| chip.attachment.clone())
+            .collect()
+    }
+
+    /// Adds an attachment. For an image in the limit, the returned [`Task`] decodes its
+    /// thumbnail on the blocking pool and answers with [`Message::ThumbnailReady`]: the app
+    /// runs it (by returning it from its update). Until then the chip shows a generic icon.
+    /// Other attachments return [`Task::none`].
+    ///
+    /// Errors: [`AttachError::Disabled`] while disabled; empty; larger than
+    /// [`MAX_ATTACHMENT_BYTES`]; the message already has [`MAX_ATTACHMENTS`]; the total would
+    /// pass [`MAX_TOTAL_BYTES`]. The same file added twice is kept twice and sent twice.
+    pub fn add_attachment(&mut self, attachment: Attachment) -> Result<Task<Message>, AttachError> {
+        self.check(&attachment)?;
+        let id = self.next_id();
+        let task = thumbnail_task(id, &attachment);
+        self.attachments.push(Chip::new(id, attachment));
+        Ok(task)
+    }
+
+    /// Adds an attachment with its thumbnail already decoded, with no task. For fixtures and
+    /// previews, which have no runtime to run the decode. The app uses
+    /// [`State::add_attachment`].
+    ///
+    /// Errors: the same as [`State::add_attachment`].
+    pub fn with_thumbnail(
+        &mut self,
+        attachment: Attachment,
+        thumbnail: Handle,
+    ) -> Result<(), AttachError> {
+        self.check(&attachment)?;
+        let id = self.next_id();
+        let mut chip = Chip::new(id, attachment);
+        chip.thumbnail = Some(thumbnail);
+        self.attachments.push(chip);
+        Ok(())
+    }
+
+    /// Removes the attachment at `index` and returns it, or `None` when there is none there.
+    pub fn remove_attachment(&mut self, index: usize) -> Option<Attachment> {
+        (index < self.attachments.len()).then(|| self.attachments.remove(index).attachment)
+    }
+
+    /// Removes every attachment. The text stays.
+    pub fn clear_attachments(&mut self) {
+        self.attachments.clear();
+    }
+
+    /// Sets the decorations of `source`, replacing its previous ones; an empty list clears it.
+    /// The ranges are byte ranges of the text, on character boundaries and inside the text, with
+    /// ids unique within the source, at most [`MAX_DECORATIONS`] per source. On error nothing
+    /// changes. Decorations of other sources are kept. The replaced decorations are not kept in
+    /// the undo history: undo does not bring them back.
+    pub fn set_decorations(
+        &mut self,
+        source: &'static str,
+        items: Vec<Decoration>,
+    ) -> Result<(), DecorationError> {
+        let text = self.text();
+        self.decorations.set(source, items, &text)
+    }
+
+    /// Removes the decorations of `source`.
+    pub fn clear_decorations(&mut self, source: &'static str) {
+        self.decorations.clear(source);
+    }
+
+    /// The decorations of `source`, in the order they were set.
+    pub fn decorations(&self, source: &str) -> &[Decoration] {
+        self.decorations.of(source)
+    }
+
+    /// Adds an attachment that came in as a message. A refusal is logged and reported to the
+    /// app through the outbox.
+    pub(super) fn attach(&mut self, attachment: Attachment) -> Task<Message> {
+        match self.add_attachment(attachment) {
+            Ok(task) => task,
+            Err(err) => {
+                tracing::warn!(%err, "attachment refused");
+                self.outbox.push(Out::AttachmentRejected(err));
+                Task::none()
+            }
+        }
+    }
+
+    /// Gives the decoded thumbnail to attachment `id`. An id that is gone is ignored.
+    pub(super) fn set_thumbnail(&mut self, id: u64, thumbnail: Option<Handle>) {
+        if let Some(chip) = self.attachments.iter_mut().find(|chip| chip.id == id) {
+            chip.thumbnail = thumbnail;
+        }
+    }
+
+    /// Whether `attachment` can be added now, and why not.
+    fn check(&self, attachment: &Attachment) -> Result<(), AttachError> {
+        if !self.enabled {
+            return Err(AttachError::Disabled);
+        }
+        if self.attachments.len() >= MAX_ATTACHMENTS {
+            return Err(AttachError::TooMany {
+                max: MAX_ATTACHMENTS,
+            });
+        }
+        validate(attachment)?;
+        let total = self
+            .attachments
+            .iter()
+            .fold(attachment.size(), |sum, chip| {
+                sum.saturating_add(chip.attachment.size())
+            });
+        if total > MAX_TOTAL_BYTES {
+            return Err(AttachError::TotalTooLarge {
+                max: MAX_TOTAL_BYTES,
+            });
+        }
+        Ok(())
+    }
+
+    fn next_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        id
+    }
+
+    /// The text, when decorations exist and must follow the next change; `None` otherwise, so
+    /// typing copies nothing.
+    pub(super) fn text_if_decorated(&self) -> Option<String> {
+        (!self.decorations.is_empty()).then(|| self.text())
+    }
+
+    /// Moves the decorations across the edit made at `cursor`, from `old` to the text now.
+    pub(super) fn follow_decorations(&mut self, old: Option<String>, cursor: Cursor, edit: &Edit) {
+        if let Some(old) = old {
+            let new = self.text();
+            self.remap_for_edit(&old, cursor, edit, &new);
+        }
+    }
+
+    /// Moves the decorations across an edit made at `cursor`, from `old` to `new`. The change is
+    /// taken from the edit; the texts are compared only when the edit does not explain them.
+    pub(super) fn remap_for_edit(&mut self, old: &str, cursor: Cursor, edit: &Edit, new: &str) {
+        if !self.decorations.is_empty() {
+            let change =
+                exact_change(old, cursor, edit, new).unwrap_or_else(|| change_between(old, new));
+            self.decorations.remap(change);
+        }
+    }
+
+    /// Moves the decorations across the one change from `old` to `new`, found by comparing the
+    /// texts. Used where no edit is known: undo, redo and set_text.
+    pub(super) fn remap_decorations(&mut self, old: &str, new: &str) {
+        if !self.decorations.is_empty() {
+            self.decorations.remap(change_between(old, new));
+        }
+    }
+}
