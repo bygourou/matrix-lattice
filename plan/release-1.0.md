@@ -39,7 +39,7 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
         1988-char send hang (spell check rescans per key) — sonnet
   - [~] B4 (ws/rel-b4-spaces; X5 not reproducible in code, probably server /hierarchy: live repro in QA wave) spaces/rooms: X5 public child hidden in bob's explore; E5 "Unsupported event m.space.parent/child"
         rows; C10 leave-space confirm clipped in the rail; RS C18 kicked user's room shows raw !id, "1 member" — haiku
-  - [ ] B5 misc: E2EE X5 pre-device UTD placeholder missing; call lobby shows "Default" on reopen (read the
+  - [x] B5 misc (lobby and hangup test done; X5 UTD placeholder not reproducible in mocks: live repro in QA wave): E2EE X5 pre-device UTD placeholder missing; call lobby shows "Default" on reopen (read the
         stored device choice); test: hangup arriving by append closes the invite line — haiku
   - [x] B6 image bubble grey strip: tiny-skia offsets upscaled images; blur decoded at frame size while on screen (ws/rel-image-strip)
   - [x] Wayland window share: limitation noted in CHANGELOG "Notes for v1"
