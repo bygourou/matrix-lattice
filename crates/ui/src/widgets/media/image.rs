@@ -93,8 +93,13 @@ pub struct ImageView {
     /// The frame's size in logical pixels, the same before and after the decode.
     width: f32,
     height: f32,
-    /// Shown until the decode ends: the blurhash of the picture, when there is one.
+    /// Shown until the decode ends: the 32 px blur of the picture, when there is one.
     placeholder: Option<Handle>,
+    /// The blurhash of the picture, kept to decode [`ImageView::sized`] later.
+    blurhash: Option<String>,
+    /// The blur drawn at the frame's size, while loading and on screen (see
+    /// [`ImageView::ensure_sized`]). Dropped when the decode ends.
+    sized: Option<Handle>,
     /// Shows the first frame of an animation, and does not move it.
     reduce_motion: bool,
     /// Whether the frame is on screen. An animation only moves while it is.
@@ -116,19 +121,36 @@ impl ImageView {
             width,
             height,
             placeholder,
+            blurhash: None,
+            sized: None,
             reduce_motion: false,
             visible: false,
             resume: false,
         }
     }
 
-    /// Replaces the placeholder by the blur of `hash` drawn at the size of the frame (see
-    /// [`blurhash::placeholder_sized`] for why). A bad hash keeps the placeholder as it is.
+    /// Shows the blur of `hash` until the decode ends. The 32 px blur is decoded here; the blur
+    /// at the size of the frame waits for [`ImageView::ensure_sized`]. A bad hash keeps the
+    /// placeholder as it is.
     pub fn with_blurhash(mut self, hash: &str) -> Self {
-        if let Some(handle) = super::blurhash::placeholder_sized(hash, self.width, self.height) {
+        if let Some(handle) = super::blurhash::placeholder(hash) {
             self.placeholder = Some(handle);
+            self.blurhash = Some(hash.to_owned());
         }
         self
+    }
+
+    /// Decodes the blur at the size of the frame, so that a loading frame on screen is drawn
+    /// without the offset of a small image stretched (see [`blurhash::placeholder_sized`]). The
+    /// screen calls it for the frames on screen, not at construction: a frame off screen keeps
+    /// the small blur. Does nothing once decoded, when not loading, or without a hash.
+    pub fn ensure_sized(&mut self) {
+        if self.sized.is_some() || !matches!(self.state, State::Loading) {
+            return;
+        }
+        if let Some(hash) = &self.blurhash {
+            self.sized = super::blurhash::placeholder_sized(hash, self.width, self.height);
+        }
     }
 
     /// The frame's size, in logical pixels.
@@ -198,7 +220,7 @@ impl ImageView {
     pub fn preview(&self) -> Option<Handle> {
         match &self.state {
             State::Ready(player) => Some(player.first().handle.clone()),
-            State::Loading => self.placeholder.clone(),
+            State::Loading => self.sized.clone().or_else(|| self.placeholder.clone()),
             State::Failed => None,
         }
     }
@@ -263,6 +285,7 @@ impl ImageView {
             Some(player) => State::Ready(player),
             None => State::Failed,
         };
+        self.sized = None;
     }
 
     /// Decodes `bytes` now, on this thread. Hidden from the docs: the gallery uses it, because it
@@ -301,7 +324,7 @@ impl ImageView {
                     .content_fit(ContentFit::Contain)
                     .into()
             }
-            State::Loading => match &self.placeholder {
+            State::Loading => match self.sized.as_ref().or(self.placeholder.as_ref()) {
                 Some(handle) => picture(handle.clone())
                     .width(Length::Fill)
                     .height(Length::Fill)
@@ -697,6 +720,78 @@ mod tests {
         let mut failed = ImageView::new(Some((4, 3)), (320.0, 240.0), None);
         failed.load(b"broken");
         assert_eq!(failed.preview(), None, "failed: nothing to show");
+    }
+
+    /// The sample hash of the blurhash format, 4 by 3 components.
+    const HASH: &str = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
+
+    /// A 640 by 480 picture shown in a 320 by 240 frame, with its blurhash.
+    fn hashed() -> ImageView {
+        ImageView::new(Some((640, 480)), (320.0, 240.0), None).with_blurhash(HASH)
+    }
+
+    fn sized_side(view: &ImageView) -> Option<(u32, u32)> {
+        match view.sized.as_ref()? {
+            Handle::Rgba { width, height, .. } => Some((*width, *height)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn the_sized_placeholder_is_not_decoded_at_construction() {
+        let view = hashed();
+        assert!(view.placeholder.is_some(), "the small blur is there");
+        assert!(view.sized.is_none(), "no frame-sized decode off screen");
+    }
+
+    #[test]
+    fn the_sized_placeholder_is_decoded_on_screen_and_kept_while_loading() {
+        let mut view = hashed();
+        view.ensure_sized();
+        assert_eq!(sized_side(&view), Some((320, 240)), "the frame's size");
+        let _ = view.start(Arc::new(png(4, 3)));
+        assert!(view.sized.is_some(), "a request keeps it while loading");
+        assert_eq!(
+            view.preview().and_then(|h| match h {
+                Handle::Rgba { width, .. } => Some(width),
+                _ => None,
+            }),
+            Some(320),
+            "the preview is the sized blur"
+        );
+    }
+
+    #[test]
+    fn the_sized_placeholder_is_dropped_by_the_decode_answer() {
+        let mut view = hashed();
+        view.ensure_sized();
+        view.load(&png(4, 3));
+        assert_eq!(view.status(), Status::Still);
+        assert!(view.sized.is_none());
+        assert!(view.placeholder.is_some(), "the small blur stays");
+    }
+
+    #[test]
+    fn evict_keeps_the_small_placeholder_and_does_not_decode_the_sized_one() {
+        let mut view = hashed();
+        view.ensure_sized();
+        view.load(&png(4, 3));
+        assert!(view.evict());
+        assert_eq!(view.status(), Status::Loading);
+        assert!(view.sized.is_none(), "evict does not decode it");
+        assert!(view.placeholder.is_some(), "the small blur is still there");
+        assert!(view.preview().is_some());
+    }
+
+    #[test]
+    fn a_failed_decode_drops_the_sized_placeholder() {
+        let mut view = hashed();
+        view.ensure_sized();
+        view.load(b"broken");
+        assert_eq!(view.status(), Status::Failed);
+        assert!(view.sized.is_none());
+        view.ensure_sized();
+        assert!(view.sized.is_none(), "not loading: nothing to draw");
     }
 
     #[test]

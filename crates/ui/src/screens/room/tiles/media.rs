@@ -296,10 +296,16 @@ impl Media {
     }
 
     /// Sets the messages whose rows are on screen. The motion is brought in line with
-    /// [`Media::set_motion`]; the inline videos with [`Media::sync_inline`].
+    /// [`Media::set_motion`]; the inline videos with [`Media::sync_inline`]. The pictures on
+    /// screen that still load get their blur at the size of the frame.
     pub fn set_on_screen(&mut self, on_screen: HashSet<TimelineItemId>) {
         self.clock += 1;
         self.on_screen = on_screen;
+        for id in &self.on_screen {
+            if let Some(view) = self.views.get_mut(id) {
+                view.ensure_sized();
+            }
+        }
         for id in self.on_screen.iter().chain(&self.blurred_in_view) {
             if self.views.contains_key(id) {
                 self.seen.insert(id.clone(), self.clock);

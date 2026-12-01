@@ -37,8 +37,10 @@ pub fn placeholder_sized(hash: &str, width: f32, height: f32) -> Option<Handle> 
     Some(Handle::from_rgba(width, height, pixels))
 }
 
-/// Largest side of a sized placeholder, in pixels.
-const MAX_SIDE: u32 = 512;
+/// Largest side of a sized placeholder, in pixels: the largest frame of the timeline (`MAX_FRAME`
+/// of the room tiles, 360 px, under the 384 px cap). No frame is bigger, so nothing larger is
+/// decoded.
+const MAX_SIDE: u32 = 360;
 
 #[cfg(test)]
 mod tests {
