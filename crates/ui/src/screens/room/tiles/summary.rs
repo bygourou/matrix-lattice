@@ -68,8 +68,9 @@ struct Creator {
 struct Change {
     bucket: Bucket,
     user: UserId,
-    /// The name shown for `user` in this row.
-    name: String,
+    /// The name the row itself gives `user`, when it gives one. Else the summary uses the
+    /// names the tiles know when it is drawn (see [`state::resolve_name`]), then the user id.
+    name: Option<String>,
 }
 
 /// The runs of a timeline, and the run each grouped row belongs to.
@@ -253,23 +254,31 @@ fn change_of(item: &TimelineItem) -> Option<Change> {
     let TimelineItemKind::Event(event) = &item.kind else {
         return None;
     };
+    let sender_name = |user: &UserId| {
+        event
+            .sender_name
+            .as_ref()
+            .filter(|name| *user == event.sender && !name.trim().is_empty())
+    };
     let (bucket, user, name) = match &event.content {
         TimelineContent::Membership(change) => (
             bucket_of(change.change),
             &change.user,
-            state::target_name(event, change),
+            change
+                .user_name
+                .as_ref()
+                .filter(|name| !name.trim().is_empty())
+                .or_else(|| sender_name(&change.user)),
         ),
-        TimelineContent::ProfileChange(change) => (
-            Bucket::Profile,
-            &change.user,
-            state::name(event, &change.user),
-        ),
+        TimelineContent::ProfileChange(change) => {
+            (Bucket::Profile, &change.user, sender_name(&change.user))
+        }
         _ => return None,
     };
     Some(Change {
         bucket,
         user: user.clone(),
-        name,
+        name: name.cloned(),
     })
 }
 
@@ -314,10 +323,16 @@ fn bucket_of(kind: MembershipKind) -> Bucket {
     }
 }
 
+/// The name shown for the user of `change`: the row's own, else a known display name, else the
+/// user id.
+fn shown_name(change: &Change, known: &HashMap<String, String>) -> String {
+    state::resolve_name(change.name.as_deref(), &change.user, known)
+}
+
 /// The summary of a run. A creation run: "Alice created and configured the room." A membership
 /// run: "5 membership changes: Bob and 2 others joined, Erin left", each user named once per
 /// kind of change.
-pub fn text(run: &Run) -> String {
+pub fn text(run: &Run, names: &HashMap<String, String>) -> String {
     if let Kind::Creation { name } = &run.kind {
         return t!("w11-timeline-created-and-configured", name = name.as_str());
     }
@@ -338,7 +353,7 @@ pub fn text(run: &Run) -> String {
     buckets.sort_by_key(|(bucket, _)| *bucket);
     let clauses: Vec<String> = buckets
         .iter()
-        .map(|(bucket, changes)| clause(*bucket, changes))
+        .map(|(bucket, changes)| clause(*bucket, changes, names))
         .collect();
     let separator = t!("w6-tile-summary-separator");
     t!(
@@ -350,8 +365,12 @@ pub fn text(run: &Run) -> String {
 
 /// "Bob and 2 others joined", "Erin was removed", "Bob and Carol were invited". One message
 /// per kind of change: the names are its arguments, and its plural forms follow the count.
-fn clause(bucket: Bucket, changes: &[&Change]) -> String {
-    let names: Vec<&str> = changes.iter().map(|change| change.name.as_str()).collect();
+fn clause(bucket: Bucket, changes: &[&Change], known: &HashMap<String, String>) -> String {
+    let shown: Vec<String> = changes
+        .iter()
+        .map(|change| shown_name(change, known))
+        .collect();
+    let names: Vec<&str> = shown.iter().map(String::as_str).collect();
     let count = names.len();
     let first = names.first().copied().unwrap_or_default();
     let second = names.get(1).copied().unwrap_or_default();
@@ -475,7 +494,12 @@ fn clause(bucket: Bucket, changes: &[&Change]) -> String {
 /// The summary line of a run, with the button that expands or collapses it. The line is
 /// indented to the text column of the messages. A membership run shows the avatars of up to
 /// five of its users before the text.
-pub fn header<'a>(run: &Run, open: bool, tokens: &Tokens) -> Element<'a, app::Message> {
+pub fn header<'a>(
+    run: &Run,
+    open: bool,
+    names: &HashMap<String, String>,
+    tokens: &Tokens,
+) -> Element<'a, app::Message> {
     let label = if open {
         t!("w6-tile-collapse")
     } else {
@@ -501,9 +525,12 @@ pub fn header<'a>(run: &Run, open: bool, tokens: &Tokens) -> Element<'a, app::Me
         let avatars: Vec<Element<'a, app::Message>> = users
             .iter()
             .map(|change| {
-                Avatar::new(change.user.as_str(), Some(change.name.as_str()))
-                    .size(AVATAR)
-                    .view()
+                Avatar::new(
+                    change.user.as_str(),
+                    Some(shown_name(change, names).as_str()),
+                )
+                .size(AVATAR)
+                .view()
             })
             .collect();
         line = line.push(
@@ -514,7 +541,7 @@ pub fn header<'a>(run: &Run, open: bool, tokens: &Tokens) -> Element<'a, app::Me
     }
     line = line
         .push(
-            crate::theme::fonts::text(text(run))
+            crate::theme::fonts::text(text(run, names))
                 .size(tokens.font.size_body_sm)
                 .color(tokens.colors.text_secondary),
         )
@@ -586,7 +613,10 @@ mod tests {
         let groups = Groups::new(&items);
         let run = groups.group_of(&items[0].id).expect("creation run");
         assert_eq!(run.ids.len(), 2);
-        assert_eq!(text(run), "Alice created and configured the room.");
+        assert_eq!(
+            text(run, &HashMap::new()),
+            "Alice created and configured the room."
+        );
         // Bob and Carol start a membership run of their own.
         let joins = groups.group_of(&items[2].id).expect("membership run");
         assert_eq!(joins.first, items[2].id);
@@ -701,7 +731,10 @@ mod tests {
     /// The summary of the run that starts with the first row of `items`.
     fn summary_of(items: &[TimelineItem]) -> String {
         let groups = Groups::new(items);
-        groups.group_of(&items[0].id).map(text).unwrap_or_default()
+        groups
+            .group_of(&items[0].id)
+            .map(|run| text(run, &HashMap::new()))
+            .unwrap_or_default()
     }
 
     #[test]
@@ -798,6 +831,21 @@ mod tests {
     }
 
     #[test]
+    fn summary_uses_the_known_names_before_the_user_id() {
+        let items = vec![
+            membership("@b:x", MembershipKind::Kicked),
+            membership("@c:x", MembershipKind::Kicked),
+        ];
+        let groups = Groups::new(&items);
+        let run = groups.group_of(&items[0].id).expect("grouped");
+        let names = HashMap::from([("@b:x".to_owned(), "Bobby".to_owned())]);
+        assert_eq!(
+            text(run, &names),
+            "2 membership changes: Bobby and @c:x were removed"
+        );
+    }
+
+    #[test]
     fn invitation_and_knock_changes_have_their_own_verbs() {
         let items = vec![
             membership("@b:x", MembershipKind::InvitationAccepted),
@@ -823,7 +871,7 @@ mod tests {
         let items = vec![joined("@a:x"), profile];
         let groups = Groups::new(&items);
         let run = groups.group_of(&items[0].id).expect("grouped");
-        let line = text(run);
+        let line = text(run, &HashMap::new());
         assert!(line.ends_with("changed their profile"), "{line}");
     }
 
