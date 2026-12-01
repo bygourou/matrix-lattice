@@ -696,6 +696,184 @@ mod tests {
         );
     }
 
+    /// The state label of the only local echo, with `failed` for a send that gave up.
+    fn state_of(items: &[Arc<TimelineItem>]) -> Option<&'static str> {
+        let states: Vec<EventSendState> = items
+            .iter()
+            .filter_map(|item| item.as_event()?.send_state().cloned())
+            .collect();
+        match states.as_slice() {
+            [EventSendState::SendingFailed { .. }] => Some("failed"),
+            [EventSendState::Sent { .. }] => Some("sent"),
+            _ => None,
+        }
+    }
+
+    /// The server answers 401 to the upload or to the event send (an expired token): the echo
+    /// must turn into a failed one, never stay "Sending…", and the client must tell the session
+    /// watcher (the re-auth state) about the rejection. Returns the echo's state and whether
+    /// the rejection (with its `soft_logout` flag) was broadcast.
+    async fn echo_after_rejection(
+        soft_logout: bool,
+        on_upload: bool,
+    ) -> (Option<&'static str>, bool) {
+        let (server, client) = logged_in_room().await;
+        let mut changes = client.subscribe_to_session_changes();
+        let (_dir, ctx, _rx) = context(&client);
+        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_media_config()
+            .ok(uint!(1_000_000))
+            .mount()
+            .await;
+        server
+            .mock_authenticated_media_config()
+            .ok(uint!(1_000_000))
+            .mount()
+            .await;
+        let rejected = || {
+            ResponseTemplate::new(401).set_body_json(json!({
+                "errcode": "M_UNKNOWN_TOKEN",
+                "error": "token expired",
+                "soft_logout": soft_logout,
+            }))
+        };
+        if on_upload {
+            Mock::given(method("POST"))
+                .and(path_regex(r"/media/v3/upload"))
+                .respond_with(rejected())
+                .mount(server.server())
+                .await;
+        } else {
+            server
+                .mock_upload()
+                .ok(mxc_uri!("mxc://localhost/pixel"))
+                .mount()
+                .await;
+            Mock::given(method("PUT"))
+                .and(path_regex(r"/rooms/.*/send/"))
+                .respond_with(rejected())
+                .mount(server.server())
+                .await;
+        }
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let timeline = registry::current(&reg, &ctx, &room).await.unwrap();
+        send(
+            &reg,
+            upload(RequestId::next(), "pixel.png", "image/png"),
+            &ctx,
+        )
+        .await;
+        let (_, diffs) = timeline.subscribe().await;
+        let mut diffs = pin!(diffs);
+        let label = tokio::time::timeout(TIMEOUT, async {
+            loop {
+                let items: Vec<_> = timeline.items().await.iter().cloned().collect();
+                if let Some(label) = state_of(&items) {
+                    return Some(label);
+                }
+                diffs.next().await?;
+            }
+        })
+        .await
+        .unwrap_or(None);
+        let broadcast = matches!(
+            changes.try_recv(),
+            Ok(matrix_sdk::SessionChange::UnknownToken(data)) if data.soft_logout == soft_logout
+        );
+        (label, broadcast)
+    }
+
+    #[tokio::test]
+    async fn rejected_token_fails_the_image_echo() {
+        assert_eq!(
+            echo_after_rejection(false, false).await,
+            (Some("failed"), true)
+        );
+    }
+
+    #[tokio::test]
+    async fn rejected_token_fails_the_image_echo_at_upload() {
+        assert_eq!(
+            echo_after_rejection(false, true).await,
+            (Some("failed"), true)
+        );
+    }
+
+    #[tokio::test]
+    async fn soft_logout_fails_the_image_echo() {
+        assert_eq!(
+            echo_after_rejection(true, false).await,
+            (Some("failed"), true)
+        );
+    }
+
+    /// A PNG wider than the thumbnail box, so the send uploads a thumbnail then the file.
+    fn big_png() -> Vec<u8> {
+        let img = RgbImage::from_fn(1200, 900, |x, y| {
+            Rgb([(x * 7 + y) as u8, (y * 3) as u8, (x ^ y) as u8])
+        });
+        let mut out = Vec::new();
+        DynamicImage::from(img)
+            .write_to(Cursor::new(&mut out), ImageFormat::Png)
+            .unwrap();
+        out
+    }
+
+    #[tokio::test]
+    async fn slow_image_upload_with_thumbnail_is_sent() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_media_config()
+            .ok(uint!(10_000_000))
+            .mount()
+            .await;
+        server
+            .mock_authenticated_media_config()
+            .ok(uint!(10_000_000))
+            .mount()
+            .await;
+        server
+            .mock_upload()
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(300))
+                    .set_body_json(json!({"content_uri": "mxc://localhost/pixel"})),
+            )
+            .mount()
+            .await;
+        server
+            .mock_room_send()
+            .ok(event_id!("$sent:localhost"))
+            .expect(1)
+            .mount()
+            .await;
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let timeline = registry::current(&reg, &ctx, &room).await.unwrap();
+        let mut up = upload(RequestId::next(), "big.png", "image/png");
+        up.bytes = big_png();
+        send(&reg, up, &ctx).await;
+        let (_, diffs) = timeline.subscribe().await;
+        let mut diffs = pin!(diffs);
+        let got = tokio::time::timeout(TIMEOUT, async {
+            loop {
+                let items: Vec<_> = timeline.items().await.iter().cloned().collect();
+                if send_label(&items) == Some("sent") {
+                    return true;
+                }
+                if diffs.next().await.is_none() {
+                    return false;
+                }
+            }
+        })
+        .await;
+        assert_eq!(got.ok(), Some(true));
+    }
+
     #[tokio::test]
     async fn file_over_the_server_limit_is_rejected() {
         let (server, client) = logged_in_room().await;
