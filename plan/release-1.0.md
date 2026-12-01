@@ -41,7 +41,7 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
         rows; C10 leave-space confirm clipped in the rail; RS C18 kicked user's room shows raw !id, "1 member" — haiku
   - [ ] B5 misc: E2EE X5 pre-device UTD placeholder missing; call lobby shows "Default" on reopen (read the
         stored device choice); test: hangup arriving by append closes the invite line — haiku
-  - [ ] B6 image bubble grey strip (drawn 8 px left of its frame) — sonnet, RUNNING ws/rel-image-strip
+  - [x] B6 image bubble grey strip: tiny-skia offsets upscaled images; blur decoded at frame size while on screen (ws/rel-image-strip)
   - [x] Wayland window share: limitation noted in CHANGELOG "Notes for v1"
   - QA wave re-tests: resilience A5 (Offline timing), R-rel3-3 upload cancel, redaction reason R3, SAS R4/R8,
     screen share tile, camera self-ending.
