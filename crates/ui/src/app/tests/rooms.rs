@@ -110,6 +110,20 @@ fn stale_timeline_diff_is_ignored_after_switching_rooms() {
 }
 
 #[test]
+fn right_panel_keeps_the_summary_of_a_room_that_left_the_list() {
+    let mut app = App::new(None);
+    let summary = room_summary("!design:lattice.test", Membership::Joined);
+    app.room.open(summary.clone());
+    app.right_panel
+        .set_room(Some(summary.id.clone()), Some(summary.clone()));
+    // The room is not in the room list any more (a kick removed it): the panel keeps its summary.
+    app.sync_right_panel();
+    let kept = app.right_panel.summary().expect("the kept summary");
+    assert_eq!(kept.name, "Design review");
+    assert_eq!(kept.member_count, 2);
+}
+
+#[test]
 fn logout_closes_the_open_room() {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));

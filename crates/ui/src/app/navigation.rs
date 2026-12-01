@@ -109,12 +109,20 @@ impl App {
     }
 
     /// Gives the right panel the open room and its summary from the room list. Also on a summary
-    /// change of the same room (name, topic): the panel then keeps its page and members.
+    /// change of the same room (name, topic): the panel then keeps its page and members. A room
+    /// that left the list (a kick, a leave) keeps the last summary the panel had, so its panel
+    /// shows the name and the member count, not the raw room ID.
     pub(super) fn sync_right_panel(&mut self) {
         let open = self.room.timeline_room();
-        let summary = open.and_then(|id| self.room_list.rooms().iter().find(|room| &room.id == id));
-        if self.right_panel.room() != open || self.right_panel.summary() != summary {
-            self.right_panel.set_room(open.cloned(), summary.cloned());
+        let summary = open
+            .and_then(|id| self.room_list.rooms().iter().find(|room| &room.id == id))
+            .cloned()
+            .or_else(|| {
+                let kept = self.right_panel.summary()?;
+                (Some(&kept.id) == open).then(|| kept.clone())
+            });
+        if self.right_panel.room() != open || self.right_panel.summary() != summary.as_ref() {
+            self.right_panel.set_room(open.cloned(), summary);
         }
     }
 
