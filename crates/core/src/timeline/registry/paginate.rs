@@ -173,6 +173,7 @@ pub(super) async fn set_focus(
         target.clone(),
         reg.utd_hook(ctx, &client),
         show_hidden,
+        Arc::clone(ctx.thread_members()),
     )
     .await?;
     Ok(reg.replace(room, target, timeline, show_hidden))

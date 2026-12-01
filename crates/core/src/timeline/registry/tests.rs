@@ -1172,9 +1172,15 @@ async fn open_during_logout_does_not_store_old_timeline() {
     let generation = reg.generation();
     let sdk_room = sdk_room(&client, &room).expect("room is known");
     let utd = reg.utd_hook(&ctx, &client);
-    let timeline = build(&sdk_room, None, utd, false)
-        .await
-        .expect("timeline builds");
+    let timeline = build(
+        &sdk_room,
+        None,
+        utd,
+        false,
+        Arc::clone(ctx.thread_members()),
+    )
+    .await
+    .expect("timeline builds");
     ctx.set_client(None);
     reg.drop_all(&ctx);
 
@@ -1236,7 +1242,7 @@ async fn thread_built_during_logout_is_not_stored() {
     let focus = TimelineFocus::Thread {
         root_event_id: root.clone(),
     };
-    let timeline = build_focused(&sdk_room, focus, utd, false)
+    let timeline = build_focused(&sdk_room, focus, utd, false, None)
         .await
         .expect("thread timeline builds");
     ctx.set_client(None);
@@ -2104,5 +2110,127 @@ async fn paginate_thread_loads_a_short_thread_whole() {
             EventKey::Remote(EventId::from("$older:localhost")),
             EventKey::Remote(EventId::from("$newer:localhost")),
         ]
+    );
+}
+
+/// `id` as the server returns it once redacted: no content, no relation.
+fn redacted(id: &str) -> Value {
+    json!({
+        "type": "m.room.message",
+        "event_id": id,
+        "sender": "@alice:localhost",
+        "origin_server_ts": 1_700_000_000_001u64,
+        "content": {},
+        "unsigned": { "redacted_because": {
+            "type": "m.room.redaction",
+            "event_id": "$redaction:localhost",
+            "sender": "@alice:localhost",
+            "origin_server_ts": 1_700_000_000_900u64,
+            "redacts": id,
+            "content": { "redacts": id },
+        } },
+    })
+}
+
+/// The event keys of `list`, with whether each is redacted.
+fn keys_and_redacted(list: &[TimelineItem]) -> Vec<(EventKey, bool)> {
+    list.iter()
+        .filter_map(|item| match &item.kind {
+            TimelineItemKind::Event(event) => Some((
+                event.key.clone(),
+                matches!(event.content, TimelineContent::Redacted),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A core context on a new mock server, with the extras store at `store_path` attached to its
+/// thread membership, as the extras watcher does at login: a restart of the app.
+async fn restarted(
+    store_path: &std::path::Path,
+) -> (MatrixMockServer, Client, CoreCtx, tempfile::TempDir) {
+    let (server, client) = logged_in_room().await;
+    let (dir, ctx, _rx) = context(&client);
+    let store = crate::extras::ExtrasStore::open(store_path, "passphrase").expect("store opens");
+    ctx.thread_members().attach(Arc::new(store));
+    (server, client, ctx, dir)
+}
+
+#[tokio::test]
+async fn redacted_thread_reply_stays_out_of_the_main_timeline_after_a_restart() {
+    let store_dir = tempfile::tempdir().unwrap();
+    let store_path = store_dir.path().join("extras.sqlite");
+    let reply = "$reply:localhost";
+
+    // First run: the reply arrives in sync, and is remembered as a thread reply.
+    let (server, client, ctx, _dir) = restarted(&store_path).await;
+    sync_events(&server, &client, json!([thread_reply(reply, ROOT, "hi")])).await;
+    tokio::time::timeout(TIMEOUT, async {
+        while ctx
+            .thread_members()
+            .root_of(&RoomId::from(ROOM), &EventId::from(reply))
+            .is_none()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the reply is remembered");
+    drop((ctx, client, server));
+
+    // Second run: sync gives the reply already redacted, without its relation.
+    let (server, client, ctx, _dir) = restarted(&store_path).await;
+    sync_events(
+        &server,
+        &client,
+        json!([
+            text(ROOT, "root"),
+            redacted("$plain:localhost"),
+            redacted(reply)
+        ]),
+    )
+    .await;
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+    subscribe(
+        &reg,
+        ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+        &ctx,
+    )
+    .await;
+    let ListDiff::Reset(main) = next_diff(&mut stream).await else {
+        panic!("expected a snapshot");
+    };
+    assert_eq!(
+        keys_and_redacted(&main),
+        vec![
+            (EventKey::Remote(EventId::from(ROOT)), false),
+            (EventKey::Remote(EventId::from("$plain:localhost")), true),
+        ],
+        "only the redacted reply is left out of the main timeline"
+    );
+}
+
+#[tokio::test]
+async fn redacted_event_without_a_remembered_thread_stays_in_the_main_timeline() {
+    let store_dir = tempfile::tempdir().unwrap();
+    let (server, client, ctx, _dir) = restarted(&store_dir.path().join("extras.sqlite")).await;
+    sync_events(&server, &client, json!([redacted("$reply:localhost")])).await;
+    let reg = Registry::default();
+    let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+    subscribe(
+        &reg,
+        ListSubscription::new(ListKey::Timeline(RoomId::from(ROOM)), sink),
+        &ctx,
+    )
+    .await;
+    let ListDiff::Reset(main) = next_diff(&mut stream).await else {
+        panic!("expected a snapshot");
+    };
+    assert_eq!(
+        keys_and_redacted(&main),
+        vec![(EventKey::Remote(EventId::from("$reply:localhost")), true)]
     );
 }

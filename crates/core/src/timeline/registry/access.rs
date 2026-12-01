@@ -91,7 +91,15 @@ pub(in crate::timeline) async fn live_peek(
     let client = client(ctx)?;
     let sdk_room = sdk_room(&client, room).map_err(to_error)?;
     let show_hidden = hidden_events_shown(ctx).await;
-    build(&sdk_room, None, reg.utd_hook(ctx, &client), show_hidden).await
+    let members = Arc::clone(ctx.thread_members());
+    build(
+        &sdk_room,
+        None,
+        reg.utd_hook(ctx, &client),
+        show_hidden,
+        members,
+    )
+    .await
 }
 
 /// The error a caller sees. A malformed room id is reported as an unknown room.

@@ -188,6 +188,7 @@ fn open_blocking(
     // but it must not be cached for an account that is no longer the logged-in one.
     if logged_in_user(ctx).as_deref() == Some(user_id) {
         *lock(&state.cache) = Some((user_id.to_owned(), Arc::clone(&store)));
+        ctx.thread_members().attach(Arc::clone(&store));
     }
     Ok(store)
 }
@@ -234,6 +235,7 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                 // land after this clear.
                 let mut cache = lock(&state.cache);
                 *cache = None;
+                ctx.thread_members().detach();
                 ctx.set_hidden_rooms(BTreeSet::new());
                 state.pinned.send_replace(Vec::new());
                 drop(cache);
