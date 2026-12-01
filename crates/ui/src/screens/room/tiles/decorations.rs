@@ -961,8 +961,8 @@ mod tests {
         use iced_test::runtime::user_interface::{Cache, UserInterface};
 
         let tokens = Tokens::light();
-        let row = send_status(event, &SendState::Sending, upload, false, &tokens)
-            .expect("a status row");
+        let row =
+            send_status(event, &SendState::Sending, upload, false, &tokens).expect("a status row");
         let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
             iced::Font::DEFAULT,
             iced::Pixels(16.0),

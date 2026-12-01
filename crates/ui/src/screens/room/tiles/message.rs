@@ -697,6 +697,7 @@ mod tests {
             continuation: false,
             hovered: false,
             thread_link: false,
+            waiting: false,
         };
         let tokens = Tokens::light();
         let body: Element<'_, app::Message> = iced::widget::text("hi").into();
