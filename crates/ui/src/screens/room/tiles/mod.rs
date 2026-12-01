@@ -783,7 +783,7 @@ fn notice_text(
         TimelineContent::UnableToDecrypt { reason, cause } => notice::utd(cause, reason),
         TimelineContent::Membership(_)
         | TimelineContent::ProfileChange(_)
-        | TimelineContent::State(_) => (state::line(event), state::detail(event)),
+        | TimelineContent::State(_) => (state::line(event, names), state::detail(event)),
         TimelineContent::Call { notice, .. } => (call_line(event, *notice), None),
         TimelineContent::Unsupported { description } => {
             (t!("w6-tile-unsupported"), notice::detail_of(description))

@@ -5,6 +5,20 @@ impl State {
     /// a jump asks for.
     pub(super) fn on_own_event(&mut self, event: &Event) -> Task<Message> {
         self.invite.on_event(event);
+        // Removed while the room was open and no longer in the room list (see `listed`).
+        if let Event::Rooms(RoomsEvt::Removal {
+            room,
+            removal: Some(removal),
+            ..
+        }) = event
+            && self.current() == Some(room)
+            && self
+                .room
+                .as_ref()
+                .is_some_and(|open| open.membership == Membership::Joined)
+        {
+            self.show_removed(removal.banned);
+        }
         if let Event::Crypto(evt) = event {
             self.tiles.on_crypto(evt);
         }

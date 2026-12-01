@@ -525,6 +525,47 @@ fn set_member_names_keeps_the_members_with_a_display_name() {
 }
 
 #[test]
+fn a_removed_user_is_named_from_the_names_the_rows_carried() {
+    let room = RoomId::from("!r:x");
+    // sprb joined (the row carries the name), then spra removed sprb (it does not).
+    let join = item(
+        "@sprb:x",
+        Some("sprb"),
+        TimelineContent::Membership(MembershipChange {
+            user: UserId::from("@sprb:x"),
+            change: MembershipKind::Joined,
+            reason: None,
+            user_name: Some("sprb".to_owned()),
+        }),
+    );
+    let kick = {
+        let mut row = membership("@spra:x", "@sprb:x", MembershipKind::Kicked);
+        if let TimelineItemKind::Event(event) = &mut row.kind {
+            event.sender_name = Some("spra".to_owned());
+        }
+        row
+    };
+    let mut state = State::default();
+    let _ = state.sync(&[join, kick.clone()], &room);
+    assert_eq!(
+        notice_text(event_of(&kick), &state.member_names),
+        Some(("spra removed sprb".to_owned(), None))
+    );
+    // The member list is the newer source: it wins over a name seen on a row.
+    state.set_member_names(&[Member {
+        id: UserId::from("@sprb:x"),
+        display_name: Some("Sprb Renamed".to_owned()),
+        avatar: None,
+        power_level: 0,
+        state: MemberState::Joined,
+    }]);
+    assert_eq!(
+        notice_text(event_of(&kick), &state.member_names),
+        Some(("spra removed Sprb Renamed".to_owned(), None))
+    );
+}
+
+#[test]
 fn a_separator_is_not_grouped_and_not_hidden() {
     let separator = TimelineItem {
         id: TimelineItemId("start".to_owned()),

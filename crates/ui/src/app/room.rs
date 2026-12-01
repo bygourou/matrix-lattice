@@ -283,6 +283,7 @@ impl App {
             return;
         };
         let Some(summary) = self.room_list.rooms().iter().find(|room| room.id == open) else {
+            self.room.on_missing_from_list();
             return;
         };
         self.room.set_summary(summary.clone());
