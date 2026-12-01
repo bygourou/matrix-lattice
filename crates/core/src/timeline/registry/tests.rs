@@ -1,6 +1,6 @@
 use futures_util::FutureExt;
 use matrix_sdk::deserialized_responses::TimelineEvent;
-use matrix_sdk::ruma::events::AnySyncTimelineEvent;
+use matrix_sdk::ruma::events::{AnySyncTimelineEvent, AnyTimelineEvent};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{event_id, room_id};
 use matrix_sdk::test_utils::mocks::{MatrixMockServer, RoomContextResponseTemplate};
@@ -801,6 +801,48 @@ async fn historical_utd_reaches_the_live_list() {
     assert!(
         has_event(&list, "$old:localhost"),
         "the historical UTD is not in the list: {:?}",
+        event_keys(&list)
+    );
+}
+
+/// The same message, loaded by back-pagination (carol2 opens a DM whose last event is older than
+/// the device).
+#[tokio::test]
+async fn historical_utd_reaches_the_list_by_pagination() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+    subscribe(
+        &reg,
+        ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+        &ctx,
+    )
+    .await;
+    let ListDiff::Reset(mut list) = next_diff(&mut stream).await else {
+        panic!("expected a snapshot");
+    };
+    sync_events(&server, &client, json!([])).await;
+    let old: Raw<AnyTimelineEvent> =
+        serde_json::from_value(historical_utd("$old:localhost")).expect("event parses");
+    server
+        .mock_room_messages()
+        .ok(
+            matrix_sdk::test_utils::mocks::RoomMessagesResponseTemplate::default()
+                .events(vec![old]),
+        )
+        .mount()
+        .await;
+
+    paginate_once(&reg, &ctx, &room, 20)
+        .await
+        .expect("paginates");
+    fill_until(&mut stream, &mut list, 1).await;
+
+    assert!(
+        has_event(&list, "$old:localhost"),
+        "the paginated historical UTD is not in the list: {:?}",
         event_keys(&list)
     );
 }
