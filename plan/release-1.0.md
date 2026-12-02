@@ -31,7 +31,8 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
       room/tiles/mod.rs, room/actions.rs, timeline/registry.rs, extras/store.rs...), measured by build
       and check time, no behaviour change — merged: 69908ca6 ws/ref-core, e75bedbd ws/ref-ui, 1e217c54 ws/ref-ui2 (rules
       plan/pilots/refactor-common.md). Baseline in W13 T14; crate splits (T15) after 1.0
-- [ ] Refactor wave 2 (2026-12-02): split the files that are still the largest, same rules (plan/pilots/refactor-common.md), no behaviour change — RUNNING
+- [x] Refactor wave 2 (2026-12-02): split the files that are still the largest, same rules (plan/pilots/refactor-common.md), no behaviour change — done: ws/ref2-core 11a0470c, ws/ref2-ui-a ce47de73, ws/ref2-ui-b cd7abcf3,
+      call.rs split c29bc43c (25 files under ~900 non-test lines)
 - [ ] Bug batch 2 (sweep 2026-11-30 of plan/ + live-qa; start after the refactor lanes merge, same files):
   - [x] B1 (2f8fac54; limits: thread view after restart, paginated/late-decrypted replies) threads: redacted thread reply shows "Message deleted" in main timeline after restart (Lattice-side
         thread membership storage; lead's call per Em's "every known bug before 1.0") — sonnet
