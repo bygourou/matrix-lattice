@@ -187,6 +187,11 @@ fn path_keys_are_relative_to_packaging_dir() {
             .as_str()
             .expect("macos.entitlements is set"),
     );
+    files.push(
+        value["macos"]["infoPlistPath"]
+            .as_str()
+            .expect("macos.infoPlistPath is set"),
+    );
     for rel in files {
         // A path that starts with packaging/ would only resolve from the repository root.
         assert!(
@@ -418,7 +423,15 @@ fn entitlements_plist_is_wellformed_and_minimal() {
         .skip(1)
         .filter_map(|s| s.split("</key>").next())
         .collect();
-    assert_eq!(keys, ["com.apple.security.network.client"]);
+    assert_eq!(
+        keys,
+        [
+            "com.apple.security.network.client",
+            "com.apple.security.device.audio-input",
+            "com.apple.security.device.camera",
+            "com.apple.security.personal-information.location",
+        ]
+    );
 }
 
 #[test]
