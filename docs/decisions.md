@@ -104,8 +104,8 @@ decision to W9 (or ask Em).
 - **D36** Release v1 (Em, 2026-11-29). (a) Windows/macOS installers bundle only freely licensed GStreamer
   plugins (no gst-libav/ugly, nothing GPL or patent-encumbered); H.264/AAC play through the OS decoders
   (Media Foundation, VideoToolbox); Linux uses the Flatpak runtime. (b) Live location shows Element's
-  warning before sharing starts. (c) Superseded (Em, 2026-11-30): v1 ships with auto-update for the AppImage, Windows and macOS
-  bundles (D29 back in force), signed with minisign; key in GitHub secrets, backup with Em. APP_URL is the GitHub repo.
+  warning before sharing starts. (c) Superseded (Em, 2026-11-30): v1 ships with auto-update for the AppImage (Windows and macOS
+  bundles from 1.0.1, D38; D29 back in force), signed with minisign; key in GitHub secrets, backup with Em. APP_URL is the GitHub repo.
   Before release also: font family override, a muted room does not ring, a performance round.
 - **D37** GitHub (Em, 2026-11-29): the repo is `github.com/bygourou/matrix-lattice` (private for now);
   history rewritten to `Emy <86294972+bygourou@users.noreply.github.com>` before the first push (backup:

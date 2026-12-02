@@ -76,7 +76,7 @@ Electron and no web view.
 
 - Installers for Linux (AppImage, `.deb`, pacman). Windows and macOS builds come in 1.0.1.
 - Desktop notifications, and links that open in Lattice (`matrix:` and `lattice:`).
-- A system tray icon on Linux (not in the Flatpak build).
+- A system tray icon on Linux.
 - Interface in English and French.
 - Automatic updates for the AppImage build: Lattice checks the latest
   release in the background, tells you when a new version is available and installs it only when you
