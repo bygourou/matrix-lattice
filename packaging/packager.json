@@ -86,7 +86,8 @@
   },
   "macos": {
     "minimumSystemVersion": "13.0",
-    "entitlements": "macos/entitlements.plist"
+    "entitlements": "macos/entitlements.plist",
+    "infoPlistPath": "macos/Info.plist"
   },
   "dmg": {
     "windowSize": {
