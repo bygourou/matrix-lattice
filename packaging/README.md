@@ -2,8 +2,8 @@
 
 Installers and packages for Lattice, built with [cargo-packager](https://github.com/crabnebula-dev/cargo-packager).
 
-There is no packaging CI yet: nothing builds or uploads these packages automatically.
-The release workflow is added by task 7.8c.
+`.github/workflows/release.yml` builds them: on a tag `v*` only the Linux packages (D38), and Windows and
+macOS by hand with the `all_platforms` input. Nothing is published except a draft GitHub release.
 
 ## Files
 
@@ -48,8 +48,7 @@ installers have not been built or installed on the development machine.
 
 - `rpm` is not supported by cargo-packager (its formats are app, dmg, wix, nsis, deb,
   appimage, pacman). It is tracked as a follow-up.
-- Windows (NSIS/WiX) is described in the Windows section below (task 7.8b). The macOS
-  (app/dmg) section belongs to task 7.8c.
+- Windows (NSIS/WiX) is described in the Windows section below, and macOS (app/dmg) in the macOS section.
 
 ### Runtime libraries (`deb.depends`, `pacman.depends`)
 
@@ -84,6 +83,12 @@ formats. Choose them on the command line, from the repository root on Windows:
 ```sh
 cargo packager -c packaging/packager.json --formats nsis,wix
 ```
+
+### Unsigned installer (D39)
+
+The Windows installers are not code-signed in v1 (no certificate). On the first run Windows
+SmartScreen shows "Windows protected your PC". The user clicks **More info**, then **Run anyway**.
+The release notes say the same.
 
 Configuration (keys checked against the cargo-packager schema and source):
 
@@ -170,10 +175,11 @@ Configuration (keys checked against the cargo-packager schema and source):
   There is no JIT, unsigned-memory or library-validation exception: Electron needs them, a
   native Rust app does not. The app is not sandboxed, so the network entitlement has no effect
   for now; it states what the app needs.
-- Microphone and camera entitlements (`com.apple.security.device.audio-input`,
-  `com.apple.security.device.camera`) and the usage strings (`NSMicrophoneUsageDescription`,
-  `NSCameraUsageDescription`) are **not** there yet. Under the hardened runtime the system blocks
-  access to them without the entitlement. Add them with the audio task (7.9) and with calls.
+- The audio-input, camera and location entitlements (`com.apple.security.device.audio-input`,
+  `com.apple.security.device.camera`, `com.apple.security.personal-information.location`) are in the
+  file. The usage strings (`NSMicrophoneUsageDescription`, `NSCameraUsageDescription`,
+  `NSLocationWhenInUseUsageDescription`, `NSLocationUsageDescription`) are **not** in `packager.json`
+  yet: macOS stops the app when it asks for one of these without its string.
 - `dmg.windowSize`, `dmg.appPosition`, `dmg.appFolderPosition`: window layout only; there is no
   background image yet.
 - `macos.signingIdentity` is **not** in `packager.json`. cargo-packager reads it only from the
@@ -193,7 +199,8 @@ signed.
 - Notarisation, only when signed: `APPLE_ID`, `APPLE_PASSWORD` (an app-specific password) and
   `APPLE_TEAM_ID`; or `APPLE_API_KEY`, `APPLE_API_ISSUER` and `APPLE_API_KEY_PATH` (the `.p8`
   file); or `APPLE_KEYCHAIN_PROFILE`. Without credentials the app is signed and not notarised
-  (a warning, not an error). The DMG itself is not notarised.
+  (a warning, not an error). The DMG itself is not notarised. The release workflow passes the Apple ID
+  trio only: the API-key variables are not wired (see Release).
 
 The release workflow passes the secrets with the names above (`APPLE_SIGNING_IDENTITY` for the
 identity), only on a tag and only when they are set. Without them the build is unsigned and still
@@ -257,7 +264,8 @@ merge and the file tests):
   (notarisation fails otherwise: sign them with `codesign --options runtime` before packaging);
 - installer size: no plugin allow-list yet (the full runtime is large); `gstreamer-*-bad` plugins with
   patent-encumbered codecs come with the official build: a licensing point for Em;
-- Windows installers are **not code-signed** (no certificate, no workflow step).
+- Windows installers are **not code-signed** in v1 (D39: no certificate, no workflow step); the SmartScreen
+  step for users is in the Windows section.
 
 ## Auto-update (D29; D36c reversed: v1.0.0 ships with it)
 
@@ -319,8 +327,9 @@ administrator" text yet: the Updates section is hidden when the host has no upda
 
 ## Release (GitHub workflow)
 
-`.github/workflows/release.yml` builds the installers of the three OSes on a tag `v*`, or by hand with
-`workflow_dispatch` (builds only, no release, and the macOS build is unsigned: see below). A tag
+`.github/workflows/release.yml` builds the Linux packages on a tag `v*` (D38: Windows and macOS are off until 1.0.1). By hand with
+`workflow_dispatch` it builds only, no release: the Windows and macOS jobs run only with the
+`all_platforms` input, and the macOS build is unsigned on a branch (see below). A tag
 then creates a **draft** GitHub release with all of them attached: publish it by hand after a
 check.
 
