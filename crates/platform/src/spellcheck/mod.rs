@@ -1,13 +1,14 @@
-//! Spellcheck: the words of the composer that no dictionary knows. Pure Rust: the `spellbook`
-//! crate reads the hunspell dictionaries (`<tag>.aff` and `<tag>.dic` files).
+//! Spellcheck: the words of the composer that no dictionary knows. On Linux the `spellbook`
+//! crate reads the hunspell dictionaries (`<tag>.aff` and `<tag>.dic` files); on Windows and
+//! macOS the OS spell checker answers (D39), and hunspell files next to the app still count.
 //!
-//! This file holds the errors, the [`DictionarySource`] port, the word splitter ([`words`]),
-//! the loaded dictionaries ([`Speller`]), the language choice ([`default_languages`]) and
-//! [`SpellService`], the handle the app shares. The per-OS parts are in `linux.rs` (the
-//! system dictionary directories and the locale), `macos.rs` and `windows.rs` (the directories
-//! next to the executable; no dictionary is shipped with the app yet, so they are empty in
-//! practice). Only the file for the target OS is compiled. `macos.rs` and `windows.rs` cannot
-//! be built on Linux.
+//! This file holds the errors, the [`DictionarySource`] port, the one-language checker
+//! ([`WordChecker`]), the word splitter ([`words`]), the loaded languages ([`Speller`]), the
+//! language choice ([`default_languages_for`]) and [`SpellService`], the handle the app shares.
+//! The per-OS parts are in `linux.rs` (the system dictionary directories and the locale),
+//! `windows.rs` (`ISpellChecker` on a worker thread, the user's preferred languages) and
+//! `macos.rs` (`NSSpellChecker`, the user's spelling languages). Only the file for the target
+//! OS is compiled. `macos.rs` and `windows.rs` cannot be built on Linux.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -34,7 +35,7 @@ mod os;
 #[path = "windows.rs"]
 mod os;
 
-pub use os::system_locale;
+pub use os::{system_languages, system_locale};
 
 /// Errors from the spellcheck dictionaries.
 #[derive(Debug, Error)]
@@ -56,35 +57,73 @@ pub enum SpellError {
     Parse(String),
 }
 
-/// Where the dictionaries come from. A dictionary is a pair of hunspell files with the same
-/// stem (its tag, such as `en_US`).
-pub trait DictionarySource: Send + Sync + 'static {
-    /// The tags of the installed dictionaries, sorted and without duplicates.
-    fn available(&self) -> Vec<String>;
+/// One loaded language: says whether a word is correct and suggests replacements. A hunspell
+/// dictionary, or a language of the OS spell checker.
+pub trait WordChecker: Send + Sync {
+    /// Whether `word` is spelled correctly.
+    fn check(&self, word: &str) -> bool;
 
-    /// Reads the affix and word-list text of the dictionary `tag`. The bytes are decoded as
-    /// UTF-8 with lossy replacement: a Latin-1 dictionary keeps its ASCII words, but its
-    /// accented words are then not recognised.
-    fn read(&self, tag: &str) -> Result<(String, String), SpellError>;
+    /// Appends replacements for `word` to `out`, best first.
+    fn suggest(&self, word: &str, out: &mut Vec<String>);
 }
 
-/// The dictionaries installed on this system, found in the directories of the OS
-/// (see the per-OS `dictionary_dirs`).
+impl WordChecker for spellbook::Dictionary {
+    fn check(&self, word: &str) -> bool {
+        spellbook::Dictionary::check(self, word)
+    }
+
+    fn suggest(&self, word: &str, out: &mut Vec<String>) {
+        spellbook::Dictionary::suggest(self, word, out);
+    }
+}
+
+/// Where the languages come from. A hunspell dictionary is a pair of files with the same stem
+/// (its tag, such as `en_US`); an OS spell checker names its languages its own way (`en-US`,
+/// `en`).
+pub trait DictionarySource: Send + Sync + 'static {
+    /// The tags of the installed languages, sorted and without duplicates.
+    fn available(&self) -> Vec<String>;
+
+    /// Reads the affix and word-list text of the hunspell dictionary `tag`. The bytes are
+    /// decoded as UTF-8 with lossy replacement: a Latin-1 dictionary keeps its ASCII words, but
+    /// its accented words are then not recognised.
+    fn read(&self, tag: &str) -> Result<(String, String), SpellError>;
+
+    /// Loads the language `tag`. By default its hunspell files are read and parsed.
+    fn load(&self, tag: &str) -> Result<Box<dyn WordChecker>, SpellError> {
+        let (aff, dic) = self.read(tag)?;
+        let dictionary = spellbook::Dictionary::new(&aff, &dic)
+            .map_err(|err| SpellError::Parse(format!("{tag}: {err}")))?;
+        Ok(Box::new(dictionary))
+    }
+}
+
+/// The languages of this system: the hunspell dictionaries found in the directories of the OS
+/// (see the per-OS `dictionary_dirs`), and the languages of the OS spell checker (Windows,
+/// macOS; none on Linux). A tag with hunspell files uses them.
 #[derive(Debug, Clone)]
 pub struct SystemDictionaries {
     dirs: Vec<PathBuf>,
+    /// Whether the OS spell checker's languages are offered too.
+    native: bool,
 }
 
 impl SystemDictionaries {
-    /// The dictionaries in the directories of this OS.
+    /// The dictionaries in the directories of this OS, and the OS spell checker.
     pub fn new() -> Self {
-        Self::with_dirs(os::dictionary_dirs())
+        Self {
+            dirs: os::dictionary_dirs(),
+            native: true,
+        }
     }
 
-    /// The dictionaries in `dirs`, searched in order. A directory that does not exist is
-    /// ignored; when two directories hold the same tag, the first one wins.
+    /// The hunspell dictionaries in `dirs` only, searched in order. A directory that does not
+    /// exist is ignored; when two directories hold the same tag, the first one wins.
     pub fn with_dirs(dirs: Vec<PathBuf>) -> Self {
-        Self { dirs }
+        Self {
+            dirs,
+            native: false,
+        }
     }
 
     /// The `(aff, dic)` paths of `tag` in the first directory that holds both files.
@@ -126,6 +165,9 @@ impl DictionarySource for SystemDictionaries {
                 }
             }
         }
+        if self.native {
+            tags.extend(os::native_languages());
+        }
         tags.into_iter().collect()
     }
 
@@ -134,6 +176,16 @@ impl DictionarySource for SystemDictionaries {
             .locate(tag)
             .ok_or_else(|| SpellError::NotFound(tag.to_owned()))?;
         Ok((read_text(&aff)?, read_text(&dic)?))
+    }
+
+    fn load(&self, tag: &str) -> Result<Box<dyn WordChecker>, SpellError> {
+        if self.native && self.locate(tag).is_none() {
+            return os::native_checker(tag);
+        }
+        let (aff, dic) = self.read(tag)?;
+        let dictionary = spellbook::Dictionary::new(&aff, &dic)
+            .map_err(|err| SpellError::Parse(format!("{tag}: {err}")))?;
+        Ok(Box::new(dictionary))
     }
 }
 
@@ -253,9 +305,9 @@ fn is_apostrophe(c: char) -> bool {
     c == '\'' || c == '\u{2019}'
 }
 
-/// The loaded dictionaries, checked in order. A word is correct when any of them knows it.
+/// The loaded languages, checked in order. A word is correct when any of them knows it.
 pub struct Speller {
-    dictionaries: Vec<(String, spellbook::Dictionary)>,
+    dictionaries: Vec<(String, Box<dyn WordChecker>)>,
 }
 
 impl Speller {
@@ -275,7 +327,7 @@ impl Speller {
         let mut dictionaries = Vec::new();
         let mut errors = Vec::new();
         for tag in languages {
-            match load_one(source, tag) {
+            match source.load(tag) {
                 Ok(dictionary) => dictionaries.push((tag.clone(), dictionary)),
                 Err(err) => errors.push((tag.clone(), err)),
             }
@@ -336,36 +388,56 @@ impl fmt::Debug for Speller {
     }
 }
 
-/// Reads and parses the dictionary `tag` from `source`.
-fn load_one(source: &dyn DictionarySource, tag: &str) -> Result<spellbook::Dictionary, SpellError> {
-    let (aff, dic) = source.read(tag)?;
-    spellbook::Dictionary::new(&aff, &dic).map_err(|err| SpellError::Parse(format!("{tag}: {err}")))
-}
-
 /// The language part of a tag or locale: `fr` for `fr_FR`, `fr-CA`.
 fn language_part(tag: &str) -> &str {
     tag.split(['_', '-']).next().unwrap_or(tag)
+}
+
+/// Whether two tags name the same language and region, `-` and `_` alike (`en-US`, `en_US`).
+fn same_tag(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.chars()
+            .zip(b.chars())
+            .all(|(x, y)| x == y || (matches!(x, '-' | '_') && matches!(y, '-' | '_')))
+}
+
+/// The tag among `available` for one `locale`: the same tag, else the first one with the same
+/// language (`fr` matches `fr_FR`).
+fn pick<'a>(available: &'a [String], locale: &str) -> Option<&'a String> {
+    available
+        .iter()
+        .find(|tag| same_tag(tag, locale))
+        .or_else(|| {
+            available
+                .iter()
+                .find(|tag| language_part(tag) == language_part(locale))
+        })
 }
 
 /// The dictionary tags to use for `locale` among `available`: the exact tag when it is
 /// installed, else the first one with the same language (`fr` matches `fr_FR`), else `en_US`
 /// when installed, else none.
 pub fn default_languages(available: &[String], locale: Option<&str>) -> Vec<String> {
-    let picked = locale.and_then(|locale| {
-        available
-            .iter()
-            .find(|tag| tag.as_str() == locale)
-            .or_else(|| {
-                available
-                    .iter()
-                    .find(|tag| language_part(tag) == language_part(locale))
-            })
-    });
+    let locales: Vec<String> = locale.map(str::to_owned).into_iter().collect();
+    default_languages_for(available, &locales)
+}
+
+/// The dictionary tags to use for the user's `locales` (in order of preference) among
+/// `available`: one tag per locale (see [`default_languages`]), without repeats; `en_US` (or
+/// `en-US`) when none matches and it is installed; else none.
+pub fn default_languages_for(available: &[String], locales: &[String]) -> Vec<String> {
+    let mut picked: Vec<String> = Vec::new();
+    for locale in locales {
+        if let Some(tag) = pick(available, locale)
+            && !picked.contains(tag)
+        {
+            picked.push(tag.clone());
+        }
+    }
+    if picked.is_empty() {
+        picked.extend(available.iter().find(|tag| same_tag(tag, "en_US")).cloned());
+    }
     picked
-        .or_else(|| available.iter().find(|tag| tag.as_str() == "en_US"))
-        .cloned()
-        .into_iter()
-        .collect()
 }
 
 /// The handle the app uses: check the composer, suggest replacements, change the languages.
@@ -419,8 +491,9 @@ impl SpellService {
     }
 
     /// Applies the spellcheck settings. Disabled: the dictionaries are dropped at once. Enabled:
-    /// the dictionaries `languages` load on a thread of their own (or the system locale's when
-    /// `None`), then `on_ready` runs. A load that a newer call has overtaken is not stored.
+    /// the dictionaries `languages` load on a thread of their own (or the system languages' when
+    /// `None`, chosen on that thread too: listing the OS languages may take a while), then
+    /// `on_ready` runs. A load that a newer call has overtaken is not stored.
     pub fn configure(
         &self,
         enabled: bool,
@@ -433,7 +506,7 @@ impl SpellService {
         };
         let service = self.clone();
         std::thread::spawn(move || {
-            service.finish(generation, &languages);
+            service.finish(generation, languages);
             on_ready();
         });
     }
@@ -442,27 +515,32 @@ impl SpellService {
     /// stored. For tests.
     pub fn configure_blocking(&self, enabled: bool, languages: Option<Vec<String>>) {
         if let Some((generation, languages)) = self.begin(enabled, languages) {
-            self.finish(generation, &languages);
+            self.finish(generation, languages);
         }
     }
 
-    /// Starts a configure: takes a generation number. Returns the languages still to load, or
-    /// `None` when the dictionaries were dropped (disabled).
-    fn begin(&self, enabled: bool, languages: Option<Vec<String>>) -> Option<(u64, Vec<String>)> {
+    /// Starts a configure: takes a generation number. Returns the languages still to load
+    /// (`None`: the system's), or `None` when the dictionaries were dropped (disabled).
+    fn begin(
+        &self,
+        enabled: bool,
+        languages: Option<Vec<String>>,
+    ) -> Option<(u64, Option<Vec<String>>)> {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         if !enabled {
             self.store_if_current(generation, Speller::empty());
             return None;
         }
-        let languages = languages.unwrap_or_else(|| {
-            default_languages(&self.source.available(), system_locale().as_deref())
-        });
         Some((generation, languages))
     }
 
-    /// Loads `languages` and stores them if `generation` is still the latest.
-    fn finish(&self, generation: u64, languages: &[String]) {
-        let (speller, errors) = Speller::load(self.source.as_ref(), languages);
+    /// Loads `languages` (the system languages' when `None`) and stores them if `generation` is
+    /// still the latest.
+    fn finish(&self, generation: u64, languages: Option<Vec<String>>) {
+        let languages = languages.unwrap_or_else(|| {
+            default_languages_for(&self.source.available(), &system_languages())
+        });
+        let (speller, errors) = Speller::load(self.source.as_ref(), &languages);
         for (tag, err) in &errors {
             tracing::warn!(%tag, error = %err, "spellcheck dictionary not loaded");
         }
@@ -554,6 +632,29 @@ mod tests {
     }
 
     #[test]
+    fn default_languages_for_follows_each_system_language() {
+        let available: Vec<String> = ["de-DE", "en-GB", "en-US", "fr-FR"]
+            .map(str::to_owned)
+            .to_vec();
+        let locales = |tags: &[&str]| tags.iter().map(|tag| (*tag).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            default_languages_for(&available, &locales(&["fr-FR", "en-GB"])),
+            ["fr-FR", "en-GB"]
+        );
+        // `_` and `-` name the same tag; a repeat is dropped.
+        assert_eq!(
+            default_languages_for(&available, &locales(&["fr_FR", "fr-CA", "de"])),
+            ["fr-FR", "de-DE"]
+        );
+        // Nothing matches: en-US stands for en_US.
+        assert_eq!(
+            default_languages_for(&available, &locales(&["it-IT"])),
+            ["en-US"]
+        );
+        assert!(default_languages_for(&[], &locales(&["fr"])).is_empty());
+    }
+
+    #[test]
     fn default_languages_prefers_locale_then_language_then_en_us() {
         let available: Vec<String> = ["de_DE", "en_GB", "en_US", "fr_FR"]
             .iter()
@@ -602,7 +703,7 @@ mod tests {
         let stale = service.begin(true, Some(vec!["en_US".to_owned()]));
         service.configure_blocking(false, None);
         if let Some((generation, languages)) = stale {
-            service.finish(generation, &languages);
+            service.finish(generation, languages);
         }
         assert!(service.active().is_empty());
 
