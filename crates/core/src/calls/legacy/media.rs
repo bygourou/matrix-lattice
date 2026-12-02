@@ -5,6 +5,7 @@
 //! Remote audio needs no code here: the peer connection plays it through the platform audio
 //! device module, which the call already holds (`PlatformAudio`), as it does for group calls.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use livekit::PlatformAudio;
@@ -26,15 +27,12 @@ use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::warn;
 
-use super::event::{Candidate, Sdp};
+use super::event::{Candidate, STREAM_ID, Sdp};
 use super::glue::{Command, LegacyError, Peer};
 use super::machine::Input;
 use crate::api::calls::VideoKey;
 use crate::calls::video::{LegacyVideo, LocalCamera, VideoChannel, start_legacy_camera};
 use crate::ports::CameraSource;
-
-/// The stream id of the tracks we add.
-const STREAM_ID: &str = "lattice";
 
 /// The process-wide peer connection factory, created on first use.
 fn factory() -> &'static PeerConnectionFactory {
@@ -73,9 +71,11 @@ pub(crate) struct MediaPlan {
 pub(crate) struct LegacyPeer {
     pc: PeerConnection,
     /// The local camera: its capture stops when this is dropped.
-    _camera: Option<LocalCamera>,
+    camera: Option<LocalCamera>,
     /// The remote cameras, decoded until the peer is dropped.
     remote: Arc<Mutex<Vec<LegacyVideo>>>,
+    /// Whether the peer's video is muted: a remote camera that starts later starts paused.
+    remote_muted: Arc<AtomicBool>,
     /// The local microphone track, to mute it.
     mic: Option<RtcAudioTrack>,
     /// The local camera track, to mute it. `None` when the call has no camera: the camera is chosen
@@ -108,9 +108,12 @@ impl LegacyPeer {
             plan.channel.clone(),
         );
         let sink = Arc::clone(&remote);
+        let remote_muted = Arc::new(AtomicBool::new(false));
+        let muted = Arc::clone(&remote_muted);
         pc.on_track(Some(Box::new(move |event: TrackEvent| {
             if let MediaStreamTrack::Video(track) = event.track {
                 let video = LegacyVideo::start(&runtime, channel.clone(), key.clone(), track);
+                video.set_paused(muted.load(Ordering::SeqCst));
                 sink.lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(video);
@@ -154,8 +157,9 @@ impl LegacyPeer {
         };
         Ok(Self {
             pc,
-            _camera: camera,
+            camera,
             remote,
+            remote_muted,
             mic,
             video,
         })
@@ -288,6 +292,22 @@ impl Peer for LegacyPeer {
     fn set_camera(&mut self, enabled: bool) {
         if let Some(video) = &self.video {
             video.set_enabled(enabled);
+        }
+        // The capture keeps running: with the camera off the "You" tile drops its last frame.
+        if let Some(camera) = &self.camera {
+            camera.set_paused(!enabled);
+        }
+    }
+
+    fn set_remote_video_muted(&mut self, muted: bool) {
+        self.remote_muted.store(muted, Ordering::SeqCst);
+        for video in self
+            .remote
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+        {
+            video.set_paused(muted);
         }
     }
 

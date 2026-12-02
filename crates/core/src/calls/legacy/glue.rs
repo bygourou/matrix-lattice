@@ -51,6 +51,9 @@ pub trait Peer: Send {
     fn set_microphone(&mut self, _enabled: bool) {}
     /// Enables or disables the camera track (a disabled camera sends black). No-op without a camera.
     fn set_camera(&mut self, _enabled: bool) {}
+    /// Shows or hides the frames of the peer's camera: its video is muted (`true`) or not. A muted
+    /// track decodes to black frames, so nothing is shown for it.
+    fn set_remote_video_muted(&mut self, _muted: bool) {}
     /// Closes the connection and its tracks. Nothing is called after it.
     fn close(&mut self);
 }
@@ -68,6 +71,13 @@ pub enum Command {
     SetMicrophone(bool),
     /// Enable or disable the camera track of the call.
     SetCamera(bool),
+    /// Tell the peer our mute state (`m.call.sdp_stream_metadata_changed`).
+    SendStreamMetadata {
+        /// Whether the microphone is muted.
+        audio_muted: bool,
+        /// Whether the camera is off.
+        video_muted: bool,
+    },
 }
 
 /// Where the call events and the call state go.
@@ -149,6 +159,19 @@ impl<P: Peer, O: Outbox> Runner<P, O> {
         self.execute(effects).await
     }
 
+    /// Tells the peer our mute state. Nothing is sent before the call is answered, nor to a
+    /// version 0 peer (it has no such event).
+    pub async fn send_stream_metadata(
+        &mut self,
+        audio_muted: bool,
+        video_muted: bool,
+    ) -> Result<(), LegacyError> {
+        match self.machine.stream_metadata(audio_muted, video_muted) {
+            Some(event) => self.outbox.send(event).await,
+            None => Ok(()),
+        }
+    }
+
     /// Closes the peer connection (the call ended).
     pub fn close(&mut self) {
         self.peer.close();
@@ -176,6 +199,7 @@ impl<P: Peer, O: Outbox> Runner<P, O> {
                     }
                 }
                 Effect::Renegotiate(sdp) => self.renegotiate(sdp).await?,
+                Effect::PeerVideoMuted(muted) => self.peer.set_remote_video_muted(muted),
                 Effect::Schedule { at_ms, timer } => schedules.push((at_ms, timer)),
                 Effect::State(state) => self.outbox.state(&state),
             }
@@ -246,6 +270,13 @@ async fn step<P: Peer, O: Outbox>(
             runner.peer.set_camera(enabled);
             Ok(Vec::new())
         }
+        Command::SendStreamMetadata {
+            audio_muted,
+            video_muted,
+        } => runner
+            .send_stream_metadata(audio_muted, video_muted)
+            .await
+            .map(|()| Vec::new()),
     };
     match result {
         Ok(schedules) => schedules,
@@ -304,6 +335,7 @@ fn event_type(event: &CallEvent) -> &'static str {
         CallEvent::Reject { .. } => "m.call.reject",
         CallEvent::SelectAnswer { .. } => "m.call.select_answer",
         CallEvent::Negotiate { .. } => "m.call.negotiate",
+        CallEvent::SdpStreamMetadataChanged { .. } => "m.call.sdp_stream_metadata_changed",
     }
 }
 
@@ -371,6 +403,10 @@ mod tests {
             let texts: Vec<String> = candidates.into_iter().map(|c| c.candidate).collect();
             self.log.push(format!("add {}", texts.join(",")));
             Ok(())
+        }
+
+        fn set_remote_video_muted(&mut self, muted: bool) {
+            self.log.push(format!("remote_video_muted {muted}"));
         }
 
         fn close(&mut self) {
@@ -552,6 +588,44 @@ mod tests {
             .await
             .expect("second");
         assert!(log.entries().is_empty());
+    }
+
+    #[tokio::test]
+    async fn peer_video_mute_effect_reaches_the_peer() {
+        let (mut runner, log) = runner(false);
+        runner
+            .execute(vec![
+                super::Effect::PeerVideoMuted(true),
+                super::Effect::PeerVideoMuted(false),
+            ])
+            .await
+            .expect("execute");
+        assert_eq!(
+            log.entries(),
+            ["remote_video_muted true", "remote_video_muted false"]
+        );
+    }
+
+    #[tokio::test]
+    async fn stream_metadata_is_sent_once_the_call_is_answered() {
+        let (mut runner, log) = runner(false);
+        runner
+            .send_stream_metadata(false, true)
+            .await
+            .expect("not answered");
+        assert!(log.entries().is_empty());
+
+        runner
+            .input(0, Input::Remote(invite("c-1", "PEER", "remote-offer")))
+            .await
+            .expect("invite");
+        runner.answer(20).await.expect("answer");
+        log.0.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        runner
+            .send_stream_metadata(false, true)
+            .await
+            .expect("answered");
+        assert_eq!(log.entries(), ["send m.call.sdp_stream_metadata_changed"]);
     }
 
     #[tokio::test]

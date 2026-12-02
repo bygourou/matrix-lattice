@@ -885,6 +885,72 @@ fn remote_renegotiation_is_passed_to_the_media() {
     );
 }
 
+fn stream_metadata(call: &str, party: &str, video_muted: bool) -> CallEvent {
+    CallEvent::SdpStreamMetadataChanged {
+        call_id: vid(call),
+        party_id: vid(party),
+        version: Version::V1,
+        stream_id: "stream".to_owned(),
+        audio_muted: false,
+        video_muted,
+    }
+}
+
+#[test]
+fn remote_video_mute_is_passed_to_the_media() {
+    let mut m = connected();
+    let muted = m.handle(0, Input::Remote(stream_metadata("call-a", "peer", true)));
+    assert_eq!(muted, vec![Effect::PeerVideoMuted(true)]);
+    let unmuted = m.handle(0, Input::Remote(stream_metadata("call-a", "peer", false)));
+    assert_eq!(unmuted, vec![Effect::PeerVideoMuted(false)]);
+}
+
+#[test]
+fn remote_video_mute_from_a_stranger_is_ignored() {
+    let mut m = connected();
+    let effects = m.handle(
+        0,
+        Input::Remote(stream_metadata("call-a", "stranger", true)),
+    );
+    assert!(effects.is_empty());
+}
+
+#[test]
+fn remote_video_mute_before_the_answer_is_ignored() {
+    let mut m = inviting();
+    let effects = m.handle(0, Input::Remote(stream_metadata("call-a", "peer", true)));
+    assert!(effects.is_empty());
+}
+
+#[test]
+fn stream_metadata_carries_our_party_and_mute_state_when_answered() {
+    let m = connected();
+    assert_eq!(
+        m.stream_metadata(true, true),
+        Some(CallEvent::SdpStreamMetadataChanged {
+            call_id: vid("call-a"),
+            party_id: m.party.clone(),
+            version: Version::V1,
+            stream_id: "lattice".to_owned(),
+            audio_muted: true,
+            video_muted: true,
+        })
+    );
+}
+
+#[test]
+fn stream_metadata_is_not_sent_before_the_answer() {
+    assert_eq!(inviting().stream_metadata(false, true), None);
+    assert_eq!(ringing().stream_metadata(false, true), None);
+}
+
+#[test]
+fn stream_metadata_is_not_sent_to_a_version_zero_peer() {
+    let mut m = inviting();
+    m.handle(0, Input::Remote(answer("call-a", None, Version::V0)));
+    assert_eq!(m.stream_metadata(false, true), None);
+}
+
 #[test]
 fn glare_lower_call_id_yields_and_rings() {
     let mut m = inviting_b();

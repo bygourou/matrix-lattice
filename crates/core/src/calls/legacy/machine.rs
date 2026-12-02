@@ -7,7 +7,7 @@
 
 use matrix_sdk::ruma::{OwnedUserId, OwnedVoipId, UInt};
 
-use super::event::{CallEvent, Candidate, HangupReason, Sdp, Version};
+use super::event::{CallEvent, Candidate, HangupReason, STREAM_ID, Sdp, Version};
 
 /// How long an invite is valid when the caller does not say: 60 s.
 pub const DEFAULT_LIFETIME_MS: u64 = 60_000;
@@ -105,6 +105,8 @@ pub enum Effect {
         /// What it is for.
         timer: Timer,
     },
+    /// The peer muted (`true`) or unmuted its video: its frames are not shown while it is muted.
+    PeerVideoMuted(bool),
     /// The state changed to this.
     State(State),
 }
@@ -191,6 +193,25 @@ impl Machine {
     /// The current state.
     pub fn state(&self) -> &State {
         &self.state
+    }
+
+    /// The `m.call.sdp_stream_metadata_changed` that tells the peer our mute state, once the call is
+    /// answered. `None` before that, and for a version 0 peer, which has no such event.
+    pub fn stream_metadata(&self, audio_muted: bool, video_muted: bool) -> Option<CallEvent> {
+        let (State::Connecting(call) | State::Connected(call)) = &self.state else {
+            return None;
+        };
+        if call.version != Version::V1 {
+            return None;
+        }
+        Some(CallEvent::SdpStreamMetadataChanged {
+            call_id: call.call_id.clone(),
+            party_id: self.party.clone(),
+            version: call.version,
+            stream_id: STREAM_ID.to_owned(),
+            audio_muted,
+            video_muted,
+        })
     }
 
     /// Takes one input at time `now` (ms) and returns what to do next.
@@ -477,6 +498,12 @@ impl Machine {
             ) => {
                 out.push(Effect::Renegotiate(description));
             }
+            (
+                State::Connecting(_) | State::Connected(_),
+                CallEvent::SdpStreamMetadataChanged { video_muted, .. },
+            ) => {
+                out.push(Effect::PeerVideoMuted(video_muted));
+            }
             _ => {}
         }
     }
@@ -497,7 +524,8 @@ impl Machine {
             CallEvent::Reject { .. } | CallEvent::Hangup { .. } => EndReason::Rejected,
             CallEvent::Invite { .. }
             | CallEvent::Candidates { .. }
-            | CallEvent::Negotiate { .. } => return,
+            | CallEvent::Negotiate { .. }
+            | CallEvent::SdpStreamMetadataChanged { .. } => return,
         };
         self.set(State::Ended(reason), out);
     }
