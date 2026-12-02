@@ -5,20 +5,20 @@ No hardware: verification is cross-target clippy (`tools/check -p <crate> --targ
 aarch64-apple-darwin`) plus a manual `all_platforms` dispatch run by Em (needs a push).
 
 ## CI and packaging — `ws/os-ci`
-- [ ] release.yml:102,170 run Windows/macOS on every tag push: gate them on `inputs.all_platforms` only; the
+- [x] release.yml:102,170 run Windows/macOS on every tag push: gate them on `inputs.all_platforms` only; the
       `release` job (:285-287) and `packaging/tools/make_update_manifest.py` accept a Linux-only set; fix the
-      `:17` input description.
-- [ ] ci.yml:41,56-60 are Linux only: add a `workflow_dispatch`-only job checking Windows and macOS
-      (`cargo clippy --workspace --all-targets --locked`) on windows-latest and macos-15.
-- [ ] Windows/macOS release jobs (release.yml:131-144, :198-207) install neither clang >= 21 (default `calls`
-      feature, app/Cargo.toml:18) nor cmake on Windows (tools/install-deps:36-42, :67): add the steps.
-- [ ] macOS entitlements: `packaging/macos/entitlements.plist` has only network.client: add
+      `:17` input description. Done: 663c522d (manifest), d6187781 (gating, :17).
+- [x] ci.yml:41,56-60 are Linux only: add a `workflow_dispatch`-only job checking Windows and macOS
+      (`cargo clippy --workspace --all-targets --locked`) on windows-latest and macos-15. Done: 00286006.
+- [x] Windows/macOS release jobs (release.yml:131-144, :198-207) install neither clang >= 21 (default `calls`
+      feature, app/Cargo.toml:18) nor cmake on Windows (tools/install-deps:36-42, :67): add the steps. Done: c1af3a36.
+- [x] macOS entitlements: `packaging/macos/entitlements.plist` has only network.client: add
       device.audio-input, device.camera, location (personal-information.location); Info.plist usage strings
       NSMicrophoneUsageDescription, NSCameraUsageDescription, NSLocationUsageDescription (packager.json has no
-      infoPlist yet).
-- [ ] Windows unsigned (D39): document the SmartScreen step in packaging/README.md; note the macOS notarisation
-      uses the Apple ID trio only (API-key vars not wired).
-- [ ] Stale packaging/README.md:5 ("no packaging CI yet"), :258 ("no plugin allow-list yet").
+      infoPlist yet). Done: 71d61f40 (entitlements), 15b52b3f (Info.plist, macos.infoPlistPath), ed3ee3de (tests).
+- [x] Windows unsigned (D39): document the SmartScreen step in packaging/README.md; note the macOS notarisation
+      uses the Apple ID trio only (API-key vars not wired). Done: 3cde2f25.
+- [x] Stale packaging/README.md:5 ("no packaging CI yet"), :258 ("no plugin allow-list yet"). Done: 3cde2f25 (:5, and the stale 7.8c note at :52). Nothing was stale at :258: the plugin allow-list is still not implemented, so that line is accurate.
 - [ ] Em: one manual `all_platforms` dispatch run after merge; read the GStreamer install/stage/check logs
       (`packaging/tools/{install,stage}_gstreamer.py`, `check_bundle.py` have never run on Windows/macOS).
 
