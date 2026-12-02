@@ -48,7 +48,7 @@ Audited against the code; everything else in those files was done.
 - **Rich text composer** (5.7): toolbar has bold, italics, strikethrough, code, quote, link; lists, code blocks and pills in the toolbar not confirmed.
 - **"What's new" dialog** (6.15): missing.
 - **Live location** (3.11): core sends beacons (`timeline/location.rs` `send_beacon`, `14d28f7`), UI in `room/live_share.rs`; not tested against a real server.
-- **Release** (9.8): no tag yet; `.github/workflows/release.yml` is installed. Needs changelog, version bump, signing secrets, a dry run on a branch.
+- **Release** (9.8): no tag yet; `.github/workflows/release.yml` is installed. Needs changelog, version bump (done: 1.0.0 in Cargo.toml and packaging/packager.json), signing secrets, a dry run on a branch.
 - **Parity audit** (9.7): go through the element-web settings tabs and features once M3 items land.
 - **Encrypted-file secret store** uses PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305, not argon2 (deliberate deviation).
 - **Process:** merge train, contract arbitration (`plan/contract-requests/README.md`; open: `w8-1` camera port) and harness upkeep are continuous W9 duties.

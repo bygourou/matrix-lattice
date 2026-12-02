@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [1.0.0] - unreleased
 
-The first release of Lattice, a native Matrix client for Windows, macOS and Linux. It has no
+The first release of Lattice, a native Matrix client for Linux. Windows and macOS builds come in 1.0.1. It has no
 Electron and no web view.
 
 ### Messaging
@@ -74,12 +74,11 @@ Electron and no web view.
 
 ### Platform
 
-- Installers for Windows (setup `.exe` and `.msi`), macOS (Apple Silicon, `.dmg`) and Linux
-  (AppImage, `.deb`, pacman, Flatpak).
+- Installers for Linux (AppImage, `.deb`, pacman). Windows and macOS builds come in 1.0.1.
 - Desktop notifications, and links that open in Lattice (`matrix:` and `lattice:`).
 - A system tray icon on Linux (not in the Flatpak build).
 - Interface in English and French.
-- Automatic updates for the AppImage, Windows (setup `.exe`) and macOS builds: Lattice checks the latest
+- Automatic updates for the AppImage build: Lattice checks the latest
   release in the background, tells you when a new version is available and installs it only when you
   choose Restart to update (also under Settings › Help & About › Check for update). Updates are signed
   and checked before they are installed.
@@ -87,7 +86,7 @@ Electron and no web view.
 ### Notes for v1
 
 - Not included, by design: widgets and integration managers, Jitsi, the sticker picker and analytics.
-- Automatic updates for the AppImage, Windows and macOS builds (see Platform). The `.deb`, pacman and Flatpak builds are updated by their package manager.
+- Automatic updates for the AppImage build (see Platform). The `.deb` and pacman builds are updated by their package manager.
 - Screen readers do not read the interface yet; the toolkit has no accessibility support.
 - Some controls cannot be reached with the Tab key yet.
 - Screen sharing on Wayland can list screens but often no windows: the capture library does not fully support Wayland window capture yet. Share a whole screen instead.

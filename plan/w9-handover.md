@@ -29,7 +29,7 @@ Use this file to resume the lead (W9) role after a context reset. Backlog: `plan
    (`timeline/registry.rs`, `timeline/poll.rs`, `extras/store.rs`). Core is not in the w12 globs, so grant them first.
 5. Release prep: parity audit first pass is `plan/parity-audit.md` (89 done / 19 partial / 9 missing). Done since:
    Sessions Verify per device (`6c453f8`), 6.5b closed by design (D31). Still waiting on Em: multi-account scope
-   (D33 sets one Core per account), room-row "move to space" (what "pin" means there). Then changelog, version bump,
+   (D33 sets one Core per account), room-row "move to space" (what "pin" means there). Then changelog, version bump (done: 1.0.0),
    signing, dry run (9.8).
 6. Low value: a lot of text is duplicated across docs (W13 T8 cleans the rules); `settings.json` allows `git commit`.
 
