@@ -16,7 +16,9 @@ PACKAGES is the folder holding the release assets and the `.sig` file next to ea
 The URL is the release download URL of the asset under the tag. The signature is the `.sig` file as
 written (base64 of the minisign file), which is what the updater verifies. With --pubkey, every
 signature must carry that key's id: a wrong key in the repository variable fails here, not in the
-field. Fails if a platform has no asset (or two), no signature, or an asset name GitHub would rename.
+field. A platform with no asset is left out: its build was skipped (Windows and macOS run only with the
+`all_platforms` input, D38). Fails if a platform has two assets, no signature, an asset name GitHub
+would rename, or if no platform was built at all.
 """
 import argparse
 import datetime
@@ -49,6 +51,8 @@ def build(folder, tag, repo_url, notes, pub_date, pubkey=None):
     platforms = {}
     for target, fmt, suffix in PLATFORMS:
         assets = sorted(p for p in folder.iterdir() if p.is_file() and p.name.endswith(suffix))
+        if not assets:
+            continue
         if len(assets) != 1:
             raise SystemExit(f"{target}: expected one *{suffix} in {folder}, found {len(assets)}")
         asset = assets[0]
@@ -69,6 +73,8 @@ def build(folder, tag, repo_url, notes, pub_date, pubkey=None):
             "signature": signature,
             "format": fmt,
         }
+    if not platforms:
+        raise SystemExit(f"no update package in {folder}: nothing to offer")
     return {"version": match.group(1), "notes": notes, "pub_date": pub_date, "platforms": platforms}
 
 

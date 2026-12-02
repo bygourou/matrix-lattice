@@ -120,12 +120,21 @@ class Manifest(unittest.TestCase):
                 self.build(tmp)
         self.assertIn("setup.exe.sig", str(err.exception))
 
-    def test_refuses_a_missing_or_doubled_platform(self):
+    def test_leaves_out_a_platform_that_was_not_built(self):
+        # A Windows or macOS job skipped on a tag: its platform is not offered.
         with tempfile.TemporaryDirectory() as tmp:
-            packages(Path(tmp), names=("lattice_1.0.0_amd64.AppImage", "lattice_1.0.0_x64-setup.exe"))
+            packages(Path(tmp), names=("lattice_1.0.0_amd64.AppImage",))
+            result = self.build(tmp)
+        self.assertEqual(set(result["platforms"]), {"linux-x86_64"})
+
+    def test_refuses_when_no_platform_was_built(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            packages(Path(tmp), names=())
             with self.assertRaises(SystemExit) as err:
                 self.build(tmp)
-            self.assertIn("macos-aarch64", str(err.exception))
+        self.assertIn("nothing to offer", str(err.exception))
+
+    def test_refuses_a_doubled_platform(self):
         with tempfile.TemporaryDirectory() as tmp:
             packages(Path(tmp), names=("a.AppImage", "b.AppImage", "x-setup.exe", "Lattice.app.tar.gz"))
             with self.assertRaises(SystemExit) as err:
