@@ -23,15 +23,21 @@ aarch64-apple-darwin`) plus a manual `all_platforms` dispatch run by Em (needs a
       (`packaging/tools/{install,stage}_gstreamer.py`, `check_bundle.py` have never run on Windows/macOS).
 
 ## Platform code — `ws/os-platform`
-- [ ] Geolocation native (D39): `crates/platform/src/geolocation/{windows,macos}.rs:12-13` return Unsupported.
-- [ ] Spell check via the OS (D39): `crates/platform/src/spellcheck/{windows,macos}.rs` (no dictionary, no locale).
-- [ ] macOS menu-bar icon, keep running on close (D39): `tray/mod.rs:18-20` has Linux/Windows only;
-      `crates/app/src/glue.rs:372` quits on close.
-- [ ] Badge: `glue.rs:27-31` uses NoopBadge off Linux; wire `badge/{windows,macos}.rs`.
-- [ ] macOS camera permission not requested (`devices/camera.rs:8-9`); same for the microphone if needed.
-- [ ] Test that `updater.rs:110` MSI_MARKER_DIR equals `installed-by-msi` in `packaging/wix/machine-install.wxs:14`.
-- [ ] `instance/windows.rs:4` claims Windows clippy runs in CI: true once the clippy checks pass.
+Type-checked only: clippy -D warnings of the touched modules alone, for both targets (`tools/check --target` fails
+on the C deps, aws-lc-sys/blake3, without the Windows/macOS SDKs); `glue.rs` per-OS cfgs never compiled.
+- [x] Geolocation native (D39) — c40ebb27 (deps 3b9c203c); one-shot per call, live sharing calls again.
+- [x] Spell check via the OS (D39) — 8ebed51b; default = every system language the OS checker has.
+- [x] macOS menu-bar icon, keep running on close, Dock reopen (D39) — bd617c3c; also starts the Windows tray
+      (was Linux only) and applies its unread state from other threads.
+- [x] Badge on Windows (taskbar overlay) and macOS (Dock label) — bd617c3c.
+- [x] macOS camera permission (`requestAccessForMediaType` via nokhwa) — aea62eb0; microphone: macOS prompts by itself.
+- [x] Test MSI_MARKER_DIR = `installed-by-msi` in the WiX source — 31740a33 (runs with `--features updater`).
+- [x] `instance/windows.rs:4` comment rewritten to what is true (Windows runner only) — 31740a33.
 
 ## Unverified until a VM / hardware run
 Install checklists `packaging/README.md:128-139` (Windows MSI upgrade, registry, AUMID, toast) and `:202-207`
 (macOS); macOS 13 minimum (`README.md:168`).
+Platform code (none of it has run): Windows location prompt and denied path, ISpellChecker languages and
+suggestions, tray state updates via the timer, taskbar overlay (no badge while the window was never shown);
+macOS CoreLocation prompt and fix on a blocking thread, NSSpellChecker off the main thread, menu-bar icon
+created after launch, Dock click shows the hidden window (reopen Apple Event), Dock badge, camera prompt.

@@ -4,19 +4,23 @@
 //!
 //! This file holds the plain data, the port, the close and toggle policies, the procedural
 //! icon ([`icon`]) and the pieces shared by every OS. Implementations are per OS, one file
-//! per OS like notifications: an OS with a tray provides its own [`Tray`], and macOS uses
-//! [`NoopTray`], since Element has no tray there. [`MemoryTray`] is for tests.
+//! per OS like notifications: each OS provides its own [`Tray`]. On macOS it is a menu-bar icon
+//! (Element has none there; Lattice keeps running when the window closes, D39). [`NoopTray`]
+//! is for builds without the `tray` feature, [`MemoryTray`] for tests.
 //!
 //! Events (click, menu items) reach the app through a [`TrayCallback`] given to the OS
 //! implementation at construction.
 //!
-//! With the `tray` feature, `linux.rs` (GTK thread) and `windows.rs` (event loop thread)
-//! implement [`Tray`] with tray-icon and muda. The menu texts are not English literals here:
+//! With the `tray` feature, `linux.rs` (GTK thread), `windows.rs` (event loop thread) and
+//! `macos.rs` (main dispatch queue, plus the Dock icon's reopen) implement [`Tray`] with
+//! tray-icon and muda. The menu texts are not English literals here:
 //! the app gives them as [`TrayLabels`] at construction, already translated.
 
 pub mod icon;
 #[cfg(all(feature = "tray", target_os = "linux"))]
 pub mod linux;
+#[cfg(all(feature = "tray", target_os = "macos"))]
+pub mod macos;
 #[cfg(all(feature = "tray", target_os = "windows"))]
 pub mod windows;
 
@@ -30,8 +34,8 @@ use lattice_core::ports::PortError;
 use crate::badge::Badge;
 
 /// Device-level settings key for "show the tray icon and hide the window to it on close".
-/// Same key as Element Desktop's setting (its store key is `minimizeToTray`); not
-/// supported on macOS, where there is no tray.
+/// Same key as Element Desktop's setting (its store key is `minimizeToTray`). On macOS it is
+/// the menu-bar icon.
 pub const SETTING_MINIMISE_TO_TRAY: &str = lattice_core::api::settings::MINIMISE_TO_TRAY.key;
 
 /// What the tray icon shows. Derived from the unread [`Badge`].
@@ -107,7 +111,10 @@ pub fn event_for_menu_id(id: &str) -> Option<TrayEvent> {
 
 /// Claims the one-tray slot `slot` of the process. Fails when it is already taken.
 #[cfg_attr(
-    not(all(feature = "tray", any(target_os = "linux", target_os = "windows"))),
+    not(all(
+        feature = "tray",
+        any(target_os = "linux", target_os = "windows", target_os = "macos")
+    )),
     allow(dead_code)
 )]
 pub(crate) fn claim(slot: &AtomicBool) -> Result<(), PortError> {
@@ -120,7 +127,10 @@ pub(crate) fn claim(slot: &AtomicBool) -> Result<(), PortError> {
 
 /// Frees the one-tray slot `slot`, after [`claim`].
 #[cfg_attr(
-    not(all(feature = "tray", any(target_os = "linux", target_os = "windows"))),
+    not(all(
+        feature = "tray",
+        any(target_os = "linux", target_os = "windows", target_os = "macos")
+    )),
     allow(dead_code)
 )]
 pub(crate) fn release(slot: &AtomicBool) {

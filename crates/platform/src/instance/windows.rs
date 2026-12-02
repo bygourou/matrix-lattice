@@ -1,7 +1,8 @@
 //! Windows transport: the named pipe `\\.\pipe\<APP_ID>-<profile>`. The first server
 //! instance is created with `first_pipe_instance(true)`, which is the lock.
 //!
-//! Not compiled or run on Linux: checked with clippy for the Windows target only.
+//! Not compiled or run on Linux. A Windows clippy of the crate needs the Windows SDK for its C
+//! dependencies (aws-lc-sys), so only a Windows runner checks this file.
 
 use std::io;
 use std::sync::Arc;

@@ -603,5 +603,25 @@ fn extract_path() -> Result<PathBuf, UpdateError> {
     Err(UpdateError::UnsupportedOs)
 }
 
+/// The marker folder test: the `.wxs` must create the folder that [`machine_installed`] looks for.
+#[cfg(test)]
+mod msi_marker_tests {
+    use super::MSI_MARKER_DIR;
+    use std::path::Path;
+
+    #[test]
+    fn msi_marker_dir_matches_wix() -> Result<(), Box<dyn std::error::Error>> {
+        let wxs = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/wix/machine-install.wxs"),
+        )?;
+        let attribute = format!("Name=\"{MSI_MARKER_DIR}\"");
+        assert!(
+            wxs.contains(&attribute),
+            "packaging/wix/machine-install.wxs does not contain {attribute}"
+        );
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -13,17 +13,21 @@
 use std::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::PoisonError;
+use std::sync::atomic::{AtomicIsize, Ordering};
 
 use lattice_core::ports::PortError;
-use windows::Win32::Foundation::{HWND, RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+use windows::Win32::Foundation::{HWND, LPARAM, RPC_E_CHANGED_MODE, S_FALSE, S_OK};
 use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject, HBITMAP};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     CoUninitialize,
 };
 use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
-use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO};
-use windows::core::{IUnknown, PCWSTR};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateIconIndirect, DestroyIcon, EnumWindows, GW_OWNER, GetWindow, GetWindowThreadProcessId,
+    HICON, ICONINFO, IsWindowVisible,
+};
+use windows::core::{BOOL, IUnknown, PCWSTR};
 
 use super::Badge;
 use super::UnreadBadge;
@@ -41,7 +45,8 @@ const GLYPH_GAP: usize = 1;
 /// Taskbar overlay badge of one window.
 #[derive(Debug)]
 pub struct TaskbarBadge {
-    hwnd: isize,
+    /// The raw `HWND` of the window; 0 until the main window is found.
+    hwnd: AtomicIsize,
     /// The overlay icon currently shown, as a raw `HICON`. Stored as an integer so the
     /// struct stays `Send` and `Sync`.
     current: Mutex<Option<isize>>,
@@ -51,18 +56,66 @@ impl TaskbarBadge {
     /// Badge for the window `hwnd` (the raw `HWND` value of the main window).
     pub fn new(hwnd: isize) -> Self {
         Self {
-            hwnd,
+            hwnd: AtomicIsize::new(hwnd),
             current: Mutex::new(None),
         }
     }
+
+    /// Badge for the app's main window, found on the first [`UnreadBadge::set`] that sees it:
+    /// the first visible top-level window of this process without an owner. Until the window
+    /// is shown, `set` fails with [`PortError::Unavailable`] (the caller retries on the next
+    /// change).
+    pub fn for_main_window() -> Self {
+        Self::new(0)
+    }
+
+    /// The window handle, looking up the main window when it is not known yet.
+    fn window(&self) -> Result<HWND, PortError> {
+        let known = self.hwnd.load(Ordering::SeqCst);
+        if known != 0 {
+            return Ok(HWND(known as *mut c_void));
+        }
+        let found = find_main_window()
+            .ok_or_else(|| PortError::Unavailable("the main window is not shown yet".to_owned()))?;
+        self.hwnd.store(found.0 as isize, Ordering::SeqCst);
+        Ok(found)
+    }
+}
+
+/// The first visible, unowned top-level window of this process.
+fn find_main_window() -> Option<HWND> {
+    let mut found: isize = 0;
+    // SAFETY: the callback runs synchronously during the call and writes only to `found`, which
+    // outlives it. A stop from the callback makes the call return an error, which is expected.
+    let _ = unsafe { EnumWindows(Some(pick_main_window), LPARAM(&raw mut found as isize)) };
+    (found != 0).then_some(HWND(found as *mut c_void))
+}
+
+/// `EnumWindows` callback: stores the first window of this process that is visible and has no
+/// owner into the `isize` that `data` points to, then stops.
+unsafe extern "system" fn pick_main_window(hwnd: HWND, data: LPARAM) -> BOOL {
+    let mut pid = 0u32;
+    // SAFETY: `hwnd` comes from EnumWindows; `pid` is a local the call writes to.
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut pid)) };
+    // SAFETY: read-only queries on a window handle from EnumWindows.
+    let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
+    // SAFETY: as above; an error means "no owner".
+    let owned = unsafe { GetWindow(hwnd, GW_OWNER) }.is_ok();
+    if pid == std::process::id() && visible && !owned {
+        // SAFETY: `data` is the address of the `isize` in `find_main_window`, alive during the
+        // enumeration.
+        unsafe { *(data.0 as *mut isize) = hwnd.0 as isize };
+        return BOOL(0);
+    }
+    BOOL(1)
 }
 
 impl UnreadBadge for TaskbarBadge {
     fn set(&self, badge: Badge) -> Result<(), PortError> {
         let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
         let _com = ComScope::enter()?;
+        let hwnd = self.window()?;
         let taskbar = create_taskbar()?;
-        let hwnd = HWND(self.hwnd as *mut c_void);
 
         let icon = match label(badge.count) {
             Some(text) => Some(create_icon(&text, badge.highlight)?),
@@ -70,7 +123,7 @@ impl UnreadBadge for TaskbarBadge {
         };
         let hicon = icon.unwrap_or(HICON(std::ptr::null_mut()));
         // SAFETY: `taskbar` is a live ITaskbarList3 created on this thread, and `hwnd` is
-        // the window handle the caller gave to `new`. A null icon removes the overlay.
+        // the window handle given to `new` or found by `window`. A null icon removes the overlay.
         let result = unsafe { taskbar.SetOverlayIcon(hwnd, hicon, PCWSTR::null()) };
         if let Err(err) = result {
             destroy_icon(hicon);
@@ -78,7 +131,7 @@ impl UnreadBadge for TaskbarBadge {
         }
 
         // The taskbar no longer shows the previous icon, so it can be destroyed.
-        let previous = current.replace(icon.map(|icon| icon.0 as isize));
+        let previous = std::mem::replace(&mut *current, icon.map(|icon| icon.0 as isize));
         if let Some(previous) = previous {
             destroy_icon(HICON(previous as *mut c_void));
         }

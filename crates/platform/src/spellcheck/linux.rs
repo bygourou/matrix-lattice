@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use directories::BaseDirs;
 
+use super::{SpellError, WordChecker};
+
 /// The directories searched for dictionaries, in order: the user's, then the system's.
 pub fn dictionary_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = BaseDirs::new()
@@ -31,6 +33,21 @@ pub fn system_locale() -> Option<String> {
         .filter_map(|var| std::env::var(var).ok())
         .map(|value| strip_locale(&value))
         .find(|locale| !locale.is_empty() && locale != "C" && locale != "POSIX")
+}
+
+/// The user's languages: the locale only (see [`system_locale`]).
+pub fn system_languages() -> Vec<String> {
+    system_locale().into_iter().collect()
+}
+
+/// Linux has no OS spell checker here: no language.
+pub fn native_languages() -> Vec<String> {
+    Vec::new()
+}
+
+/// Linux has no OS spell checker here: always [`SpellError::NotFound`].
+pub fn native_checker(tag: &str) -> Result<Box<dyn WordChecker>, SpellError> {
+    Err(SpellError::NotFound(tag.to_owned()))
 }
 
 /// Drops the encoding and the modifier of a locale: `fr_FR.UTF-8@euro` becomes `fr_FR`.

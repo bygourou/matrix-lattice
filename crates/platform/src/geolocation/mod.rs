@@ -1,9 +1,10 @@
 //! Device position: where the machine is, asked once by the UI. This file holds the plain data
 //! ([`Position`]), the answer errors ([`GeoError`]) and the checks shared by every OS.
 //!
-//! The per-OS answers are in `linux.rs` (GeoClue2 on the system bus), `macos.rs` (CoreLocation,
-//! not written yet) and `windows.rs` (Windows.Devices.Geolocation, not written yet). Only the
-//! file for the target OS is compiled. `macos.rs` and `windows.rs` cannot be built on Linux.
+//! The per-OS answers are in `linux.rs` (GeoClue2 on the system bus), `macos.rs` (CoreLocation)
+//! and `windows.rs` (Windows.Devices.Geolocation). Only the file for the target OS is compiled.
+//! `macos.rs` and `windows.rs` cannot be built on Linux. Live location sharing asks again for
+//! each update, so a one-shot answer is all each OS gives.
 //!
 //! Coordinates are personal data: they are returned to the caller and never logged.
 
