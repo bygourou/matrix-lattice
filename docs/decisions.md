@@ -112,4 +112,6 @@ decision to W9 (or ask Em).
   `~/lattice-backup-before-rewrite.bundle`). The lead pushes `main` only (exception to D35's never-push;
   lanes still never push). CI and release dry runs are Linux only until Windows/macOS are enabled.
   Branch protection and private vulnerability reporting need the repo public (or GitHub Pro).
-- **D38** Release platforms (Em, 2026-12-02): 1.0.0 is Linux only; Windows and macOS ship in 1.0.1, built by CI but untested on real hardware (Windows possibly in a VM).
+- **D38** Release platforms (Em, 2026-12-02): 1.0.0 publishes Linux packages only. Windows and macOS are fully set up in 1.0.0 (code, packaging,
+  signing, updater, CI jobs); only their CI build trigger stays off (`all_platforms` input, tag builds) until 1.0.1.
+  Untested on real hardware (Windows possibly in a VM).

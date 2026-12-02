@@ -53,4 +53,5 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
 
 ## Later
 - 1.1.0: update-available notice (GitHub releases), Em's daily use on a real account, public announcement.
-- 1.0.1: Windows and macOS builds (CI ready). Not tested on real hardware; Windows maybe tested in a VM. Decided by Em 2026-12-02: 1.0.0 is Linux only.
+- 1.0.1: enable the Windows and macOS CI build trigger. Everything else for them (code, packaging, signing,
+  updater, CI jobs) is set up before 1.0.0 (D38). Not tested on real hardware; Windows maybe in a VM.

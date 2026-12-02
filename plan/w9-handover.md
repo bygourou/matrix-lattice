@@ -60,7 +60,7 @@ empty commit; it was reset to `2717188`, the QA fixes recovered as a patch onto 
 ## State 2026-11-30 evening
 Plan of record: `plan/release-1.0.md` (every known bug and its fate; Q1-Q6 lanes). Order (Em): fix ALL known
 bugs -> refactor wave (split big files, measured by build/check time) -> full QA wave on the release build ->
-Em's manual pass -> tag v1.0.0 (Linux only, D38; Windows and macOS in 1.0.1; public announcement at 1.1.0).
+Em's manual pass -> tag v1.0.0 (Linux packages only, D38: Windows/macOS set up, CI trigger on in 1.0.1; public announcement at 1.1.0).
 - main = see `git log`; many commits ahead of origin (push batched; each push costs CI minutes on the private
   repo). Repo github.com/bygourou/matrix-lattice (private until after 1.0.0).
 - Merged since 11-29: verify banner (Later persisted 2 days per device), stable polls + member names,
