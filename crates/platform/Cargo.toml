@@ -62,6 +62,8 @@ zbus.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
+objc2-core-location.workspace = true
+dispatch2.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows.workspace = true
