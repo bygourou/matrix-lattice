@@ -41,6 +41,7 @@ use super::badge;
 use super::icon::{self, Icon};
 use super::motion;
 use super::separator;
+use super::shadow::shadowed;
 use super::tooltip::{self, Position};
 use crate::theme::{self, Tokens, fonts};
 
@@ -350,7 +351,8 @@ pub fn row_style(tokens: &Tokens, status: Status, destructive: bool) -> button_s
     }
 }
 
-/// The surface of the list: canvas fill, an outline, rounded corners, a raised shadow.
+/// The surface of the list: canvas fill, an outline, rounded corners. Its raised shadow is drawn
+/// by [`shadowed`], not by the style.
 fn panel_style(tokens: &Tokens) -> container::Style {
     container::Style {
         background: Some(tokens.colors.bg_canvas_default.into()),
@@ -360,7 +362,6 @@ fn panel_style(tokens: &Tokens) -> container::Style {
             width: 1.0,
             radius: tokens.radius.lg.into(),
         },
-        shadow: tokens.shadow.raised,
         ..container::Style::default()
     }
 }
@@ -488,9 +489,13 @@ fn list_or_space<'a, M: Clone + 'a>(open: bool, items: Menu<M>) -> Element<'a, M
 /// content keeps its own inset).
 fn panel<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
     let tokens = theme::active();
-    container(content)
-        .style(move |_| panel_style(&tokens))
-        .into()
+    let shadow = tokens.shadow.raised;
+    let radius = tokens.radius.lg;
+    shadowed(
+        container(content).style(move |_| panel_style(&tokens)),
+        shadow,
+        radius,
+    )
 }
 
 /// The list of `menu`, drawn with the active tokens. Shared by [`menu_button`] and
@@ -578,11 +583,16 @@ fn list<'a, M: Clone + 'a>(menu: Menu<M>) -> Element<'a, M> {
         .collect();
     let panel = tokens.clone();
     let padding = tokens.space.x1;
-    container(scrollable(column(rows).width(Length::Fill)))
-        .width(MENU_WIDTH)
-        .padding(padding)
-        .style(move |_| panel_style(&panel))
-        .into()
+    let shadow = panel.shadow.raised;
+    let radius = panel.radius.lg;
+    shadowed(
+        container(scrollable(column(rows).width(Length::Fill)))
+            .width(MENU_WIDTH)
+            .padding(padding)
+            .style(move |_| panel_style(&panel)),
+        shadow,
+        radius,
+    )
 }
 
 /// Where the list opens: below the trigger, or at a point.

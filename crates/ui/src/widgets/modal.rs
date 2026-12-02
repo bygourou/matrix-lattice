@@ -25,6 +25,7 @@ use super::accessible;
 use super::button;
 use super::icon::{self, Icon};
 use super::motion;
+use super::shadow::shadowed;
 use super::tooltip::{Position, tooltip};
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
@@ -253,9 +254,9 @@ fn dialog_box<'a, M: Clone + 'a>(dialog: Dialog<'a, M>, on_dismiss: Option<M>) -
                 radius: radius.into(),
                 ..Border::default()
             },
-            shadow,
             ..container::Style::default()
         });
+    let boxed = shadowed(boxed, shadow, radius);
 
     container(boxed)
         .width(Length::Fill)
