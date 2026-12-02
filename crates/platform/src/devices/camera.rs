@@ -5,8 +5,14 @@
 //! [`NokhwaCamera`] is the `core` [`CameraSource`] port. A nokhwa `Camera` is not `Send` in our
 //! build, so each capture owns its camera on a thread of its own and sends RGBA frames out.
 //!
-//! On macOS the camera permission prompt is not handled here: the listing may come back empty
-//! until the app has the permission. This needs a check on a Mac.
+//! On macOS the camera needs the user's permission (TCC): [`list`] and
+//! [`NokhwaCamera::start`] first ask for it through nokhwa (`AVCaptureDevice
+//! requestAccessForMediaType:`), which shows the system prompt once. [`list`] (called on a
+//! blocking thread, never the UI thread) waits for the answer; `start` must not block for long,
+//! so it waits a second only: when the prompt is still open the start fails, and the next one
+//! (after the user answered) works. The bundle needs `NSCameraUsageDescription` (packaging). The
+//! microphone needs no call here: macOS prompts by itself when an input stream starts, given
+//! `NSMicrophoneUsageDescription`. Not run on a Mac yet.
 
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -35,9 +41,41 @@ const MAX_FRAME_ERRORS: u32 = 30;
 /// Pause between consecutive frame errors, so a failing device does not spin the thread.
 const ERROR_PAUSE: Duration = Duration::from_millis(20);
 
+/// How long [`list`] waits for the macOS permission prompt to be answered.
+const LIST_PERMISSION_WAIT: Duration = Duration::from_secs(60);
+
+/// How long [`NokhwaCamera::start`] waits for the macOS permission answer.
+const START_PERMISSION_WAIT: Duration = Duration::from_secs(1);
+
+/// Makes sure the app may use the camera, asking the user when they have not decided yet.
+/// Blocks up to `wait` while the prompt is open.
+#[cfg(target_os = "macos")]
+fn ensure_access(wait: Duration) -> Result<(), String> {
+    if nokhwa::nokhwa_check() {
+        return Ok(());
+    }
+    let (answer_tx, answer_rx) = sync_channel::<bool>(1);
+    // Answers at once when the user already refused; otherwise after the prompt.
+    nokhwa::nokhwa_initialize(move |granted| {
+        let _ = answer_tx.try_send(granted);
+    });
+    match answer_rx.recv_timeout(wait) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("camera access denied (System Settings > Privacy & Security)".to_owned()),
+        Err(_) => Err("camera access not answered".to_owned()),
+    }
+}
+
+/// Other systems ask nothing before using the camera.
+#[cfg(not(target_os = "macos"))]
+fn ensure_access(_wait: Duration) -> Result<(), String> {
+    Ok(())
+}
+
 /// Lists the cameras, through [`sorted`]. No camera is marked as the default: nokhwa does not
-/// say which one the OS uses.
+/// say which one the OS uses. On macOS the camera permission is asked first.
 pub fn list() -> Result<Vec<MediaDevice>, DevicesError> {
+    ensure_access(LIST_PERMISSION_WAIT).map_err(DevicesError::Os)?;
     let cameras =
         nokhwa::query(ApiBackend::Auto).map_err(|err| DevicesError::Os(err.to_string()))?;
     let devices = cameras
@@ -82,6 +120,7 @@ impl CameraSource for NokhwaCamera {
         frames: tokio::sync::mpsc::Sender<RgbaFrame>,
     ) -> Result<CameraCapture, PortError> {
         let index = parse_device(device)?;
+        ensure_access(START_PERMISSION_WAIT).map_err(PortError::Failed)?;
         let stop = Arc::new(AtomicBool::new(false));
         // Capacity 1: the thread never blocks on reporting, even when nobody waits any more.
         let (opened_tx, opened_rx) = sync_channel::<Result<(), String>>(1);
