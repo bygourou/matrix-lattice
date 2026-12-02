@@ -156,7 +156,7 @@ impl VideoChannel {
     fn write(&self, key: &VideoKey, shared: &Shared, frame: VideoFrameVm) -> bool {
         let owners = self.owners();
         let open = shared.open.lock().unwrap_or_else(PoisonError::into_inner);
-        if !*open || owners.get(key) != Some(&shared.id) {
+        if !*open || shared.paused.load(Ordering::SeqCst) || owners.get(key) != Some(&shared.id) {
             return false;
         }
         self.frames.send_modify(|current| {
@@ -177,6 +177,17 @@ impl VideoChannel {
         }
         owners.remove(key);
         update(&self.frames, |map| map.remove(key).is_some());
+    }
+
+    /// Pauses or resumes the writer `shared` of `key`. Pausing removes the entry (when `shared` still
+    /// owns it), so the tile has no frame and shows the avatar; no frame is written until it resumes.
+    /// The flag is set under the owner lock, the one `write` holds: no frame lands after the removal.
+    fn set_paused(&self, key: &VideoKey, shared: &Shared, paused: bool) {
+        let owners = self.owners();
+        shared.paused.store(paused, Ordering::SeqCst);
+        if paused && owners.get(key) == Some(&shared.id) {
+            update(&self.frames, |map| map.remove(key).is_some());
+        }
     }
 
     /// Removes every entry of `room`: the call of `room` ended.
@@ -203,6 +214,9 @@ struct Shared {
     open: StdMutex<bool>,
     /// Set when the capture ended on its own (its frames channel closed), before the end is signalled.
     ended: AtomicBool,
+    /// Set while the camera is off or the peer's video is muted: the writer stays open and keeps
+    /// its entry's owner, but no frame is written (a disabled track only carries black frames).
+    paused: AtomicBool,
     /// The LiveKit source of the published camera, when there is one.
     #[cfg(feature = "calls")]
     source: StdMutex<Option<NativeVideoSource>>,
@@ -214,6 +228,7 @@ impl Shared {
             id: NEXT_WRITER.fetch_add(1, Ordering::Relaxed),
             open: StdMutex::new(true),
             ended: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
             #[cfg(feature = "calls")]
             source: StdMutex::new(None),
         }
@@ -287,6 +302,12 @@ impl LocalCamera {
     /// The key the frames of this camera are written under.
     pub(crate) fn key(&self) -> &VideoKey {
         &self.key
+    }
+
+    /// Pauses (camera off) or resumes the capture's frames in the UI: while paused the entry is
+    /// gone and the capture keeps running, so turning the camera back on needs no restart.
+    pub(crate) fn set_paused(&self, paused: bool) {
+        self.channel.set_paused(&self.key, &self.shared, paused);
     }
 
     /// The signal notified when this capture ends on its own. A restart passes it on.
@@ -623,6 +644,15 @@ impl LegacyVideo {
             shared,
             decoder,
         }
+    }
+}
+
+#[cfg(feature = "calls")]
+impl LegacyVideo {
+    /// Pauses (the peer muted its video) or resumes the frames of this remote camera: a muted
+    /// video track decodes to black frames, which must not reach the tile.
+    pub(crate) fn set_paused(&self, paused: bool) {
+        self.channel.set_paused(&self.key, &self.shared, paused);
     }
 }
 
