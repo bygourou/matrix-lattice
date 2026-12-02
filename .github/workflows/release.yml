@@ -1,6 +1,7 @@
 # W7 task 7.8c: release packages for the three OSes, on a tag v* (or by hand).
 # Builds the installers with cargo-packager (`-c packaging/packager.json`, whose paths are relative
 # to packaging/) and creates a DRAFT GitHub release holding all of them.
+# A tag builds Linux only (D38). Windows and macOS run only by hand with the `all_platforms` input.
 # macOS is signed and notarised only on a tag, and only when the secrets are set; a run from a
 # branch (workflow_dispatch) builds unsigned. Without the secrets the build is unsigned and succeeds.
 # Auto-update (D29, D36c reversed): AppImage, Windows and macOS builds carry the `updater` feature, the
@@ -14,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       all_platforms:
-        description: "Also build Windows and macOS (off: Linux only, Em 2026-11-29)"
+        description: "Also build Windows and macOS (off until 1.0.1: Linux only, D38)"
         type: boolean
         default: false
 
@@ -99,7 +100,7 @@ jobs:
             target/packages/*.tar.gz
 
   windows:
-    if: github.event_name == 'push' || inputs.all_platforms
+    if: github.event_name == 'workflow_dispatch' && inputs.all_platforms
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -167,7 +168,7 @@ jobs:
             target/packages/*.msi
 
   macos:
-    if: github.event_name == 'push' || inputs.all_platforms
+    if: github.event_name == 'workflow_dispatch' && inputs.all_platforms
     # Apple Silicon (arm64) only: macos-15 is the arm64 image. No Intel build.
     runs-on: macos-15
     steps:
@@ -284,7 +285,12 @@ jobs:
 
   release:
     needs: [linux, windows, macos]
-    if: startsWith(github.ref, 'refs/tags/v')
+    # A skipped Windows or macOS job (every tag, D38) does not block the release; a failed one does.
+    if: >-
+      always() && !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.linux.result == 'success' &&
+      (needs.windows.result == 'success' || needs.windows.result == 'skipped') &&
+      (needs.macos.result == 'success' || needs.macos.result == 'skipped')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
