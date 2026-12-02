@@ -5,6 +5,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # By hand only: Windows and macOS clippy (job clippy-windows-macos, D38).
+  workflow_dispatch:
 
 # Read-only token for every job; nothing here writes to the repo.
 permissions:
@@ -36,8 +38,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux only for now (Em, 2026-11-29); add windows-latest and macos-latest back once
-        # the Windows/macOS builds are enabled.
+        # Linux only for now (Em, 2026-11-29; D38). Windows and macOS clippy runs by hand in
+        # clippy-windows-macos; add them here when their CI trigger is enabled (1.0.1).
         os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
@@ -60,6 +62,46 @@ jobs:
           cargo clippy -p ui --all-targets --locked --features video -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
+
+  # Windows and macOS clippy, by hand only (D38: their CI trigger stays off until 1.0.1). Same clippy
+  # as the Linux job; the set-up mirrors tools/install-deps: cmake, clang >= 21, GStreamer.
+  clippy-windows-macos:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+      - name: Windows build dependencies (tools/install-deps)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install cmake --installargs 'ADD_CMAKE_TO_PATH=System' --no-progress -y
+          choco install llvm --no-progress -y
+          choco install pkgconfiglite --no-progress -y
+          $bin = 'C:\Program Files\LLVM\bin'
+          $major = [int]((& "$bin\clang.exe" -dumpversion).Split('.')[0])
+          if ($major -lt 21) { throw "clang $major is older than 21" }
+          Add-Content -Path $env:GITHUB_ENV -Value "LIBCLANG_PATH=$bin"
+      - name: Windows GStreamer (pinned, sha256-checked)
+        if: runner.os == 'Windows'
+        run: python -I packaging/tools/install_gstreamer.py windows --env-file $env:GITHUB_ENV
+      - name: macOS build dependencies (tools/install-deps)
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake pkgconf gstreamer llvm@21
+          llvm="$(brew --prefix llvm@21)"
+          major="$("$llvm/bin/clang" -dumpversion | cut -d. -f1)"
+          [ "$major" -ge 21 ] || { echo "clang $major is older than 21" >&2; exit 1; }
+          printf 'CC=%s\nCXX=%s\nLIBCLANG_PATH=%s\n' "$llvm/bin/clang" "$llvm/bin/clang++" "$llvm/lib" >> "$GITHUB_ENV"
+      - run: rustup show active-toolchain
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   # W9.5: UI performance budgets, reported as warnings (never fail the build). The core
   # budgets (cold start, idle RAM) need the testing/ stack: run tools/perf locally.
