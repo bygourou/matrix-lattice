@@ -41,3 +41,10 @@ Platform code (none of it has run): Windows location prompt and denied path, ISp
 suggestions, tray state updates via the timer, taskbar overlay (no badge while the window was never shown);
 macOS CoreLocation prompt and fix on a blocking thread, NSSpellChecker off the main thread, menu-bar icon
 created after launch, Dock click shows the hidden window (reopen Apple Event), Dock badge, camera prompt.
+
+## Compile coverage (2026-12-02)
+Local `tools/check --target x86_64-pc-windows-msvc|aarch64-apple-darwin` cannot work: aws-lc-sys and blake3 build
+scripts need the Windows/macOS SDK headers. ws/os-platform type-checked badge/geolocation/spellcheck/tray/devices
+with a throwaway harness (clippy -D warnings, both targets, camera feature excluded). Never compiled for those
+targets: crates/app/src/glue.rs per-OS cfgs, platform instance/ and notifications/, the camera path (nokhwa).
+The first real compile is the ci.yml `clippy-windows-macos` dispatch run (Em, after a push). Expect fixes there.
