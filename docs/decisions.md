@@ -115,3 +115,8 @@ decision to W9 (or ask Em).
 - **D38** Release platforms (Em, 2026-12-02): 1.0.0 publishes Linux packages only. Windows and macOS are fully set up in 1.0.0 (code, packaging,
   signing, updater, CI jobs); only their CI build trigger stays off (`all_platforms` input, tag builds) until 1.0.1.
   Untested on real hardware (Windows possibly in a VM).
+- **D39** Windows/macOS v1 scope (Em, 2026-12-02), on top of D38: Windows installers ship unsigned (release notes explain
+  the SmartScreen "More info -> Run anyway" step); geolocation implemented natively (Windows.Devices.Geolocation,
+  CoreLocation); macOS gets a menu-bar icon and keeps running when the window closes, like Linux/Windows; spell check
+  uses the OS spell checker (ISpellChecker, NSSpellChecker) and follows the system languages. Verified by compiling
+  for those targets only (no hardware); the release workflow builds Windows/macOS only on the `all_platforms` input.
