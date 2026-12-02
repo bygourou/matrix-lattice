@@ -1,0 +1,37 @@
+# Windows and macOS set up for 1.0.0 (D38, D39) — audit 2026-12-02
+
+1.0.0 publishes Linux only; Windows/macOS must be complete, only the CI trigger is off until 1.0.1.
+No hardware: verification is cross-target clippy (`tools/check -p <crate> --target x86_64-pc-windows-msvc |
+aarch64-apple-darwin`) plus a manual `all_platforms` dispatch run by Em (needs a push).
+
+## CI and packaging — `ws/os-ci`
+- [ ] release.yml:102,170 run Windows/macOS on every tag push: gate them on `inputs.all_platforms` only; the
+      `release` job (:285-287) and `packaging/tools/make_update_manifest.py` accept a Linux-only set; fix the
+      `:17` input description.
+- [ ] ci.yml:41,56-60 are Linux only: add a `workflow_dispatch`-only job checking Windows and macOS
+      (`cargo clippy --workspace --all-targets --locked`) on windows-latest and macos-15.
+- [ ] Windows/macOS release jobs (release.yml:131-144, :198-207) install neither clang >= 21 (default `calls`
+      feature, app/Cargo.toml:18) nor cmake on Windows (tools/install-deps:36-42, :67): add the steps.
+- [ ] macOS entitlements: `packaging/macos/entitlements.plist` has only network.client: add
+      device.audio-input, device.camera, location (personal-information.location); Info.plist usage strings
+      NSMicrophoneUsageDescription, NSCameraUsageDescription, NSLocationUsageDescription (packager.json has no
+      infoPlist yet).
+- [ ] Windows unsigned (D39): document the SmartScreen step in packaging/README.md; note the macOS notarisation
+      uses the Apple ID trio only (API-key vars not wired).
+- [ ] Stale packaging/README.md:5 ("no packaging CI yet"), :258 ("no plugin allow-list yet").
+- [ ] Em: one manual `all_platforms` dispatch run after merge; read the GStreamer install/stage/check logs
+      (`packaging/tools/{install,stage}_gstreamer.py`, `check_bundle.py` have never run on Windows/macOS).
+
+## Platform code — `ws/os-platform`
+- [ ] Geolocation native (D39): `crates/platform/src/geolocation/{windows,macos}.rs:12-13` return Unsupported.
+- [ ] Spell check via the OS (D39): `crates/platform/src/spellcheck/{windows,macos}.rs` (no dictionary, no locale).
+- [ ] macOS menu-bar icon, keep running on close (D39): `tray/mod.rs:18-20` has Linux/Windows only;
+      `crates/app/src/glue.rs:372` quits on close.
+- [ ] Badge: `glue.rs:27-31` uses NoopBadge off Linux; wire `badge/{windows,macos}.rs`.
+- [ ] macOS camera permission not requested (`devices/camera.rs:8-9`); same for the microphone if needed.
+- [ ] Test that `updater.rs:110` MSI_MARKER_DIR equals `installed-by-msi` in `packaging/wix/machine-install.wxs:14`.
+- [ ] `instance/windows.rs:4` claims Windows clippy runs in CI: true once the clippy checks pass.
+
+## Unverified until a VM / hardware run
+Install checklists `packaging/README.md:128-139` (Windows MSI upgrade, registry, AUMID, toast) and `:202-207`
+(macOS); macOS 13 minimum (`README.md:168`).
