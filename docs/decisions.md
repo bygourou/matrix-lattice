@@ -120,3 +120,6 @@ decision to W9 (or ask Em).
   CoreLocation); macOS gets a menu-bar icon and keeps running when the window closes, like Linux/Windows; spell check
   uses the OS spell checker (ISpellChecker, NSSpellChecker) and follows the system languages. Verified by compiling
   for those targets only (no hardware); the release workflow builds Windows/macOS only on the `all_platforms` input.
+- **D40** Connectivity timings (Em, 2026-12-02): keep the idle `/versions` probe every 5 s (Offline 6-10 s after a
+  drop), `SyncStatus::Stalled` after 50 s of silence, and Offline 13-18 s after a blackholed network (two 6 s probes):
+  slower than possible on purpose, so the Offline bar never flashes on slow networks.
