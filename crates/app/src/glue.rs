@@ -16,11 +16,17 @@ use lattice_core::api::CoreHandle;
 use lattice_core::ports::{AccountSlot, CoreConfig};
 
 use platform::autostart::{Autostart, AutostartError, SystemAutostart};
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+use platform::badge::Deduplicating;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 use platform::badge::NoopBadge;
-use platform::badge::{Badge, UnreadBadge};
 #[cfg(target_os = "linux")]
-use platform::badge::{Deduplicating, linux::LauncherBadge};
+use platform::badge::linux::LauncherBadge;
+#[cfg(target_os = "macos")]
+use platform::badge::macos::DockBadge;
+#[cfg(target_os = "windows")]
+use platform::badge::windows::TaskbarBadge;
+use platform::badge::{Badge, UnreadBadge};
 use platform::clipboard::{Clipboard, SystemClipboard};
 use platform::devices::{self, DevicesError, MediaDevices, SystemDevices};
 use platform::instance::ForwardedArgs;
@@ -316,14 +322,26 @@ pub fn accounts_port(registry: Arc<CoreRegistry>, template: CoreConfig) -> Accou
     }
 }
 
-/// The unread badge of this platform. Linux only for now: other platforms show none.
+/// The unread badge of this platform: the launcher entry (Linux).
 #[cfg(target_os = "linux")]
 fn platform_badge() -> Box<dyn UnreadBadge> {
     Box::new(Deduplicating::new(LauncherBadge::new(brand::APP_ID)))
 }
 
-/// The unread badge of this platform. Linux only for now: other platforms show none.
-#[cfg(not(target_os = "linux"))]
+/// The unread badge of this platform: the Dock tile label (macOS), set on the main thread.
+#[cfg(target_os = "macos")]
+fn platform_badge() -> Box<dyn UnreadBadge> {
+    Box::new(Deduplicating::new(DockBadge::new()))
+}
+
+/// The unread badge of this platform: the taskbar overlay of the main window (Windows).
+#[cfg(target_os = "windows")]
+fn platform_badge() -> Box<dyn UnreadBadge> {
+    Box::new(Deduplicating::new(TaskbarBadge::for_main_window()))
+}
+
+/// The unread badge of this platform: none on other systems.
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 fn platform_badge() -> Box<dyn UnreadBadge> {
     Box::new(NoopBadge)
 }
@@ -337,12 +355,22 @@ fn tray_host_event(event: TrayEvent) -> HostEvent {
     }
 }
 
-/// Shows the tray icon and routes its menu (and the menu bar's Quit) to the UI. `None` when
-/// this build or desktop has no tray: closing the window then quits.
-#[cfg(all(feature = "tray", target_os = "linux"))]
+/// Shows the tray icon (the menu-bar icon on macOS) and routes its menu (and the menu bar's
+/// Quit) to the UI. `None` when this build or desktop has no tray: closing the window then
+/// quits. Call it on the thread that will run the event loop (Windows needs it).
+#[cfg(all(
+    feature = "tray",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 pub fn start_tray(events: mpsc::UnboundedSender<HostEvent>) -> Option<Arc<dyn Tray>> {
     use platform::menu::{MenuAction, MenuCallback};
-    use platform::tray::{TrayCallback, TrayLabels, linux::LinuxTray};
+    #[cfg(target_os = "linux")]
+    use platform::tray::linux::LinuxTray as OsTray;
+    #[cfg(target_os = "macos")]
+    use platform::tray::macos::MacTray as OsTray;
+    #[cfg(target_os = "windows")]
+    use platform::tray::windows::WindowsTray as OsTray;
+    use platform::tray::{TrayCallback, TrayLabels};
 
     let tray_events = events.clone();
     let on_tray: TrayCallback = Arc::new(move |event| {
@@ -360,7 +388,7 @@ pub fn start_tray(events: mpsc::UnboundedSender<HostEvent>) -> Option<Arc<dyn Tr
         toggle: "Show/Hide".to_owned(),
         quit: "Quit".to_owned(),
     };
-    match LinuxTray::new(on_tray, labels) {
+    match OsTray::new(on_tray, labels) {
         Ok(tray) => Some(Arc::new(tray)),
         Err(err) => {
             tracing::warn!(%err, "no tray icon: closing the window quits");
@@ -369,8 +397,11 @@ pub fn start_tray(events: mpsc::UnboundedSender<HostEvent>) -> Option<Arc<dyn Tr
     }
 }
 
-/// Shows the tray icon. This build or OS has none yet: closing the window quits.
-#[cfg(not(all(feature = "tray", target_os = "linux")))]
+/// Shows the tray icon. This build or OS has none: closing the window quits.
+#[cfg(not(all(
+    feature = "tray",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+)))]
 pub fn start_tray(_events: mpsc::UnboundedSender<HostEvent>) -> Option<Arc<dyn Tray>> {
     None
 }

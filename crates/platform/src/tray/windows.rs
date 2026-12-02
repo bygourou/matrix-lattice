@@ -1,12 +1,14 @@
 //! Tray icon on Windows, through tray-icon's Win32 backend. Implements the [`Tray`] port.
 //!
-//! Not compiled or tested on this machine (no Windows toolchain here): only CI on Windows
-//! runners checks it. It mirrors `linux.rs`, without the GTK thread.
+//! Not compiled on Linux. It was type-checked with clippy for the Windows target on its own (the
+//! whole crate needs the Windows SDK for its C dependencies) and has not run on Windows. It
+//! mirrors `linux.rs`, without the GTK thread.
 //!
 //! [`WindowsTray::new`] must run on the thread that runs the window event loop (winit, iced):
 //! tray-icon sends its events through that loop. The icon is not `Send`, so it lives in a
-//! thread-local of that thread. [`Tray`] calls from another thread fail with
-//! [`PortError::Unavailable`], and nothing is marshalled to the event loop. Dropping the tray
+//! thread-local of that thread. [`Tray`] calls from another thread (the unread worker) are kept
+//! in [`PENDING`] and applied by a Win32 timer on the icon's thread, which the event loop runs
+//! every [`APPLY_EVERY_MS`]. Dropping the tray
 //! on another thread does not remove the icon: it stays visible, without a callback, until
 //! the creating thread drops it or creates a new tray.
 //!
@@ -15,7 +17,7 @@
 //!
 //! One tray per process: a second [`WindowsTray::new`] fails while the first one lives.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::atomic::AtomicBool;
@@ -23,6 +25,8 @@ use std::sync::atomic::AtomicBool;
 use lattice_core::ports::PortError;
 use muda::{Menu, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use super::icon::{self, IconRgba};
 use super::{
@@ -40,9 +44,26 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// the handler reads the callback from here rather than capture it.
 static CALLBACK: Mutex<Option<TrayCallback>> = Mutex::new(None);
 
+/// How often the icon's thread applies the changes asked from other threads.
+const APPLY_EVERY_MS: u32 = 250;
+
+/// Changes asked from a thread other than the icon's, applied by [`apply_pending`].
+static PENDING: Mutex<Pending> = Mutex::new(Pending {
+    state: None,
+    visible: None,
+});
+
+/// The latest change of each kind; an older one is overwritten.
+struct Pending {
+    state: Option<(TrayState, String)>,
+    visible: Option<bool>,
+}
+
 thread_local! {
     /// The icon, on the thread that created it. Empty on every other thread.
     static TRAY: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
+    /// The id of the timer that applies [`PENDING`], on the icon's thread; 0 for none.
+    static TIMER: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Tray icon on the event loop thread. Created with [`WindowsTray::new`].
@@ -67,8 +88,13 @@ impl WindowsTray {
 
 impl Drop for WindowsTray {
     fn drop(&mut self) {
-        // Removes the icon only on the thread that created it.
+        // Removes the icon and its timer only on the thread that created them.
         TRAY.with(|cell| drop(cell.take()));
+        let timer = TIMER.with(|cell| cell.replace(0));
+        if timer != 0 {
+            // SAFETY: the thread timer set by `start` on this thread.
+            let _ = unsafe { KillTimer(None, timer) };
+        }
         clear_callback();
         release(&ACTIVE);
     }
@@ -76,14 +102,55 @@ impl Drop for WindowsTray {
 
 impl Tray for WindowsTray {
     fn set_state(&self, state: TrayState, tooltip: &str) -> Result<(), PortError> {
-        with_tray(|tray| {
-            tray.set_icon(Some(icon_for(state)?)).map_err(icon_error)?;
-            tray.set_tooltip(Some(tooltip)).map_err(icon_error)
-        })
+        if on_icon_thread() {
+            apply_state(state, tooltip)
+        } else {
+            pending().state = Some((state, tooltip.to_owned()));
+            Ok(())
+        }
     }
 
     fn set_visible(&self, visible: bool) -> Result<(), PortError> {
-        with_tray(|tray| tray.set_visible(visible).map_err(icon_error))
+        if on_icon_thread() {
+            with_tray(|tray| tray.set_visible(visible).map_err(icon_error))
+        } else {
+            pending().visible = Some(visible);
+            Ok(())
+        }
+    }
+}
+
+fn pending() -> std::sync::MutexGuard<'static, Pending> {
+    PENDING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether the icon lives on this thread.
+fn on_icon_thread() -> bool {
+    TRAY.with(|cell| cell.borrow().is_some())
+}
+
+fn apply_state(state: TrayState, tooltip: &str) -> Result<(), PortError> {
+    with_tray(|tray| {
+        tray.set_icon(Some(icon_for(state)?)).map_err(icon_error)?;
+        tray.set_tooltip(Some(tooltip)).map_err(icon_error)
+    })
+}
+
+/// Timer callback on the icon's thread: applies the changes other threads asked for.
+unsafe extern "system" fn apply_pending(_hwnd: HWND, _message: u32, _id: usize, _time: u32) {
+    let (state, visible) = {
+        let mut pending = pending();
+        (pending.state.take(), pending.visible.take())
+    };
+    if let Some((state, tooltip)) = state
+        && let Err(err) = apply_state(state, &tooltip)
+    {
+        tracing::warn!(%err, "cannot update the tray icon");
+    }
+    if let Some(visible) = visible
+        && let Err(err) = with_tray(|tray| tray.set_visible(visible).map_err(icon_error))
+    {
+        tracing::warn!(%err, "cannot show or hide the tray icon");
     }
 }
 
@@ -100,6 +167,13 @@ fn start(labels: &TrayLabels) -> Result<WindowsTray, PortError> {
         .build()
         .map_err(|err| PortError::Failed(format!("cannot create the tray icon: {err}")))?;
     TRAY.with(|cell| *cell.borrow_mut() = Some(tray));
+    // SAFETY: a thread timer (no window) with a callback; this thread runs the event loop, whose
+    // message dispatch calls it. Killed in `Drop` on this thread.
+    let timer = unsafe { SetTimer(None, 0, APPLY_EVERY_MS, Some(apply_pending)) };
+    if timer == 0 {
+        tracing::warn!("no tray timer: unread changes will not reach the tray icon");
+    }
+    TIMER.with(|cell| cell.set(timer));
     Ok(WindowsTray)
 }
 
