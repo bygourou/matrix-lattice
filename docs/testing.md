@@ -24,6 +24,13 @@ Never run the app by hand. Bare cargo and `cargo build --workspace` are blocked 
 (`tools/cargo`, 2 by default; waiters queue in arrival order, and `tools/check` holds one slot for
 all its steps): use a 600000 ms Bash timeout, and on `BUSY` (exit 75) just run the command again.
 
+Plain `tools/check` runs compile the workspace crates incrementally (dependencies stay sccache hits through
+`tools/sccache-wrap`): after a one-file edit, core clippy ~15–20 s instead of ~55 s and its test build ~35–40 s
+instead of ~120 s. It costs ~4 GB of `target/debug/incremental` per crate checked; `--ship`, `--features` and
+`--target` runs stay non-incremental, and dirs unused for 3 days are deleted. `LATTICE_INCREMENTAL=0` turns it off
+(a suspected incremental bug: also `rm -rf target/debug/incremental`). Never export `CARGO_INCREMENTAL=1` in a shell:
+a bare `sccache` refuses to build with it.
+
 ## What to test where
 
 - **core**: behaviour against `MatrixMockServer` (mock only the endpoints used); one

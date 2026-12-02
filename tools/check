@@ -11,16 +11,18 @@
 # rewrites the crate's files and the result names them ("formatted: a.rs b.rs").
 # The whole check runs under one build slot (tools/cargo --exec), so clippy and test
 # don't queue twice; LATTICE_SLOT_HELD=1 means a slot is already held (no re-exec).
+# Plain runs compile workspace crates incrementally (tools/cargo); --ship, --features and
+# --target runs don't (LATTICE_INCREMENTAL=0 turns it off everywhere).
 set -uo pipefail
 self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 orig=("$@")
 cd "$(dirname "$0")/.."
-crate=""; filter=""; target=""; features=""; ship=0
+crate=""; filter=""; target=""; features=""; ship=0; custom=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -p) crate="$2"; shift 2 ;;
     --target) target="$2"; shift 2 ;;
-    --features) features="$2"; shift 2 ;;
+    --features) features="$2"; custom=1; shift 2 ;;
     --ship) ship=1; shift ;;
     *) filter="$1"; shift ;;
   esac
@@ -41,6 +43,10 @@ if [ "$crate" = app ] && [ -z "$features" ]; then
   [ "$ship" = 1 ] || { nodefault=1; features=tray,audio; }
 fi
 if [ "${LATTICE_SLOT_HELD:-}" != 1 ]; then exec tools/cargo --exec "$self" "${orig[@]}"; fi
+# Incremental (tools/cargo) only for the plain feature set, the inner loop: every other feature set
+# would add its own ~4 GB of incremental data. Dirs unused for 3 days (old feature/lock hashes) go.
+[ "$ship" = 1 ] || [ -n "$target" ] || [ "$custom" = 1 ] && export CARGO_INCREMENTAL=0
+find target/debug/incremental -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} + 2>/dev/null
 mkdir -p target/check; log="target/check/$crate${target:+-$target}${features:+-${features//,/-}}.log"; : > "$log"
 
 # fmt runs once: snapshot the crate's .rs hashes, rewrite, and name the files whose hash changed.
