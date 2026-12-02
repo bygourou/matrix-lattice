@@ -131,6 +131,17 @@ jobs:
       # against and the DLLs and plugins to bundle. Opus is built from source (opusic-sys, cmake).
       - name: Install pkg-config
         run: choco install pkgconfiglite --no-progress -y
+      # Mirrors tools/install-deps: cmake builds opus (opusic-sys); clang >= 21 serves bindgen through
+      # LIBCLANG_PATH. webrtc-sys checks its clang only on Linux, so CC stays MSVC here.
+      - name: Install cmake and clang >= 21
+        shell: pwsh
+        run: |
+          choco install cmake --installargs 'ADD_CMAKE_TO_PATH=System' --no-progress -y
+          choco install llvm --no-progress -y
+          $bin = 'C:\Program Files\LLVM\bin'
+          $major = [int]((& "$bin\clang.exe" -dumpversion).Split('.')[0])
+          if ($major -lt 21) { throw "clang $major is older than 21" }
+          Add-Content -Path $env:GITHUB_ENV -Value "LIBCLANG_PATH=$bin"
       - name: Install GStreamer (pinned, sha256-checked)
         run: python -I packaging/tools/install_gstreamer.py windows --env-file $env:GITHUB_ENV
       - name: Stage the GStreamer runtime
@@ -196,8 +207,15 @@ jobs:
         shell: pwsh
         run: cargo install cargo-packager --locked --version $env:CARGO_PACKAGER_VERSION
       # No secrets in this step: the release binary is built before any signing variable exists.
-      - name: Install build tools
-        run: brew install cmake pkgconf
+      # Mirrors tools/install-deps (cmake, pkgconf); clang >= 21 from Homebrew, because Xcode's clang
+      # is too old for webrtc-sys (D32). CC/CXX and LIBCLANG_PATH point at it for the later steps.
+      - name: Install build tools and clang >= 21
+        run: |
+          brew install cmake pkgconf llvm@21
+          llvm="$(brew --prefix llvm@21)"
+          major="$("$llvm/bin/clang" -dumpversion | cut -d. -f1)"
+          [ "$major" -ge 21 ] || { echo "clang $major is older than 21" >&2; exit 1; }
+          printf 'CC=%s\nCXX=%s\nLIBCLANG_PATH=%s\n' "$llvm/bin/clang" "$llvm/bin/clang++" "$llvm/lib" >> "$GITHUB_ENV"
       - name: Install GStreamer (pinned, sha256-checked)
         run: python3 -I packaging/tools/install_gstreamer.py macos --env-file "$GITHUB_ENV"
       - name: Check the update public key (tags only)
