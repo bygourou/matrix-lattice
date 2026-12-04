@@ -390,7 +390,9 @@ impl App {
             }
             // Ignored while another dialog is open, so it is never replaced.
             Message::OpenQuickSwitcher if self.overlay.is_none() => {
-                self.dialogs.quick_switcher.open(self.room_list.rooms());
+                self.dialogs
+                    .quick_switcher
+                    .open(self.room_list.rooms(), self.spaces.spaces());
                 self.overlay = Some(Overlay::QuickSwitcher);
                 screens::dialogs::quick_switcher::State::focus_task()
                     .map(|m| Message::Dialogs(screens::dialogs::Message::QuickSwitcher(m)))

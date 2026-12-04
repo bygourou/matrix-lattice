@@ -610,3 +610,41 @@ fn declined_room_invite_closes_the_invite() {
 
     assert!(app.room.current().is_none());
 }
+
+#[test]
+fn quick_switcher_choice_of_a_joined_space_selects_the_space() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let _ = app.update(Message::SpacesDiff(ListDiff::Reset(vec![rail_space(
+        "!club:lattice.test",
+        false,
+    )])));
+    let _ = app.quick_switcher_outcome(SwitcherOutcome::OpenRoom(RoomId::from(
+        "!club:lattice.test",
+    )));
+    assert_eq!(
+        app.spaces.scope(),
+        &lattice_core::api::rooms::SpaceScope::Space(RoomId::from("!club:lattice.test"))
+    );
+}
+
+#[test]
+fn quick_switcher_choice_of_an_invited_space_opens_its_invite() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let mut invite = room_summary("!club:lattice.test", Membership::Invited);
+    invite.is_space = true;
+    let _ = app.room_list.on_diff(ListDiff::Reset(vec![invite]));
+    let _ = app.update(Message::SpacesDiff(ListDiff::Reset(vec![rail_space(
+        "!club:lattice.test",
+        true,
+    )])));
+    let _ = app.quick_switcher_outcome(SwitcherOutcome::OpenRoom(RoomId::from(
+        "!club:lattice.test",
+    )));
+    let _ = app.flush();
+    assert_eq!(
+        app.room.open_invite().map(RoomId::as_str),
+        Some("!club:lattice.test")
+    );
+}
