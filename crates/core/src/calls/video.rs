@@ -805,10 +805,28 @@ async fn decode_rtc(
     shared: Arc<Shared>,
 ) {
     let mut stream = NativeVideoStream::new(track);
+    let mut frames: u64 = 0;
     while let Some(frame) = stream.next().await {
         let i420 = frame.buffer.to_i420();
+        if frames == 0 {
+            // The first decoded frame: in an encrypted call, the frames do decrypt and decode.
+            tracing::info!(
+                participant = %key.participant,
+                source = ?key.source,
+                width = i420.width(),
+                height = i420.height(),
+                "first frame of a remote video track"
+            );
+        }
+        frames = frames.saturating_add(1);
         channel.write(&key, &shared, i420_to_vm(&i420));
     }
+    tracing::info!(
+        participant = %key.participant,
+        source = ?key.source,
+        frames,
+        "a remote video track ended"
+    );
 }
 
 /// Converts an I420 frame to RGBA8 with packed rows. Runs per frame on a runtime thread: move it to

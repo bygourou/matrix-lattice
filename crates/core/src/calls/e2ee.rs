@@ -31,6 +31,10 @@ use livekit::e2ee::manager::E2eeManager;
 #[cfg(feature = "calls")]
 use livekit::id::ParticipantIdentity;
 #[cfg(feature = "calls")]
+use livekit::prelude::RemoteTrackPublication;
+#[cfg(feature = "calls")]
+use livekit::webrtc::native::frame_cryptor::EncryptionState;
+#[cfg(feature = "calls")]
 use matrix_sdk::Client;
 #[cfg(feature = "calls")]
 use matrix_sdk::event_handler::EventHandlerDropGuard;
@@ -547,7 +551,7 @@ impl CallKeys {
             return;
         };
         if self.install(&identity, index, &key) {
-            debug!(%identity, index, "installed a call key");
+            info!(%identity, index, "installed a call key");
         } else {
             warn!(%identity, index, "the key provider refused a call key");
         }
@@ -638,6 +642,52 @@ pub(crate) fn member_left(keys: &Arc<CallKeys>, manager: &E2eeManager, identity:
             keys.schedule_switch(index, manager.clone());
         }
         Err(err) => warn!("cannot rotate the call key: {err}"),
+    }
+}
+
+/// Logs a remote track that was subscribed in an encrypted call: its encryption type as the
+/// sender published it, and whether LiveKit made a frame cryptor for it. A track published without
+/// encryption gets no cryptor, so its encrypted frames reach the decoder as they are.
+#[cfg(feature = "calls")]
+pub(crate) fn log_subscribed(
+    manager: &E2eeManager,
+    identity: &str,
+    publication: &RemoteTrackPublication,
+) {
+    let sid = publication.sid();
+    let cryptor = manager
+        .frame_cryptors()
+        .into_iter()
+        .find(|((participant, track), _)| participant.as_str() == identity && *track == sid)
+        .map(|(_, cryptor)| cryptor);
+    info!(
+        identity,
+        track = %sid,
+        source = ?publication.source(),
+        mime = %publication.mime_type(),
+        encryption = ?publication.encryption_type(),
+        cryptor = cryptor.is_some(),
+        cryptor_enabled = cryptor.as_ref().is_some_and(|cryptor| cryptor.enabled()),
+        key_index = cryptor.as_ref().map(|cryptor| cryptor.key_index()),
+        "subscribed a track of an encrypted call"
+    );
+}
+
+/// Logs a change of the frame encryption state of `identity` (the own device encrypting, or a
+/// remote device decrypting): `MissingKey`, `DecryptionFailed` and `InternalError` at warn, the
+/// others at info.
+#[cfg(feature = "calls")]
+pub(crate) fn log_state(identity: &str, state: EncryptionState) {
+    match state {
+        EncryptionState::MissingKey
+        | EncryptionState::DecryptionFailed
+        | EncryptionState::EncryptionFailed
+        | EncryptionState::InternalError => {
+            warn!(identity, ?state, "call frame encryption state");
+        }
+        EncryptionState::New | EncryptionState::Ok | EncryptionState::KeyRatcheted => {
+            info!(identity, ?state, "call frame encryption state");
+        }
     }
 }
 
