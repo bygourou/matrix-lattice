@@ -436,7 +436,7 @@ impl LegacyCalls {
         let Some(me) = client.user_id().map(ToOwned::to_owned) else {
             return;
         };
-        let video = offer.sdp.contains("m=video");
+        let video = offers_video(&offer.sdp);
         let started = Instant::now();
         let media = self.media_for(video);
         let mic_muted = media.mic_muted;
@@ -520,6 +520,12 @@ impl Start {
     fn vm(self) -> LocalMediaVm {
         local_media(self.audio_available, self.mic_muted, self.camera_available)
     }
+}
+
+/// Whether an incoming offer has a video section. A peer's voice call has none: the offer of a
+/// microphone-only peer has no `m=video` line, so the call rings as a voice call.
+fn offers_video(sdp: &str) -> bool {
+    sdp.lines().any(|line| line.starts_with("m=video"))
 }
 
 /// Starts the driver of a call and its watcher, which reports the call's states to the UI and
@@ -842,6 +848,18 @@ mod tests {
         };
         assert_eq!(video.mute(), StreamMute::default());
         assert!(video.vm().camera_on);
+    }
+
+    #[test]
+    fn voice_offer_has_no_video_section() {
+        assert!(!super::offers_video(
+            "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+        ));
+        assert!(super::offers_video(
+            "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n"
+        ));
+        // A mention of video in an attribute is not a video section.
+        assert!(!super::offers_video("v=0\r\na=msid:x m=video\r\n"));
     }
 
     /// The next report, or a panic after 5 s.
