@@ -289,6 +289,85 @@ fn i420_to_vm_converts_known_colors() {
     );
 }
 
+/// Whether the RGBA bytes of a `width` x `height` frame are drawn by the UI at once.
+fn drawn_at_once(width: u32, height: u32) -> bool {
+    (width as usize) * (height as usize) * 4 < MAX_FRAME_BYTES
+}
+
+#[test]
+fn fit_frame_keeps_frames_the_ui_draws_at_once() {
+    // Element Web's low simulcast layer, a Lattice camera, and the biggest 16:9 that fits.
+    for (width, height) in [(320, 180), (640, 360), (960, 540), (3, 3)] {
+        assert_eq!(fit_frame(width, height), (width, height));
+    }
+}
+
+#[test]
+fn fit_frame_scales_element_web_camera_under_the_limit() {
+    // Element Web's high simulcast layer: 3.5 MiB of RGBA, a tile the UI never drew.
+    assert!(!drawn_at_once(1280, 720));
+    let (width, height) = fit_frame(1280, 720);
+    assert!(drawn_at_once(width, height));
+    assert_eq!((width % 2, height % 2), (0, 0));
+    let aspect = f64::from(width) / f64::from(height);
+    assert!((aspect - 16.0 / 9.0).abs() < 0.01, "aspect {aspect}");
+    assert!(width >= 900, "scaled down too far: {width}x{height}");
+}
+
+#[test]
+fn fit_frame_always_fits() {
+    let sizes = [
+        (1024, 512),
+        (1280, 720),
+        (1920, 1080),
+        (2560, 1600),
+        (3840, 2160),
+        (7680, 4320),
+        (1, 5_000_000),
+        (5_000_000, 1),
+        (u32::MAX, u32::MAX),
+    ];
+    for (width, height) in sizes {
+        let (fit_width, fit_height) = fit_frame(width, height);
+        assert!(
+            fit_width > 0 && fit_height > 0 && drawn_at_once(fit_width, fit_height),
+            "{width}x{height} gave {fit_width}x{fit_height}"
+        );
+    }
+}
+
+#[cfg(feature = "calls")]
+#[test]
+fn tile_frame_scales_an_element_web_camera_frame() {
+    let vm = tile_frame(I420Buffer::new(1280, 720));
+    assert_eq!((vm.width, vm.height), fit_frame(1280, 720));
+    assert!(frame_is_valid(vm.width, vm.height, vm.rgba.len()));
+    assert!(vm.rgba.len() < MAX_FRAME_BYTES);
+}
+
+#[cfg(feature = "calls")]
+#[test]
+fn tile_frame_keeps_a_small_frame() {
+    let vm = tile_frame(I420Buffer::new(640, 360));
+    assert_eq!((vm.width, vm.height), (640, 360));
+    assert_eq!(vm.rgba.len(), 640 * 360 * 4);
+}
+
+#[cfg(feature = "calls")]
+#[test]
+fn track_stats_are_due_every_interval() {
+    let start = std::time::Instant::now();
+    let mut stats = TrackStats::new(start);
+    assert!(!stats.record((320, 180), true, start));
+    assert!(!stats.record((1280, 720), false, start + STATS_EVERY / 2));
+    assert!(stats.record((1280, 720), true, start + STATS_EVERY));
+    assert_eq!(
+        (stats.frames, stats.written, stats.size),
+        (3, 2, (1280, 720))
+    );
+    assert!(!stats.record((1280, 720), true, start + STATS_EVERY + STATS_EVERY / 2));
+}
+
 #[cfg(feature = "calls")]
 #[test]
 fn i420_to_vm_odd_size() {
