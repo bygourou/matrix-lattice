@@ -336,6 +336,78 @@ fn fit_frame_always_fits() {
     }
 }
 
+/// A `width` x `height` RGBA frame: red on the left half, blue on the right half.
+fn halves(width: u32, height: u32) -> RgbaFrame {
+    let mut data = Vec::with_capacity(width as usize * height as usize * 4);
+    for _ in 0..height {
+        for x in 0..width {
+            let pixel = if x < width / 2 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 0, 255, 255]
+            };
+            data.extend_from_slice(&pixel);
+        }
+    }
+    RgbaFrame {
+        width,
+        height,
+        data,
+    }
+}
+
+#[test]
+fn preview_frame_scales_a_full_hd_screen_under_the_limit() {
+    // A 1080p screen share: 8 MiB of RGBA, our own tile stayed blank.
+    let vm = preview_frame(halves(1920, 1080));
+    assert_eq!((vm.width, vm.height), fit_frame(1920, 1080));
+    assert!(frame_is_valid(vm.width, vm.height, vm.rgba.len()));
+    assert!(vm.rgba.len() < MAX_FRAME_BYTES);
+    let aspect = f64::from(vm.width) / f64::from(vm.height);
+    assert!((aspect - 16.0 / 9.0).abs() < 0.01, "aspect {aspect}");
+    // The picture is the same: red on the left, blue on the right, on every row.
+    let row = vm.width as usize * 4;
+    for line in vm.rgba.chunks_exact(row) {
+        assert_eq!(line.get(..4), Some(&[255, 0, 0, 255][..]));
+        assert_eq!(line.get(row - 4..), Some(&[0, 0, 255, 255][..]));
+    }
+}
+
+#[test]
+fn preview_frame_keeps_a_small_frame() {
+    for (width, height) in [(2, 2), (640, 360), (960, 540)] {
+        let frame = halves(width, height);
+        let data = frame.data.clone();
+        let vm = preview_frame(frame);
+        assert_eq!((vm.width, vm.height), (width, height));
+        assert_eq!(&*vm.rgba, &data[..]);
+    }
+}
+
+#[tokio::test]
+async fn pump_shows_a_full_hd_capture_under_the_limit() {
+    let channel = channel();
+    let mut frames = channel.frames().subscribe();
+    let key = key("!a:localhost", "@alice:localhost:PHONE");
+    let shared = Arc::new(Shared::new());
+    channel.claim(&key, &shared);
+    let (tx, rx) = mpsc::channel(FRAME_QUEUE);
+    let task = tokio::spawn(pump(rx, key.clone(), channel, Arc::clone(&shared), None));
+    assert!(tx.send(halves(1920, 1080)).await.is_ok());
+    let shown = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        frames.wait_for(|map| map.contains_key(&key)),
+    )
+    .await;
+    let size = match shown {
+        Ok(Ok(map)) => map.get(&key).map(|vm| (vm.width, vm.height, vm.rgba.len())),
+        _ => None,
+    };
+    task.abort();
+    let (width, height) = fit_frame(1920, 1080);
+    assert_eq!(size, Some((width, height, (width * height * 4) as usize)));
+}
+
 #[cfg(feature = "calls")]
 #[test]
 fn tile_frame_scales_an_element_web_camera_frame() {
