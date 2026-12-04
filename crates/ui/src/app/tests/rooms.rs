@@ -598,17 +598,49 @@ fn declined_space_invite_closes_the_invite_and_keeps_the_home() {
     ));
 }
 
-#[test]
-fn declined_room_invite_closes_the_invite() {
+/// An app on the invite screen of the room `!dm:lattice.test`, which the room list holds.
+fn app_on_a_room_invite() -> App {
     let mut app = App::new(None);
     app.screen = Screen::Shell;
     let invite = room_summary("!dm:lattice.test", Membership::Invited);
     let _ = app.room_list.on_diff(ListDiff::Reset(vec![invite.clone()]));
     app.room.open(invite);
+    app
+}
+
+#[test]
+fn declined_room_invite_closes_the_invite_once_the_decline_is_answered() {
+    let mut app = app_on_a_room_invite();
+    let _ = app.room.update(screens::room::Message::Invite(
+        screens::room::InviteMessage::Decline,
+    ));
+    let request = app
+        .room
+        .take_outbox()
+        .into_iter()
+        .find_map(|command| match command {
+            Command::Rooms(RoomsCmd::DeclineInvite { request, .. }) => Some(request),
+            _ => None,
+        })
+        .expect("the decline is sent");
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::ActionDone { request })));
 
     room_list_drops_the_space(&mut app);
 
     assert!(app.room.current().is_none());
+}
+
+#[test]
+fn room_invite_stays_open_when_the_scope_filters_it_out() {
+    let mut app = app_on_a_room_invite();
+
+    // The scope changed: the filtered room list no longer holds the invite, nobody answered it.
+    room_list_drops_the_space(&mut app);
+
+    assert_eq!(
+        app.room.current().map(RoomId::as_str),
+        Some("!dm:lattice.test")
+    );
 }
 
 #[test]
