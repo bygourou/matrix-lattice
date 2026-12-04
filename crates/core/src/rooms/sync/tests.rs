@@ -27,6 +27,8 @@ struct Harness {
     beats: tokio::sync::mpsc::UnboundedSender<()>,
     statuses: tokio::sync::mpsc::UnboundedReceiver<SyncStatus>,
     restarts: Arc<std::sync::atomic::AtomicUsize>,
+    /// How many times the task reported the homeserver answering again after a failure.
+    recoveries: Arc<std::sync::atomic::AtomicUsize>,
     /// Whether the fake homeserver answers the probes, and how many were sent.
     up: Arc<std::sync::atomic::AtomicBool>,
     probes: Arc<std::sync::atomic::AtomicUsize>,
@@ -52,6 +54,8 @@ fn harness() -> Harness {
     let (gone, gone_rx) = tokio::sync::oneshot::channel::<()>();
     let restarts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counter = Arc::clone(&restarts);
+    let recoveries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let recovered = Arc::clone(&recoveries);
     let up = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let probes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (answers, sent) = (Arc::clone(&up), Arc::clone(&probes));
@@ -82,8 +86,13 @@ fn harness() -> Harness {
                 answers.load(Ordering::SeqCst)
             }
         },
-        move |status| {
-            let _ = out.send(status);
+        move |report| match report {
+            Report::Status(status) => {
+                let _ = out.send(status);
+            }
+            Report::Recovered => {
+                recovered.fetch_add(1, Ordering::SeqCst);
+            }
         },
         STALL_AFTER,
     ));
@@ -92,6 +101,7 @@ fn harness() -> Harness {
         beats,
         statuses,
         restarts,
+        recoveries,
         up,
         probes,
         delay_ms,
@@ -510,6 +520,46 @@ async fn the_answer_of_a_probe_restarts_the_sync_without_waiting_for_the_backoff
     h.pass(INITIAL_BACKOFF + Duration::from_millis(1)).await;
     assert!(h.quiet().await);
     assert_eq!(h.restarts.load(Ordering::SeqCst), restarts + 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_answer_of_a_probe_after_an_outage_reports_the_recovery_once() {
+    let mut h = harness();
+    h.healthy().await;
+    h.up.store(false, Ordering::SeqCst);
+    h.phases.send(Phase::Error("down".to_owned())).unwrap();
+    assert_eq!(h.next().await, SyncStatus::Offline);
+    assert_eq!(h.recoveries.load(Ordering::SeqCst), 0);
+
+    h.up.store(true, Ordering::SeqCst);
+    assert_eq!(h.next().await, SyncStatus::Connecting);
+    assert_eq!(h.recoveries.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_response_after_a_failure_reports_the_recovery() {
+    let mut h = harness();
+    h.healthy().await;
+    // Answered errors: the probes answer, so only a response can say the sync is back.
+    h.phases.send(Phase::Error("500".to_owned())).unwrap();
+    assert!(matches!(h.next().await, SyncStatus::Error { .. }));
+    assert_eq!(h.recoveries.load(Ordering::SeqCst), 0);
+
+    h.beats.send(()).unwrap();
+    assert_eq!(h.next().await, SyncStatus::Running);
+    assert_eq!(h.recoveries.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_healthy_sync_never_reports_a_recovery() {
+    let mut h = harness();
+    h.healthy().await;
+    for _ in 0..3 {
+        h.pass(QUIET_PROBE_EVERY * 2).await;
+        h.beats.send(()).unwrap();
+    }
+    assert!(h.quiet().await);
+    assert_eq!(h.recoveries.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test(start_paused = true)]

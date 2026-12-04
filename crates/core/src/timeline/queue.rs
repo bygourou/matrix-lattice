@@ -1,6 +1,6 @@
 //! Send queue: retry and cancel of local echoes (W3.2b), and the watch on queue errors.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use matrix_sdk::ruma::OwnedRoomId;
@@ -95,13 +95,68 @@ fn retry_delay(failures: u32, answered: bool) -> Option<Duration> {
     )
 }
 
+/// What the watch knows about the failures of each room's queue.
+#[derive(Default)]
+struct Failures {
+    /// Recoverable errors in a row, per room.
+    counts: HashMap<OwnedRoomId, u32>,
+    /// Rooms whose queue was left disabled because of failures that got no answer from the
+    /// server (the cap was reached): they resume when the server answers again. A room whose
+    /// last failure was answered by the server, or wedged an echo, is not in it: Retry only.
+    parked: HashSet<OwnedRoomId>,
+}
+
+impl Failures {
+    /// A recoverable error in `room`: the delay before the automatic re-enable, or `None` when
+    /// the queue stays disabled (see [`retry_delay`]).
+    fn recoverable(&mut self, room: &OwnedRoomId, answered: bool) -> Option<Duration> {
+        let count = self.counts.entry(room.clone()).or_insert(0);
+        *count = count.saturating_add(1);
+        let delay = retry_delay(*count, answered);
+        if delay.is_none() && !answered {
+            self.parked.insert(room.clone());
+        } else {
+            self.parked.remove(room);
+        }
+        delay
+    }
+
+    /// An unrecoverable error in `room`: its echo is wedged and waits for the user's Retry.
+    fn unrecoverable(&mut self, room: &OwnedRoomId) {
+        self.parked.remove(room);
+    }
+
+    /// A send went out, or the user retried: a fresh count for `room`.
+    fn reset(&mut self, room: &OwnedRoomId) {
+        self.counts.remove(room);
+        self.parked.remove(room);
+    }
+
+    /// Updates were missed: the counts start again, the parked rooms stay parked.
+    fn lagged(&mut self) {
+        self.counts.clear();
+    }
+
+    /// The homeserver answers again: every count starts again, and the rooms left disabled by
+    /// failures without an answer are returned, to be re-enabled.
+    fn recovered(&mut self) -> Vec<OwnedRoomId> {
+        self.counts.clear();
+        self.parked.drain().collect()
+    }
+}
+
 /// Starts reporting the client's send queue errors: each one disables the room's queue, so each
 /// emits `SendQueue { enabled: false }`. A recoverable error (network down, 5xx, 429) leaves the
 /// echoes queued but the SDK does not send them again until the queue is re-enabled: this watch
 /// re-enables it after a growing delay, so messages sent while offline go out by themselves once
 /// the server answers again, at most `MAX_AUTO_RETRIES` times in a row: after that the echo stays
 /// failed (the SDK reports it as a recoverable failure, so the row offers Retry and Cancel), and
-/// the user's Retry starts the count again. The delay restarts after a successful send. An error the server answered (a 5xx) is not re-enabled at all: the SDK already tried 3 times. An unrecoverable error
+/// the user's Retry starts the count again. The delay restarts after a successful send. An error
+/// the server answered (a 5xx) is not re-enabled at all: the SDK already tried 3 times. When the
+/// sync reports that the homeserver answers again (`CoreCtx::signal_server_recovered`), the
+/// counts start again and the rooms left disabled by failures without an answer (the cap, a
+/// server that was down) are re-enabled: messages queued during an outage go out by themselves.
+/// An unrecoverable error
 /// wedges its echo: that one waits for the user's Retry. Registered under
 /// `timeline.queue_errors`; a later call replaces the watch. Does nothing without a logged-in
 /// client.
@@ -113,10 +168,11 @@ pub(super) async fn start_error_watch(ctx: &CoreCtx) {
     };
     let mut errors = client.send_queue().subscribe_errors();
     let mut updates = client.send_queue().subscribe();
+    let mut recovered = ctx.server_recovered();
     let watch_ctx = ctx.clone();
     let task = tokio::spawn(async move {
-        // Recoverable errors in a row, per room. The pending re-enables end with this task.
-        let mut failures: HashMap<OwnedRoomId, u32> = HashMap::new();
+        // The pending re-enables end with this task.
+        let mut failures = Failures::default();
         let mut reenables = JoinSet::new();
         loop {
             tokio::select! {
@@ -128,10 +184,8 @@ pub(super) async fn start_error_watch(ctx: &CoreCtx) {
                             enabled: false,
                         }));
                         if error.is_recoverable {
-                            let count = failures.entry(error.room_id.clone()).or_insert(0);
-                            *count = count.saturating_add(1);
                             let answered = server_answered(&error.error);
-                            let Some(delay) = retry_delay(*count, answered) else {
+                            let Some(delay) = failures.recoverable(&error.room_id, answered) else {
                                 tracing::warn!(room = %error.room_id, "send queue left disabled after repeated recoverable errors");
                                 continue;
                             };
@@ -141,6 +195,8 @@ pub(super) async fn start_error_watch(ctx: &CoreCtx) {
                                 tokio::time::sleep(delay).await;
                                 reenable(&ctx, &client, &error.room_id, room);
                             });
+                        } else {
+                            failures.unrecoverable(&error.room_id);
                         }
                     }
                     Err(RecvError::Lagged(missed)) => {
@@ -153,19 +209,28 @@ pub(super) async fn start_error_watch(ctx: &CoreCtx) {
                         room_id,
                         update: RoomSendQueueUpdate::SentEvent { .. },
                     }) => {
-                        failures.remove(&room_id);
+                        failures.reset(&room_id);
                     }
                     // The user's Retry: a fresh count for that room.
                     Ok(SendQueueUpdate {
                         room_id,
                         update: RoomSendQueueUpdate::RetryEvent { .. },
                     }) => {
-                        failures.remove(&room_id);
+                        failures.reset(&room_id);
                     }
                     Ok(_) => {}
-                    Err(RecvError::Lagged(_)) => failures.clear(),
+                    Err(RecvError::Lagged(_)) => failures.lagged(),
                     Err(RecvError::Closed) => break,
                 },
+                changed = recovered.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                    for room_id in failures.recovered() {
+                        let room = RoomId::from(room_id.to_string());
+                        reenable(&watch_ctx, &client, &room_id, room);
+                    }
+                }
                 Some(_) = reenables.join_next(), if !reenables.is_empty() => {}
             }
         }
@@ -290,6 +355,134 @@ mod tests {
     fn an_error_the_server_answered_is_not_retried_by_the_queue() {
         // The SDK sent the request 3 times already: 3 attempts in all, not 9.
         assert_eq!(retry_delay(1, true), None);
+    }
+
+    #[test]
+    fn three_failures_without_an_answer_park_the_room_and_the_recovery_returns_it() {
+        let mut failures = Failures::default();
+        let room = room_id!("!room:localhost").to_owned();
+        assert!(failures.recoverable(&room, false).is_some());
+        assert!(failures.recoverable(&room, false).is_some());
+        // The cap: the queue stays disabled, the timer is out of retries.
+        assert_eq!(failures.recoverable(&room, false), None);
+
+        assert_eq!(failures.recovered(), vec![room.clone()]);
+        // Resumed once: the count starts again, and nothing is parked any more.
+        assert!(failures.recovered().is_empty());
+        assert_eq!(failures.recoverable(&room, false), Some(RETRY_BASE));
+    }
+
+    #[test]
+    fn a_room_whose_failure_the_server_answered_is_not_resumed_by_the_recovery() {
+        let mut failures = Failures::default();
+        let room = room_id!("!room:localhost").to_owned();
+        assert_eq!(failures.recoverable(&room, true), None);
+
+        assert!(failures.recovered().is_empty());
+    }
+
+    #[test]
+    fn a_parked_room_leaves_the_set_on_a_later_answer_a_send_or_a_retry() {
+        let room = room_id!("!room:localhost").to_owned();
+        let park = |failures: &mut Failures| {
+            for _ in 0..MAX_AUTO_RETRIES {
+                failures.recoverable(&room, false);
+            }
+        };
+        let mut failures = Failures::default();
+        park(&mut failures);
+        failures.recoverable(&room, true);
+        assert!(failures.recovered().is_empty());
+
+        park(&mut failures);
+        failures.unrecoverable(&room);
+        assert!(failures.recovered().is_empty());
+
+        park(&mut failures);
+        failures.reset(&room);
+        assert!(failures.recovered().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_recovery_signal_re_enables_only_the_rooms_parked_without_an_answer() {
+        let (_server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        let room_id = room_id!("!room:localhost").to_owned();
+        let mut failures = Failures::default();
+        for _ in 0..MAX_AUTO_RETRIES {
+            failures.recoverable(&room_id, false);
+        }
+
+        for parked in failures.recovered() {
+            reenable(&ctx, &client, &parked, RoomId::from(parked.to_string()));
+        }
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(
+                evt,
+                Event::Timeline(TimelineEvt::SendQueue { enabled: true, .. })
+            )
+        })
+        .await;
+        assert_eq!(
+            got,
+            Some(Event::Timeline(TimelineEvt::SendQueue {
+                room: RoomId::from(ROOM),
+                enabled: true,
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answered_503_stays_disabled_after_the_recovery_signal() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, mut rx) = context(&client);
+        server.mock_room_state_encryption().plain().mount().await;
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let count = attempts.clone();
+        server
+            .mock_room_send()
+            .respond_with(move |_: &Request| {
+                count.fetch_add(1, Ordering::SeqCst);
+                unavailable()
+            })
+            .mount()
+            .await;
+        start_error_watch(&ctx).await;
+        send::handle(
+            &Registry::default(),
+            send::NewText {
+                request: RequestId::next(),
+                room: RoomId::from(ROOM),
+                body: "hello".to_owned(),
+                format: TextFormat::Plain,
+                kind: TextKind::Text,
+                emoticons: Vec::new(),
+            },
+            &ctx,
+        )
+        .await;
+        let stopped = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(
+                evt,
+                Event::Timeline(TimelineEvt::SendQueue { enabled: false, .. })
+            )
+        })
+        .await;
+        assert!(stopped.is_some(), "the queue never stopped");
+
+        ctx.signal_server_recovered();
+
+        // The server answered the failure: Retry only, no `enabled: true` and no new attempt.
+        let resumed = await_event(&mut rx, Duration::from_millis(300), |evt| {
+            matches!(
+                evt,
+                Event::Timeline(TimelineEvt::SendQueue { enabled: true, .. })
+            )
+        })
+        .await;
+        assert_eq!(resumed, None);
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
     }
 
     const ROOM: &str = "!room:localhost";

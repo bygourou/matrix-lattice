@@ -216,7 +216,10 @@ async fn watch_states(
         gone,
         restart,
         || reachable(&client),
-        |status| publish(&ctx, status),
+        |report| match report {
+            Report::Status(status) => publish(&ctx, status),
+            Report::Recovered => ctx.signal_server_recovered(),
+        },
         STALL_AFTER,
     )
     .await;
@@ -264,14 +267,16 @@ fn responses(service: &SyncService) -> impl Stream<Item = ()> + Unpin + use<> {
 /// failing for [`OFFLINE_AFTER`] publish `Offline`, without waiting for the retries of the SDK,
 /// and the first probe that answers clears that `Offline` and restarts the sync at once (see
 /// [`Health::probed`]). Runs until `gone` resolves. After an error it waits, then calls
-/// `restart`.
+/// `restart`. Reports the statuses, and [`Report::Recovered`] when the homeserver is found
+/// answering again after a failure: a probe that answers after failing, or the first sync
+/// response after a failure.
 async fn run_status<R: Future<Output = ()>, P: Future<Output = bool>>(
     mut phases: impl Stream<Item = Phase> + Unpin,
     mut beats: impl Stream<Item = ()> + Unpin,
     gone: impl Future<Output = ()>,
     restart: impl Fn() -> R,
     probe: impl Fn() -> P,
-    emit: impl Fn(SyncStatus),
+    emit: impl Fn(Report),
     stall_after: Duration,
 ) {
     tokio::pin!(gone);
@@ -340,6 +345,9 @@ async fn run_status<R: Future<Output = ()>, P: Future<Output = bool>>(
                 if beat.is_none() {
                     beats_open = false;
                 }
+                if health.failing() {
+                    emit(Report::Recovered);
+                }
                 health.beat(Instant::now())
             }
             () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
@@ -370,6 +378,7 @@ async fn run_status<R: Future<Output = ()>, P: Future<Output = bool>>(
                     tracing::info!("sync: the homeserver answers again, restarting the sync");
                     restart_at = None;
                     backoff = INITIAL_BACKOFF;
+                    emit(Report::Recovered);
                     restart().await;
                 }
                 status
@@ -381,9 +390,18 @@ async fn run_status<R: Future<Output = ()>, P: Future<Output = bool>>(
             }
         };
         if let Some(status) = status {
-            emit(status);
+            emit(Report::Status(status));
         }
     }
+}
+
+/// What [`run_status`] reports.
+#[derive(Debug, Clone, PartialEq)]
+enum Report {
+    /// A new status to publish.
+    Status(SyncStatus),
+    /// The homeserver answers again after a failure.
+    Recovered,
 }
 
 /// A probe running.
@@ -464,6 +482,15 @@ impl Health {
         } else {
             SyncStatus::Connecting
         })
+    }
+
+    /// A failure is on: published or suspected, probes failing, or a probe that answered after
+    /// `Offline` before a response. A sync response now means the server is back.
+    fn failing(&self) -> bool {
+        self.suspected.is_some()
+            || self.probe_failing.is_some()
+            || self.reconnecting
+            || self.last.as_ref().is_some_and(SyncStatus::is_degraded)
     }
 
     /// A sync response arrived: the server answers, so any failure not published yet was
