@@ -68,7 +68,7 @@ const SCREEN_RESOLUTION: VideoResolution = VideoResolution {
     height: 1080,
 };
 
-/// The size an RGBA frame of a remote track must stay under, in bytes. The UI (iced 0.14, wgpu)
+/// The size an RGBA frame of a tile (remote or our own) must stay under, in bytes. The UI (iced 0.14, wgpu)
 /// uploads a smaller image at once, but a bigger one on a worker thread and draws nothing until it
 /// lands (`iced_wgpu` `image::cache`, `MAX_SYNC_SIZE`): every frame is a new image, so a video of
 /// 1280x720 (Element Web's camera) was replaced before any of its frames was drawn, and its tile
@@ -93,7 +93,7 @@ pub(crate) fn frame_is_valid(width: u32, height: u32, len: usize) -> bool {
             == Some(len)
 }
 
-/// The size a remote frame of `width` x `height` is shown at: the same when its RGBA bytes are under
+/// The size a frame of `width` x `height` is shown at: the same when its RGBA bytes are under
 /// [`MAX_FRAME_BYTES`], else scaled down to fit, with the same aspect and even sides.
 pub(crate) fn fit_frame(width: u32, height: u32) -> (u32, u32) {
     // Strictly under the limit: the UI draws an image at once only below it.
@@ -113,6 +113,57 @@ pub(crate) fn fit_frame(width: u32, height: u32) -> (u32, u32) {
         }
     }
     (fit_width, fit_height)
+}
+
+/// The frame of our own tile from a captured RGBA frame (camera or screen): the same bytes when the
+/// UI draws it at once, else scaled down to [`fit_frame`] (see [`MAX_FRAME_BYTES`]). The published
+/// track still gets the full frame. `frame` must be valid ([`frame_is_valid`]).
+pub(crate) fn preview_frame(frame: RgbaFrame) -> VideoFrameVm {
+    let (width, height) = (frame.width, frame.height);
+    let (fit_width, fit_height) = fit_frame(width, height);
+    if (fit_width, fit_height) == (width, height) {
+        return VideoFrameVm {
+            width,
+            height,
+            rgba: Arc::from(frame.data),
+        };
+    }
+    VideoFrameVm {
+        width: fit_width,
+        height: fit_height,
+        rgba: Arc::from(scale_rgba(
+            &frame.data,
+            width,
+            height,
+            fit_width,
+            fit_height,
+        )),
+    }
+}
+
+/// Scales the RGBA `data` of `width` x `height` to `to_width` x `to_height` by taking the nearest
+/// pixel: cheap enough per frame, and the preview only needs to look like the capture.
+fn scale_rgba(data: &[u8], width: u32, height: u32, to_width: u32, to_height: u32) -> Vec<u8> {
+    // The source pixel under the centre of the target one; always under `length`.
+    let source = |position: u32, length: u32, to_length: u32| {
+        ((2 * u64::from(position) + 1) * u64::from(length) / (2 * u64::from(to_length))) as usize
+    };
+    let columns: Vec<usize> = (0..to_width)
+        .map(|x| source(x, width, to_width) * 4)
+        .collect();
+    let rows: Vec<&[u8]> = data.chunks_exact(width as usize * 4).collect();
+    let mut scaled = Vec::with_capacity(to_width as usize * to_height as usize * 4);
+    for y in 0..to_height {
+        let Some(row) = rows.get(source(y, height, to_height)) else {
+            break;
+        };
+        for &column in &columns {
+            if let Some(pixel) = row.get(column..column + 4) {
+                scaled.extend_from_slice(pixel);
+            }
+        }
+    }
+    scaled
 }
 
 /// Removes the entries of `room` from `map`. Returns whether something was removed.
@@ -530,12 +581,7 @@ async fn pump(
                 push_to_track(&source, &frame);
             }
         }
-        let vm = VideoFrameVm {
-            width: frame.width,
-            height: frame.height,
-            rgba: Arc::from(frame.data),
-        };
-        channel.write(&key, &shared, vm);
+        channel.write(&key, &shared, preview_frame(frame));
     }
     shared.ended.store(true, Ordering::SeqCst);
     channel.close(&key, &shared);
