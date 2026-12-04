@@ -125,6 +125,9 @@ struct Inner {
     /// The tap handlers attached to the current client, with the late-decryption task (see
     /// `set_client`). Dropping it detaches both. A std `Mutex`: it is only held for a few sync calls.
     tap_guards: Mutex<Option<Attachment>>,
+    /// Counts the moments the sync found the homeserver answering again after a failure (see
+    /// `signal_server_recovered`).
+    server_recovered: watch::Sender<u64>,
     /// Which events are thread replies (see `ThreadMembers`).
     thread_members: Arc<crate::timeline::thread_members::ThreadMembers>,
     /// The latest frame of every video track (calls), sent to the UI through the handle, with the
@@ -186,6 +189,7 @@ impl CoreCtx {
                 hidden_rooms: watch::Sender::new(Arc::default()),
                 timeline_rooms: watch::Sender::new(Arc::default()),
                 tap_guards: Mutex::default(),
+                server_recovered: watch::Sender::new(0),
                 thread_members: Arc::default(),
             }),
         }
@@ -284,6 +288,20 @@ impl CoreCtx {
     /// Watches login/logout, for areas that start tasks once a client exists.
     pub fn client_changes(&self) -> watch::Receiver<Option<Client>> {
         self.inner.client.subscribe()
+    }
+
+    /// Tells the send queue watch that the homeserver answers again after a failure: the sync
+    /// calls it when the probes get an answer after an outage, and on the first sync response
+    /// after a failure. Rooms whose queue was left disabled by failures without an answer resume.
+    pub fn signal_server_recovered(&self) {
+        self.inner
+            .server_recovered
+            .send_modify(|count| *count = count.wrapping_add(1));
+    }
+
+    /// Wakes on every [`CoreCtx::signal_server_recovered`] made after this call.
+    pub fn server_recovered(&self) -> watch::Receiver<u64> {
+        self.inner.server_recovered.subscribe()
     }
 
     /// Rooms hidden by the user (W10 hide room): room lists and space views leave them out
