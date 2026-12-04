@@ -465,6 +465,52 @@ pub fn to_content(event: &CallEvent) -> AnyMessageLikeEventContent {
     }
 }
 
+/// The JSON content of an event this device sends. [`to_content`] plus what ruma cannot say:
+/// ruma leaves `audio_muted`/`video_muted` out when `false`, and matrix-js-sdk merges received
+/// metadata into the previous one, so an unmute would never apply. Every stream metadata is
+/// written with both booleans. Version 1 invites and answers carry the metadata of our stream, so
+/// the peer knows its id from the start (nothing muted yet).
+pub fn to_wire(event: &CallEvent) -> Result<Value, serde_json::Error> {
+    let mut content = to_content(event);
+    match (&mut content, event) {
+        (
+            AnyMessageLikeEventContent::CallInvite(c),
+            CallEvent::Invite {
+                version: Version::V1,
+                ..
+            },
+        ) => {
+            c.sdp_stream_metadata = user_media_metadata();
+        }
+        (
+            AnyMessageLikeEventContent::CallAnswer(c),
+            CallEvent::Answer {
+                version: Version::V1,
+                ..
+            },
+        ) => {
+            c.sdp_stream_metadata = user_media_metadata();
+        }
+        _ => {}
+    }
+    let mut json = serde_json::to_value(&content)?;
+    if let Some(Value::Object(streams)) = json.get_mut("sdp_stream_metadata") {
+        for meta in streams.values_mut().filter_map(Value::as_object_mut) {
+            for key in ["audio_muted", "video_muted"] {
+                meta.entry(key).or_insert(Value::Bool(false));
+            }
+        }
+    }
+    Ok(json)
+}
+
+fn user_media_metadata() -> BTreeMap<String, StreamMetadata> {
+    BTreeMap::from([(
+        STREAM_ID.to_owned(),
+        StreamMetadata::new(StreamPurpose::UserMedia),
+    )])
+}
+
 fn decode<T: DeserializeOwned>(event_type: &str, content: &Value) -> Result<T, ParseError> {
     T::deserialize(content).map_err(|err| ParseError::Content {
         event_type: event_type.to_owned(),
@@ -734,6 +780,55 @@ mod tests {
             parse("m.call.sdp_stream_metadata_changed", &json),
             Ok(event)
         );
+    }
+
+    #[test]
+    fn to_wire_of_stream_metadata_keeps_false_booleans() {
+        let event = CallEvent::SdpStreamMetadataChanged {
+            call_id: vid("c"),
+            party_id: vid("us"),
+            version: Version::V1,
+            stream_id: STREAM_ID.to_owned(),
+            audio_muted: false,
+            video_muted: false,
+        };
+        let json = to_wire(&event).expect("serialize");
+        let meta = &json["sdp_stream_metadata"][STREAM_ID];
+        assert_eq!(meta["purpose"], "m.usermedia");
+        assert_eq!(meta["audio_muted"], false);
+        assert_eq!(meta["video_muted"], false);
+    }
+
+    #[test]
+    fn to_wire_of_v1_invite_and_answer_carries_stream_metadata() {
+        let sdp = Sdp {
+            session_type: "offer".to_owned(),
+            sdp: "v=0".to_owned(),
+        };
+        let invite = CallEvent::Invite {
+            call_id: vid("c"),
+            party_id: Some(vid("us")),
+            version: Version::V1,
+            lifetime: UInt::new_saturating(60_000),
+            offer: sdp.clone(),
+            invitee: None,
+        };
+        let answer = CallEvent::Answer {
+            call_id: vid("c"),
+            party_id: Some(vid("us")),
+            version: Version::V1,
+            answer: Sdp {
+                session_type: "answer".to_owned(),
+                sdp: "v=0".to_owned(),
+            },
+        };
+        for event in [invite, answer] {
+            let json = to_wire(&event).expect("serialize");
+            let meta = &json["sdp_stream_metadata"][STREAM_ID];
+            assert_eq!(meta["purpose"], "m.usermedia");
+            assert_eq!(meta["audio_muted"], false);
+            assert_eq!(meta["video_muted"], false);
+        }
     }
 
     #[test]
