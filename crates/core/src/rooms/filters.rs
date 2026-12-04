@@ -12,7 +12,7 @@ use matrix_sdk_ui::room_list_service::RoomListItem;
 use matrix_sdk_ui::room_list_service::filters::{
     BoxedFilterFn, RoomCategory, new_filter_all, new_filter_category, new_filter_favourite,
     new_filter_invite, new_filter_low_priority, new_filter_non_left,
-    new_filter_normalized_match_room_name, new_filter_not, new_filter_space,
+    new_filter_normalized_match_room_name, new_filter_space,
 };
 
 use super::room_list::{unread_mentions, unread_messages};
@@ -46,9 +46,10 @@ impl ScopeFilter {
 /// passed to `RoomListDynamicEntriesController::set_filter`.
 ///
 /// Every filter keeps non-left rooms (`new_filter_non_left`, which keeps invites and
-/// knocks) and drops spaces (`new_filter_not(new_filter_space)`): spaces have their own
-/// navigation (2.14a) and never appear in the room list. So "All" means every joined
-/// room plus the pending invites and knocks.
+/// knocks) and drops the joined spaces: they have their own navigation (2.14a) and never
+/// appear in the room list. A space invite is kept like a room invite, so that it can be
+/// accepted or declined from the list. So "All" means every joined room plus the pending
+/// invites (spaces included) and knocks.
 pub(super) fn build_filter(
     query: &RoomListQuery,
     scope: &ScopeFilter,
@@ -56,7 +57,7 @@ pub(super) fn build_filter(
 ) -> BoxedFilterFn {
     let mut filters: Vec<BoxedFilterFn> = vec![
         Box::new(new_filter_non_left()),
-        Box::new(new_filter_not(Box::new(new_filter_space()))),
+        Box::new(not_joined_space()),
     ];
     if let Some(scope) = scope_rule(scope) {
         filters.push(scope);
@@ -72,6 +73,13 @@ pub(super) fn build_filter(
         filters.push(Box::new(new_filter_normalized_match_room_name(text)));
     }
     Box::new(new_filter_all(filters))
+}
+
+/// Drops the spaces, except the ones we are invited to.
+fn not_joined_space() -> impl Fn(&RoomListItem) -> bool {
+    let is_space = new_filter_space();
+    let is_invite = new_filter_invite();
+    move |room: &RoomListItem| !is_space(room) || is_invite(room)
 }
 
 /// The scope filter, or `None` when the scope keeps every room.
@@ -140,6 +148,7 @@ mod tests {
     const OLD: &str = "!old:b.c"; // left room "Old Room"
     const INVITE: &str = "!invite:b.c"; // pending invite "Invited Room"
     const SPACE: &str = "!space:b.c"; // joined space "Work Space"
+    const SPACE_INVITE: &str = "!spaceinvite:b.c"; // pending invite to the space "Club Space"
 
     /// A state or stripped state event; `room` makes the event ID unique per room.
     fn state_event(room: &str, kind: &str, content: Value) -> Value {
@@ -205,6 +214,10 @@ mod tests {
                 },
                 "invite": {
                     INVITE: { "invite_state": { "events": [name_event(INVITE, "Invited Room")] } },
+                    SPACE_INVITE: { "invite_state": { "events": [
+                        state_event(SPACE_INVITE, "m.room.create", json!({ "creator": "@alice:example.org", "type": "m.space" })),
+                        name_event(SPACE_INVITE, "Club Space"),
+                    ] } },
                 },
                 "leave": {
                     OLD: {
@@ -226,7 +239,7 @@ mod tests {
         client.sync_once(SyncSettings::default()).await.unwrap();
 
         let mut rooms = Vec::new();
-        for id in [ALPHA, BOB, LUNCH, OLD, INVITE, SPACE] {
+        for id in [ALPHA, BOB, LUNCH, OLD, INVITE, SPACE, SPACE_INVITE] {
             let room = client
                 .get_room(<&matrix_sdk::ruma::RoomId>::try_from(id).unwrap())
                 .unwrap();
@@ -288,7 +301,30 @@ mod tests {
 
         let got = matching(&rooms, &query(RoomListFilter::All, ""));
 
-        assert_eq!(got, [ALPHA, BOB, LUNCH, INVITE]);
+        assert_eq!(got, [ALPHA, BOB, LUNCH, INVITE, SPACE_INVITE]);
+    }
+
+    #[tokio::test]
+    async fn invited_space_passes_invites_and_joined_space_passes_no_list() {
+        let (_server, rooms) = synced_rooms().await;
+
+        let invites = matching(&rooms, &query(RoomListFilter::Invites, ""));
+        assert!(invites.contains(&SPACE_INVITE.to_owned()));
+        for filter in [
+            RoomListFilter::All,
+            RoomListFilter::Unread,
+            RoomListFilter::People,
+            RoomListFilter::Rooms,
+            RoomListFilter::Favourites,
+            RoomListFilter::Mentions,
+            RoomListFilter::Invites,
+            RoomListFilter::LowPriority,
+        ] {
+            assert!(
+                !matching(&rooms, &query(filter, "")).contains(&SPACE.to_owned()),
+                "{filter:?} kept the joined space"
+            );
+        }
     }
 
     #[tokio::test]
@@ -324,7 +360,7 @@ mod tests {
 
         let got = matching(&rooms, &query(RoomListFilter::Rooms, ""));
 
-        assert_eq!(got, [ALPHA, LUNCH, INVITE]);
+        assert_eq!(got, [ALPHA, LUNCH, INVITE, SPACE_INVITE]);
     }
 
     #[tokio::test]
@@ -353,7 +389,7 @@ mod tests {
 
         let got = matching(&rooms, &query(RoomListFilter::Invites, ""));
 
-        assert_eq!(got, [INVITE]);
+        assert_eq!(got, [INVITE, SPACE_INVITE]);
     }
 
     #[tokio::test]
@@ -444,7 +480,7 @@ mod tests {
             &except(&[ALPHA, SPACE]),
         );
 
-        assert_eq!(got, [BOB, LUNCH, INVITE]);
+        assert_eq!(got, [BOB, LUNCH, INVITE, SPACE_INVITE]);
     }
 
     #[tokio::test]
@@ -467,7 +503,7 @@ mod tests {
 
         let got = matching_hiding(&rooms, &[ALPHA]);
 
-        assert_eq!(got, [BOB, LUNCH, INVITE]);
+        assert_eq!(got, [BOB, LUNCH, INVITE, SPACE_INVITE]);
     }
 
     #[tokio::test]
@@ -476,7 +512,7 @@ mod tests {
 
         let got = matching_hiding(&rooms, &[INVITE]);
 
-        assert_eq!(got, [ALPHA, BOB, LUNCH, INVITE]);
+        assert_eq!(got, [ALPHA, BOB, LUNCH, INVITE, SPACE_INVITE]);
     }
 
     #[test]

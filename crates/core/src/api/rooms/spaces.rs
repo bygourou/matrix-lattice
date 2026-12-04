@@ -14,8 +14,8 @@ pub enum SpaceScope {
     Space(RoomId),
 }
 
-/// A joined space, as an item of the `Spaces` list. The list holds every joined space; the UI
-/// builds the tree from `parents`.
+/// A space, as an item of the `Spaces` list. The list holds every joined space and every space
+/// we are invited to (`invited`); the UI builds the tree from `parents`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SpaceSummary {
     /// Space ID.
@@ -37,6 +37,9 @@ pub struct SpaceSummary {
     /// The order set by the user (MSC3230), when valid. Root spaces with an order sort first.
     #[serde(default)]
     pub order: Option<String>,
+    /// A pending invite: we have not joined this space. Accept or decline it as a room invite.
+    #[serde(default)]
+    pub invited: bool,
 }
 
 /// How unread a thread is, the strongest first. Activity is unread replies with no notification.

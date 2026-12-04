@@ -22,6 +22,7 @@ fn space(id: &str, parents: &[&str]) -> SpaceSummary {
         unread_count: 0,
         highlight_count: 0,
         order: None,
+        invited: false,
     }
 }
 

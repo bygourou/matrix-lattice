@@ -1,5 +1,6 @@
 //! 2.14a Spaces: the `Spaces` list (`ListKey::Spaces`), every joined space with its parent
-//! spaces, child count and the unread counts of its joined children.
+//! spaces, child count and the unread counts of its joined children, then the spaces we are
+//! invited to (flagged `invited`).
 //!
 //! The tree comes from the `m.space.child` state of the joined spaces, read from the local
 //! store (see `spaces.rs`). The list is recomputed on every room update and re-sent in full
@@ -48,6 +49,8 @@ struct SpaceFacts {
     children: HashSet<OwnedRoomId>,
     /// The MSC3230 order shown for this space, `None` when unset.
     order: Option<String>,
+    /// A pending invite, not a joined space.
+    invited: bool,
 }
 
 /// Unread counts of one joined room.
@@ -138,6 +141,7 @@ fn summarize(spaces: &[SpaceFacts], unread: &HashMap<OwnedRoomId, Unread>) -> Ve
                 unread_count: counts.messages,
                 highlight_count: counts.highlights,
                 order: space.order.clone(),
+                invited: space.invited,
             }
         })
         .collect()
@@ -162,12 +166,35 @@ async fn read_spaces(
             avatar: room.avatar_url().map(|uri| MxcUri::from(uri.as_str())),
             topic: room.topic().filter(|topic| !topic.is_empty()),
             order,
+            invited: false,
             id,
         });
     }
     // The echoes of the spaces we left or lost are no longer needed.
     let joined: HashSet<OwnedRoomId> = spaces.iter().map(|space| space.id.clone()).collect();
     echo.keep_only(&joined);
+
+    // The spaces we are invited to: no children or order known yet, and no unread counts.
+    for room in client.invited_rooms() {
+        if !room.is_space() {
+            continue;
+        }
+        let id = room.room_id().to_owned();
+        spaces.push(SpaceFacts {
+            children: HashSet::new(),
+            name: room
+                .display_name()
+                .await
+                .ok()
+                .map(|name| super::name::name_text(&name))
+                .unwrap_or_else(|| id.to_string()),
+            avatar: room.avatar_url().map(|uri| MxcUri::from(uri.as_str())),
+            topic: room.topic().filter(|topic| !topic.is_empty()),
+            order: None,
+            invited: true,
+            id,
+        });
+    }
 
     let child_ids: HashSet<OwnedRoomId> = spaces
         .iter()
@@ -309,6 +336,7 @@ mod tests {
             topic: None,
             children: children.iter().map(|child| room(child)).collect(),
             order: None,
+            invited: false,
         }
     }
 
@@ -336,6 +364,7 @@ mod tests {
             unread_count: unread.0,
             highlight_count: unread.1,
             order: None,
+            invited: false,
         }
     }
 
@@ -523,6 +552,37 @@ mod tests {
             first,
             Some(ListDiff::Reset(vec![summary(WORK, "Work", &[], 1, (1, 1))]))
         );
+    }
+
+    /// A space we are invited to is in the list, flagged `invited`, next to the joined one.
+    #[tokio::test]
+    async fn spaces_list_holds_an_invited_space_as_invited() {
+        const CLUB: &str = "!club:localhost";
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let mut body = work_and_chat();
+        body["rooms"]["invite"] = json!({ CLUB: { "invite_state": { "events": [
+            {
+                "type": "m.room.create", "state_key": "", "sender": "@alice:localhost",
+                "content": { "type": "m.space", "creator": "@alice:localhost" },
+            },
+            {
+                "type": "m.room.name", "state_key": "", "sender": "@alice:localhost",
+                "content": { "name": "Club" },
+            },
+        ] } } });
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server.server())
+            .await;
+        client.sync_once(SyncSettings::default()).await.unwrap();
+
+        let got = read_summaries(&client, &OrderEcho::default()).await;
+
+        let mut club = summary(CLUB, "Club", &[], 0, (0, 0));
+        club.invited = true;
+        assert_eq!(got, [club, summary(WORK, "Work", &[], 1, (1, 1))]);
     }
 
     /// The order of `WORK` in the next list holding it, within the timeout.

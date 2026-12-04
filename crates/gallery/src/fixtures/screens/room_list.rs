@@ -43,6 +43,7 @@ fn space(id: &str, name: &str) -> SpaceSummary {
         unread_count: 0,
         highlight_count: 0,
         order: None,
+        invited: false,
     }
 }
 
