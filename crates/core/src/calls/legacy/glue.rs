@@ -67,8 +67,8 @@ pub enum Command {
     Input(Input),
     /// Answer the ringing call: the local answer is created, set, and sent.
     Answer,
-    /// Mute or unmute the microphone of the call.
-    SetMicrophone(bool),
+    /// Mute (`true`) or unmute (`false`) the microphone of the call.
+    SetMicMuted(bool),
     /// Enable or disable the camera track of the call.
     SetCamera(bool),
     /// Tell the peer our mute state (`m.call.sdp_stream_metadata_changed`).
@@ -262,8 +262,8 @@ async fn step<P: Peer, O: Outbox>(
     let result = match command {
         Command::Input(input) => runner.input(now, input).await,
         Command::Answer => runner.answer(now).await,
-        Command::SetMicrophone(enabled) => {
-            runner.peer.set_microphone(enabled);
+        Command::SetMicMuted(muted) => {
+            runner.peer.set_microphone(!muted);
             Ok(Vec::new())
         }
         Command::SetCamera(enabled) => {
@@ -347,7 +347,7 @@ mod tests {
 
     use super::super::event::{CallEvent as Event, Candidate, HangupReason, Sdp, Version};
     use super::super::machine::{Input, Machine, State};
-    use super::{LegacyError, Outbox, Peer, Runner, event_type};
+    use super::{Command, LegacyError, Outbox, Peer, Runner, event_type, step};
 
     /// What the fakes did, in order.
     #[derive(Clone, Default)]
@@ -407,6 +407,10 @@ mod tests {
 
         fn set_remote_video_muted(&mut self, muted: bool) {
             self.log.push(format!("remote_video_muted {muted}"));
+        }
+
+        fn set_microphone(&mut self, enabled: bool) {
+            self.log.push(format!("microphone enabled {enabled}"));
         }
 
         fn close(&mut self) {
@@ -626,6 +630,17 @@ mod tests {
             .await
             .expect("answered");
         assert_eq!(log.entries(), ["send m.call.sdp_stream_metadata_changed"]);
+    }
+
+    #[tokio::test]
+    async fn muting_disables_the_microphone_and_unmuting_enables_it() {
+        let (mut runner, log) = runner(false);
+        step(&mut runner, 0, Command::SetMicMuted(true)).await;
+        step(&mut runner, 0, Command::SetMicMuted(false)).await;
+        assert_eq!(
+            log.entries(),
+            ["microphone enabled false", "microphone enabled true"]
+        );
     }
 
     #[tokio::test]

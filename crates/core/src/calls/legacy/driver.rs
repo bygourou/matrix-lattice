@@ -278,7 +278,7 @@ impl LegacyCalls {
             return false;
         };
         call.mic_muted = muted;
-        let _ = call.commands.send(Command::SetMicrophone(muted));
+        let _ = call.commands.send(Command::SetMicMuted(muted));
         let _ = call.commands.send(Command::SendStreamMetadata {
             audio_muted: muted,
             video_muted: !call.camera_on,
