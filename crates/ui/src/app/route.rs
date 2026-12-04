@@ -297,6 +297,7 @@ impl App {
             Message::SpacesDiff(diff) => {
                 self.want_avatars(list_avatars(&diff));
                 self.spaces.on_spaces(diff);
+                self.settle_open_invite();
                 Task::none()
             }
             Message::ScheduledDiff(diff) => {

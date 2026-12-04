@@ -505,3 +505,108 @@ fn verification_close_closes_only_its_own_dialog() {
     let _ = app.verification_intent(screens::verification::Intent::Close);
     assert_eq!(app.overlay, Some(Overlay::UserSettings));
 }
+
+/// A space of the rail, invited or joined.
+fn rail_space(id: &str, invited: bool) -> lattice_core::api::rooms::SpaceSummary {
+    lattice_core::api::rooms::SpaceSummary {
+        id: RoomId::from(id),
+        name: "Club".to_owned(),
+        avatar: None,
+        topic: None,
+        parents: Vec::new(),
+        children_count: 0,
+        unread_count: 0,
+        highlight_count: 0,
+        order: None,
+        invited,
+    }
+}
+
+/// An app showing the invite screen of the space `!club:lattice.test`, which both lists hold.
+fn app_on_a_space_invite() -> App {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let mut invite = room_summary("!club:lattice.test", Membership::Invited);
+    invite.is_space = true;
+    let _ = app.room_list.on_diff(ListDiff::Reset(vec![invite.clone()]));
+    let _ = app.update(Message::SpacesDiff(ListDiff::Reset(vec![rail_space(
+        "!club:lattice.test",
+        true,
+    )])));
+    app.room.open(invite);
+    app
+}
+
+/// The room list no longer holds the space (it is joined or declined).
+fn room_list_drops_the_space(app: &mut App) {
+    let _ = app.room_list.on_diff(ListDiff::Reset(Vec::new()));
+    app.refresh_open_room();
+}
+
+#[test]
+fn accepted_space_invite_closes_the_invite_and_selects_the_space() {
+    let mut app = app_on_a_space_invite();
+
+    // The room list drops the joined space first: the spaces list still says invited, so wait.
+    room_list_drops_the_space(&mut app);
+    assert_eq!(
+        app.room.current().map(RoomId::as_str),
+        Some("!club:lattice.test")
+    );
+
+    let _ = app.update(Message::SpacesDiff(ListDiff::Reset(vec![rail_space(
+        "!club:lattice.test",
+        false,
+    )])));
+    assert!(app.room.current().is_none());
+    assert_eq!(
+        app.spaces.scope(),
+        &lattice_core::api::rooms::SpaceScope::Space(RoomId::from("!club:lattice.test"))
+    );
+}
+
+#[test]
+fn accepted_space_invite_closes_when_the_spaces_list_came_first() {
+    let mut app = app_on_a_space_invite();
+
+    let _ = app.update(Message::SpacesDiff(ListDiff::Reset(vec![rail_space(
+        "!club:lattice.test",
+        false,
+    )])));
+    // The room list still holds it for now.
+    assert!(app.room.current().is_some());
+    room_list_drops_the_space(&mut app);
+
+    assert!(app.room.current().is_none());
+    assert_eq!(
+        app.spaces.scope(),
+        &lattice_core::api::rooms::SpaceScope::Space(RoomId::from("!club:lattice.test"))
+    );
+}
+
+#[test]
+fn declined_space_invite_closes_the_invite_and_keeps_the_home() {
+    let mut app = app_on_a_space_invite();
+
+    room_list_drops_the_space(&mut app);
+    let _ = app.update(Message::SpacesDiff(ListDiff::Reset(Vec::new())));
+
+    assert!(app.room.current().is_none());
+    assert!(matches!(
+        app.spaces.scope(),
+        lattice_core::api::rooms::SpaceScope::Home { .. }
+    ));
+}
+
+#[test]
+fn declined_room_invite_closes_the_invite() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let invite = room_summary("!dm:lattice.test", Membership::Invited);
+    let _ = app.room_list.on_diff(ListDiff::Reset(vec![invite.clone()]));
+    app.room.open(invite);
+
+    room_list_drops_the_space(&mut app);
+
+    assert!(app.room.current().is_none());
+}

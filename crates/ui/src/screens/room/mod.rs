@@ -641,6 +641,14 @@ impl State {
         self.close_room();
     }
 
+    /// The open room when it is an invite we have not answered yet (the invite screen is shown).
+    pub fn open_invite(&self) -> Option<&RoomId> {
+        self.room
+            .as_ref()
+            .filter(|room| room.membership == Membership::Invited)
+            .map(|room| &room.id)
+    }
+
     /// The open room, `None` when no room is open.
     pub fn current(&self) -> Option<&RoomId> {
         self.room.as_ref().map(|room| &room.id)

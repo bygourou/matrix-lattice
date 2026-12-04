@@ -284,9 +284,35 @@ impl App {
         };
         let Some(summary) = self.room_list.rooms().iter().find(|room| room.id == open) else {
             self.room.on_missing_from_list();
+            self.settle_open_invite();
             return;
         };
         self.room.set_summary(summary.clone());
+    }
+
+    /// Leaves the invite screen of an open invite that is no longer an invite: the room list
+    /// no longer holds it, because it was declined, or accepted and it is a space (joined spaces
+    /// are not in the room list). A space that is joined now becomes the selected space; one the
+    /// spaces list still shows as invited is waited for, as the two lists update on their own.
+    /// Called on every diff of the room list and of the spaces list.
+    pub(super) fn settle_open_invite(&mut self) {
+        let Some(open) = self.room.open_invite().cloned() else {
+            return;
+        };
+        if self.room_is_listed(&open) {
+            return;
+        }
+        let space = self.spaces.spaces().iter().find(|space| space.id == open);
+        match space {
+            Some(space) if space.invited => {}
+            Some(_) => {
+                self.room.close();
+                let _ = self
+                    .spaces
+                    .update(screens::spaces::Message::SelectSpace(open));
+            }
+            None => self.room.close(),
+        }
     }
 
     /// Opens the message search: in the open room, or in all the rooms without one.
