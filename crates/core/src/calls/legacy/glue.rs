@@ -15,7 +15,7 @@ use thiserror::Error;
 use tokio::sync::{mpsc, watch};
 use tracing::warn;
 
-use super::event::{CallEvent, Candidate, Sdp, to_content};
+use super::event::{CallEvent, Candidate, Sdp, to_wire};
 use super::machine::{Effect, Input, Machine, State, Timer};
 
 /// What the glue can fail with. Any of them ends the media of the call.
@@ -311,8 +311,7 @@ impl RoomOutbox {
 
 impl Outbox for RoomOutbox {
     async fn send(&mut self, event: CallEvent) -> Result<(), LegacyError> {
-        let content = serde_json::to_value(to_content(&event))
-            .map_err(|err| LegacyError::Send(err.to_string()))?;
+        let content = to_wire(&event).map_err(|err| LegacyError::Send(err.to_string()))?;
         self.room
             .send_raw(event_type(&event), content)
             .await
