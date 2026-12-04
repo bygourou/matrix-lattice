@@ -655,9 +655,9 @@ impl State {
             .filter(|room| room.membership == Membership::Invited)
     }
 
-    /// Whether the invite screen sent an accept or a decline that the core answered.
-    pub fn invite_answered(&self) -> bool {
-        self.invite.answered()
+    /// Whether the invite screen sent a decline that the core answered.
+    pub fn invite_declined(&self) -> bool {
+        self.invite.declined()
     }
 
     /// The open room, `None` when no room is open.

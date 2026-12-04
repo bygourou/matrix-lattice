@@ -292,7 +292,7 @@ impl App {
 
     /// Leaves the invite screen of an open invite that is no longer an invite. The room list is
     /// filtered (scope, category, text), so missing from it proves nothing: this acts only when
-    /// the invite screen's own accept or decline was answered, or when the spaces list (not
+    /// the invite screen's own decline was answered, or when the spaces list (not
     /// filtered) shows a space joined or gone. A space the spaces list still shows as invited is
     /// waited for, as the two lists update on their own. A joined space becomes the selected
     /// space (joined spaces are not in the room list). Called on every diff of the room list
@@ -314,7 +314,7 @@ impl App {
                     .spaces
                     .update(screens::spaces::Message::SelectSpace(id));
             }
-            None if is_space || self.room.invite_answered() => self.room.close(),
+            None if is_space || self.room.invite_declined() => self.room.close(),
             None => {}
         }
     }

@@ -114,6 +114,8 @@ impl App {
                 self.shell.on_event(&event);
                 self.room_list.on_event(&event);
                 let room = self.room.on_event(&event).map(Message::Room);
+                // A decline answered after the room list dropped the row closes the invite.
+                self.settle_open_invite();
                 if matches!(event, Event::Rooms(RoomsEvt::PinnedEvents { .. })) {
                     self.thread.set_pinned(self.room.pinned().clone());
                 }

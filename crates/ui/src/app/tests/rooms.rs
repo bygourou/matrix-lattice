@@ -608,26 +608,89 @@ fn app_on_a_room_invite() -> App {
     app
 }
 
-#[test]
-fn declined_room_invite_closes_the_invite_once_the_decline_is_answered() {
-    let mut app = app_on_a_room_invite();
-    let _ = app.room.update(screens::room::Message::Invite(
-        screens::room::InviteMessage::Decline,
-    ));
-    let request = app
-        .room
+/// Clicks Decline or Accept in the open invite view and returns the request sent.
+fn click_invite(app: &mut App, message: screens::room::InviteMessage) -> RequestId {
+    let _ = app.room.update(screens::room::Message::Invite(message));
+    app.room
         .take_outbox()
         .into_iter()
         .find_map(|command| match command {
-            Command::Rooms(RoomsCmd::DeclineInvite { request, .. }) => Some(request),
+            Command::Rooms(RoomsCmd::DeclineInvite { request, .. })
+            | Command::Rooms(RoomsCmd::AcceptInvite { request, .. }) => Some(request),
             _ => None,
         })
-        .expect("the decline is sent");
+        .expect("the answer is sent")
+}
+
+#[test]
+fn declined_room_invite_closes_the_invite_once_the_decline_is_answered() {
+    let mut app = app_on_a_room_invite();
+    let request = click_invite(&mut app, screens::room::InviteMessage::Decline);
     let _ = app.update(core_event(Event::Rooms(RoomsEvt::ActionDone { request })));
 
     room_list_drops_the_space(&mut app);
 
     assert!(app.room.current().is_none());
+}
+
+#[test]
+fn declined_room_invite_closes_when_the_list_diff_came_before_the_answer() {
+    let mut app = app_on_a_room_invite();
+    let request = click_invite(&mut app, screens::room::InviteMessage::Decline);
+
+    room_list_drops_the_space(&mut app);
+    assert!(app.room.current().is_some());
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::ActionDone { request })));
+
+    assert!(app.room.current().is_none());
+}
+
+/// The room list holds the room as joined.
+fn room_list_joins_the_room(app: &mut App) {
+    let joined = room_summary("!dm:lattice.test", Membership::Joined);
+    let _ = app.update(room_list_diff(ListDiff::Reset(vec![joined])));
+}
+
+#[test]
+fn accepted_room_invite_opens_the_joined_room_answer_first() {
+    let mut app = app_on_a_room_invite();
+    let request = click_invite(&mut app, screens::room::InviteMessage::Accept);
+
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::ActionDone { request })));
+    assert!(app.room.open_invite().is_some());
+    room_list_joins_the_room(&mut app);
+
+    assert_eq!(
+        app.room.current().map(RoomId::as_str),
+        Some("!dm:lattice.test")
+    );
+    assert!(app.room.open_invite().is_none());
+}
+
+#[test]
+fn accepted_room_invite_opens_the_joined_room_list_diff_first() {
+    let mut app = app_on_a_room_invite();
+    let request = click_invite(&mut app, screens::room::InviteMessage::Accept);
+
+    room_list_joins_the_room(&mut app);
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::ActionDone { request })));
+
+    assert_eq!(
+        app.room.current().map(RoomId::as_str),
+        Some("!dm:lattice.test")
+    );
+    assert!(app.room.open_invite().is_none());
+}
+
+#[test]
+fn accepted_room_invite_stays_open_when_the_filter_drops_the_row() {
+    let mut app = app_on_a_room_invite();
+    let request = click_invite(&mut app, screens::room::InviteMessage::Accept);
+
+    room_list_drops_the_space(&mut app);
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::ActionDone { request })));
+
+    assert!(app.room.current().is_some());
 }
 
 #[test]
