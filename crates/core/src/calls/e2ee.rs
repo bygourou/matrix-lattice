@@ -21,7 +21,7 @@ use livekit::e2ee::E2eeOptions;
 #[cfg(feature = "calls")]
 use livekit::e2ee::EncryptionType;
 #[cfg(feature = "calls")]
-use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
+use livekit::e2ee::key_provider::{KeyDerivationAlgorithm, KeyProvider, KeyProviderOptions};
 #[cfg(feature = "calls")]
 use livekit::e2ee::manager::E2eeManager;
 #[cfg(feature = "calls")]
@@ -54,8 +54,8 @@ use super::CallsError;
 pub(crate) const KEY_EVENT_TYPE: &str = "io.element.call.encryption_keys";
 /// The size of a call key, in bytes.
 const KEY_LENGTH: usize = 16;
-/// The number of key indexes: an index runs from 0 to this size minus one.
-const KEY_RING_SIZE: i32 = 16;
+/// The number of key indexes: an index runs from 0 to this size minus one. Element Call keeps 256.
+const KEY_RING_SIZE: i32 = 256;
 /// After a rotation, the own frames switch to the new key this long after it is sent, so the others
 /// have it first.
 #[cfg(feature = "calls")]
@@ -205,6 +205,20 @@ pub(crate) struct CallKeys {
     switch: StdMutex<Option<JoinHandle<()>>>,
 }
 
+/// The frame-key settings of Element Call's key provider (`MatrixKeyProvider`: keys imported as
+/// HKDF material, `ratchetWindowSize: 10`, `keyringSize: 256`). Every client of a call must derive
+/// the frame keys the same way, or the others cannot decrypt our media nor we theirs: LiveKit's
+/// default (PBKDF2, 16 keys) does not interoperate with Element Call.
+#[cfg(feature = "calls")]
+fn provider_options() -> KeyProviderOptions {
+    KeyProviderOptions {
+        ratchet_window_size: 10,
+        key_ring_size: KEY_RING_SIZE,
+        key_derivation_algorithm: KeyDerivationAlgorithm::HKDF,
+        ..KeyProviderOptions::default()
+    }
+}
+
 #[cfg(feature = "calls")]
 impl CallKeys {
     /// The keys of a call in `room_id`, joined as `identity`. The own key is made and installed at
@@ -217,7 +231,7 @@ impl CallKeys {
         let (_, device) =
             identity_parts(&identity).ok_or_else(|| CallsError::InvalidId(identity.clone()))?;
         let key = new_key()?;
-        let provider = KeyProvider::new(KeyProviderOptions::default());
+        let provider = KeyProvider::new(provider_options());
         if !provider.set_key(
             &ParticipantIdentity::from(identity.as_str()),
             0,
@@ -360,16 +374,18 @@ impl CallKeys {
             return;
         }
         let Ok(event) = raw.deserialize_as_unchecked::<KeyEvent>() else {
-            debug!("cannot read a call key event");
+            warn!("cannot read a call key event");
             return;
         };
         let Some((identity, index, key)) = accept(&event.content, &event.sender, &self.room_id)
         else {
-            debug!("ignored a call key event");
+            warn!(sender = %event.sender, "ignored a call key event");
             return;
         };
-        if !self.install(&identity, index, &key) {
-            debug!("the key provider refused a call key");
+        if self.install(&identity, index, &key) {
+            debug!(%identity, index, "installed a call key");
+        } else {
+            warn!(%identity, index, "the key provider refused a call key");
         }
     }
 
@@ -546,6 +562,26 @@ mod tests {
         assert!(accept(&short, &sender(), &room()).is_none());
         let long = payload(BOB, "DEV", ROOM, 0, &[1u8; KEY_LENGTH + 1]);
         assert!(accept(&long, &sender(), &room()).is_none());
+    }
+
+    #[test]
+    fn accept_takes_element_call_key_indexes_up_to_255() {
+        let last = payload(BOB, "DEV", ROOM, 255, &[1u8; KEY_LENGTH]);
+        assert!(accept(&last, &sender(), &room()).is_some());
+        assert_eq!(next_index(255), 0);
+    }
+
+    #[cfg(feature = "calls")]
+    #[test]
+    fn frame_keys_are_derived_as_element_call_does() {
+        let options = provider_options();
+        assert!(matches!(
+            options.key_derivation_algorithm,
+            KeyDerivationAlgorithm::HKDF
+        ));
+        assert_eq!(options.key_ring_size, 256);
+        assert_eq!(options.ratchet_window_size, 10);
+        assert_eq!(options.ratchet_salt, b"LKFrameEncryptionKey".to_vec());
     }
 
     #[test]
