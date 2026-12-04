@@ -114,16 +114,15 @@ pub fn rooms(query: &str, rooms: &[RoomSummary]) -> Vec<Item> {
         .collect()
 }
 
-/// The row of a room: its ID is inserted, its name is the label.
+/// The row of a room: its ID is inserted, its name is the label. No detail: the ID is not shown,
+/// and the contract has no canonical alias to show in its place.
 fn room_item(room: &RoomSummary) -> Item {
     let id = room.id.as_str();
-    Item::new(id, room.name.as_str())
-        .with_detail(id)
-        .with_leading(Leading::Avatar {
-            id: id.to_owned(),
-            name: Some(room.name.clone()),
-            mxc: room.avatar.clone(),
-        })
+    Item::new(id, room.name.as_str()).with_leading(Leading::Avatar {
+        id: id.to_owned(),
+        name: Some(room.name.clone()),
+        mxc: room.avatar.clone(),
+    })
 }
 
 /// The commands `/` offers that start with `query`, in element-web's order, each with its
@@ -282,6 +281,11 @@ mod tests {
         assert_eq!(items.len(), 1, "a left room is not offered");
         assert_eq!(items[0].label, "General");
         assert_eq!(items[0].text, "!general:example.org");
+        assert!(
+            items[0].detail.is_empty(),
+            "the ID is not shown: {:?}",
+            items[0].detail
+        );
         assert!(rooms_items("zzz", &rooms).is_empty());
     }
 
