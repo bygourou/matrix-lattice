@@ -423,8 +423,9 @@ pub fn default_languages(available: &[String], locale: Option<&str>) -> Vec<Stri
 }
 
 /// The dictionary tags to use for the user's `locales` (in order of preference) among
-/// `available`: one tag per locale (see [`default_languages`]), without repeats; `en_US` (or
-/// `en-US`) when none matches and it is installed; else none.
+/// `available`: one tag per locale (see [`default_languages`]), without repeats. When no locale
+/// matches, the fallback of [`fallback_language`] is used (logged at info); none when nothing is
+/// installed.
 pub fn default_languages_for(available: &[String], locales: &[String]) -> Vec<String> {
     let mut picked: Vec<String> = Vec::new();
     for locale in locales {
@@ -435,9 +436,25 @@ pub fn default_languages_for(available: &[String], locales: &[String]) -> Vec<St
         }
     }
     if picked.is_empty() {
-        picked.extend(available.iter().find(|tag| same_tag(tag, "en_US")).cloned());
+        match fallback_language(available) {
+            Some(tag) => {
+                tracing::info!(%tag, "no spellcheck dictionary for the system languages: using this one");
+                picked.push(tag.clone());
+            }
+            None => tracing::info!("no spellcheck dictionary is installed"),
+        }
     }
     picked
+}
+
+/// The dictionary to use when no system language has one: `en_US`, else the first `en_*`, else
+/// the first installed (`available` is sorted). `None` when nothing is installed.
+fn fallback_language(available: &[String]) -> Option<&String> {
+    available
+        .iter()
+        .find(|tag| same_tag(tag, "en_US"))
+        .or_else(|| available.iter().find(|tag| language_part(tag) == "en"))
+        .or_else(|| available.first())
 }
 
 /// The handle the app uses: check the composer, suggest replacements, change the languages.
@@ -666,8 +683,51 @@ mod tests {
         assert_eq!(default_languages(&available, Some("it_IT")), ["en_US"]);
         assert_eq!(default_languages(&available, None), ["en_US"]);
         assert_eq!(default_languages(&available, Some("de")), ["de_DE"]);
+        // No en_US and no system language installed: the first installed dictionary.
         let without_en = vec!["de_DE".to_owned()];
-        assert!(default_languages(&without_en, None).is_empty());
+        assert_eq!(default_languages(&without_en, None), ["de_DE"]);
+    }
+
+    #[test]
+    fn default_languages_falls_back_to_any_installed_dictionary()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        for tag in ["ru_RU", "de_DE", "it_IT"] {
+            fs::write(dir.path().join(format!("{tag}.dic")), DIC)?;
+            fs::write(dir.path().join(format!("{tag}.aff")), AFF)?;
+        }
+        let source = SystemDictionaries::with_dirs(vec![dir.path().to_path_buf()]);
+        let available = source.available();
+        // Nothing for fr_FR and no en_*: the first installed tag, in sorted order.
+        assert_eq!(
+            default_languages_for(&available, &["fr_FR".to_owned()]),
+            ["de_DE"]
+        );
+        // Same language first, then en_* over other languages.
+        assert_eq!(
+            default_languages_for(&available, &["it-CH".to_owned()]),
+            ["it_IT"]
+        );
+        fs::write(dir.path().join("en_GB.dic"), DIC)?;
+        fs::write(dir.path().join("en_GB.aff"), AFF)?;
+        let available = source.available();
+        assert_eq!(
+            default_languages_for(&available, &["fr_FR".to_owned()]),
+            ["en_GB"]
+        );
+        // en_US, once installed, wins over the other en_*.
+        fs::write(dir.path().join("en_US.dic"), DIC)?;
+        fs::write(dir.path().join("en_US.aff"), AFF)?;
+        let available = source.available();
+        assert_eq!(
+            default_languages_for(&available, &["fr_FR".to_owned()]),
+            ["en_US"]
+        );
+        // Nothing installed at all: no language, and no error.
+        let empty = tempfile::tempdir()?;
+        let none = SystemDictionaries::with_dirs(vec![empty.path().to_path_buf()]);
+        assert!(default_languages_for(&none.available(), &["fr_FR".to_owned()]).is_empty());
+        Ok(())
     }
 
     #[test]
