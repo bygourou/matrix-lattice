@@ -696,3 +696,26 @@ fn server_name_is_after_the_colon() {
     );
     assert_eq!(server_name(&RoomId::from("!nocolon")), None);
 }
+
+#[test]
+fn selecting_an_invited_space_goes_home_and_opens_the_invite() {
+    let mut state = joined_state();
+    let mut invite = space("!inv:x", &[]);
+    invite.invited = true;
+    state.on_spaces(ListDiff::Reset(vec![space("!a:x", &[]), invite]));
+    let _ = state.update(Message::SelectSpace(RoomId::from("!a:x")));
+    let _ = state.take_outbox();
+
+    let _ = state.update(Message::SelectSpace(RoomId::from("!inv:x")));
+
+    assert_eq!(
+        state.scope(),
+        &SpaceScope::Home {
+            show_all_rooms: false
+        }
+    );
+    assert_eq!(
+        state.take_intents(),
+        vec![Intent::OpenRoom(RoomId::from("!inv:x"))]
+    );
+}

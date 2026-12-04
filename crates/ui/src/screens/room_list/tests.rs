@@ -952,6 +952,7 @@ fn space(id: &str) -> lattice_core::api::rooms::SpaceSummary {
         unread_count: 0,
         highlight_count: 0,
         order: None,
+        invited: false,
     }
 }
 
