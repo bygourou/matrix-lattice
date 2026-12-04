@@ -39,7 +39,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "long" => fixtures::long_rooms(),
         _ => fixtures::rooms(),
     };
-    state.open(&rooms);
+    state.open(&rooms, &[]);
     let query = match fixture {
         "rooms" => "design",
         "people_and_public" | "opening" | "error" => "al",
