@@ -25,7 +25,7 @@ use crate::calls::membership::now_ms;
 use crate::calls::{CallsError, known_room};
 use crate::ctx::CoreCtx;
 
-use super::event::{CallEvent, HangupReason, parse};
+use super::event::{CallEvent, HangupReason, StreamMute, parse};
 use super::glue::{Command, LegacyError, RoomOutbox, Runner, Schedule, drive, elapsed_ms};
 use super::machine::{EndReason, Input, Machine, State};
 use super::media::{CameraPlan, LegacyPeer, MediaPlan};
@@ -182,6 +182,7 @@ impl LegacyCalls {
         };
         let started = Instant::now();
         let media = self.media_for(video);
+        let mic_muted = media.mic_muted;
         let (tx, commands) = mpsc::unbounded_channel();
         let (states_tx, states) = watch::channel(State::Idle);
         let (peer_media, audio_available) =
@@ -195,11 +196,15 @@ impl LegacyCalls {
                     );
                 }
             };
-        let camera_available = peer_media.has_camera();
+        let start = Start {
+            audio_available,
+            camera_available: peer_media.has_camera(),
+            mic_muted,
+        };
         let mut runner = Runner::new(
             Machine::new(me, new_id()),
             peer_media,
-            RoomOutbox::new(room.clone(), states_tx),
+            RoomOutbox::new(room.clone(), states_tx, start.mute()),
         );
         let call_id = new_id();
         let timers = match runner
@@ -239,14 +244,14 @@ impl LegacyCalls {
             &self.active,
             room_id.clone(),
             base.clone(),
-            (audio_available, camera_available),
+            start,
             launch,
         );
         let vm = base.vm(LegacyCallState::Inviting);
         *active = Some(call);
         ctx.emit(Event::Calls(CallsEvt::LocalMedia {
             room: room_id.clone(),
-            media: local_media(audio_available, false, camera_available),
+            media: start.vm(),
         }));
         ctx.emit(Event::Calls(CallsEvt::LegacyCall {
             request: Some(request),
@@ -434,6 +439,7 @@ impl LegacyCalls {
         let video = offer.sdp.contains("m=video");
         let started = Instant::now();
         let media = self.media_for(video);
+        let mic_muted = media.mic_muted;
         let peer = timeline.sender.clone();
         let (tx, commands) = mpsc::unbounded_channel();
         let (states_tx, states) = watch::channel(State::Idle);
@@ -445,11 +451,15 @@ impl LegacyCalls {
                     return;
                 }
             };
-        let camera_available = peer_media.has_camera();
+        let start = Start {
+            audio_available,
+            camera_available: peer_media.has_camera(),
+            mic_muted,
+        };
         let mut runner = Runner::new(
             Machine::new(me, new_id()),
             peer_media,
-            RoomOutbox::new(room.clone(), states_tx),
+            RoomOutbox::new(room.clone(), states_tx, start.mute()),
         );
         let timers = match runner
             .input(elapsed_ms(started), Input::Remote(timeline.call.clone()))
@@ -480,28 +490,46 @@ impl LegacyCalls {
         };
         ctx.emit(Event::Calls(CallsEvt::LocalMedia {
             room: room_id.clone(),
-            media: local_media(audio_available, false, camera_available),
+            media: start.vm(),
         }));
-        *active = Some(launch_call(
-            ctx,
-            &self.active,
-            room_id,
-            base,
-            (audio_available, camera_available),
-            launch,
-        ));
+        *active = Some(launch_call(ctx, &self.active, room_id, base, start, launch));
+    }
+}
+
+/// The local media a call starts with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Start {
+    /// Whether the call has a microphone to send with.
+    audio_available: bool,
+    /// Whether the call has a camera track; the camera starts on when it has one.
+    camera_available: bool,
+    /// Whether the microphone starts muted.
+    mic_muted: bool,
+}
+
+impl Start {
+    /// The mute state the invite or the answer says, until the user changes it.
+    fn mute(self) -> StreamMute {
+        StreamMute {
+            audio_muted: self.mic_muted,
+            video_muted: !self.camera_available,
+        }
+    }
+
+    /// The local media of the call as it starts.
+    fn vm(self) -> LocalMediaVm {
+        local_media(self.audio_available, self.mic_muted, self.camera_available)
     }
 }
 
 /// Starts the driver of a call and its watcher, which reports the call's states to the UI and
-/// clears the call of this device when it ends. `media` is whether the call has a microphone and a
-/// camera track.
+/// clears the call of this device when it ends. `start` is the local media the call starts with.
 fn launch_call(
     ctx: &CoreCtx,
     current: &Arc<Current>,
     room: RoomId,
     base: Base,
-    (audio_available, camera_available): (bool, bool),
+    start: Start,
     launch: Launch,
 ) -> Active {
     let Launch {
@@ -540,10 +568,10 @@ fn launch_call(
     Active {
         room,
         base,
-        audio_available,
-        camera_available,
-        mic_muted: false,
-        camera_on: camera_available,
+        audio_available: start.audio_available,
+        camera_available: start.camera_available,
+        mic_muted: start.mic_muted,
+        camera_on: start.camera_available,
         commands: tx,
     }
 }
@@ -707,10 +735,11 @@ mod tests {
     use serde_json::json;
     use tokio::sync::mpsc;
 
+    use super::super::event::StreamMute;
     use super::super::event::{CallEvent, Candidate, HangupReason, Sdp, Version};
     use super::super::glue::{Command, LegacyError, Outbox, Peer, Runner, drive};
     use super::super::machine::{Input, Machine, State};
-    use super::{call_state, end_reason, read};
+    use super::{Start, call_state, end_reason, read};
     use crate::api::calls::{LegacyCallState, LegacyEndReason};
 
     /// A peer that does nothing: the wiring is under test, not the media.
@@ -788,6 +817,31 @@ mod tests {
             Vec::new(),
         ));
         (commands_tx, report_rx)
+    }
+
+    #[test]
+    fn start_mute_follows_the_initial_microphone_and_camera() {
+        let voice_muted = Start {
+            audio_available: true,
+            camera_available: false,
+            mic_muted: true,
+        };
+        assert_eq!(
+            voice_muted.mute(),
+            StreamMute {
+                audio_muted: true,
+                video_muted: true,
+            }
+        );
+        let vm = voice_muted.vm();
+        assert!(vm.mic_muted && !vm.camera_on);
+        let video = Start {
+            audio_available: true,
+            camera_available: true,
+            mic_muted: false,
+        };
+        assert_eq!(video.mute(), StreamMute::default());
+        assert!(video.vm().camera_on);
     }
 
     /// The next report, or a panic after 5 s.

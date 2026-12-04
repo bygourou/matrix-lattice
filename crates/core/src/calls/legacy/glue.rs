@@ -15,7 +15,7 @@ use thiserror::Error;
 use tokio::sync::{mpsc, watch};
 use tracing::warn;
 
-use super::event::{CallEvent, Candidate, Sdp, to_wire};
+use super::event::{CallEvent, Candidate, Sdp, StreamMute, to_wire};
 use super::machine::{Effect, Input, Machine, State, Timer};
 
 /// What the glue can fail with. Any of them ends the media of the call.
@@ -86,6 +86,8 @@ pub trait Outbox: Send {
     fn send(&mut self, event: CallEvent) -> impl Future<Output = Result<(), LegacyError>> + Send;
     /// The call state changed to `state`.
     fn state(&mut self, state: &State);
+    /// Our mute state is now `mute`: the invite or answer sent from now on says it.
+    fn set_stream_mute(&mut self, _mute: StreamMute) {}
 }
 
 /// Runs one call: the machine, its peer and its outbox. One runner per call.
@@ -160,12 +162,16 @@ impl<P: Peer, O: Outbox> Runner<P, O> {
     }
 
     /// Tells the peer our mute state. Nothing is sent before the call is answered, nor to a
-    /// version 0 peer (it has no such event).
+    /// version 0 peer (it has no such event); the answer still to come carries the state then.
     pub async fn send_stream_metadata(
         &mut self,
         audio_muted: bool,
         video_muted: bool,
     ) -> Result<(), LegacyError> {
+        self.outbox.set_stream_mute(StreamMute {
+            audio_muted,
+            video_muted,
+        });
         match self.machine.stream_metadata(audio_muted, video_muted) {
             Some(event) => self.outbox.send(event).await,
             None => Ok(()),
@@ -300,18 +306,22 @@ pub(crate) fn elapsed_ms(started: Instant) -> u64 {
 pub struct RoomOutbox {
     room: Room,
     states: watch::Sender<State>,
+    /// Our mute state, for the stream metadata of the invite or the answer.
+    mute: StreamMute,
 }
 
 impl RoomOutbox {
-    /// An outbox that sends to `room` and publishes the state on `states`.
-    pub fn new(room: Room, states: watch::Sender<State>) -> Self {
-        Self { room, states }
+    /// An outbox that sends to `room` and publishes the state on `states`. The call starts muted as
+    /// `mute` says.
+    pub fn new(room: Room, states: watch::Sender<State>, mute: StreamMute) -> Self {
+        Self { room, states, mute }
     }
 }
 
 impl Outbox for RoomOutbox {
     async fn send(&mut self, event: CallEvent) -> Result<(), LegacyError> {
-        let content = to_wire(&event).map_err(|err| LegacyError::Send(err.to_string()))?;
+        let content =
+            to_wire(&event, self.mute).map_err(|err| LegacyError::Send(err.to_string()))?;
         self.room
             .send_raw(event_type(&event), content)
             .await
@@ -321,6 +331,10 @@ impl Outbox for RoomOutbox {
 
     fn state(&mut self, state: &State) {
         self.states.send_replace(state.clone());
+    }
+
+    fn set_stream_mute(&mut self, mute: StreamMute) {
+        self.mute = mute;
     }
 }
 
@@ -344,7 +358,9 @@ mod tests {
 
     use matrix_sdk::ruma::{OwnedUserId, OwnedVoipId, UInt};
 
-    use super::super::event::{CallEvent as Event, Candidate, HangupReason, Sdp, Version};
+    use super::super::event::{
+        CallEvent as Event, Candidate, HangupReason, Sdp, StreamMute, Version,
+    };
     use super::super::machine::{Input, Machine, State};
     use super::{Command, LegacyError, Outbox, Peer, Runner, event_type, step};
 
@@ -417,9 +433,11 @@ mod tests {
         }
     }
 
-    /// An outbox that records the events by room type and the states by name.
+    /// An outbox that records the events by room type and the states by name, and keeps the mute
+    /// state the runner gave it.
     struct FakeOutbox {
         log: Log,
+        mute: StreamMute,
     }
 
     impl Outbox for FakeOutbox {
@@ -439,6 +457,10 @@ mod tests {
             };
             self.log.push(format!("state {name}"));
         }
+
+        fn set_stream_mute(&mut self, mute: StreamMute) {
+            self.mute = mute;
+        }
     }
 
     fn runner(fail_remote: bool) -> (Runner<FakePeer, FakeOutbox>, Log) {
@@ -448,7 +470,10 @@ mod tests {
             log: log.clone(),
             fail_remote,
         };
-        let outbox = FakeOutbox { log: log.clone() };
+        let outbox = FakeOutbox {
+            log: log.clone(),
+            mute: StreamMute::default(),
+        };
         (Runner::new(machine, peer, outbox), log)
     }
 
@@ -629,6 +654,38 @@ mod tests {
             .await
             .expect("answered");
         assert_eq!(log.entries(), ["send m.call.sdp_stream_metadata_changed"]);
+    }
+
+    #[tokio::test]
+    async fn mute_state_set_while_ringing_reaches_the_answer() {
+        let (mut runner, log) = runner(false);
+        runner
+            .input(0, Input::Remote(invite("c-1", "PEER", "remote-offer")))
+            .await
+            .expect("invite");
+        step(
+            &mut runner,
+            5,
+            Command::SendStreamMetadata {
+                audio_muted: true,
+                video_muted: true,
+            },
+        )
+        .await;
+        assert_eq!(
+            runner.outbox.mute,
+            StreamMute {
+                audio_muted: true,
+                video_muted: true,
+            }
+        );
+        log.0.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        runner.answer(10).await.expect("answer");
+        assert!(log.entries().contains(&"send m.call.answer".to_owned()));
+        assert!(
+            !log.entries()
+                .contains(&"send m.call.sdp_stream_metadata_changed".to_owned())
+        );
     }
 
     #[tokio::test]
