@@ -529,13 +529,17 @@ fn space_row<'a>(
         selected,
         Message::SelectSpace(space.id.clone()),
     );
-    let label = streamer::name(&space.name).into_owned();
+    let mut label = streamer::name(&space.name).into_owned();
+    if space.invited {
+        label = format!("{label} ({})", t!("w6-room-list-invited"));
+    }
     let tile = accessible::labelled(tile, &label);
     let tile = tooltip::tooltip(tile, &label, Position::Right);
     let content = lane_row(tile, lane, badge_for(space), chevron(&row));
 
     let open = menu_for(state, Some(&space.id));
-    let items = if open.is_some() {
+    // An invite has no menu: its actions are Accept / Decline in the room view.
+    let items = if open.is_some() && !space.invited {
         space_menu(&space.id, place)
     } else {
         Menu::new(Vec::new())
@@ -675,10 +679,12 @@ fn badge_layer<'a>(
         .into()
 }
 
-/// The badge of a space: the highlight count when there are mentions, else the unread count,
-/// else none.
+/// The badge of a space: a dot for an invite, else the highlight count when there are mentions,
+/// else the unread count, else none.
 fn badge_for(space: &SpaceSummary) -> Option<Element<'_, Message>> {
-    if space.highlight_count > 0 {
+    if space.invited {
+        Some(badge::dot(Kind::Highlight))
+    } else if space.highlight_count > 0 {
         Some(badge::badge(count(space.highlight_count), Kind::Mention))
     } else if space.unread_count > 0 {
         Some(badge::badge(count(space.unread_count), Kind::Highlight))
@@ -844,6 +850,7 @@ mod tests {
             unread_count: 0,
             highlight_count: 0,
             order: None,
+            invited: false,
         }
     }
 

@@ -231,6 +231,13 @@ impl State {
                 let home = self.home_scope();
                 self.set_scope(home);
             }
+            Message::SelectSpace(space) if self.is_invited(&space) => {
+                // An invite has no rooms to show: the room list scope goes home, where the
+                // invite is listed, and the app opens it with its Accept / Decline buttons.
+                let home = self.home_scope();
+                self.set_scope(home);
+                self.intents.push(Intent::OpenRoom(space));
+            }
             Message::SelectSpace(space) => self.set_scope(SpaceScope::Space(space)),
             Message::ToggleExpand(space) => {
                 if !self.expanded.remove(&space) {

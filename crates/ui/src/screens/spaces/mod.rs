@@ -607,6 +607,14 @@ impl State {
     }
 
     /// Sends the scope to the core, unless it is the one shown already.
+    /// Whether `space` is a pending invite, not a joined space.
+    fn is_invited(&self, space: &RoomId) -> bool {
+        self.index
+            .get(space)
+            .and_then(|at| self.spaces.get(*at))
+            .is_some_and(|space| space.invited)
+    }
+
     fn set_scope(&mut self, scope: SpaceScope) {
         if self.scope == scope {
             return;
