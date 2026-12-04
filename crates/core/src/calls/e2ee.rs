@@ -12,6 +12,10 @@
 #[cfg(feature = "calls")]
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "calls")]
+use std::future::Future;
+#[cfg(feature = "calls")]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "calls")]
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError, Weak};
 #[cfg(feature = "calls")]
 use std::time::Duration;
@@ -26,6 +30,10 @@ use livekit::e2ee::key_provider::{KeyDerivationAlgorithm, KeyProvider, KeyProvid
 use livekit::e2ee::manager::E2eeManager;
 #[cfg(feature = "calls")]
 use livekit::id::ParticipantIdentity;
+#[cfg(feature = "calls")]
+use livekit::prelude::RemoteTrackPublication;
+#[cfg(feature = "calls")]
+use livekit::webrtc::native::frame_cryptor::EncryptionState;
 #[cfg(feature = "calls")]
 use matrix_sdk::Client;
 #[cfg(feature = "calls")]
@@ -45,7 +53,7 @@ use std::fmt;
 #[cfg(feature = "calls")]
 use tokio::task::JoinHandle;
 #[cfg(feature = "calls")]
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 #[cfg(feature = "calls")]
 use super::CallsError;
@@ -60,6 +68,68 @@ const KEY_RING_SIZE: i32 = 256;
 /// have it first.
 #[cfg(feature = "calls")]
 const SWITCH_DELAY: Duration = Duration::from_secs(5);
+/// The waits before each new attempt to send the own key to the devices that did not get it. The
+/// first attempt goes at once; a device still without the key after the last one is given up.
+#[cfg(feature = "calls")]
+const RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(10),
+];
+
+/// A device of a call member (its user and device ID).
+#[cfg(feature = "calls")]
+pub(crate) type MemberDevice = (OwnedUserId, OwnedDeviceId);
+
+/// Why a device did not get the own key.
+#[cfg(feature = "calls")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Miss {
+    /// The device is not in its user's device list, even after a key query: nothing can be
+    /// encrypted for it.
+    Unknown,
+    /// The device is known, but no Olm session could be made with it (no one-time key, a
+    /// blacklisted device) or the `/sendToDevice` request failed.
+    NotDelivered,
+    /// The whole send failed before any device was served (the store or the network).
+    SendError,
+}
+
+#[cfg(feature = "calls")]
+impl fmt::Display for Miss {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Unknown => "unknown device, not in its user's device list after a key query",
+            Self::NotDelivered => {
+                "known device, but no Olm session could be made or the to-device send failed"
+            }
+            Self::SendError => "the send failed",
+        })
+    }
+}
+
+/// Runs `attempt` on `pending`, then again on what it returns after each of `delays`, until
+/// nothing is left. Returns what is left after the last attempt.
+#[cfg(feature = "calls")]
+pub(crate) async fn retry_with_backoff<T, F, Fut>(
+    delays: &[Duration],
+    pending: Vec<T>,
+    mut attempt: F,
+) -> Vec<T>
+where
+    F: FnMut(Vec<T>) -> Fut,
+    Fut: Future<Output = Vec<T>>,
+{
+    let mut pending = attempt(pending).await;
+    for delay in delays {
+        if pending.is_empty() {
+            break;
+        }
+        tokio::time::sleep(*delay).await;
+        pending = attempt(pending).await;
+    }
+    pending
+}
 
 /// One key of a call: its index in the key ring, and the key in base64.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -203,6 +273,8 @@ pub(crate) struct CallKeys {
     recipients: StdMutex<BTreeSet<(OwnedUserId, OwnedDeviceId)>>,
     /// The delayed key switch of the last rotation.
     switch: StdMutex<Option<JoinHandle<()>>>,
+    /// Set when the call ends: the pending key sends stop retrying.
+    stopped: AtomicBool,
 }
 
 /// The frame-key settings of Element Call's key provider (`MatrixKeyProvider`: keys imported as
@@ -250,6 +322,7 @@ impl CallKeys {
             own: StdMutex::new((0, key)),
             recipients: StdMutex::new(BTreeSet::new()),
             switch: StdMutex::new(None),
+            stopped: AtomicBool::new(false),
         })
     }
 
@@ -307,18 +380,25 @@ impl CallKeys {
     }
 
     /// Sends the own key, at its current index, to `recipients` as an Olm-encrypted to-device
-    /// message. A failure is logged: the call goes on without it.
-    pub(crate) async fn send_own_to(&self, recipients: &[(OwnedUserId, OwnedDeviceId)]) {
+    /// message. The device lists of the recipients' users are queried first when one of their
+    /// devices is not known yet (the SDK only encrypts for devices in its store). Returns the
+    /// devices that did not get the key, each with the reason, also logged at warn.
+    pub(crate) async fn send_own_to(
+        &self,
+        recipients: &[MemberDevice],
+    ) -> Vec<(MemberDevice, Miss)> {
         if recipients.is_empty() {
-            return;
+            return Vec::new();
         }
         let content = match self.payload_content() {
             Ok(content) => content,
             Err(err) => {
+                // Building the payload fails the same way every time: no retry.
                 warn!("cannot build the call key: {err}");
-                return;
+                return Vec::new();
             }
         };
+        self.refresh_devices(recipients).await;
         let mut devices: BTreeMap<OwnedUserId, Vec<DeviceIdOrAllDevices>> = BTreeMap::new();
         for (user, device) in recipients {
             devices
@@ -327,30 +407,118 @@ impl CallKeys {
                 .push(DeviceIdOrAllDevices::DeviceId(device.clone()));
         }
         let event_type = ToDeviceEventType::from(KEY_EVENT_TYPE);
-        match self
+        let failed = match self
             .client
             .send_encrypted_to_device(&event_type, devices, content)
             .await
         {
-            Ok(failed) => {
-                let count: usize = failed.values().map(Vec::len).sum();
-                if count > 0 {
-                    warn!("{count} device(s) did not get the call key");
+            Ok(failed) => failed,
+            Err(err) => {
+                warn!(
+                    devices = recipients.len(),
+                    "cannot send the call key: {err}"
+                );
+                return recipients
+                    .iter()
+                    .map(|device| (device.clone(), Miss::SendError))
+                    .collect();
+            }
+        };
+        let mut missed = Vec::new();
+        for (user, device_ids) in failed {
+            for device in device_ids {
+                let reason = self.miss_reason(&user, &device).await;
+                warn!(%user, %device, %reason, "a device did not get the call key");
+                missed.push(((user.clone(), device), reason));
+            }
+        }
+        missed
+    }
+
+    /// Makes sure the devices of `recipients` are in the crypto store: for each user with a device
+    /// the store does not know, the user's device list is queried from the homeserver now. A user
+    /// that is tracked gets its list refreshed by the sync too, but only after the sync loop runs
+    /// its key query; a user that is not tracked never gets it.
+    async fn refresh_devices(&self, recipients: &[MemberDevice]) {
+        let encryption = self.client.encryption();
+        let mut users: BTreeSet<&OwnedUserId> = BTreeSet::new();
+        for (user, device) in recipients {
+            if users.contains(user) {
+                continue;
+            }
+            match encryption.get_device(user, device).await {
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    users.insert(user);
+                }
+                Err(err) => {
+                    debug!(%user, %device, "cannot read the device from the store: {err}");
+                    users.insert(user);
                 }
             }
-            Err(err) => warn!("cannot send the call key: {err}"),
+        }
+        if users.is_empty() {
+            return;
+        }
+        let tracked = encryption.tracked_users().await.unwrap_or_default();
+        for user in users {
+            info!(
+                %user,
+                tracked = tracked.contains(user),
+                "a call key recipient has an unknown device: querying its device list"
+            );
+            if let Err(err) = encryption.request_user_identity(user).await {
+                warn!(%user, "cannot query the device list: {err}");
+            }
         }
     }
 
+    /// Why `device` of `user` did not get the own key: unknown to the store, or known.
+    async fn miss_reason(&self, user: &UserId, device: &DeviceId) -> Miss {
+        match self.client.encryption().get_device(user, device).await {
+            Ok(Some(_)) => Miss::NotDelivered,
+            Ok(None) | Err(_) => Miss::Unknown,
+        }
+    }
+
+    /// The devices of `devices` that still get the own key: none once the call ended, and only
+    /// the current recipients (a device that left is dropped).
+    pub(crate) fn still_wanted(&self, devices: Vec<MemberDevice>) -> Vec<MemberDevice> {
+        if self.stopped.load(Ordering::Acquire) {
+            return Vec::new();
+        }
+        let recipients = lock(&self.recipients);
+        devices
+            .into_iter()
+            .filter(|device| recipients.contains(device))
+            .collect()
+    }
+
     /// Sends the own key to `recipients` in a task of its own, so the caller does not wait for the
-    /// network.
-    pub(crate) fn send_in_background(
-        self: &Arc<Self>,
-        recipients: Vec<(OwnedUserId, OwnedDeviceId)>,
-    ) {
-        let keys = Arc::clone(self);
+    /// network. The devices that did not get it are tried again after each of [`RETRY_DELAYS`],
+    /// while the call is on and they are still recipients; each attempt sends the key current
+    /// then. The task holds the keys weakly.
+    pub(crate) fn send_in_background(self: &Arc<Self>, recipients: Vec<MemberDevice>) {
+        let keys = Arc::downgrade(self);
         tokio::spawn(async move {
-            keys.send_own_to(&recipients).await;
+            let left = retry_with_backoff(&RETRY_DELAYS, recipients, |devices| {
+                let keys = Weak::clone(&keys);
+                async move {
+                    let Some(keys) = Weak::upgrade(&keys) else {
+                        return Vec::new();
+                    };
+                    let devices = keys.still_wanted(devices);
+                    keys.send_own_to(&devices)
+                        .await
+                        .into_iter()
+                        .map(|(device, _)| device)
+                        .collect()
+                }
+            })
+            .await;
+            for (user, device) in left {
+                warn!(%user, %device, "gave up sending the call key to a device");
+            }
         });
     }
 
@@ -383,7 +551,7 @@ impl CallKeys {
             return;
         };
         if self.install(&identity, index, &key) {
-            debug!(%identity, index, "installed a call key");
+            info!(%identity, index, "installed a call key");
         } else {
             warn!(%identity, index, "the key provider refused a call key");
         }
@@ -413,8 +581,9 @@ impl CallKeys {
         }
     }
 
-    /// Ends the delayed key switch, if one is pending.
+    /// Ends the delayed key switch, if one is pending, and the retries of the key sends.
     pub(crate) fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
         let task = lock(&self.switch).take();
         if let Some(task) = task {
             task.abort();
@@ -473,6 +642,52 @@ pub(crate) fn member_left(keys: &Arc<CallKeys>, manager: &E2eeManager, identity:
             keys.schedule_switch(index, manager.clone());
         }
         Err(err) => warn!("cannot rotate the call key: {err}"),
+    }
+}
+
+/// Logs a remote track that was subscribed in an encrypted call: its encryption type as the
+/// sender published it, and whether LiveKit made a frame cryptor for it. A track published without
+/// encryption gets no cryptor, so its encrypted frames reach the decoder as they are.
+#[cfg(feature = "calls")]
+pub(crate) fn log_subscribed(
+    manager: &E2eeManager,
+    identity: &str,
+    publication: &RemoteTrackPublication,
+) {
+    let sid = publication.sid();
+    let cryptor = manager
+        .frame_cryptors()
+        .into_iter()
+        .find(|((participant, track), _)| participant.as_str() == identity && *track == sid)
+        .map(|(_, cryptor)| cryptor);
+    info!(
+        identity,
+        track = %sid,
+        source = ?publication.source(),
+        mime = %publication.mime_type(),
+        encryption = ?publication.encryption_type(),
+        cryptor = cryptor.is_some(),
+        cryptor_enabled = cryptor.as_ref().is_some_and(|cryptor| cryptor.enabled()),
+        key_index = cryptor.as_ref().map(|cryptor| cryptor.key_index()),
+        "subscribed a track of an encrypted call"
+    );
+}
+
+/// Logs a change of the frame encryption state of `identity` (the own device encrypting, or a
+/// remote device decrypting): `MissingKey`, `DecryptionFailed` and `InternalError` at warn, the
+/// others at info.
+#[cfg(feature = "calls")]
+pub(crate) fn log_state(identity: &str, state: EncryptionState) {
+    match state {
+        EncryptionState::MissingKey
+        | EncryptionState::DecryptionFailed
+        | EncryptionState::EncryptionFailed
+        | EncryptionState::InternalError => {
+            warn!(identity, ?state, "call frame encryption state");
+        }
+        EncryptionState::New | EncryptionState::Ok | EncryptionState::KeyRatcheted => {
+            info!(identity, ?state, "call frame encryption state");
+        }
     }
 }
 
@@ -644,6 +859,164 @@ mod tests {
         none.keys = None;
         none.media_key = None;
         assert!(accept(&none, &sender(), &room()).is_none());
+    }
+
+    /// Alice (who sends the key) and Bob, as crypto clients of one mock homeserver that serves
+    /// device keys, one-time keys and key queries. Bob's device keys are uploaded; Alice does not
+    /// track Bob, so his device is unknown to her store.
+    #[cfg(feature = "calls")]
+    async fn alice_and_unknown_bob() -> (
+        matrix_sdk::test_utils::mocks::MatrixMockServer,
+        Client,
+        OwnedUserId,
+        OwnedDeviceId,
+    ) {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        let server = MatrixMockServer::new().await;
+        server.mock_crypto_endpoints_preset().await;
+        let alice_id = UserId::parse("@alice:localhost").unwrap();
+        let alice = server
+            .client_builder_for_crypto_end_to_end(&alice_id, &OwnedDeviceId::from("ALICEDEV"))
+            .build()
+            .await;
+        let bob_id = UserId::parse("@bob:localhost").unwrap();
+        let bob_device = OwnedDeviceId::from("BOBDEV");
+        let bob = server
+            .client_builder_for_crypto_end_to_end(&bob_id, &bob_device)
+            .build()
+            .await;
+        // Bob's sync uploads his device keys and one-time keys.
+        server.mock_sync().ok_and_run(&bob, |_| {}).await;
+        (server, alice, bob_id, bob_device)
+    }
+
+    #[cfg(feature = "calls")]
+    fn alice_keys(alice: &Client) -> CallKeys {
+        CallKeys::new(
+            alice.clone(),
+            room(),
+            "@alice:localhost:ALICEDEV".to_owned(),
+        )
+        .unwrap()
+    }
+
+    #[cfg(feature = "calls")]
+    #[tokio::test]
+    async fn own_key_reaches_a_device_unknown_before_the_send() {
+        let (server, alice, bob, bob_device) = alice_and_unknown_bob().await;
+        assert!(
+            alice
+                .encryption()
+                .get_device(&bob, &bob_device)
+                .await
+                .unwrap()
+                .is_none(),
+            "Bob's device starts unknown to Alice"
+        );
+        let (guard, sent) = server
+            .mock_capture_put_to_device(alice.user_id().unwrap())
+            .await;
+        let keys = alice_keys(&alice);
+
+        let missed = keys.send_own_to(&[(bob.clone(), bob_device.clone())]).await;
+
+        assert_eq!(missed, Vec::new());
+        let event = tokio::time::timeout(Duration::from_secs(5), sent)
+            .await
+            .unwrap();
+        assert_eq!(
+            event.get_field::<String>("type").unwrap().as_deref(),
+            Some("m.room.encrypted")
+        );
+        drop(guard);
+    }
+
+    #[cfg(feature = "calls")]
+    #[tokio::test]
+    async fn own_key_miss_names_a_device_the_server_does_not_know() {
+        let (_server, alice, bob, _) = alice_and_unknown_bob().await;
+        let keys = alice_keys(&alice);
+        let ghost = (bob, OwnedDeviceId::from("GHOST"));
+
+        let missed = keys.send_own_to(std::slice::from_ref(&ghost)).await;
+
+        assert_eq!(missed, vec![(ghost, Miss::Unknown)]);
+    }
+
+    #[cfg(feature = "calls")]
+    #[tokio::test]
+    async fn retries_skip_devices_that_left_and_stop_with_the_call() {
+        let (_server, alice, bob, bob_device) = alice_and_unknown_bob().await;
+        let keys = alice_keys(&alice);
+        let stays = (bob.clone(), bob_device);
+        let left = (bob, OwnedDeviceId::from("LEFT"));
+        keys.add_recipient(stays.0.clone(), stays.1.clone());
+
+        assert_eq!(
+            keys.still_wanted(vec![stays.clone(), left]),
+            vec![stays.clone()]
+        );
+        keys.stop();
+        assert_eq!(keys.still_wanted(vec![stays]), Vec::new());
+    }
+
+    #[cfg(feature = "calls")]
+    #[tokio::test(start_paused = true)]
+    async fn retry_stops_once_every_device_is_served() {
+        let start = tokio::time::Instant::now();
+        let mut attempts = Vec::new();
+
+        let left = retry_with_backoff(&RETRY_DELAYS, vec!["a", "b"], |pending| {
+            attempts.push((start.elapsed(), pending.clone()));
+            let left = if attempts.len() < 3 {
+                vec!["b"]
+            } else {
+                Vec::new()
+            };
+            async move { left }
+        })
+        .await;
+
+        assert_eq!(left, Vec::<&str>::new());
+        assert_eq!(
+            attempts,
+            vec![
+                (Duration::ZERO, vec!["a", "b"]),
+                (Duration::from_secs(1), vec!["b"]),
+                (Duration::from_secs(4), vec!["b"]),
+            ]
+        );
+    }
+
+    #[cfg(feature = "calls")]
+    #[tokio::test(start_paused = true)]
+    async fn retry_gives_up_after_the_last_delay() {
+        let start = tokio::time::Instant::now();
+        let mut times = Vec::new();
+
+        let left = retry_with_backoff(&RETRY_DELAYS, vec!["a"], |pending| {
+            times.push(start.elapsed());
+            async move { pending }
+        })
+        .await;
+
+        assert_eq!(left, vec!["a"]);
+        let secs: Vec<u64> = times.iter().map(Duration::as_secs).collect();
+        assert_eq!(secs, vec![0, 1, 4, 14]);
+    }
+
+    #[cfg(feature = "calls")]
+    #[tokio::test(start_paused = true)]
+    async fn retry_makes_one_attempt_when_it_succeeds() {
+        let mut count = 0;
+        let left = retry_with_backoff(&RETRY_DELAYS, vec![1], |_| {
+            count += 1;
+            async { Vec::<i32>::new() }
+        })
+        .await;
+        assert!(left.is_empty());
+        assert_eq!(count, 1);
     }
 
     #[cfg(feature = "calls")]

@@ -108,8 +108,25 @@ pub(super) fn spawn_disconnect_watch(
                         VideoSource::Camera
                     };
                     let identity = participant.identity().to_string();
+                    if let Some((_, manager)) = &e2ee {
+                        e2ee::log_subscribed(manager, &identity, &publication);
+                    }
                     videos.subscribe(&identity, publication.sid(), source, track);
                     seen.refresh(&ctx, &room_id, &participant);
+                }
+                livekit::RoomEvent::TrackSubscribed {
+                    publication,
+                    participant,
+                    ..
+                } => {
+                    if let Some((_, manager)) = &e2ee {
+                        let identity = participant.identity().to_string();
+                        e2ee::log_subscribed(manager, &identity, &publication);
+                    }
+                    seen.refresh(&ctx, &room_id, &participant);
+                }
+                livekit::RoomEvent::E2eeStateChanged { participant, state } => {
+                    e2ee::log_state(participant.identity().as_str(), state);
                 }
                 #[cfg(feature = "calls")]
                 livekit::RoomEvent::TrackUnsubscribed {
@@ -125,7 +142,6 @@ pub(super) fn spawn_disconnect_watch(
                 }
                 livekit::RoomEvent::TrackPublished { participant, .. }
                 | livekit::RoomEvent::TrackUnpublished { participant, .. }
-                | livekit::RoomEvent::TrackSubscribed { participant, .. }
                 | livekit::RoomEvent::TrackMuted {
                     participant: livekit::prelude::Participant::Remote(participant),
                     ..
