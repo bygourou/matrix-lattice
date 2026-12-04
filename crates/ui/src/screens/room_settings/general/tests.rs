@@ -199,6 +199,18 @@ fn save_name_is_on_once_the_name_is_edited() {
 }
 
 #[test]
+fn save_name_is_refused_for_an_empty_name() {
+    let mut state = loaded_state(None);
+    let mut out = Vec::new();
+
+    state.update(Message::Name("   ".to_owned()), &mut out);
+    assert!(!state.name_changed(), "a blank name is not offered");
+    state.update(Message::SaveName, &mut out);
+
+    assert!(out.is_empty(), "a blank name was sent: {out:?}");
+}
+
+#[test]
 fn save_name_is_off_again_once_saved() {
     let mut state = loaded_state(None);
     let mut out = Vec::new();
