@@ -1,18 +1,20 @@
-# Open points and backlog (W9, 2026-11-26)
+# Open points and backlog (W9)
+
+Status 2026-12-04 (was 2026-11-26): items marked `done` are finished with their evidence; the rest is open.
 
 Main includes: W10 mods 6.1 to 6.11, W11 UX pass 3 (3a, 3b batch 1, batch 2 lanes: lightbox rotate icons,
 streamer masking, narrow room header), W8 8.2b, 8.3, 8.4, 8.5 (8.6 optional, open), W12 splits (app.rs, composer, extras, room, spaces).
 
 ## Next dispatch candidates
-See `plan/w9-handover.md` "State" (kept current). After release: W12 splits of the largest ui/core files,
+After release: W12 splits of the largest ui/core files,
 6.7b leftovers (composer pills, gallery variants).
 
 ## Decisions needed from Em
-- Scheduled send (client-side, only fires while the app runs?).
+- Done: scheduled send (W16 16.1, `plan/W16-parity.md`; the MSC4140 path is mock-tested only).
 - None open (D36 settled codecs, location warning, auto-update, APP_URL).
 
 ## Before release (Em, 2026-11-29)
-- Font family override (Appearance); a muted room must not ring for calls; a performance round.
+- Done: font family override (`plan/release-1.0.md:7`). Open: a muted room must not ring for calls; a performance round.
 
 ## Known gaps
 - Calls: a muted room still rings; ring after a gappy sync ends only at expiry (<= 120 s); laptop sleep > 20 s drops membership. 8.2a: NS/AEC/AGC always on (livekit 0.10 desktop has no software toggle, no setting); audio device choice in memory only; device `None` mid-call keeps the current device; listing devices outside a call opens the ADM; participant change detection untested (feature-gated, needs a LiveKit seam).
@@ -44,11 +46,11 @@ Ghost mode; clean URLs; anonymise uploads; blur media; streamer mode (right pane
 Audited against the code; everything else in those files was done.
 - **Multi-account** (W14): code complete (`069978d`), see `plan/W14-multi-account.md`. Pending: manual test with two accounts on the test Synapse, RSS with 1/3/5 accounts, presence to every account.
 - **Accessibility** (5.13, M3): no accesskit yet, only labels (`widgets/accessible.rs`). See D24/D27.
-- **Themes extra** (5.14): still open: compact layout mode and a font family override (high contrast, IRC/bubble layouts, font scale, custom theme JSON are done).
+- **Themes extra** (5.14): still open: compact layout mode (font family override done, `plan/release-1.0.md:7`; high contrast, IRC/bubble layouts, font scale, custom theme JSON are done).
 - **Rich text composer** (5.7): toolbar has bold, italics, strikethrough, code, quote, link; lists, code blocks and pills in the toolbar not confirmed.
 - **"What's new" dialog** (6.15): missing.
 - **Live location** (3.11): core sends beacons (`timeline/location.rs` `send_beacon`, `14d28f7`), UI in `room/live_share.rs`; not tested against a real server.
 - **Release** (9.8): no tag yet; `.github/workflows/release.yml` is installed. Needs changelog, version bump (done: 1.0.0 in Cargo.toml and packaging/packager.json), signing secrets, a dry run on a branch.
 - **Parity audit** (9.7): go through the element-web settings tabs and features once M3 items land.
 - **Encrypted-file secret store** uses PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305, not argon2 (deliberate deviation).
-- **Process:** merge train, contract arbitration (`plan/contract-requests/README.md`; open: `w8-1` camera port) and harness upkeep are continuous W9 duties.
+- **Process:** merge train, contract arbitration (`plan/contract-requests/README.md`; none open: `w8-1` camera port done, on main at `crates/core/src/ports.rs:77`) and harness upkeep are continuous W9 duties.

@@ -62,3 +62,17 @@ profile, so the default stack is untouched:
 cd testing && docker compose --profile classic up -d element-web-classic   # start
 docker compose --profile classic stop element-web-classic                  # stop (rm -f to remove)
 ```
+
+## Lessons from live QA waves
+
+- Each git worktree has its own `target/`, so the first build in a fresh worktree is a cold compile (5 to 17 min for
+  the full binary). Build once in the integration worktree early, before the fixers finish, so it is warm; later
+  builds there took about 1.5 min. Reuse that worktree instead of making new ones.
+- Slow-media tests wait ~100 s per run by design: budget for it when a wave runs them.
+- Fixers iterate with `tools/check -p <crate> <filter>`; the full crate check runs once before the merge.
+- `tools/drive stop --fresh` wipes shots and logs. Copy the evidence a report cites to a durable place (not `/tmp`)
+  before stopping.
+
+The build-speed pilot (`cb1e4c9a`) landed only its incremental change (see the "Plain `tools/check` runs" paragraph).
+The pilot's other measurements (fast check mode, CPU and job A/B, dev-profile flags, merge-lane skip) are not
+recorded in the repo.

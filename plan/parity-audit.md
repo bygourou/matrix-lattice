@@ -5,6 +5,8 @@ Lattice tree at the time of writing. Paths are under `crates/ui/src/` unless the
 `crates/`. `features.md` lines are the line numbers in `plan/features.md`; `open-points` cites
 `plan/open-points.md` by section.
 
+Counts (last section) are as of 2026-11-27. The `reference/element-web` checkout is not in this clone, so reference-side claims were not re-read.
+
 Status: **done** = a screen exists and features.md lists it; **partial** = exists but a known
 gap, feature-gated or off by default; **missing** = no screen or code found. A trailing **?**
 means the status was not confirmed by reading the code (grep hits only, or no code read).

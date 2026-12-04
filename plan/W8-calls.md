@@ -56,7 +56,7 @@ Start with a 1-day spike (8.0) before committing to the rest.
   watch works). runtime.rs is also not W8-owned for the existing `with_video_frames` lines from the WIP.
   Split approved by W9: 8.2a call audio (core: `livekit::PlatformAudio`, mic publish, mute via
   `LocalTrackPublication`, ADM device list/selection, noise suppression, `LocalMedia` + `Participants` events),
-  then 8.2b camera/video (contract request `plan/contract-requests/w8-1.md`, accepted).
+  then 8.2b camera/video (contract request `plan/contract-requests/w8-1.md`, done: camera port on main).
 - [x] **8.3 E2EE for calls** (M4) — per-participant keys via to-device (`io.element.call.encryption_keys`), LiveKit
   frame encryption. 8.3-A payload groundwork (sdk-notes/calls.md 357-378); 8.3-B done 2026-11-27 in `calls/e2ee.rs`
   + `call.rs`: encrypted room → `RoomOptions.encryption` (GCM); own 16-byte key (getrandom) at index 0, sent with

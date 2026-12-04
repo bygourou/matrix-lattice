@@ -1,7 +1,7 @@
 # Numbers in the README: how they were measured
 
 Date: 2026-11-29. Code: `main` at `e16b4fc` (the README branch adds a one-line room header fix, see its
-log). Machine: AMD Ryzen 7 7735HS (16 threads), 14 GB RAM, Linux 7.0 (Ubuntu). Other builds ran on it
+log). **These numbers were measured at `e16b4fc`, before the memory reduction in `01068be8` (ws/rel-mem); re-measure pending.** Machine: AMD Ryzen 7 7735HS (16 threads), 14 GB RAM, Linux 7.0 (Ubuntu). Other builds ran on it
 at times (load 0.7 to 8 during the session, 1 to 2 for the readings).
 This is not a benchmark suite: one machine, few runs, honest rounding.
 

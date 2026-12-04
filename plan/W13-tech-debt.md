@@ -35,7 +35,7 @@ Stale content:
   `testing/e2e/calls.rs::spike_...`). By hand, 12 of 13 spot-checked paths exist; `crates/ui/src/screens/notifications`
   was removed in `4615723`.
 - `plan/ownership.txt` w6 lists `crates/ui/src/screens/notifications/*`, which matches nothing (the only stale glob).
-- `docs/roles/orchestrator.md:59` names `ws/w11-features`; the branch is `ws/w11-notifications`.
+- Done: `docs/roles/orchestrator.md` no longer names `ws/w11-features` (it says `ws/w11-<name>`).
 - w9-handover says all other branches and worktrees were deleted; `git worktree list` shows 4, incl. `lattice-w11`.
 - open-points (2026-11-26) says "W8 up to 8.2a", "8.2b WIP `7a2690e`" is next, and the flake "still fails ~1 in 4".
   W8-calls marks 8.3–8.5 done; `9ba6a5c` fixed the flake.
@@ -137,7 +137,7 @@ Size: S < 1 h, M ≈ half a day, L > 1 day. Parallel = safe alongside another ta
   remove a second build per `app` check. M. Parallel: no (Cargo, W9).
 - [x] **T5. Make ownership honest.** Done: retired w1-w7/w10 globs, added w13/w14, check-ownership warns on stale globs. Remove the w6 notifications glob; decide with Em whether overlapping `ui/src/*` globs
   stay or lanes get their own files; make `tools/check-ownership` warn on globs matching nothing. Files:
-  `plan/ownership.txt` (W9), `tools/check-ownership`. Gain: real hook coverage. S (cleanup) / M (disjoint). Parallel: no.
+  `plan/ownership.txt` (W9), `tools/check-ownership`. Obsolete: removed by D35 (`d87278d9`), no ownership hook or lists remain. Gain: real hook coverage. S (cleanup) / M (disjoint). Parallel: no.
 - [x] **T6. Move inline tests out of the test-heavy files.** _Done: 10 files, one commit each; `tools/check -p core` and `-p ui` green. Lines before→after: item 1586→546, members 1731→510, poll 2649→908, themes 1805→584, store 2553→1112, registry 2918→1335, gif 1968→778, room_list 1507→557, w10 1585→616, account 1875→1144._ `tools/split-module.py` creates `tests.rs` submodules, in this
   order: `core/timeline/item.rs` (97%), `rooms/members.rs` (70%), `timeline/poll.rs`, `extras/themes.rs`, `extras/store.rs`,
   `timeline/registry.rs`, `extras/gif.rs`, `rooms/room_list.rs`, `ui/extensions/w10.rs`, `user_settings/account.rs`. Gain:
