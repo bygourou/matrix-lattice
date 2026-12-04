@@ -52,8 +52,10 @@ pub struct State {
     action_request: Option<RequestId>,
     /// The last accept, decline or join failed.
     action_failed: bool,
-    /// An accept or decline sent from this screen was answered: the room is no longer an invite.
-    answered: bool,
+    /// A decline sent from this screen was answered: the invite is gone.
+    declined: bool,
+    /// The action in flight is a decline.
+    action_declines: bool,
     /// Who removed us from the room (a kick or a ban), once answered; `None` when we left.
     removal: Option<Removal>,
     /// The removal request in flight.
@@ -61,9 +63,9 @@ pub struct State {
 }
 
 impl State {
-    /// Whether an accept or decline sent from this screen succeeded.
-    pub fn answered(&self) -> bool {
-        self.answered
+    /// Whether a decline sent from this screen succeeded.
+    pub fn declined(&self) -> bool {
+        self.declined
     }
 
     /// Forgets the preview and the requests: the room view opened another room.
@@ -118,6 +120,7 @@ impl State {
             },
         };
         self.action_request = Some(request);
+        self.action_declines = matches!(message, Message::Decline);
         self.action_failed = false;
         Some(Command::Rooms(command))
     }
@@ -136,7 +139,7 @@ impl State {
                 if Some(*request) == self.action_request =>
             {
                 self.action_request = None;
-                self.answered = true;
+                self.declined = self.action_declines;
             }
             Event::Rooms(RoomsEvt::Removal {
                 request, removal, ..
