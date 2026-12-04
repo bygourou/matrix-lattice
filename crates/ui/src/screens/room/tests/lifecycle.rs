@@ -588,3 +588,32 @@ fn invited_to_joined_watches_typing() {
     assert!(watches_typing(&state.take_outbox(), "!team:lattice.test"));
     assert!(state.timeline_room().is_some());
 }
+
+/// The call view of a room (a 1:1 call too) sits under the room header, never above it.
+#[test]
+fn call_view_sits_under_the_room_header() {
+    use crate::screens::{call, extras};
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let ext = Extensions::default();
+    let extras = extras::State::default();
+    let call = call::State;
+    let ctx = ExtCtx {
+        extras: &extras,
+        call: &call,
+    };
+    let tiles: Element<'_, app::Message> = text("Call tiles").into();
+    let mut sim = iced_test::simulator(state.view(&ext, &ctx, Column::new().into(), Some(tiles)));
+    let header = sim
+        .find("Design review")
+        .expect("the room name is in the header")
+        .bounds();
+    let tiles = sim
+        .find("Call tiles")
+        .expect("the call view is shown")
+        .bounds();
+    assert!(
+        header.y + header.height <= tiles.y,
+        "header {header:?} must be above the call view {tiles:?}"
+    );
+}
