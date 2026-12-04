@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk::{Client, RoomState};
+use matrix_sdk_base::RoomInfoNotableUpdateReasons;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 use super::room_list::unread_messages;
@@ -256,6 +257,9 @@ async fn produce(mut sink: ListSink<SpaceSummary>, ctx: CoreCtx, echo: Arc<Order
     // Subscribed before the first read, so a room update or an order change made meanwhile is
     // not lost.
     let mut updates = client.subscribe_to_all_room_updates();
+    // Our own join or leave (an accepted or declined invite) changes the room's state in the
+    // store without a room update: the notable update with the membership reason carries it.
+    let mut notable = client.room_info_notable_update_receiver();
     let mut wake = echo.subscribe();
     let mut snapshot = read_summaries(&client, &echo).await;
     if sink.reset(snapshot.clone()).await == SinkState::Closed {
@@ -278,6 +282,13 @@ async fn produce(mut sink: ListSink<SpaceSummary>, ctx: CoreCtx, echo: Arc<Order
                         Err(TryRecvError::Empty) => break,
                         Err(TryRecvError::Closed) => return,
                     }
+                }
+            }
+            update = notable.recv() => {
+                match update {
+                    Ok(update) if !update.reasons.contains(RoomInfoNotableUpdateReasons::MEMBERSHIP) => continue,
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => return,
                 }
             }
             changed = wake.changed() => {
@@ -323,6 +334,7 @@ mod tests {
     const SUB: &str = "!sub:localhost";
     const CHAT: &str = "!chat:localhost";
     const DEEP: &str = "!deep:localhost";
+    const CLUB: &str = "!club:localhost";
 
     fn room(id: &str) -> OwnedRoomId {
         OwnedRoomId::try_from(id).unwrap()
@@ -557,7 +569,6 @@ mod tests {
     /// A space we are invited to is in the list, flagged `invited`, next to the joined one.
     #[tokio::test]
     async fn spaces_list_holds_an_invited_space_as_invited() {
-        const CLUB: &str = "!club:localhost";
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
         let mut body = work_and_chat();
@@ -583,6 +594,106 @@ mod tests {
         let mut club = summary(CLUB, "Club", &[], 0, (0, 0));
         club.invited = true;
         assert_eq!(got, [club, summary(WORK, "Work", &[], 1, (1, 1))]);
+    }
+
+    /// A mock server and a client synced with `WORK` joined and `CLUB` an invited space, and the
+    /// spaces list subscribed on them.
+    async fn invited_club() -> (
+        MatrixMockServer,
+        Client,
+        ListStream<SpaceSummary>,
+        CoreCtx,
+        tempfile::TempDir,
+    ) {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let mut body = work_and_chat();
+        body["rooms"]["invite"] = json!({ CLUB: { "invite_state": { "events": [
+            {
+                "type": "m.room.create", "state_key": "", "sender": "@alice:localhost",
+                "content": { "type": "m.space", "creator": "@alice:localhost" },
+            },
+            {
+                "type": "m.room.name", "state_key": "", "sender": "@alice:localhost",
+                "content": { "name": "Club" },
+            },
+        ] } } });
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server.server())
+            .await;
+        client.sync_once(SyncSettings::default()).await.unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let (events, _rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client.clone()));
+        let (sink, mut stream) = list_channel::<SpaceSummary>(16);
+        subscribe(
+            ListSubscription::new(ListKey::Spaces, sink),
+            &ctx,
+            Arc::new(OrderEcho::default()),
+        );
+        let first = tokio::time::timeout(TIMEOUT, stream.next())
+            .await
+            .expect("the spaces list arrives within 5s");
+        let Some(ListDiff::Reset(list)) = first else {
+            panic!("the first list is a reset, got {first:?}");
+        };
+        assert!(
+            list.iter()
+                .any(|space| space.id.as_str() == CLUB && space.invited)
+        );
+        (server, client, stream, ctx, dir)
+    }
+
+    /// The `CLUB` entry of the next list, within the timeout, whose presence and flag satisfy
+    /// `wanted`.
+    async fn next_club(
+        stream: &mut ListStream<SpaceSummary>,
+        wanted: impl Fn(Option<&SpaceSummary>) -> bool,
+    ) {
+        let read = async {
+            while let Some(diff) = stream.next().await {
+                if let ListDiff::Reset(list) = diff
+                    && wanted(list.iter().find(|space| space.id.as_str() == CLUB))
+                {
+                    return;
+                }
+            }
+            panic!("the spaces list ended");
+        };
+        tokio::time::timeout(TIMEOUT, read)
+            .await
+            .expect("the expected spaces list arrives within 5s");
+    }
+
+    /// Accepting the invite turns the entry into a joined space, with no sync in between.
+    #[tokio::test]
+    async fn spaces_list_turns_an_accepted_invite_into_a_joined_space() {
+        let (server, client, mut stream, _ctx, _dir) = invited_club().await;
+        let club = room(CLUB);
+        server.mock_room_join(&club).ok().mount().await;
+
+        client.get_room(&club).unwrap().join().await.unwrap();
+
+        next_club(&mut stream, |space| {
+            space.is_some_and(|space| !space.invited)
+        })
+        .await;
+    }
+
+    /// Declining the invite drops the entry, with no sync in between.
+    #[tokio::test]
+    async fn spaces_list_drops_a_declined_invite() {
+        let (server, client, mut stream, _ctx, _dir) = invited_club().await;
+        let club = room(CLUB);
+        server.mock_room_leave().ok(&club).mount().await;
+
+        client.get_room(&club).unwrap().leave().await.unwrap();
+
+        next_club(&mut stream, |space| space.is_none()).await;
     }
 
     /// The order of `WORK` in the next list holding it, within the timeout.

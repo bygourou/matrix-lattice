@@ -6,6 +6,8 @@
 mod header;
 pub mod home;
 mod invite;
+#[cfg(test)]
+pub(crate) use invite::Message as InviteMessage;
 
 pub mod actions;
 mod events;
@@ -639,6 +641,23 @@ impl State {
     /// Closes the open room (logout, room left).
     pub fn close(&mut self) {
         self.close_room();
+    }
+
+    /// The open room when it is an invite we have not answered yet (the invite screen is shown).
+    pub fn open_invite(&self) -> Option<&RoomId> {
+        self.open_invite_summary().map(|room| &room.id)
+    }
+
+    /// The summary of the open invite, see [`Self::open_invite`].
+    pub fn open_invite_summary(&self) -> Option<&RoomSummary> {
+        self.room
+            .as_ref()
+            .filter(|room| room.membership == Membership::Invited)
+    }
+
+    /// Whether the invite screen sent an accept or a decline that the core answered.
+    pub fn invite_answered(&self) -> bool {
+        self.invite.answered()
     }
 
     /// The open room, `None` when no room is open.

@@ -25,9 +25,25 @@ fn room(id: &str, name: &str) -> RoomSummary {
 /// A dialog open on `rooms`, with `query` typed.
 fn typed(rooms: &[RoomSummary], query: &str) -> State {
     let mut state = State::default();
-    state.open(rooms);
+    state.open(rooms, &[]);
     let _ = state.update(Message::QueryChanged(query.to_owned()));
     state
+}
+
+/// A space of the space bar.
+fn space(id: &str, name: &str, invited: bool) -> SpaceSummary {
+    SpaceSummary {
+        id: RoomId::from(id),
+        name: name.to_owned(),
+        avatar: None,
+        topic: None,
+        parents: Vec::new(),
+        children_count: 0,
+        unread_count: 0,
+        highlight_count: 0,
+        order: None,
+        invited,
+    }
 }
 
 /// The room, person and public room results shown, in order (not the message row).
@@ -531,4 +547,36 @@ fn no_results_hidden_below_min_chars_without_local_match() {
     let state = typed(&[room("!a:x", "Alpha")], "al");
     assert!(!state.sections.is_empty());
     assert!(!state.shows_no_results());
+}
+
+#[test]
+fn joined_and_invited_spaces_are_found_like_rooms() {
+    let mut state = State::default();
+    state.open(
+        &[room("!a:x", "Design")],
+        &[
+            space("!rv:x", "rv space", false),
+            space("!club:x", "RV club", true),
+        ],
+    );
+    let _ = state.update(Message::QueryChanged("rv".to_owned()));
+
+    assert_eq!(
+        choices(&state),
+        [
+            Choice::Room(RoomId::from("!rv:x")),
+            Choice::Room(RoomId::from("!club:x")),
+        ]
+    );
+}
+
+#[test]
+fn space_is_not_suggested_as_a_public_room() {
+    let mut state = State::default();
+    state.open(&[], &[space("!rv:x", "rv space", false)]);
+    let _ = state.update(Message::QueryChanged("rv".to_owned()));
+    let (_, directory) = searches(&mut state);
+    state.on_event(&directory_answer(directory, vec![public("!rv:x", None)]));
+
+    assert_eq!(choices(&state), [Choice::Room(RoomId::from("!rv:x"))]);
 }

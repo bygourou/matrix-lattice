@@ -79,6 +79,11 @@ impl App {
     /// dialog whatever the outcome.
     pub(super) fn quick_switcher_outcome(&mut self, outcome: SwitcherOutcome) -> Task<Message> {
         let task = match outcome {
+            // A joined space is not a room of the room list: it is selected on the space bar.
+            SwitcherOutcome::OpenRoom(room) if self.is_joined_space(&room) => self
+                .spaces
+                .update(screens::spaces::Message::SelectSpace(room))
+                .map(Message::Spaces),
             SwitcherOutcome::OpenRoom(room) => {
                 self.close_explore();
                 self.open_room(&room)
@@ -95,6 +100,14 @@ impl App {
             self.overlay = None;
         }
         task
+    }
+
+    /// Whether `room` is a joined space of the space bar (not an invite).
+    fn is_joined_space(&self, room: &RoomId) -> bool {
+        self.spaces
+            .spaces()
+            .iter()
+            .any(|space| &space.id == room && !space.invited)
     }
 
     /// Opens one of the dialogs that talk to the core over the shell. `open` sets the dialog up

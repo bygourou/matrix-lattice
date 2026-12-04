@@ -17,7 +17,7 @@ use iced::widget::text::Wrapping;
 use iced::widget::{Space, button as button_widget, column, container, operation, row};
 use iced::{Element, Length, Subscription, Task, widget};
 use lattice_core::api::rooms::{
-    DirectoryRoom, Membership, RoomSummary, RoomsCmd, RoomsEvt, UserHit,
+    DirectoryRoom, Membership, RoomSummary, RoomsCmd, RoomsEvt, SpaceSummary, UserHit,
 };
 use lattice_core::api::{Command, Event, MxcUri, RequestId, RoomId, UserId};
 
@@ -173,6 +173,32 @@ pub enum Outcome {
     Closed,
 }
 
+/// A space of the space bar as a room row: the switcher opens it like a room.
+fn space_as_room(space: &SpaceSummary) -> RoomSummary {
+    RoomSummary {
+        id: space.id.clone(),
+        name: space.name.clone(),
+        avatar: space.avatar.clone(),
+        last_message: None,
+        timestamp_ms: None,
+        unread_count: space.unread_count,
+        highlight_count: space.highlight_count,
+        marked_unread: false,
+        topic: space.topic.clone(),
+        is_dm: false,
+        is_encrypted: false,
+        is_favourite: false,
+        is_low_priority: false,
+        is_space: true,
+        member_count: 0,
+        membership: if space.invited {
+            Membership::Invited
+        } else {
+            Membership::Joined
+        },
+    }
+}
+
 /// One row of the results: what it chooses and what it shows.
 #[derive(Debug, Clone)]
 struct Row {
@@ -198,18 +224,22 @@ struct Section {
 }
 
 impl State {
-    /// Opens the dialog with an empty query; `rooms` is the room list to search locally.
-    pub fn open(&mut self, rooms: &[RoomSummary]) {
+    /// Opens the dialog with an empty query; `rooms` is the room list to search locally and
+    /// `spaces` the spaces of the space bar, joined and invited: they are searched like rooms
+    /// (the room list holds no joined space, and its invited ones are taken from `spaces`).
+    pub fn open(&mut self, rooms: &[RoomSummary], spaces: &[SpaceSummary]) {
         self.reset();
         self.spaces = rooms
             .iter()
             .filter(|room| room.is_space)
             .map(|room| room.id.clone())
+            .chain(spaces.iter().map(|space| space.id.clone()))
             .collect();
         self.rooms = rooms
             .iter()
             .filter(|room| !room.is_space)
             .cloned()
+            .chain(spaces.iter().map(space_as_room))
             .collect();
         self.open = true;
         self.outcome = None;
