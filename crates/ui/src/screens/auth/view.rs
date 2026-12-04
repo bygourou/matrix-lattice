@@ -33,6 +33,7 @@ use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
 use crate::widgets::logo;
 use crate::widgets::scroll;
+use crate::widgets::shadow::shadowed;
 use crate::widgets::spinner::spinner_static;
 use crate::widgets::text_field::{TextField, text_field};
 
@@ -140,7 +141,7 @@ fn card<'a>(state: &'a State, tokens: &Tokens, narrow: bool) -> Element<'a, Mess
     } else {
         row![header(tokens), body].into()
     };
-    container(inner)
+    let surface_box = container(inner)
         .width(if narrow { Length::Fill } else { Length::Shrink })
         .style(move |_| container::Style {
             background: Some(surface.into()),
@@ -148,10 +149,9 @@ fn card<'a>(state: &'a State, tokens: &Tokens, narrow: bool) -> Element<'a, Mess
                 radius: radius.into(),
                 ..Border::default()
             },
-            shadow,
             ..container::Style::default()
-        })
-        .into()
+        });
+    shadowed(surface_box, shadow, radius)
 }
 
 /// The card header: the logo, then the app name.

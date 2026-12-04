@@ -25,6 +25,7 @@ pub mod radio;
 pub mod rich_text;
 pub mod scroll;
 pub mod separator;
+pub mod shadow;
 pub mod spinner;
 pub mod tabs;
 pub mod text_field;

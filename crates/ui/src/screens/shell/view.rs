@@ -22,6 +22,7 @@ use crate::widgets::avatar::Avatar;
 use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::menu::{self, AccountAvatar, Dot, Item, Menu};
+use crate::widgets::shadow::shadowed;
 use crate::widgets::tooltip::{self, Position};
 
 /// Width of the space bar column, in logical pixels (Element's space panel).
@@ -458,9 +459,9 @@ fn banner_card<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, app::Message>
                 width: 1.0,
                 radius: radius.into(),
             },
-            shadow,
             ..container::Style::default()
         });
+    let card = shadowed(card, shadow, radius);
     // The card takes the clicks on itself (they would reach the room list under it); the
     // layer around it stays transparent to the panes.
     container(opaque(card))
