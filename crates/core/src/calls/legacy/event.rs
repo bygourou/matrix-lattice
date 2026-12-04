@@ -5,7 +5,8 @@
 //! content. The signalling machine only sees [`CallEvent`].
 
 use matrix_sdk::ruma::events::AnyMessageLikeEventContent;
-use matrix_sdk::ruma::events::call::SessionDescription;
+use std::collections::BTreeMap;
+
 use matrix_sdk::ruma::events::call::answer::CallAnswerEventContent;
 use matrix_sdk::ruma::events::call::candidates::{
     CallCandidatesEventContent, Candidate as WireCandidate,
@@ -14,10 +15,16 @@ use matrix_sdk::ruma::events::call::hangup::{CallHangupEventContent, Reason};
 use matrix_sdk::ruma::events::call::invite::CallInviteEventContent;
 use matrix_sdk::ruma::events::call::negotiate::CallNegotiateEventContent;
 use matrix_sdk::ruma::events::call::reject::CallRejectEventContent;
+use matrix_sdk::ruma::events::call::sdp_stream_metadata_changed::CallSdpStreamMetadataChangedEventContent;
 use matrix_sdk::ruma::events::call::select_answer::CallSelectAnswerEventContent;
+use matrix_sdk::ruma::events::call::{SessionDescription, StreamMetadata, StreamPurpose};
 use matrix_sdk::ruma::{OwnedUserId, OwnedVoipId, UInt, VoipVersionId};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+
+/// The id of the one media stream of our side of a call (the tracks are added to it), and the key of
+/// its `sdp_stream_metadata`.
+pub const STREAM_ID: &str = "lattice";
 
 /// The VoIP version of an event. Version 0 has no party IDs and no reject, select-answer or
 /// negotiation events.
@@ -170,6 +177,22 @@ pub enum CallEvent {
         /// The offer or answer of the renegotiation.
         description: Sdp,
     },
+    /// `m.call.sdp_stream_metadata_changed` (version 1): the user-media stream of the sender was
+    /// muted or unmuted, no negotiation needed.
+    SdpStreamMetadataChanged {
+        /// The call.
+        call_id: OwnedVoipId,
+        /// The session that sends it.
+        party_id: OwnedVoipId,
+        /// The VoIP version.
+        version: Version,
+        /// The id of the user-media stream the mute state is about.
+        stream_id: String,
+        /// Whether its audio is muted.
+        audio_muted: bool,
+        /// Whether its video is muted (the camera is off).
+        video_muted: bool,
+    },
 }
 
 impl CallEvent {
@@ -182,7 +205,8 @@ impl CallEvent {
             | Self::Hangup { call_id, .. }
             | Self::Reject { call_id, .. }
             | Self::SelectAnswer { call_id, .. }
-            | Self::Negotiate { call_id, .. } => call_id,
+            | Self::Negotiate { call_id, .. }
+            | Self::SdpStreamMetadataChanged { call_id, .. } => call_id,
         }
     }
 
@@ -195,7 +219,8 @@ impl CallEvent {
             | Self::Hangup { party_id, .. } => party_id.as_ref(),
             Self::Reject { party_id, .. }
             | Self::SelectAnswer { party_id, .. }
-            | Self::Negotiate { party_id, .. } => Some(party_id),
+            | Self::Negotiate { party_id, .. }
+            | Self::SdpStreamMetadataChanged { party_id, .. } => Some(party_id),
         }
     }
 
@@ -208,7 +233,8 @@ impl CallEvent {
             | Self::Hangup { version, .. }
             | Self::Reject { version, .. }
             | Self::SelectAnswer { version, .. }
-            | Self::Negotiate { version, .. } => *version,
+            | Self::Negotiate { version, .. }
+            | Self::SdpStreamMetadataChanged { version, .. } => *version,
         }
     }
 }
@@ -298,6 +324,26 @@ pub fn parse(event_type: &str, content: &Value) -> Result<CallEvent, ParseError>
                 party_id: c.party_id,
                 lifetime: c.lifetime,
                 description: sdp(c.description),
+            })
+        }
+        "m.call.sdp_stream_metadata_changed" => {
+            let c: CallSdpStreamMetadataChangedEventContent = decode(event_type, content)?;
+            // The mute state is read from the user-media stream: a screen share has its own.
+            let (stream_id, meta) = c
+                .sdp_stream_metadata
+                .into_iter()
+                .find(|(_, meta)| meta.purpose == StreamPurpose::UserMedia)
+                .ok_or_else(|| ParseError::Content {
+                    event_type: event_type.to_owned(),
+                    reason: "no m.usermedia stream".to_owned(),
+                })?;
+            Ok(CallEvent::SdpStreamMetadataChanged {
+                version: version(&c.version)?,
+                call_id: c.call_id,
+                party_id: c.party_id,
+                stream_id,
+                audio_muted: meta.audio_muted,
+                video_muted: meta.video_muted,
             })
         }
         other => Err(ParseError::NotCallEvent(other.to_owned())),
@@ -396,6 +442,26 @@ pub fn to_content(event: &CallEvent) -> AnyMessageLikeEventContent {
             *lifetime,
             wire_sdp(description),
         )),
+        CallEvent::SdpStreamMetadataChanged {
+            call_id,
+            party_id,
+            version,
+            stream_id,
+            audio_muted,
+            video_muted,
+        } => {
+            let mut meta = StreamMetadata::new(StreamPurpose::UserMedia);
+            meta.audio_muted = *audio_muted;
+            meta.video_muted = *video_muted;
+            AnyMessageLikeEventContent::CallSdpStreamMetadataChanged(
+                CallSdpStreamMetadataChangedEventContent::new(
+                    call_id.clone(),
+                    party_id.clone(),
+                    wire_version(*version),
+                    BTreeMap::from([(stream_id.clone(), meta)]),
+                ),
+            )
+        }
     }
 }
 
@@ -607,6 +673,67 @@ mod tests {
             parse("m.call.reject", &reject),
             Ok(CallEvent::Reject { .. })
         ));
+    }
+
+    #[test]
+    fn parse_stream_metadata_reads_the_usermedia_mute_state() {
+        let content = json!({
+            "call_id": "c", "party_id": "them", "version": "1",
+            "org.matrix.msc3077.sdp_stream_metadata": {},
+            "sdp_stream_metadata": {
+                "screen": { "purpose": "m.screenshare", "video_muted": false },
+                "cam": { "purpose": "m.usermedia", "audio_muted": false, "video_muted": true },
+            },
+        });
+        assert_eq!(
+            parse("m.call.sdp_stream_metadata_changed", &content),
+            Ok(CallEvent::SdpStreamMetadataChanged {
+                call_id: vid("c"),
+                party_id: vid("them"),
+                version: Version::V1,
+                stream_id: "cam".to_owned(),
+                audio_muted: false,
+                video_muted: true,
+            })
+        );
+    }
+
+    #[test]
+    fn parse_stream_metadata_without_usermedia_is_a_content_error() {
+        let content = json!({
+            "call_id": "c", "party_id": "them", "version": "1",
+            "sdp_stream_metadata": { "s": { "purpose": "m.screenshare" } },
+        });
+        assert!(matches!(
+            parse("m.call.sdp_stream_metadata_changed", &content),
+            Err(ParseError::Content { .. })
+        ));
+    }
+
+    #[test]
+    fn to_content_of_stream_metadata_round_trips_through_parse() {
+        let event = CallEvent::SdpStreamMetadataChanged {
+            call_id: vid("c"),
+            party_id: vid("us"),
+            version: Version::V1,
+            stream_id: STREAM_ID.to_owned(),
+            audio_muted: true,
+            video_muted: true,
+        };
+        let AnyMessageLikeEventContent::CallSdpStreamMetadataChanged(content) = to_content(&event)
+        else {
+            panic!("not a stream metadata event");
+        };
+        let json = serde_json::to_value(&content).expect("serialize");
+        assert_eq!(
+            json["sdp_stream_metadata"][STREAM_ID]["purpose"],
+            "m.usermedia"
+        );
+        assert_eq!(json["sdp_stream_metadata"][STREAM_ID]["video_muted"], true);
+        assert_eq!(
+            parse("m.call.sdp_stream_metadata_changed", &json),
+            Ok(event)
+        );
     }
 
     #[test]

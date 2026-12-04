@@ -278,7 +278,11 @@ impl LegacyCalls {
             return false;
         };
         call.mic_muted = muted;
-        let _ = call.commands.send(Command::SetMicrophone(muted));
+        let _ = call.commands.send(Command::SetMicMuted(muted));
+        let _ = call.commands.send(Command::SendStreamMetadata {
+            audio_muted: muted,
+            video_muted: !call.camera_on,
+        });
         ctx.emit(Event::Calls(CallsEvt::LocalMedia {
             room: room_id.clone(),
             media: local_media(call.audio_available, muted, call.camera_on),
@@ -310,6 +314,10 @@ impl LegacyCalls {
         }
         call.camera_on = on;
         let _ = call.commands.send(Command::SetCamera(on));
+        let _ = call.commands.send(Command::SendStreamMetadata {
+            audio_muted: call.mic_muted,
+            video_muted: !on,
+        });
         ctx.emit(Event::Calls(CallsEvt::LocalMedia {
             room: room_id.clone(),
             media: local_media(call.audio_available, call.mic_muted, on),

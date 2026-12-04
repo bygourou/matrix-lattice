@@ -121,6 +121,78 @@ fn closed_writer_writes_no_frame() {
 }
 
 #[test]
+fn paused_writer_removes_its_entry_and_writes_no_frame() {
+    let channel = channel();
+    let k = key("!a:localhost", "@alice:localhost:PHONE");
+    let writer = Shared::new();
+    channel.claim(&k, &writer);
+    assert!(channel.write(&k, &writer, frame()));
+
+    channel.set_paused(&k, &writer, true);
+
+    assert!(channel.frames().borrow().is_empty());
+    assert!(!channel.write(&k, &writer, frame()));
+    assert!(channel.frames().borrow().is_empty());
+}
+
+#[test]
+fn resumed_writer_writes_frames_again() {
+    let channel = channel();
+    let k = key("!a:localhost", "@alice:localhost:PHONE");
+    let writer = Shared::new();
+    channel.claim(&k, &writer);
+    channel.set_paused(&k, &writer, true);
+
+    channel.set_paused(&k, &writer, false);
+
+    assert!(channel.write(&k, &writer, frame()));
+    assert!(channel.frames().borrow().contains_key(&k));
+}
+
+#[test]
+fn paused_old_writer_leaves_the_newer_entry() {
+    let channel = channel();
+    let k = key("!a:localhost", "@alice:localhost:PHONE");
+    let old = Shared::new();
+    channel.claim(&k, &old);
+    let new = Shared::new();
+    channel.claim(&k, &new);
+    assert!(channel.write(&k, &new, frame()));
+
+    channel.set_paused(&k, &old, true);
+
+    assert!(channel.frames().borrow().contains_key(&k));
+}
+
+#[tokio::test]
+async fn camera_paused_clears_the_frame_and_resumed_brings_it_back() {
+    let fake = Arc::new(crate::calls::test_support::FakeCamera::default());
+    let port: Arc<dyn CameraSource> = fake.clone();
+    let channel = channel();
+    let mut frames = channel.frames().subscribe();
+    let key = key("!a:localhost", "@alice:localhost:PHONE");
+    let camera = LocalCamera::start(&port, None, key.clone(), channel.clone(), Arc::default())
+        .await
+        .expect("the camera starts");
+    let wait = std::time::Duration::from_secs(5);
+    tokio::time::timeout(wait, frames.wait_for(|map| map.contains_key(&key)))
+        .await
+        .expect("a frame arrives")
+        .expect("the channel is open");
+
+    camera.set_paused(true);
+    assert!(!channel.frames().borrow().contains_key(&key));
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!channel.frames().borrow().contains_key(&key));
+
+    camera.set_paused(false);
+    tokio::time::timeout(wait, frames.wait_for(|map| map.contains_key(&key)))
+        .await
+        .expect("a frame arrives again")
+        .expect("the channel is open");
+}
+
+#[test]
 fn writer_ignores_a_key_it_does_not_own() {
     let channel = channel();
     let k = key("!a:localhost", "@alice:localhost:PHONE");
