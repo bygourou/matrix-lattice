@@ -6,9 +6,10 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use livekit::webrtc::peer_connection_factory::IceServer;
-use matrix_sdk::Client;
 use matrix_sdk::ruma::api::client::voip::get_turn_server_info::v3::{Request, Response};
-use tracing::{debug, warn};
+use matrix_sdk::ruma::api::error::FromHttpResponseError;
+use matrix_sdk::{Client, HttpError};
+use tracing::{info, warn};
 
 /// The ICE servers of the homeserver's TURN, with the moment they must be fetched again.
 #[derive(Debug, Default)]
@@ -53,7 +54,7 @@ pub fn ice_servers(response: &Response) -> Vec<IceServer> {
 
 /// The ICE servers for a call now: the cached ones while fresh, else a fresh fetch. A failed fetch
 /// or a homeserver without TURN gives no servers (logged), and is not cached: the next call asks
-/// again.
+/// again. A homeserver without TURN is no failure: it is logged at info, a failed fetch warns.
 pub async fn current_ice_servers(client: &Client, cache: &Mutex<TurnCache>) -> Vec<IceServer> {
     let now = Instant::now();
     let fresh = cache
@@ -65,7 +66,11 @@ pub async fn current_ice_servers(client: &Client, cache: &Mutex<TurnCache>) -> V
     }
     match client.send(Request::new()).await {
         Ok(response) if response.uris.is_empty() => {
-            debug!("the homeserver has no TURN server: host candidates only");
+            info!("the homeserver has no TURN server: host candidates only");
+            Vec::new()
+        }
+        Err(err) if is_unconfigured(&err) => {
+            info!("the homeserver has no TURN server configured: host candidates only");
             Vec::new()
         }
         Ok(response) => {
@@ -82,6 +87,16 @@ pub async fn current_ice_servers(client: &Client, cache: &Mutex<TurnCache>) -> V
     }
 }
 
+/// Whether `err` is the answer of a homeserver without TURN: a success whose body holds no TURN
+/// credentials (Synapse answers `{}`), which cannot be read as a TURN response. An error status or a
+/// network failure is not.
+fn is_unconfigured(err: &HttpError) -> bool {
+    matches!(
+        err,
+        HttpError::Api(api) if matches!(api.as_ref(), FromHttpResponseError::Deserialization(_))
+    )
+}
+
 /// The time until the cached credentials are due again: the refresh moment minus `now`.
 /// `None` when nothing is cached.
 pub fn refresh_in(cache: &TurnCache, now: Instant) -> Option<Duration> {
@@ -95,9 +110,59 @@ pub fn refresh_in(cache: &TurnCache, now: Instant) -> Option<Duration> {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use matrix_sdk::ruma::api::client::voip::get_turn_server_info::v3::Response;
+    use std::sync::Mutex;
 
-    use super::{TurnCache, ice_servers, refresh_in};
+    use matrix_sdk::Client;
+    use matrix_sdk::ruma::api::client::voip::get_turn_server_info::v3::{Request, Response};
+    use matrix_sdk::ruma::{device_id, user_id};
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    use super::{TurnCache, current_ice_servers, ice_servers, is_unconfigured, refresh_in};
+
+    /// A logged-in client whose homeserver answers the TURN request with `status` and `body`.
+    async fn turn_server(status: u16, body: serde_json::Value) -> (MatrixMockServer, Client) {
+        let server = MatrixMockServer::new().await;
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/voip/turnServer"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(server.server())
+            .await;
+        let client = server
+            .client_builder()
+            .logged_in_with_token(
+                "1234".to_owned(),
+                user_id!("@alice:localhost").to_owned(),
+                device_id!("DEVICEID").to_owned(),
+            )
+            .build()
+            .await;
+        (server, client)
+    }
+
+    #[tokio::test]
+    async fn empty_turn_response_means_no_turn_configured() {
+        let (_server, client) = turn_server(200, serde_json::json!({})).await;
+        let err = client
+            .send(Request::new())
+            .await
+            .expect_err("{} is no TURN response");
+        assert!(is_unconfigured(&err));
+
+        let cache = Mutex::new(TurnCache::default());
+        assert!(current_ice_servers(&client, &cache).await.is_empty());
+        let cached = cache.lock().map(|c| c.fresh(Instant::now()).is_some());
+        assert_eq!(cached.ok(), Some(false));
+    }
+
+    #[tokio::test]
+    async fn failed_turn_request_is_not_unconfigured() {
+        let body = serde_json::json!({"errcode": "M_FORBIDDEN", "error": "no"});
+        let (_server, client) = turn_server(403, body).await;
+        let err = client.send(Request::new()).await.expect_err("forbidden");
+        assert!(!is_unconfigured(&err));
+    }
 
     fn response(uris: &[&str], ttl_secs: u64) -> Response {
         Response::new(
