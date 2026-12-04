@@ -522,6 +522,41 @@ async fn the_answer_of_a_probe_restarts_the_sync_without_waiting_for_the_backoff
     assert_eq!(h.restarts.load(Ordering::SeqCst), restarts + 2);
 }
 
+#[test]
+fn a_service_that_terminates_is_a_failure_and_only_a_stop_is_idle() {
+    assert_eq!(phase(State::Idle), Phase::Idle);
+    assert!(matches!(phase(State::Terminated), Phase::Error(_)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unexpected_termination_restarts_the_service_and_ends_in_a_degraded_status() {
+    let mut h = harness();
+    h.healthy().await;
+
+    let failed = Instant::now();
+    h.phases.send(phase(State::Terminated)).unwrap();
+    h.pass(INITIAL_BACKOFF + Duration::from_millis(100)).await;
+    assert_eq!(h.restarts.load(Ordering::SeqCst), 1);
+    // The restarts keep ending the same way: the failure shows once it lasted, as an error.
+    h.phases.send(Phase::Running).unwrap();
+    h.phases.send(phase(State::Terminated)).unwrap();
+    assert!(matches!(h.next().await, SyncStatus::Error { .. }));
+    assert_eq!(failed.elapsed(), CONFIRM_AFTER);
+}
+
+#[tokio::test(start_paused = true)]
+async fn our_own_stop_publishes_idle_and_does_not_restart() {
+    let mut h = harness();
+    h.healthy().await;
+
+    h.phases.send(phase(State::Idle)).unwrap();
+    assert_eq!(h.next().await, SyncStatus::Idle);
+    h.pass(MAX_BACKOFF * 2).await;
+
+    assert_eq!(h.restarts.load(Ordering::SeqCst), 0);
+    assert!(h.quiet().await);
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_answer_of_a_probe_after_an_outage_reports_the_recovery_once() {
     let mut h = harness();

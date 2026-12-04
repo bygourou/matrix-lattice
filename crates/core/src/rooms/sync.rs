@@ -185,9 +185,16 @@ enum Phase {
     Error(String),
 }
 
+/// `Terminated` is not `Idle`: the SDK sets `Idle` when our own `stop` ends the service
+/// (`sync_service.rs`, supervisor origin), and `Terminated` when one of its sync loops ended on
+/// its own without an error. Nobody asked for that: it is a failure like `Error`, so the service
+/// restarts and the failure shows as a degraded status, which makes the session watch ask the
+/// server whether it still accepts the token. As `Idle` it was published as a quiet stop, and the
+/// sync stayed dead without any screen telling why.
 fn phase(state: State) -> Phase {
     match state {
-        State::Idle | State::Terminated => Phase::Idle,
+        State::Idle => Phase::Idle,
+        State::Terminated => Phase::Error("the sync service ended unexpectedly".to_owned()),
         State::Running => Phase::Running,
         State::Offline => Phase::Offline,
         State::Error(err) => Phase::Error(err.to_string()),
