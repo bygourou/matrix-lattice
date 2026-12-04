@@ -68,6 +68,17 @@ const SCREEN_RESOLUTION: VideoResolution = VideoResolution {
     height: 1080,
 };
 
+/// The size an RGBA frame of a remote track must stay under, in bytes. The UI (iced 0.14, wgpu)
+/// uploads a smaller image at once, but a bigger one on a worker thread and draws nothing until it
+/// lands (`iced_wgpu` `image::cache`, `MAX_SYNC_SIZE`): every frame is a new image, so a video of
+/// 1280x720 (Element Web's camera) was replaced before any of its frames was drawn, and its tile
+/// stayed blank. A bigger frame is scaled down to fit (see [`fit_frame`]).
+pub(crate) const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
+
+/// How often the counts of a remote video track are logged.
+#[cfg(feature = "calls")]
+const STATS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The id of the next writer. Ids are unique for the whole process, so two channels never mix them.
 static NEXT_WRITER: AtomicU64 = AtomicU64::new(1);
 
@@ -80,6 +91,28 @@ pub(crate) fn frame_is_valid(width: u32, height: u32, len: usize) -> bool {
             .checked_mul(height as usize)
             .and_then(|pixels| pixels.checked_mul(4))
             == Some(len)
+}
+
+/// The size a remote frame of `width` x `height` is shown at: the same when its RGBA bytes are under
+/// [`MAX_FRAME_BYTES`], else scaled down to fit, with the same aspect and even sides.
+pub(crate) fn fit_frame(width: u32, height: u32) -> (u32, u32) {
+    // Strictly under the limit: the UI draws an image at once only below it.
+    let max_pixels = (MAX_FRAME_BYTES / 4 - 1) as u64;
+    if u64::from(width) * u64::from(height) <= max_pixels {
+        return (width, height);
+    }
+    let scale = (max_pixels as f64 / (f64::from(width) * f64::from(height))).sqrt();
+    let side = |length: u32| (((f64::from(length) * scale) as u32) & !1).max(2);
+    let (mut fit_width, mut fit_height) = (side(width), side(height));
+    // A side raised to 2 (a sliver of a frame) can push the other over: cut the longer one.
+    if u64::from(fit_width) * u64::from(fit_height) > max_pixels {
+        if fit_width >= fit_height {
+            fit_width = (max_pixels / u64::from(fit_height)) as u32 & !1;
+        } else {
+            fit_height = (max_pixels / u64::from(fit_width)) as u32 & !1;
+        }
+    }
+    (fit_width, fit_height)
 }
 
 /// Removes the entries of `room` from `map`. Returns whether something was removed.
@@ -805,28 +838,107 @@ async fn decode_rtc(
     shared: Arc<Shared>,
 ) {
     let mut stream = NativeVideoStream::new(track);
-    let mut frames: u64 = 0;
+    let mut stats = TrackStats::new(std::time::Instant::now());
     while let Some(frame) = stream.next().await {
         let i420 = frame.buffer.to_i420();
-        if frames == 0 {
+        let size = (i420.width(), i420.height());
+        if stats.frames == 0 {
             // The first decoded frame: in an encrypted call, the frames do decrypt and decode.
             tracing::info!(
                 participant = %key.participant,
                 source = ?key.source,
-                width = i420.width(),
-                height = i420.height(),
+                width = size.0,
+                height = size.1,
                 "first frame of a remote video track"
             );
+        } else if size != stats.size {
+            // A simulcast layer switch, or the sender changed its capture.
+            tracing::info!(
+                participant = %key.participant,
+                source = ?key.source,
+                width = size.0,
+                height = size.1,
+                "a remote video track changed size"
+            );
         }
-        frames = frames.saturating_add(1);
-        channel.write(&key, &shared, i420_to_vm(&i420));
+        let vm = tile_frame(i420);
+        let shown = (vm.width, vm.height);
+        let written = channel.write(&key, &shared, vm);
+        let now = std::time::Instant::now();
+        if stats.record(size, written, now) {
+            tracing::info!(
+                participant = %key.participant,
+                source = ?key.source,
+                frames = stats.frames,
+                written = stats.written,
+                width = size.0,
+                height = size.1,
+                shown_width = shown.0,
+                shown_height = shown.1,
+                "remote video track frames"
+            );
+        }
     }
     tracing::info!(
         participant = %key.participant,
         source = ?key.source,
-        frames,
+        frames = stats.frames,
+        written = stats.written,
         "a remote video track ended"
     );
+}
+
+/// The counts of one remote video track, for its log line every [`STATS_EVERY`].
+#[cfg(feature = "calls")]
+struct TrackStats {
+    /// The frames decoded.
+    frames: u64,
+    /// The frames written to the channel (not the ones of a paused or replaced writer).
+    written: u64,
+    /// The decoded size of the last frame.
+    size: (u32, u32),
+    /// When the counts were last logged (or the track started).
+    logged: std::time::Instant,
+}
+
+#[cfg(feature = "calls")]
+impl TrackStats {
+    /// No frame yet, at `now`.
+    fn new(now: std::time::Instant) -> Self {
+        Self {
+            frames: 0,
+            written: 0,
+            size: (0, 0),
+            logged: now,
+        }
+    }
+
+    /// Counts a frame of `size`, written or not, at `now`. Returns whether the counts are due in the
+    /// log (every [`STATS_EVERY`]).
+    fn record(&mut self, size: (u32, u32), written: bool, now: std::time::Instant) -> bool {
+        self.frames = self.frames.saturating_add(1);
+        if written {
+            self.written = self.written.saturating_add(1);
+        }
+        self.size = size;
+        if now.duration_since(self.logged) < STATS_EVERY {
+            return false;
+        }
+        self.logged = now;
+        true
+    }
+}
+
+/// The frame of a tile from a decoded I420 frame: scaled down first when it is too big for the UI
+/// to draw (see [`MAX_FRAME_BYTES`]).
+#[cfg(feature = "calls")]
+fn tile_frame(mut i420: I420Buffer) -> VideoFrameVm {
+    let (width, height) = (i420.width(), i420.height());
+    let (fit_width, fit_height) = fit_frame(width, height);
+    if (fit_width, fit_height) == (width, height) {
+        return i420_to_vm(&i420);
+    }
+    i420_to_vm(&i420.scale(fit_width as i32, fit_height as i32))
 }
 
 /// Converts an I420 frame to RGBA8 with packed rows. Runs per frame on a runtime thread: move it to
