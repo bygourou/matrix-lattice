@@ -434,6 +434,84 @@ async fn a_non_json_answer_is_refused_and_its_body_is_not_in_the_error() {
 }
 
 /// A context in `dir` with the in-memory fakes of `test_util`.
+/// A check through the `/v2` form of the server URL (as the QA setup types it) reaches `/v2/check`
+/// and answers with the matches.
+#[tokio::test]
+async fn check_text_through_a_v2_url_answers_with_the_matches() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut rx) = new_ctx(dir.path());
+    let server_mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/check"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(one_match()))
+        .mount(&server_mock)
+        .await;
+    let server = MatrixMockServer::new().await;
+    ctx.set_client(Some(server.client_builder().build().await));
+    let handler = ExtrasHandler::default();
+    enable_autocorrect(&handler, &ctx, &mut rx).await;
+    let set = RequestId::next();
+    let url = format!("{}/v2", server_mock.uri());
+    send(&handler, &ctx, &mut rx, point_at(set, &url), set).await;
+
+    let check = RequestId::next();
+    let answer = send(
+        &handler,
+        &ctx,
+        &mut rx,
+        ExtrasCmd::CheckText {
+            request: check,
+            text: ComposerText("helo world".to_owned()),
+        },
+        check,
+    )
+    .await;
+    let Some(Event::Extras(ExtrasEvt::AutocorrectMatches { matches, .. })) = answer else {
+        panic!("no matches answer: {answer:?}");
+    };
+    assert_eq!(matches.len(), 1);
+}
+
+/// A server error on a check is answered as an error carrying its status, and no matches.
+#[tokio::test]
+async fn check_text_answers_a_server_error_with_its_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut rx) = new_ctx(dir.path());
+    let server_mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/check"))
+        .respond_with(ResponseTemplate::new(500).set_body_json(json!({"error": "check failed"})))
+        .mount(&server_mock)
+        .await;
+    let server = MatrixMockServer::new().await;
+    ctx.set_client(Some(server.client_builder().build().await));
+    let handler = ExtrasHandler::default();
+    enable_autocorrect(&handler, &ctx, &mut rx).await;
+    let set = RequestId::next();
+    let url = format!("{}/v2", server_mock.uri());
+    send(&handler, &ctx, &mut rx, point_at(set, &url), set).await;
+
+    let check = RequestId::next();
+    let answer = send(
+        &handler,
+        &ctx,
+        &mut rx,
+        ExtrasCmd::CheckText {
+            request: check,
+            text: ComposerText("teh cat".to_owned()),
+        },
+        check,
+    )
+    .await;
+    assert!(
+        matches!(
+            &answer,
+            Some(Event::Error { kind: ErrorKind::Other(message), .. }) if message == "HTTP status 500"
+        ),
+        "{answer:?}"
+    );
+}
+
 fn new_ctx(dir: &Path) -> (CoreCtx, broadcast::Receiver<Event>) {
     let (events, rx) = broadcast::channel(64);
     (CoreCtx::new(test_util::test_config(dir), events), rx)

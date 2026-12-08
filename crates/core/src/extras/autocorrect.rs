@@ -229,7 +229,11 @@ pub(super) async fn check(
             request,
             matches,
         })),
-        Err(err) => ctx.error(Area::Extras, Some(request), err.kind()),
+        Err(err) => {
+            // The error names the status or the failure kind only: never the text or the key.
+            tracing::warn!(error = %err, "autocorrect check failed");
+            ctx.error(Area::Extras, Some(request), err.kind());
+        }
     }
 }
 
