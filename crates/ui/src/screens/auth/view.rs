@@ -510,6 +510,11 @@ fn picker_view<'a>(picker: &'a Picker, tokens: &Tokens) -> Element<'a, Message> 
     if busy {
         items.push(checking(tokens));
     }
+    if picker.invalid {
+        items.push(crate::widgets::error_text::error_text(t!(
+            "auth-picker-invalid"
+        )));
+    }
     items.extend(error_line(picker.error.as_ref(), Form::Login));
     items.push(actions.into());
     column(items).spacing(tokens.space.x4).into()

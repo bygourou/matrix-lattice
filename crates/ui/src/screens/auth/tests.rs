@@ -216,6 +216,49 @@ fn server_fetch_error_shows_error() {
 }
 
 #[test]
+fn server_addresses_that_look_right_are_accepted() {
+    for server in [
+        "matrix.org",
+        "fail.example.org",
+        "https://matrix.example.org:8448/",
+        "http://127.0.0.1:8091",
+        "[::1]:8448",
+    ] {
+        assert!(valid_server_address(server), "{server}");
+    }
+}
+
+#[test]
+fn server_addresses_that_do_not_are_refused() {
+    let long = "a".repeat(300);
+    for server in [
+        long.as_str(),
+        "bad host",
+        "http://",
+        "user:pass@example.org",
+        "example.org?x=1",
+        "example.org:",
+        "example.org:99999999",
+        "[::1",
+    ] {
+        assert!(!valid_server_address(server), "{server}");
+    }
+}
+
+#[test]
+fn a_300_character_server_is_refused_without_a_request() {
+    let mut state = at_login(password_and_sso());
+    let _ = state.update(Message::OpenPicker);
+    let _ = state.update(Message::PickerChanged("a".repeat(300)));
+    let _ = state.update(Message::PickerSubmit);
+    assert!(state.take_outbox().is_empty());
+    let picker = state.picker.as_ref().expect("picker stays open");
+    assert!(picker.invalid);
+    assert_eq!(picker.request, None);
+    assert_eq!(picker.error, None);
+}
+
+#[test]
 fn picker_submit_blank_sends_nothing() {
     let mut state = at_login(password_and_sso());
     let _ = state.update(Message::OpenPicker);

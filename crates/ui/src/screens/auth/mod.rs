@@ -108,6 +108,67 @@ struct Picker {
     request: Option<RequestId>,
     /// Why the last check failed.
     error: Option<ErrorKind>,
+    /// Whether `server` is refused before any check: it does not look like a server address.
+    invalid: bool,
+}
+
+/// The longest server name or URL the picker takes.
+const MAX_SERVER_CHARS: usize = 255;
+
+/// Whether `server` (trimmed) looks like a server address: an optional `http://` or `https://`, a
+/// host of letters, digits, dots and hyphens (or a bracketed IPv6 address), an optional port and an
+/// optional path. Nothing else (no spaces, no credentials, no query) and at most
+/// [`MAX_SERVER_CHARS`] characters.
+pub fn valid_server_address(server: &str) -> bool {
+    if server.chars().count() > MAX_SERVER_CHARS || server.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let rest = server
+        .strip_prefix("https://")
+        .or_else(|| server.strip_prefix("http://"))
+        .unwrap_or(server);
+    let authority = rest.split('/').next().unwrap_or("");
+    let port = match authority.strip_prefix('[') {
+        // A bracketed IPv6 address, then an optional port.
+        Some(inner) => {
+            let Some((address, after)) = inner.split_once(']') else {
+                return false;
+            };
+            let address_ok = !address.is_empty()
+                && address
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.');
+            if !address_ok {
+                return false;
+            }
+            match after {
+                "" => None,
+                _ => match after.strip_prefix(':') {
+                    Some(port) => Some(port),
+                    None => return false,
+                },
+            }
+        }
+        None => {
+            let (host, port) = match authority.split_once(':') {
+                Some((host, port)) => (host, Some(port)),
+                None => (authority, None),
+            };
+            let host_ok = !host.is_empty()
+                && !host.starts_with(['.', '-'])
+                && !host.ends_with(['.', '-'])
+                && host
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+            if !host_ok {
+                return false;
+            }
+            port
+        }
+    };
+    port.is_none_or(|port| {
+        !port.is_empty() && port.len() <= 5 && port.chars().all(|c| c.is_ascii_digit())
+    })
 }
 
 /// The result of the auth flow, for the app to act on.
@@ -258,6 +319,7 @@ impl State {
             Message::PickerChanged(server) => {
                 if let Some(picker) = &mut self.picker {
                     picker.server = server;
+                    picker.invalid = false;
                 }
             }
             Message::PickerSubmit => self.picker_submit(),
@@ -485,6 +547,13 @@ impl State {
         if server.is_empty() || picker.request.is_some() {
             return;
         }
+        // Refused here: nothing is sent, and the picker says why.
+        if !valid_server_address(&server) {
+            picker.invalid = true;
+            picker.error = None;
+            return;
+        }
+        picker.invalid = false;
         let request = RequestId::next();
         picker.request = Some(request);
         picker.error = None;
