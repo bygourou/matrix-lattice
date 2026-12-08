@@ -583,7 +583,7 @@ fn rich_send_emits_html_text_command() {
 }
 
 #[test]
-fn rich_send_skips_slash_commands() {
+fn rich_send_runs_slash_commands() {
     let mut state = open();
     let _ = state.update(Message::ToggleRich);
     type_text(&mut state, "/shrug now");
@@ -592,8 +592,8 @@ fn rich_send_skips_slash_commands() {
     assert!(
         matches!(
             cmds.as_slice(),
-            [TimelineCmd::SendText { body, format: TextFormat::Html, .. }]
-                if body.contains("/shrug now")
+            [TimelineCmd::SendText { body, .. }]
+                if body.contains("now") && !body.contains("/shrug")
         ),
         "{cmds:?}"
     );

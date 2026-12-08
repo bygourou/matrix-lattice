@@ -16,15 +16,6 @@ impl State {
         for out in self.autocomplete.take_outbox() {
             self.popup_out(out);
         }
-        // In rich mode a slash command is not a command (the HTML goes out as it is): no popup.
-        let command = self
-            .autocomplete
-            .trigger()
-            .is_some_and(|trigger| trigger.kind == autocomplete::Kind::Command);
-        if self.editor.is_rich() && command {
-            self.autocomplete
-                .update(autocomplete::Message::Key(autocomplete::Key::Dismiss));
-        }
         self.editor.set_autocomplete(self.autocomplete.routing());
     }
 
