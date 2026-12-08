@@ -122,6 +122,11 @@ pub struct State {
     avatar_requests: Vec<RequestId>,
     /// The read of the settings that refreshes the avatar address after a change.
     avatar_refresh: Option<RequestId>,
+    /// The address changes of this tab until their answer: then the addresses are read again, so
+    /// the list shows what the server holds (an unpublish drops a mapping the list still shows).
+    alias_requests: Vec<RequestId>,
+    /// The read of the addresses that follows the last address change answered.
+    alias_refresh: Option<RequestId>,
     /// The last change failed.
     failed: bool,
 }
@@ -172,6 +177,8 @@ impl State {
             undo: Vec::new(),
             avatar_requests: Vec::new(),
             avatar_refresh: None,
+            alias_requests: Vec::new(),
+            alias_refresh: None,
             failed: false,
         }
     }
@@ -183,6 +190,8 @@ impl State {
         self.settings = Load::Loading(settings);
         self.aliases = Load::Loading(aliases);
         self.undo.clear();
+        self.alias_requests.clear();
+        self.alias_refresh = None;
         self.failed = false;
         out.push(Command::Rooms(RoomsCmd::GetRoomSettings {
             request: settings,
@@ -194,8 +203,26 @@ impl State {
         }));
     }
 
+    /// Reads the addresses again once the last address change of this tab is answered. Other
+    /// answers are ignored; the read is queued in `out` only when no other change waits.
+    fn refresh_aliases(&mut self, done: RequestId, out: &mut Vec<Command>) {
+        if !self.alias_requests.contains(&done) {
+            return;
+        }
+        self.alias_requests.retain(|request| *request != done);
+        if !self.alias_requests.is_empty() {
+            return;
+        }
+        let request = RequestId::next();
+        self.alias_refresh = Some(request);
+        out.push(Command::Rooms(RoomsCmd::GetAliases {
+            request,
+            room: self.room.clone(),
+        }));
+    }
+
     /// Applies a core event (answers to the tab's requests).
-    pub fn on_event(&mut self, event: &Event) {
+    pub fn on_event(&mut self, event: &Event, out: &mut Vec<Command>) {
         match event {
             Event::Rooms(RoomsEvt::RoomSettings { request, settings })
                 if self.settings.is_loading(*request) =>
@@ -209,6 +236,15 @@ impl State {
             {
                 self.aliases = Load::Loaded(aliases.clone());
             }
+            Event::Rooms(RoomsEvt::Aliases { request, aliases })
+                if self.alias_refresh == Some(*request) =>
+            {
+                // Applied only when no other address change waits: its own answer refreshes again.
+                self.alias_refresh = None;
+                if self.alias_requests.is_empty() {
+                    self.aliases = Load::Loaded(aliases.clone());
+                }
+            }
             Event::Rooms(RoomsEvt::RoomSettings { request, settings })
                 if self.avatar_refresh == Some(*request) =>
             {
@@ -221,6 +257,7 @@ impl State {
             }
             Event::Rooms(RoomsEvt::ActionDone { request }) => {
                 self.undo.retain(|(pending, _)| pending != request);
+                self.refresh_aliases(*request, out);
             }
             Event::Error {
                 request: Some(request),
@@ -557,6 +594,7 @@ impl State {
     /// A later change of the same value still waiting for the core keeps the value shown: it
     /// takes over the value this change replaced, so that its own error reverts to the right one.
     fn on_error(&mut self, request: RequestId) {
+        self.alias_requests.retain(|pending| *pending != request);
         if self.settings.is_loading(request) {
             self.settings = Load::Failed;
             return;
@@ -651,6 +689,7 @@ impl State {
         let request = RequestId::next();
         self.undo
             .extend(undo.into_iter().map(|undo| (request, undo)));
+        self.alias_requests.push(request);
         self.failed = false;
         out.push(change.command(request, self.room.clone()));
         true
