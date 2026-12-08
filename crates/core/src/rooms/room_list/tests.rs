@@ -1007,6 +1007,87 @@ async fn counted_mention_is_the_badge_highlight() {
     assert_eq!(to_vm(&room).highlight_count, 1);
 }
 
+/// A plain message from bob, `event_id` at `ts`, for a burst of messages.
+fn burst_message(event_id: &str, ts: u64) -> serde_json::Value {
+    json!({
+        "type": "m.room.message",
+        "event_id": event_id,
+        "sender": "@bob:localhost",
+        "origin_server_ts": ts,
+        "content": {"msgtype": "m.text", "body": "burst"},
+    })
+}
+
+/// Ten messages from bob, each in its own sync, the fifth a pill of alice: the row after the last
+/// one must count the ten and the mention, so the badge is the red mention count, not green.
+#[tokio::test]
+async fn burst_with_a_mention_is_a_red_badge() {
+    let server = MatrixMockServer::new().await;
+    let user = matrix_sdk::ruma::user_id!("@alice:localhost").to_owned();
+    let device: matrix_sdk::ruma::OwnedDeviceId = "DEVICEID".into();
+    let client = server
+        .client_builder()
+        .logged_in_with_token("1234".to_owned(), user, device)
+        .build()
+        .await;
+    client.event_cache().subscribe().unwrap();
+    let state = vec![
+        json!({
+            "type": "m.room.create", "event_id": "$create:b.c", "sender": "@bob:localhost",
+            "origin_server_ts": 1000, "state_key": "",
+            "content": {"creator": "@bob:localhost", "room_version": "11"},
+        }),
+        json!({
+            "type": "m.room.power_levels", "event_id": "$levels:b.c",
+            "sender": "@bob:localhost", "origin_server_ts": 1000, "state_key": "",
+            "content": {"users": {"@bob:localhost": 100}},
+        }),
+        join_event("$bob-member", "@bob:localhost"),
+        join_event("$alice-member", "@alice:localhost"),
+    ];
+    let (client, room) = joined_room_of(&server, client, state).await;
+    serve_sync(
+        &server,
+        &client,
+        json!({"next_batch": "s2", "account_data": {"events": [default_push_rules()]}}),
+    )
+    .await;
+    for index in 0..10u64 {
+        let event_id = format!("$burst{index}");
+        let event = if index == 4 {
+            mention_of_alice(&event_id)
+        } else {
+            burst_message(&event_id, 2000 + index)
+        };
+        serve_sync(
+            &server,
+            &client,
+            json!({"next_batch": format!("b{index}"), "rooms": {"join": {ROOM: {
+                "state": {"events": []},
+                "timeline": {"events": [event], "limited": false, "prev_batch": format!("p{index}")},
+            }}}}),
+        )
+        .await;
+    }
+
+    // The SDK counts in its event cache, behind the syncs: wait for the ten and the mention.
+    let counted = tokio::time::timeout(Duration::from_secs(5), async {
+        while room.num_unread_messages() < 10 || room.num_unread_mentions() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        counted.is_ok(),
+        "the SDK counts the burst: {} messages, {} mentions",
+        room.num_unread_messages(),
+        room.num_unread_mentions(),
+    );
+    let row = to_vm(&room);
+    assert_eq!(row.unread_count, 10);
+    assert_eq!(row.highlight_count, 1);
+}
+
 #[test]
 fn membership_maps_all_states() {
     assert_eq!(membership_of(RoomState::Joined), Membership::Joined);
