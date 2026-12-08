@@ -1,5 +1,7 @@
 //! Opening timelines: the failure type, the client helpers, and building a timeline per room or thread.
 
+use matrix_sdk::ruma::events::ignored_user_list::IgnoredUserListEventContent;
+
 use super::*;
 
 /// Why a timeline could not be served.
@@ -109,9 +111,35 @@ pub(in crate::timeline) fn shows_call_outcome(event_type: &str) -> bool {
     )
 }
 
+/// The users the account ignores: the `m.ignored_user_list` account data, read as the SDK stores
+/// it. A timeline reads it when it is built; `Registry::watch_ignored` rebuilds the open ones when
+/// it changes. A list that cannot be read hides nobody (logged).
+pub(in crate::timeline) async fn ignored_users(client: &Client) -> BTreeSet<OwnedUserId> {
+    let raw = match client
+        .account()
+        .account_data::<IgnoredUserListEventContent>()
+        .await
+    {
+        Ok(Some(raw)) => raw,
+        Ok(None) => return BTreeSet::new(),
+        Err(err) => {
+            tracing::warn!(error = %err, "ignored user list not read: no user is hidden");
+            return BTreeSet::new();
+        }
+    };
+    match raw.deserialize() {
+        Ok(content) => content.ignored_users.into_keys().collect(),
+        Err(err) => {
+            tracing::warn!(error = %err, "ignored user list not parsed: no user is hidden");
+            BTreeSet::new()
+        }
+    }
+}
+
 /// Builds a timeline of `sdk_room` with the SDK focus `focus`. Undecryptable events are
 /// reported through `utd`. With `show_hidden` every event is kept (the SDK default filter
-/// is replaced), otherwise the SDK default filter applies. With `members` (a room timeline, not a
+/// is replaced), otherwise the SDK default filter applies. Events of the users the account
+/// ignores are dropped, as Element does. With `members` (a room timeline, not a
 /// thread) a redacted event that was a thread reply is dropped: the redaction stripped its
 /// relation, so the SDK cannot tell, and it belongs to the thread view.
 pub(in crate::timeline) async fn build_focused(
@@ -122,6 +150,7 @@ pub(in crate::timeline) async fn build_focused(
     members: Option<Arc<ThreadMembers>>,
 ) -> Result<Arc<Timeline>, TimelineError> {
     let room_id = RoomId::from(sdk_room.room_id().as_str());
+    let ignored = Arc::new(ignored_users(&sdk_room.client()).await);
     let in_thread = move |event: &AnySyncTimelineEvent| {
         members.as_ref().is_some_and(|members| {
             event.is_redacted()
@@ -135,7 +164,9 @@ pub(in crate::timeline) async fn build_focused(
         .with_focus(focus)
         .with_unable_to_decrypt_hook(utd);
     let builder = if show_hidden {
-        builder.event_filter(move |event, _rules| !in_thread(event))
+        builder.event_filter(move |event, _rules| {
+            !in_thread(event) && !ignored.contains(event.sender())
+        })
     } else {
         builder.event_filter(move |event, rules| {
             let event_type = event.event_type().to_string();
@@ -145,6 +176,7 @@ pub(in crate::timeline) async fn build_focused(
                 || super::super::stable_poll::is_new_start(event))
                 && !hides_call_signalling(&event_type)
                 && !in_thread(event)
+                && !ignored.contains(event.sender())
         })
     };
     let timeline = builder.build().await?;
