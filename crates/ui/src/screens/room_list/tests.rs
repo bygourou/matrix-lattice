@@ -393,6 +393,27 @@ fn compose_entries_queue_intents() {
 }
 
 #[test]
+fn any_unread_counts_badges_mentions_and_marks() {
+    assert!(!any_unread(&[]));
+    assert!(!any_unread(&[room("!a:x"), room("!b:x")]));
+    let unread = RoomSummary {
+        unread_count: 1,
+        ..room("!c:x")
+    };
+    assert!(any_unread(&[room("!a:x"), unread]));
+    let mention = RoomSummary {
+        highlight_count: 1,
+        ..room("!d:x")
+    };
+    assert!(any_unread(&[mention]));
+    let marked = RoomSummary {
+        marked_unread: true,
+        ..room("!e:x")
+    };
+    assert!(any_unread(&[marked]));
+}
+
+#[test]
 fn context_menu_unread_room_offers_mark_as_read() {
     let unread = RoomSummary {
         unread_count: 2,

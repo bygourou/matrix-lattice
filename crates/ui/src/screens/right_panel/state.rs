@@ -44,12 +44,6 @@ impl State {
         self.own_user = user;
     }
 
-    /// Sets whether a room of the account has an unread badge or a mention (see
-    /// `rooms_unread`): the notifications page then has no "all caught up" heading.
-    pub fn set_rooms_unread(&mut self, unread: bool) {
-        self.rooms_unread = unread;
-    }
-
     /// Applies a diff of the open room's member list. A diff that does not apply resets the
     /// list to empty (the core sends a `Reset` next).
     pub fn on_members(&mut self, diff: ListDiff<Member>) {

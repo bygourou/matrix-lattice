@@ -774,6 +774,12 @@ fn is_unread(room: &RoomSummary) -> bool {
     room.unread_count > 0 || room.highlight_count > 0 || room.marked_unread
 }
 
+/// Whether any of `rooms` has an unread badge, a mention or a mark: the notifications page
+/// reads it, so that it never says all is caught up while a room is unread.
+pub fn any_unread(rooms: &[RoomSummary]) -> bool {
+    rooms.iter().any(is_unread)
+}
+
 /// The message of a key press: Escape closes the leave dialog or collapses the filter row (see
 /// [`Message::Escape`]), Alt with ArrowUp or ArrowDown selects a row, anything else means nothing.
 fn shortcut_message(key: &Key, modifiers: Modifiers) -> Option<Message> {

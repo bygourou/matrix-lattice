@@ -131,7 +131,9 @@ pub(super) fn paged_footer<'a, T>(
 
 impl State {
     /// Renders the screen.
-    pub fn view(&self) -> Element<'_, Message> {
+    /// `rooms_unread` says whether a room of the account has an unread badge or a mention (see
+    /// [`notifications::view`]): the notifications page then has no "all caught up" heading.
+    pub fn view(&self, rooms_unread: bool) -> Element<'_, Message> {
         let room = match self.room_id.as_ref() {
             Some(room) => room,
             // The notifications are the account's: their page shows without a room, under the
@@ -142,7 +144,7 @@ impl State {
                     notifications::view(
                         &self.notifications,
                         self.notifications_mentions,
-                        self.rooms_unread,
+                        rooms_unread,
                     ),
                 ]
                 .width(Length::Fill)
@@ -170,7 +172,7 @@ impl State {
             Page::Notifications => notifications::view(
                 &self.notifications,
                 self.notifications_mentions,
-                self.rooms_unread,
+                rooms_unread,
             ),
             Page::Extensions => extensions_view(),
             Page::Member(user) => match self.members.iter().find(|m| &m.id == user) {

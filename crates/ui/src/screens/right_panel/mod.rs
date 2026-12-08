@@ -103,9 +103,6 @@ pub struct State {
     notifications: Paged<NotificationEntry>,
     /// Whether the notifications are the highlights only (the "Mentions" filter).
     notifications_mentions: bool,
-    /// Whether a room of the account has an unread badge or a mention. The notifications page
-    /// never says "all caught up" then. Set by [`State::set_rooms_unread`].
-    rooms_unread: bool,
     /// The users we ignore, as the core last listed them.
     ignored: HashSet<UserId>,
     /// The ignored-users list asked for, while its answer is awaited.
