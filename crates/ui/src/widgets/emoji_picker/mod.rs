@@ -114,7 +114,7 @@ pub enum Message {
     /// A custom cell was clicked.
     PickCustom(Emoticon),
     /// The pointer entered (`Some`) or left (`None`) a standard cell.
-    Hover(Option<&'static Emoji>),
+    Hover(Option<Cell>),
     /// The pointer entered a custom cell: its shortcode, for the footer.
     HoverCustom(String),
     /// A skin tone was chosen: 0 for the default, 1 to 5 for the tones.
@@ -197,7 +197,7 @@ pub struct State {
     recent: Vec<String>,
     /// The image packs of the room, one tab each.
     packs: Vec<ImagePack>,
-    hovered: Option<&'static Emoji>,
+    hovered: Option<Cell>,
     /// The shortcode of the custom emoji under the pointer.
     hovered_custom: Option<String>,
     labels: Labels,
@@ -260,7 +260,7 @@ impl State {
 
     /// The emoji under the pointer, if any.
     pub fn hovered(&self) -> Option<&'static Emoji> {
-        self.hovered
+        self.hovered.map(|cell| cell.emoji)
     }
 
     /// The image packs shown, one tab each, in the order given.
@@ -356,6 +356,13 @@ impl State {
             }
             Message::Tone(tone) => {
                 if tone <= data::TONES {
+                    // A hovered group cell follows the tone, as the grid redraws it. A recent
+                    // cell keeps the glyph it was saved with.
+                    if let Some(cell) = self.hovered.as_mut()
+                        && cell.glyph == cell.emoji.glyph_for(self.tone)
+                    {
+                        cell.glyph = cell.emoji.glyph_for(tone);
+                    }
                     self.tone = tone;
                     self.refresh_footer();
                     self.rebuild();
@@ -400,9 +407,9 @@ impl State {
     /// Sets the footer from the hovered emoji (or custom shortcode) and the tone.
     fn refresh_footer(&mut self) {
         self.footer = match (self.hovered, &self.hovered_custom) {
-            (Some(emoji), _) => Footer {
-                glyph: emoji.glyph_for(self.tone),
-                label: t!("w5-emoji-shortcode", name = emoji.shortcode.as_str()),
+            (Some(cell), _) => Footer {
+                glyph: cell.glyph,
+                label: t!("w5-emoji-shortcode", name = cell.emoji.shortcode.as_str()),
             },
             (None, Some(shortcode)) => Footer {
                 glyph: "",
@@ -723,7 +730,7 @@ mod tests {
     fn hover_names_the_emoji_under_the_pointer() {
         let mut state = State::new(&[]);
         let emoji = data::search("smile")[0];
-        let _ = state.update(Message::Hover(Some(emoji)));
+        let _ = state.update(Message::Hover(Some(Cell::of(emoji, 0))));
         assert_eq!(state.hovered(), Some(emoji));
         assert_eq!(state.footer.glyph, emoji.glyph_for(0));
         assert!(state.footer.label.contains(emoji.shortcode.as_str()));
@@ -736,9 +743,22 @@ mod tests {
     fn the_footer_follows_the_tone_of_the_hovered_emoji() {
         let mut state = State::new(&[]);
         let hand = data::lookup(WAVING_HAND).map(|(emoji, _)| emoji);
-        let _ = state.update(Message::Hover(hand));
+        let _ = state.update(Message::Hover(hand.map(|emoji| Cell::of(emoji, 0))));
         let _ = state.update(Message::Tone(2));
         assert_eq!(state.footer.glyph, "\u{1F44B}\u{1F3FC}");
+    }
+
+    /// X13: a dark-tone glyph kept in the recents is drawn dark in the grid; hovering it must
+    /// name the same glyph in the footer, not the default one for the current tone.
+    #[test]
+    fn the_footer_shows_the_glyph_of_the_hovered_recent_cell() {
+        let dark = "\u{1F44D}\u{1F3FF}";
+        let mut state = State::new(&[dark.to_owned()]);
+        assert_eq!(state.tone(), 0);
+        let cell = cells(&state)[0];
+        assert_eq!(cell.glyph, dark, "the grid draws the stored glyph");
+        let _ = state.update(Message::Hover(Some(cell)));
+        assert_eq!(state.footer.glyph, dark, "the preview matches the cell");
     }
 
     #[test]
@@ -746,7 +766,7 @@ mod tests {
         let mut state = State::new(&[]);
         let _ = state.update(Message::Select(Category::Group(Group::PeopleBody)));
         let first = cells(&state)[0];
-        let _ = state.update(Message::Hover(Some(first.emoji)));
+        let _ = state.update(Message::Hover(Some(first)));
         let _ = state.update(Message::Pick(first));
         assert_eq!(state.hovered(), None);
         assert!(state.footer.glyph.is_empty());
@@ -757,7 +777,7 @@ mod tests {
         let mut state = State::new(&[]);
         let _ = state.update(Message::Select(Category::Group(Group::PeopleBody)));
         let first = cells(&state)[0];
-        let _ = state.update(Message::Hover(Some(first.emoji)));
+        let _ = state.update(Message::Hover(Some(first)));
         state.grid_moved();
         assert_eq!(state.hovered(), None);
         assert!(state.footer.glyph.is_empty());
@@ -837,7 +857,7 @@ mod tests {
         assert!(state.footer.label.contains("zorbcat"));
         assert!(state.footer.glyph.is_empty());
         let emoji = data::search("smile")[0];
-        let _ = state.update(Message::Hover(Some(emoji)));
+        let _ = state.update(Message::Hover(Some(Cell::of(emoji, 0))));
         assert_eq!(state.hovered(), Some(emoji));
         assert!(!state.footer.label.contains("zorbcat"));
     }

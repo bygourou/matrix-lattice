@@ -347,7 +347,7 @@ fn cell_button<'a>(cell: Cell, tokens: &Arc<Tokens>) -> Element<'a, Message> {
     .on_press(Message::Pick(cell))
     .style(move |_, status| cell_style(&style_tokens, is_hovered(status)));
     mouse_area(body)
-        .on_enter(Message::Hover(Some(cell.emoji)))
+        .on_enter(Message::Hover(Some(cell)))
         .on_exit(Message::Hover(None))
         .into()
 }
