@@ -611,6 +611,7 @@ impl App {
                 Task::none()
             }
             screens::right_panel::Intent::OpenThread(root) => self.open_thread(root),
+            screens::right_panel::Intent::OpenRoom(room) => self.open_room(&room),
             screens::right_panel::Intent::OpenEvent { room, event } => self.open_event(room, event),
             screens::right_panel::Intent::SaveFile { source, name } => {
                 self.save_media(source, name)

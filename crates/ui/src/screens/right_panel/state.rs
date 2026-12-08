@@ -13,6 +13,7 @@ impl State {
             self.page = Page::Summary;
             self.filter.clear();
             self.pending.clear();
+            self.dm_request = None;
             self.failed = false;
             self.pinned.clear();
             self.threads.clear();
@@ -65,6 +66,14 @@ impl State {
     /// the answers of the member and unpin actions. An error of one of them is shown on its page.
     pub fn on_event(&mut self, event: &Event) {
         match event {
+            Event::Rooms(RoomsEvt::DmReady { request, room, .. })
+                if self.dm_request == Some(*request) =>
+            {
+                // Found or created: the room opens, whether it existed or not.
+                self.dm_request = None;
+                self.pending.remove(request);
+                self.intents.push(Intent::OpenRoom(room.clone()));
+            }
             Event::Rooms(RoomsEvt::ActionDone { request } | RoomsEvt::DmReady { request, .. }) => {
                 self.pending.remove(request);
                 self.pinned.unpin_done(*request);

@@ -267,6 +267,121 @@ fn start_dm_pushes_create_dm() {
     }
 }
 
+/// Sends "Send message" to bob and returns the request of the `CreateDm` it queued.
+fn send_message_to_bob(state: &mut State) -> RequestId {
+    let _ = state.update(Message::StartDm(UserId::from("@bob:lattice.test")));
+    match state.take_outbox().as_slice() {
+        [Command::Rooms(RoomsCmd::CreateDm { request, .. })] => *request,
+        other => panic!("expected one CreateDm, got {other:?}"),
+    }
+}
+
+/// The rooms the panel asked the app to open, in order.
+fn opened_rooms(state: &mut State) -> Vec<String> {
+    state
+        .take_intents()
+        .into_iter()
+        .filter_map(|intent| match intent {
+            Intent::OpenRoom(room) => Some(room.as_str().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn send_message_opens_the_existing_direct_message() {
+    let mut state = panel(sample());
+    let request = send_message_to_bob(&mut state);
+
+    // The core answers with the DM it found (no room is created): it opens.
+    state.on_event(&Event::Rooms(RoomsEvt::DmReady {
+        request,
+        room: RoomId::from("!dm:lattice.test"),
+        existed: true,
+    }));
+
+    assert_eq!(opened_rooms(&mut state), ["!dm:lattice.test"]);
+    assert!(state.take_outbox().is_empty(), "nothing else is asked");
+}
+
+#[test]
+fn send_message_opens_the_new_direct_message() {
+    let mut state = panel(sample());
+    let request = send_message_to_bob(&mut state);
+
+    // No DM with bob yet: the core created one, and the panel opens it once it is ready.
+    state.on_event(&Event::Rooms(RoomsEvt::DmReady {
+        request,
+        room: RoomId::from("!new:lattice.test"),
+        existed: false,
+    }));
+
+    assert_eq!(opened_rooms(&mut state), ["!new:lattice.test"]);
+}
+
+#[test]
+fn send_message_answer_opens_the_room_once() {
+    let mut state = panel(sample());
+    let request = send_message_to_bob(&mut state);
+    let ready = Event::Rooms(RoomsEvt::DmReady {
+        request,
+        room: RoomId::from("!dm:lattice.test"),
+        existed: true,
+    });
+
+    state.on_event(&ready);
+    state.on_event(&ready);
+
+    assert_eq!(opened_rooms(&mut state), ["!dm:lattice.test"]);
+}
+
+#[test]
+fn direct_message_answer_of_another_request_opens_nothing() {
+    let mut state = panel(sample());
+    let _ = send_message_to_bob(&mut state);
+
+    state.on_event(&Event::Rooms(RoomsEvt::DmReady {
+        request: RequestId::next(),
+        room: RoomId::from("!dm:lattice.test"),
+        existed: true,
+    }));
+
+    assert!(opened_rooms(&mut state).is_empty());
+}
+
+#[test]
+fn send_message_error_opens_nothing_and_shows_on_the_panel() {
+    let mut state = panel(sample());
+    let request = send_message_to_bob(&mut state);
+
+    state.on_event(&Event::Error {
+        area: Area::Rooms,
+        request: Some(request),
+        kind: ErrorKind::Network,
+    });
+
+    assert!(opened_rooms(&mut state).is_empty());
+    assert!(state.failed, "the failure is shown on the member page");
+}
+
+#[test]
+fn send_message_answer_after_switching_rooms_opens_nothing() {
+    let mut state = panel(sample());
+    let request = send_message_to_bob(&mut state);
+    state.set_room(
+        Some(RoomId::from("!b:lattice.test")),
+        Some(room("!b:lattice.test")),
+    );
+
+    state.on_event(&Event::Rooms(RoomsEvt::DmReady {
+        request,
+        room: RoomId::from("!dm:lattice.test"),
+        existed: true,
+    }));
+
+    assert!(opened_rooms(&mut state).is_empty());
+}
+
 #[test]
 fn may_moderate_false_without_power() {
     let mut state = panel(sample());
