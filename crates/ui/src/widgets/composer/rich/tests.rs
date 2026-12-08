@@ -477,6 +477,15 @@ fn mention_pill_html_plain_and_range() {
 }
 
 #[test]
+fn picked_at_room_replaces_the_typed_prefix_with_a_pill() {
+    let mut m = RichModel::new();
+    edit(&mut m, "hi @ro");
+    assert!(m.insert_at_room(3, 6));
+    assert_eq!(m.pills().len(), 1, "{:?}", m.display().0);
+    assert!(m.mentions().has_at_room);
+}
+
+#[test]
 fn mention_refused_inside_a_code_block_changes_nothing() {
     let mut m = formatted("@al", RichModel::code_block);
     assert!(!m.insert_mention(0, 3, "https://matrix.to/#/@alice:example.org", "@alice"));

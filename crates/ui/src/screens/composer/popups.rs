@@ -61,11 +61,16 @@ impl State {
                     &item,
                     self.prefs.insert_trailing_colon,
                 );
-                if let (true, Some(user)) = (applied, item.mention.as_deref()) {
-                    // The plain `@room` text is an at-room mention when sent, not a user pill.
-                    if user != suggest::AT_ROOM {
+                match (applied, item.mention.as_deref()) {
+                    // The plain `@room` text is an at-room mention when sent, not a user pill: it
+                    // is only drawn as a chip.
+                    (true, Some(suggest::AT_ROOM)) => {
+                        self.add_at_room_chip(start..start + item.text.len(), &item.text);
+                    }
+                    (true, Some(user)) => {
                         self.add_pill(start..start + item.text.len(), user, &item.text);
                     }
+                    _ => {}
                 }
                 if let (true, Some(emoticon)) = (applied, &item.emoticon) {
                     self.record_emoticon(emoticon.clone());
@@ -81,6 +86,28 @@ impl State {
         if self.editor.text().get(range.clone()) != Some(label) {
             return;
         }
+        if let Some(id) = self.push_chip(range) {
+            self.pills.insert(
+                id,
+                Pill {
+                    user: UserId::from(user),
+                    label: label.to_owned(),
+                },
+            );
+        }
+    }
+
+    /// Draws `range` of the text, which reads `label`, as an at-room chip: a chip with no user, so
+    /// it is not a pill of the map. Nothing is drawn when the text at `range` is not `label`.
+    pub(super) fn add_at_room_chip(&mut self, range: Range<usize>, label: &str) {
+        if self.editor.text().get(range.clone()) == Some(label) {
+            self.push_chip(range);
+        }
+    }
+
+    /// Adds a chip decoration for `range` under a new id, and returns the id; `None` when the
+    /// source is full.
+    fn push_chip(&mut self, range: Range<usize>) -> Option<u64> {
         let id = self.next_pill;
         self.next_pill = self.next_pill.wrapping_add(1);
         let mut decorations = self.editor.decorations(PILLS).to_vec();
@@ -91,15 +118,10 @@ impl State {
             stroke: Stroke::Chip,
             tooltip: None,
         });
-        if self.editor.set_decorations(PILLS, decorations).is_ok() {
-            self.pills.insert(
-                id,
-                Pill {
-                    user: UserId::from(user),
-                    label: label.to_owned(),
-                },
-            );
-        }
+        self.editor
+            .set_decorations(PILLS, decorations)
+            .is_ok()
+            .then_some(id)
     }
 
     /// The pills still whole in `text`: the byte range of each one and the pill, in text order.
