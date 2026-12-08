@@ -676,3 +676,83 @@ fn reply_quote_click_jumps() {
     assert_eq!(focuses[0].1.as_str(), "!design:lattice.test");
     assert_eq!(focuses[0].2.as_ref(), Some(&EventId::from("$quoted")));
 }
+
+/// A joined room opened with 3 unread messages and `rows` messages `$e0`.. loaded at the bottom,
+/// and the request of the read marker asked on open.
+fn opened_with_unread(rows: usize) -> (State, RequestId) {
+    let mut state = State::default();
+    let mut room = joined("!design:lattice.test");
+    room.unread_count = 3;
+    state.open(room);
+    let requests = fully_read_requests(&state.take_outbox());
+    assert_eq!(
+        requests.len(),
+        1,
+        "the marker is asked on open: {requests:?}"
+    );
+    let items = (0..rows).map(|i| message_item(&format!("$e{i}"))).collect();
+    let _ = state.on_diff(ListDiff::Reset(items));
+    (state, requests[0].0)
+}
+
+/// Opening a room with unread messages above the fold shows the bar, and it stays once the
+/// bottom is read: the read marker moves then, and the unread count drops to 0.
+#[test]
+fn unread_bar_shows_on_open_and_survives_the_read_receipt() {
+    let (mut state, request) = opened_with_unread(200);
+    let _ = state.on_event(&Event::Timeline(TimelineEvt::FullyRead {
+        request,
+        room: design_room(),
+        event: Some(EventId::from("$e2")),
+    }));
+    assert!(state.unread_above_view());
+    // The bottom was read: the room list reports no unread messages any more.
+    state.set_summary(joined("!design:lattice.test"));
+    assert!(
+        state.unread_above_view(),
+        "the bar outlives the read receipt"
+    );
+    // The jump scrolls to the marker and the bar goes.
+    let _ = state.update(Message::JumpToUnread);
+    assert!(!state.unread_above_view());
+    assert!(fully_read_requests(&state.take_outbox()).is_empty());
+}
+
+/// A marker that is not loaded is above the loaded rows: the bar shows and its jump focuses it.
+#[test]
+fn unread_bar_on_open_jumps_to_an_unloaded_marker() {
+    let (mut state, request) = opened_with_unread(2);
+    let _ = state.on_event(&Event::Timeline(TimelineEvt::FullyRead {
+        request,
+        room: design_room(),
+        event: Some(EventId::from("$far")),
+    }));
+    state.set_summary(joined("!design:lattice.test"));
+    assert!(state.unread_above_view());
+    state.take_outbox();
+    let _ = state.update(Message::JumpToUnread);
+    let focuses = focus_requests(&state.take_outbox());
+    assert_eq!(focuses.len(), 1, "{focuses:?}");
+    assert_eq!(focuses[0].2, Some(EventId::from("$far")));
+    assert!(!state.unread_above_view());
+}
+
+/// A marker in view on open (few unread messages) shows no bar, and no marker at all neither.
+#[test]
+fn unread_bar_on_open_hides_for_a_marker_in_view() {
+    let (mut state, request) = opened_with_unread(2);
+    let _ = state.on_event(&Event::Timeline(TimelineEvt::FullyRead {
+        request,
+        room: design_room(),
+        event: Some(EventId::from("$e0")),
+    }));
+    assert!(!state.unread_above_view());
+    let (mut state, request) = opened_with_unread(200);
+    let _ = state.on_event(&Event::Timeline(TimelineEvt::FullyRead {
+        request,
+        room: design_room(),
+        event: None,
+    }));
+    state.set_summary(joined("!design:lattice.test"));
+    assert!(!state.unread_above_view());
+}

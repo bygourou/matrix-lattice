@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use eyeball_im::VectorDiff;
 use futures_util::StreamExt;
+use matrix_sdk::ruma::events::room::message::Relation;
 use matrix_sdk::ruma::events::{
     AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
 };
@@ -550,13 +551,20 @@ fn last_message(latest: &LatestEventValue) -> Option<String> {
     }
 }
 
-/// The text a room list shows for `raw`: the plain body of an original `m.room.message`,
-/// the question of an original poll start (stable or unstable), and `None` for any other event.
+/// The text a room list shows for `raw`: the plain body of an original `m.room.message` (for an
+/// `m.replace` edit, the body of its `m.new_content`, not the `* ` fallback, as Element's preview
+/// does), the question of an original poll start (stable or unstable), and `None` for any other
+/// event.
 fn preview_text(raw: &Raw<AnySyncTimelineEvent>) -> Option<String> {
     match raw.deserialize().ok()? {
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
             SyncMessageLikeEvent::Original(event),
-        )) => Some(event.content.body().to_owned()),
+        )) => Some(match &event.content.relates_to {
+            Some(Relation::Replacement(replacement)) => {
+                replacement.new_content.msgtype.body().to_owned()
+            }
+            _ => event.content.body().to_owned(),
+        }),
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::PollStart(
             SyncMessageLikeEvent::Original(event),
         )) => Some(poll_question(&event.content.poll.question.text)),

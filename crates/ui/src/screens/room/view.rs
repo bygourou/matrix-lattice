@@ -252,10 +252,17 @@ impl State {
         body.into()
     }
 
-    /// Whether the first unread message is above the view. With its marker loaded, that is the
-    /// marker scrolled past. Without it, the marker is above the loaded rows, so the room has
-    /// unread messages and the list has rows.
+    /// Whether the first unread message is above the view. When the room was opened with unread
+    /// messages, that is the read marker of that moment (see `first_unread`) scrolled past, or not
+    /// loaded yet. Else, with the marker loaded, that is the marker scrolled past. Without it, the
+    /// marker is above the loaded rows, so the room has unread messages and the list has rows.
     pub(super) fn unread_above_view(&self) -> bool {
+        if self.first_unread.is_some() {
+            return match self.first_unread_index {
+                Some(index) => self.list.visible_range().start > index,
+                None => !self.list.items().is_empty(),
+            };
+        }
         match self.read_marker {
             Some(index) => self.list.visible_range().start > index,
             None => {

@@ -986,3 +986,22 @@ fn preview_text_reads_messages_and_poll_questions_only() {
     let raw: Raw<AnySyncTimelineEvent> = Raw::new(&state).expect("raw").cast_unchecked();
     assert_eq!(preview_text(&raw), None);
 }
+
+/// An edit (from Element Web, say) previews its new text, not the `* ` fallback body.
+#[test]
+fn preview_text_reads_the_new_content_of_an_edit() {
+    let edit = json!({
+        "type": "m.room.message",
+        "event_id": "$edit:example.org",
+        "sender": "@alice:example.org",
+        "origin_server_ts": 2,
+        "content": {
+            "msgtype": "m.text",
+            "body": "* hello again",
+            "m.new_content": {"msgtype": "m.text", "body": "hello again"},
+            "m.relates_to": {"rel_type": "m.replace", "event_id": "$event:example.org"}
+        }
+    });
+    let raw: Raw<AnySyncTimelineEvent> = Raw::new(&edit).expect("raw").cast_unchecked();
+    assert_eq!(preview_text(&raw), Some("hello again".to_owned()));
+}

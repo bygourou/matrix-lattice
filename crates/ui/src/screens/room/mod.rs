@@ -158,6 +158,15 @@ pub struct State {
     focus: Focus,
     /// The request for the event of the read marker, sent when the marker is not loaded.
     fully_read: Option<RequestId>,
+    /// The request for the read marker sent on open, when the room had unread messages.
+    unread_request: Option<RequestId>,
+    /// The read marker (`m.fully_read`) as it was when the room was opened with unread
+    /// messages: the first unread message follows it. Reading the bottom moves the marker at
+    /// once, so the bar follows this one, as Element's follows a read marker the user has not
+    /// reached yet. Cleared by the jump to it or when the user scrolls to it.
+    first_unread: Option<EventId>,
+    /// Index of `first_unread` in the list, computed when the timeline changes.
+    first_unread_index: Option<usize>,
     /// The reaction picker of a message, while it is open: the message reacted to, and the
     /// picker (see [`State::open_reaction_picker`]).
     reaction_picker: Option<(actions::Target, emoji_picker::State)>,
@@ -221,6 +230,9 @@ impl Default for State {
             focused: false,
             focus: Focus::default(),
             fully_read: None,
+            unread_request: None,
+            first_unread: None,
+            first_unread_index: None,
             reaction_picker: None,
             packs_request: None,
             names_request: None,
@@ -423,6 +435,16 @@ impl State {
         if joined {
             self.request_pinned(room.id.clone());
             self.request_permissions(room.id.clone());
+        }
+        if joined && room.unread_count > 0 {
+            // Asked before the timeline loads and marks the room read, which moves the marker.
+            let request = RequestId::next();
+            self.unread_request = Some(request);
+            self.outbox
+                .push(Command::Timeline(TimelineCmd::GetFullyRead {
+                    request,
+                    room: room.id.clone(),
+                }));
         }
         self.room = Some(room);
         self.listed = true;

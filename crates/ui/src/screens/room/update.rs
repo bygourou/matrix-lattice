@@ -149,6 +149,18 @@ impl State {
                 }
                 Task::none()
             }
+            Message::JumpToUnread if self.first_unread.is_some() => {
+                let event = self.first_unread.take();
+                let index = self.first_unread_index.take();
+                match (index, event, self.timeline_room().cloned()) {
+                    (Some(index), _, _) => {
+                        let task = self.list.scroll_to(index).map(Message::Timeline);
+                        self.after_list_change(task)
+                    }
+                    (None, Some(event), Some(room)) => self.jump_to(room, event),
+                    _ => Task::none(),
+                }
+            }
             Message::JumpToUnread => match self.read_marker {
                 Some(index) => {
                     let task = self.list.scroll_to(index).map(Message::Timeline);
@@ -328,6 +340,8 @@ impl State {
         self.focused = false;
         self.focus = Focus::default();
         self.fully_read = None;
+        self.unread_request = None;
+        self.first_unread = None;
         self.paginate_request = None;
         self.reaction_picker = None;
         self.packs_request = None;
@@ -353,6 +367,10 @@ impl State {
                 TimelineItemKind::Virtual(VirtualItem::ReadMarker)
             )
         });
+        self.first_unread_index = self
+            .first_unread
+            .as_ref()
+            .and_then(|event| self.event_index(event));
         self.typing_names = self
             .typing
             .iter()
@@ -372,6 +390,15 @@ impl State {
         }
         self.tiles
             .set_on_screen(self.list.items(), self.list.visible_range());
+        // The user scrolled up to the first unread message: the bar has done its job.
+        if self.list.anchor() == Anchor::Free
+            && self
+                .first_unread_index
+                .is_some_and(|index| self.list.visible_range().contains(&index))
+        {
+            self.first_unread = None;
+            self.first_unread_index = None;
+        }
         self.mark_read();
         task
     }

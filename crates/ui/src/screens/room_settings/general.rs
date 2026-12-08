@@ -360,11 +360,15 @@ impl State {
     }
 
     /// Whether the typed name differs from the saved one. Save is offered only then, and a
-    /// save sends the name trimmed, so a name that only differs by spaces is not a change.
+    /// save sends the name trimmed, so a name that only differs by spaces is not a change. An
+    /// empty name is refused: a room saved without one shows the computed "Empty room" name.
     fn name_changed(&self) -> bool {
-        self.settings.loaded().is_some_and(|settings| {
-            self.name_draft.trim() != settings.name.as_deref().unwrap_or_default()
-        })
+        let name = self.name_draft.trim();
+        !name.is_empty()
+            && self
+                .settings
+                .loaded()
+                .is_some_and(|settings| name != settings.name.as_deref().unwrap_or_default())
     }
 
     /// Whether the typed topic differs from the saved one. See [`State::name_changed`].

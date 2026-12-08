@@ -122,6 +122,26 @@ impl State {
                     }
                 }
             }
+            Event::Timeline(TimelineEvt::FullyRead {
+                request,
+                room,
+                event,
+            }) if self.unread_request == Some(*request) => {
+                self.unread_request = None;
+                if self.current() == Some(room) {
+                    self.first_unread = event.clone();
+                    self.refresh_derived();
+                }
+                Task::none()
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if self.unread_request == Some(*request) => {
+                self.unread_request = None;
+                tracing::debug!("the read marker of the opened room could not be loaded");
+                Task::none()
+            }
             Event::Error {
                 request: Some(request),
                 ..
