@@ -26,6 +26,7 @@ use iced::{Border, Color, Element, Length};
 
 use super::accessible;
 use crate::theme::{self, Tokens};
+use crate::widgets::rich_text::emoji;
 
 /// Height of a large button (px).
 pub const LARGE: f32 = 48.0;
@@ -88,6 +89,17 @@ pub fn primary<'a, M: Clone + 'a>(label: &str, on_press: Option<M>) -> Button<'a
 /// A secondary button at [`Size::Medium`]. `None` disables it.
 pub fn secondary<'a, M: Clone + 'a>(label: &str, on_press: Option<M>) -> Button<'a, M> {
     sized(Kind::Secondary, label, on_press, Size::Medium)
+}
+
+/// A secondary button at [`Size::Medium`] whose label is user content (a poll answer): its emoji
+/// are drawn in the emoji font.
+pub fn user_secondary<'a, M: Clone + 'a>(label: &str, on_press: Option<M>) -> Button<'a, M> {
+    let tokens = theme::active();
+    let size = Size::Medium;
+    let label = emoji::text(label)
+        .size(size.label_size(&tokens))
+        .wrapping(Wrapping::None);
+    framed(Kind::Secondary, label, on_press, size, false)
 }
 
 /// A tertiary button at [`Size::Medium`]. `None` disables it.
@@ -199,8 +211,25 @@ fn framed<'a, M: Clone + 'a>(
 /// An inline text link. `None` disables it. No background, no outline.
 pub fn link<'a, M: Clone + 'a>(label: &str, on_press: Option<M>) -> Button<'a, M> {
     let tokens = theme::active();
-    let enabled = is_enabled(&on_press);
     let label = text(label.to_owned()).size(tokens.font.size_body_md);
+    link_button(label, on_press)
+}
+
+/// [`link`] whose label is user content (a link preview's title): its emoji are drawn in the emoji
+/// font.
+pub fn user_link<'a, M: Clone + 'a>(label: &str, on_press: Option<M>) -> Button<'a, M> {
+    let tokens = theme::active();
+    let label = emoji::text(label).size(tokens.font.size_body_md);
+    link_button(label, on_press)
+}
+
+/// The inline link around `label`.
+fn link_button<'a, M: Clone + 'a>(
+    label: impl Into<Element<'a, M>>,
+    on_press: Option<M>,
+) -> Button<'a, M> {
+    let tokens = theme::active();
+    let enabled = is_enabled(&on_press);
     button_widget(label)
         .padding(0.0)
         .on_press_maybe(on_press)

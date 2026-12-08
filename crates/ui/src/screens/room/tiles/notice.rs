@@ -12,6 +12,7 @@ use lattice_core::api::crypto::UtdReason;
 use crate::app;
 use crate::t;
 use crate::theme::Tokens;
+use crate::widgets::rich_text::emoji;
 use crate::widgets::time::date_separator;
 
 /// A notice: `main` in the secondary colour, `detail` (the reason, the core's explanation)
@@ -22,9 +23,17 @@ pub fn view<'a>(
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     let colour = tokens.colors.text_secondary;
-    let mut lines = column![text(main).size(tokens.font.size_body_sm).color(colour)];
+    let mut lines = column![
+        emoji::text(&main)
+            .size(tokens.font.size_body_sm)
+            .color(colour)
+    ];
     if let Some(detail) = detail {
-        lines = lines.push(text(detail).size(tokens.font.size_body_xs).color(colour));
+        lines = lines.push(
+            emoji::text(&detail)
+                .size(tokens.font.size_body_xs)
+                .color(colour),
+        );
     }
     container(lines).padding(tokens.space.x1).into()
 }

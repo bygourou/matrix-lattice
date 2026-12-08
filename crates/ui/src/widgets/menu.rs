@@ -40,6 +40,7 @@ use super::avatar::Avatar;
 use super::badge;
 use super::icon::{self, Icon};
 use super::motion;
+use super::rich_text::emoji;
 use super::separator;
 use super::shadow::shadowed;
 use super::tooltip::{self, Position};
@@ -222,7 +223,8 @@ fn account_row<'a, M: Clone + 'a>(
         .mxc(avatar.mxc.as_ref())
         .size(ACCOUNT_AVATAR_SIZE)
         .view();
-    let mut lines: Vec<Element<'a, M>> = vec![text(label).size(tokens.font.size_body_md).into()];
+    let mut lines: Vec<Element<'a, M>> =
+        vec![emoji::text(&label).size(tokens.font.size_body_md).into()];
     if !sub.is_empty() {
         lines.push(
             text(sub)
@@ -577,7 +579,7 @@ fn list<'a, M: Clone + 'a>(menu: Menu<M>) -> Element<'a, M> {
                 .padding([tokens.space.x1, tokens.space.x0])
                 .into(),
             Item::Header(label) => container(
-                text(label)
+                emoji::text(&label)
                     .size(tokens.font.size_body_sm)
                     .font(fonts::weight(tokens.font.weight_semibold))
                     .color(tokens.colors.text_secondary),
