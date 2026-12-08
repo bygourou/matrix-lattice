@@ -61,11 +61,15 @@ impl ActiveCall {
                 keys.stop();
             }
             self.key_handler = None;
-            self.stop_screen().await;
-            self.stop_camera().await;
+            // The LiveKit room closes first: it unpublishes its own tracks. Unpublishing each track
+            // before the close queued a publisher renegotiation that the close then cut short (the
+            // "failed to negotiate the publisher" error at ERROR level).
             if let Err(err) = self.live.close().await {
                 debug!("cannot close the LiveKit room: {err}");
             }
+            // The captures stop after the room; their tracks went with it.
+            self.screen = None;
+            self.camera = None;
             // The media goes after the LiveKit room: the microphone and the speaker stop with the last
             // handle of the platform audio.
             self.mic = None;
