@@ -111,6 +111,7 @@ w6-panel-send-message = メッセージを送信
 w6-panel-verify = 認証
 w6-panel-remove = ルームから追放
 w6-panel-ban = ルームからブロック
+w6-panel-admin-tools = 管理者ツール
 w6-thread-title = スレッド
 w6-panel-pinned = 固定メッセージ
 w6-panel-settings = 設定

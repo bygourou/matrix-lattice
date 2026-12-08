@@ -110,6 +110,7 @@ w6-panel-power-moderator = Συντονιστής
 w6-panel-send-message = Αποστολή μηνύματος
 w6-panel-verify = Επαλήθευση
 w6-panel-remove = Αφαίρεση από το δωμάτιο
+w6-panel-admin-tools = Εργαλεία διαχειριστή
 w6-thread-title = Νήμα
 w6-panel-pinned = Καρφιτσωμένο
 w6-panel-settings = Ρυθμίσεις

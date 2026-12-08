@@ -112,6 +112,7 @@ w6-panel-send-message = Send besked
 w6-panel-verify = Verificér
 w6-panel-remove = Fjern fra rummet
 w6-panel-ban = Spær fra rum
+w6-panel-admin-tools = Administrationsværktøjer
 w6-thread-title = Tråd
 w6-panel-pinned = Fastgjorte beskeder
 w6-panel-extensions = Udvidelser

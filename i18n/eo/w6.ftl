@@ -92,6 +92,7 @@ w6-panel-power-admin = Administranto
 w6-panel-power-moderator = Ĉambrestro
 w6-panel-send-message = Sendi mesaĝon
 w6-panel-verify = Kontroli
+w6-panel-admin-tools = Estriloj
 w6-thread-title = Fadeno
 w6-panel-settings = Agordoj
 w6-panel-power-level = Povnivelo

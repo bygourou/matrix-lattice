@@ -107,6 +107,7 @@ w6-panel-send-message = Dërgoje mesazhin
 w6-panel-verify = Verifikoje
 w6-panel-remove = Hiqeni prej dhome
 w6-panel-ban = Dëboje nga dhomë
+w6-panel-admin-tools = Mjete Përgjegjësi
 w6-thread-title = Rrjedhë
 w6-panel-pinned = I fiksuar
 w6-panel-settings = Rregullime

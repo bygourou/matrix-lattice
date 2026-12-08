@@ -102,6 +102,7 @@ w6-panel-send-message = Siųsti žinutę
 w6-panel-verify = Patvirtinti
 w6-panel-remove = Pašalinti iš kambario
 w6-panel-ban = Užblokuoti iš kambario
+w6-panel-admin-tools = Administratoriaus įrankiai
 w6-panel-pinned = Prisegta
 w6-panel-settings = Nustatymai
 w6-panel-power-level = Galios lygis

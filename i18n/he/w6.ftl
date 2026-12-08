@@ -83,6 +83,7 @@ w6-panel-power-admin = אדמין
 w6-panel-power-moderator = מנהל
 w6-panel-send-message = לשלוח הודעה
 w6-panel-verify = אימות
+w6-panel-admin-tools = כלי מנהל
 w6-thread-title = שרשורים
 w6-panel-pinned = הודעות נעוצות
 w6-panel-settings = הגדרות

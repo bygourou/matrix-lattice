@@ -113,6 +113,7 @@ w6-panel-send-message = Invia messaggio
 w6-panel-verify = Verifica
 w6-panel-remove = Rimuovi dalla stanza
 w6-panel-ban = Bandisci dalla stanza
+w6-panel-admin-tools = Strumenti di amministrazione
 w6-thread-title = Conversazione
 w6-panel-pinned = Fissato
 w6-panel-settings = Impostazioni

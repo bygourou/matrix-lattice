@@ -86,6 +86,7 @@ w6-panel-power-admin = ادمین
 w6-panel-power-moderator = معاون
 w6-panel-send-message = ارسال پیام
 w6-panel-verify = تأیید
+w6-panel-admin-tools = ابزارهای مدیریت
 w6-panel-settings = تنظیمات
 w6-panel-power-level = سطح قدرت
 w6-panel-power-default = پیشفرض

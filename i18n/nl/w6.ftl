@@ -105,6 +105,7 @@ w6-panel-send-message = Bericht versturen
 w6-panel-verify = Verifiëren
 w6-panel-remove = Verwijderen uit kamer
 w6-panel-ban = Verban van kamer
+w6-panel-admin-tools = Beheerdersgereedschap
 w6-thread-title = Draad
 w6-panel-pinned = Vastgezet
 w6-panel-settings = Instellingen

@@ -107,6 +107,7 @@ w6-panel-send-message = ສົ່ງຂໍ້ຄວາມ
 w6-panel-verify = ຢືນຢັນ
 w6-panel-remove = ຍ້າຍອອກຈາກຫ້ອງ
 w6-panel-ban = ຫ້າມອອກຈາກຫ້ອງ
+w6-panel-admin-tools = ເຄື່ອງມືຜູ້ຄຸ້ມຄອງ
 w6-thread-title = ກະທູ້
 w6-panel-pinned = ໄດ້ປັກໝຸດ
 w6-panel-settings = ການຕັ້ງຄ່າ
