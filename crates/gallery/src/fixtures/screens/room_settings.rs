@@ -259,6 +259,15 @@ pub fn moderation_acl() -> RoomModeration {
     }
 }
 
+/// The power levels of [`permissions`] without the users: no one has a level of their own, so
+/// the Roles tab shows its empty-list copy.
+pub fn permissions_without_users(own_level: i64) -> Permissions {
+    Permissions {
+        users: Vec::new(),
+        ..permissions(own_level)
+    }
+}
+
 /// The power levels: Alice admin (100), Bob moderator (50), the defaults of a room. Our own
 /// level is `own_level`.
 pub fn permissions(own_level: i64) -> Permissions {

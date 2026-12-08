@@ -307,8 +307,8 @@ impl State {
         }
     }
 
-    /// Renders the tab.
-    pub fn view(&self) -> Element<'_, Message> {
+    /// Renders the tab. `is_space` says the copy of a space ("this space") rather than a room.
+    pub fn view(&self, is_space: bool) -> Element<'_, Message> {
         let tokens = theme::active();
         match &self.status {
             Status::Idle | Status::Loading { .. } => line(
@@ -326,6 +326,7 @@ impl State {
                     permissions,
                     self.failed,
                     self.defaults_pending(),
+                    is_space,
                     &tokens,
                 )];
                 if matches!(self.banned, Load::Failed) {
@@ -609,6 +610,15 @@ fn line<'a>(tokens: &Tokens, color: Color, content: String) -> Element<'a, Messa
 }
 
 /// A section heading: semibold, in the primary text colour.
+/// The line shown when no user has a power level of their own: "this space" for a space.
+fn no_privileged_copy(is_space: bool) -> String {
+    if is_space {
+        t!("w6-room-roles-no-privileged-space")
+    } else {
+        t!("w6-room-roles-no-privileged")
+    }
+}
+
 fn heading<'a>(tokens: &Tokens, content: String) -> Element<'a, Message> {
     text(content)
         .size(tokens.font.size_heading_sm)
@@ -660,6 +670,7 @@ fn loaded<'a>(
     permissions: &'a Permissions,
     failed: bool,
     defaults_pending: bool,
+    is_space: bool,
     tokens: &Tokens,
 ) -> Element<'a, Message> {
     let own = permissions.own_level;
@@ -676,7 +687,7 @@ fn loaded<'a>(
         items.push(line(
             tokens,
             tokens.colors.text_secondary,
-            t!("w6-room-roles-no-privileged"),
+            no_privileged_copy(is_space),
         ));
     }
     items.extend(

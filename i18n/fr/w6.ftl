@@ -420,6 +420,7 @@ w6-room-roles-default = Par défaut
 w6-room-roles-custom = Personnalisé ({ $level })
 w6-room-roles-privileged = Utilisateurs privilégiés
 w6-room-roles-no-privileged = Aucun utilisateur n’a de privilège spécifique dans ce salon
+w6-room-roles-no-privileged-space = Aucun utilisateur n’a de privilège spécifique dans cet espace
 w6-room-roles-permissions = Autorisations
 w6-room-roles-default-users = Rôle par défaut
 w6-room-roles-default-events = Envoyer des messages
