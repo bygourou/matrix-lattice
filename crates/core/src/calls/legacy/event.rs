@@ -26,6 +26,15 @@ use serde_json::Value;
 /// its `sdp_stream_metadata`.
 pub const STREAM_ID: &str = "lattice";
 
+/// Our mute state, as the stream metadata of our invite or answer says it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StreamMute {
+    /// Whether the microphone is muted.
+    pub audio_muted: bool,
+    /// Whether the camera is off (or the call has none).
+    pub video_muted: bool,
+}
+
 /// The VoIP version of an event. Version 0 has no party IDs and no reject, select-answer or
 /// negotiation events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -469,8 +478,9 @@ pub fn to_content(event: &CallEvent) -> AnyMessageLikeEventContent {
 /// ruma leaves `audio_muted`/`video_muted` out when `false`, and matrix-js-sdk merges received
 /// metadata into the previous one, so an unmute would never apply. Every stream metadata is
 /// written with both booleans. Version 1 invites and answers carry the metadata of our stream, so
-/// the peer knows its id from the start (nothing muted yet).
-pub fn to_wire(event: &CallEvent) -> Result<Value, serde_json::Error> {
+/// the peer knows its id from the start, with our mute state `mute` at that moment (the other events
+/// carry their own state, `mute` is not read for them).
+pub fn to_wire(event: &CallEvent, mute: StreamMute) -> Result<Value, serde_json::Error> {
     let mut content = to_content(event);
     match (&mut content, event) {
         (
@@ -480,7 +490,7 @@ pub fn to_wire(event: &CallEvent) -> Result<Value, serde_json::Error> {
                 ..
             },
         ) => {
-            c.sdp_stream_metadata = user_media_metadata();
+            c.sdp_stream_metadata = user_media_metadata(mute);
         }
         (
             AnyMessageLikeEventContent::CallAnswer(c),
@@ -489,7 +499,7 @@ pub fn to_wire(event: &CallEvent) -> Result<Value, serde_json::Error> {
                 ..
             },
         ) => {
-            c.sdp_stream_metadata = user_media_metadata();
+            c.sdp_stream_metadata = user_media_metadata(mute);
         }
         _ => {}
     }
@@ -504,11 +514,12 @@ pub fn to_wire(event: &CallEvent) -> Result<Value, serde_json::Error> {
     Ok(json)
 }
 
-fn user_media_metadata() -> BTreeMap<String, StreamMetadata> {
-    BTreeMap::from([(
-        STREAM_ID.to_owned(),
-        StreamMetadata::new(StreamPurpose::UserMedia),
-    )])
+/// The metadata of our user-media stream, muted as `mute` says.
+fn user_media_metadata(mute: StreamMute) -> BTreeMap<String, StreamMetadata> {
+    let mut meta = StreamMetadata::new(StreamPurpose::UserMedia);
+    meta.audio_muted = mute.audio_muted;
+    meta.video_muted = mute.video_muted;
+    BTreeMap::from([(STREAM_ID.to_owned(), meta)])
 }
 
 fn decode<T: DeserializeOwned>(event_type: &str, content: &Value) -> Result<T, ParseError> {
@@ -792,7 +803,11 @@ mod tests {
             audio_muted: false,
             video_muted: false,
         };
-        let json = to_wire(&event).expect("serialize");
+        let muted = StreamMute {
+            audio_muted: true,
+            video_muted: true,
+        };
+        let json = to_wire(&event, muted).expect("serialize");
         let meta = &json["sdp_stream_metadata"][STREAM_ID];
         assert_eq!(meta["purpose"], "m.usermedia");
         assert_eq!(meta["audio_muted"], false);
@@ -822,12 +837,25 @@ mod tests {
                 sdp: "v=0".to_owned(),
             },
         };
-        for event in [invite, answer] {
-            let json = to_wire(&event).expect("serialize");
+        for event in [invite.clone(), answer.clone()] {
+            let json = to_wire(&event, StreamMute::default()).expect("serialize");
             let meta = &json["sdp_stream_metadata"][STREAM_ID];
             assert_eq!(meta["purpose"], "m.usermedia");
             assert_eq!(meta["audio_muted"], false);
             assert_eq!(meta["video_muted"], false);
+        }
+        let states = [(true, false), (false, true), (true, true)];
+        for event in [invite, answer] {
+            for (audio_muted, video_muted) in states {
+                let mute = StreamMute {
+                    audio_muted,
+                    video_muted,
+                };
+                let json = to_wire(&event, mute).expect("serialize");
+                let meta = &json["sdp_stream_metadata"][STREAM_ID];
+                assert_eq!(meta["audio_muted"], audio_muted);
+                assert_eq!(meta["video_muted"], video_muted);
+            }
         }
     }
 

@@ -1464,3 +1464,13 @@ fn legacy_camera_answer_updates_the_local_media() {
     assert!(state.local.camera_on);
     assert!(state.local.mic_muted);
 }
+
+#[test]
+fn legacy_ring_says_voice_or_video_by_its_invite() {
+    let name = "Alice";
+    let voice = super::incoming::legacy_toast(1, name, false, (), ());
+    assert!(voice.text.contains("Incoming voice call"), "{}", voice.text);
+    assert!(!voice.text.contains("video"), "{}", voice.text);
+    let video = super::incoming::legacy_toast(2, name, true, (), ());
+    assert!(video.text.contains("Incoming video call"), "{}", video.text);
+}

@@ -373,6 +373,62 @@ fn preview_frame_scales_a_full_hd_screen_under_the_limit() {
     }
 }
 
+/// A `width` x `height` RGBA checker of black and white pixels, opaque.
+fn checker(width: u32, height: u32) -> Vec<u8> {
+    let mut data = Vec::with_capacity(width as usize * height as usize * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let level = if (x + y) % 2 == 0 { 0 } else { 255 };
+            data.extend_from_slice(&[level, level, level, 255]);
+        }
+    }
+    data
+}
+
+#[test]
+fn scale_rgba_averages_a_checker_downscaled() {
+    // Each target pixel covers one 2x2 block: two black and two white pixels average to grey.
+    assert_eq!(scale_rgba(&checker(2, 2), 2, 2, 1, 1), [128, 128, 128, 255]);
+    let scaled = scale_rgba(&checker(8, 4), 8, 4, 4, 2);
+    assert_eq!(scaled.len(), 4 * 2 * 4);
+    assert!(
+        scaled
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|px| *px == [128, 128, 128, 255])
+    );
+}
+
+#[test]
+fn scale_rgba_blends_a_one_pixel_line_instead_of_dropping_it() {
+    // A white column one pixel wide on black, scaled 3 -> 2: it shows in both target pixels.
+    let mut data = vec![0u8; 3 * 4];
+    data[4..8].copy_from_slice(&[255, 255, 255, 255]);
+    let scaled = scale_rgba(&data, 3, 1, 2, 1);
+    assert_eq!(scaled.len(), 8);
+    assert!(
+        scaled
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|px| px[0] > 0 && px[0] < 255)
+    );
+}
+
+#[test]
+fn scale_rgba_never_panics_on_odd_input() {
+    assert!(scale_rgba(&[], 0, 0, 1, 1).is_empty());
+    assert!(scale_rgba(&checker(2, 2), 2, 2, 0, 0).is_empty());
+    // Data shorter than the frame: a shorter result.
+    assert!(scale_rgba(&checker(2, 1), 2, 2, 1, 1).len() <= 4);
+    // Scaling up repeats pixels.
+    assert_eq!(
+        scale_rgba(&[9, 8, 7, 6], 1, 1, 2, 2),
+        [9, 8, 7, 6].repeat(4)
+    );
+}
+
 #[test]
 fn preview_frame_keeps_a_small_frame() {
     for (width, height) in [(2, 2), (640, 360), (960, 540)] {

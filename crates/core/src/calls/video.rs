@@ -141,29 +141,57 @@ pub(crate) fn preview_frame(frame: RgbaFrame) -> VideoFrameVm {
     }
 }
 
-/// Scales the RGBA `data` of `width` x `height` to `to_width` x `to_height` by taking the nearest
-/// pixel: cheap enough per frame, and the preview only needs to look like the capture.
+/// Scales the RGBA `data` of `width` x `height` down to `to_width` x `to_height`: each target pixel is
+/// the average of the source pixels its area covers (a box filter), so the thin lines and small text
+/// of a shared screen stay readable. Integer only, and cheap: scaling down, each source pixel is read
+/// at most four times. Data shorter than the frame gives a shorter result, never a panic.
 fn scale_rgba(data: &[u8], width: u32, height: u32, to_width: u32, to_height: u32) -> Vec<u8> {
-    // The source pixel under the centre of the target one; always under `length`.
-    let source = |position: u32, length: u32, to_length: u32| {
-        ((2 * u64::from(position) + 1) * u64::from(length) / (2 * u64::from(to_length))) as usize
-    };
-    let columns: Vec<usize> = (0..to_width)
-        .map(|x| source(x, width, to_width) * 4)
-        .collect();
-    let rows: Vec<&[u8]> = data.chunks_exact(width as usize * 4).collect();
+    let stride = width as usize * 4;
+    if stride == 0 {
+        return Vec::new();
+    }
+    let columns = box_spans(width, to_width);
+    let rows: Vec<&[u8]> = data.chunks_exact(stride).collect();
     let mut scaled = Vec::with_capacity(to_width as usize * to_height as usize * 4);
-    for y in 0..to_height {
-        let Some(row) = rows.get(source(y, height, to_height)) else {
+    let mut sums = vec![[0u64; 4]; columns.len()];
+    for (top, bottom) in box_spans(height, to_height) {
+        let Some(band) = rows.get(top..bottom) else {
             break;
         };
-        for &column in &columns {
-            if let Some(pixel) = row.get(column..column + 4) {
-                scaled.extend_from_slice(pixel);
+        sums.fill([0; 4]);
+        for row in band {
+            for (sum, &(left, right)) in sums.iter_mut().zip(&columns) {
+                let Some(pixels) = row.get(left * 4..right * 4) else {
+                    continue;
+                };
+                for pixel in pixels.as_chunks::<4>().0 {
+                    for (total, &byte) in sum.iter_mut().zip(pixel) {
+                        *total += u64::from(byte);
+                    }
+                }
+            }
+        }
+        for (sum, &(left, right)) in sums.iter().zip(&columns) {
+            let count = ((bottom - top) * (right - left)).max(1) as u64;
+            for total in sum {
+                scaled.push(((total + count / 2) / count).min(255) as u8);
             }
         }
     }
     scaled
+}
+
+/// The source pixels `start..end` each of the `to_length` target pixels covers along a side of
+/// `length`: never empty, always within the side.
+fn box_spans(length: u32, to_length: u32) -> Vec<(usize, usize)> {
+    let (length, to_length) = (u64::from(length), u64::from(to_length));
+    (0..to_length)
+        .map(|i| {
+            let start = i * length / to_length;
+            let end = ((i + 1) * length).div_ceil(to_length).max(start + 1);
+            (start as usize, end as usize)
+        })
+        .collect()
 }
 
 /// Removes the entries of `room` from `map`. Returns whether something was removed.
