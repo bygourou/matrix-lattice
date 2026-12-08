@@ -190,3 +190,21 @@ fn sdk_read_marker_after_the_snapshot_adds_no_second_divider() {
     let unread = y_of(&mut state, "Unread two").expect("the first unread message is drawn");
     assert!(divider < unread, "divider {divider}, unread {unread}");
 }
+
+#[test]
+fn no_divider_for_messages_arriving_after_a_room_opened_at_its_newest_message() {
+    // The marker is the newest message at open (the room's unread count is stale): nothing is
+    // unread, so the marker follows the user at the bottom and no divider appears in this visit,
+    // not even for arrivals.
+    let mut state = opened(
+        vec![
+            body_item("$one", "Read one", false),
+            body_item("$two", "Read two", false),
+        ],
+        1,
+        Some("$two"),
+    );
+    let _ = state.on_diff(ListDiff::PushBack(body_item("$three", "Arrived", false)));
+    assert!(y_of(&mut state, "Arrived").is_some());
+    assert!(y_of(&mut state, DIVIDER).is_none());
+}
