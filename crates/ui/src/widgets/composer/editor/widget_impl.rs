@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::widgets::rich_text::emoji;
+
 /// The state of a [`TextEditor`].
 pub(super) struct State {
     pub(super) focus: Option<Focus>,
@@ -312,11 +314,19 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TextEditor<'_, Message>
 
         let font = self.font.unwrap_or_else(crate::theme::fonts::text_font);
 
-        // Without style ranges, nothing is highlighted, unless the formats of an earlier draw are
-        // still on the lines: then the draws reset them. The editor only highlights the lines up
-        // to the last visible one, so the reset is kept up until a draw has reached the last line.
-        if !self.styles.is_empty() || internal.styled {
-            let lines = internal.editor.line_count();
+        // Emoji are highlighted without style ranges too (they take the emoji font), so the text is
+        // scanned for them. Without either, nothing is highlighted, unless the formats of an earlier
+        // draw are still on the lines: then the draws reset them. The editor only highlights the
+        // lines up to the last visible one, so the reset is kept up until a draw has reached the
+        // last line.
+        let lines = internal.editor.line_count();
+        let emoji = (0..lines).any(|index| {
+            internal
+                .editor
+                .line(index)
+                .is_some_and(|line| !emoji::ranges(&line.text).is_empty())
+        });
+        if !self.styles.is_empty() || emoji || internal.styled {
             let mut highlighter = StyleHighlighter::new(&self.styles);
             let colors = self.style_colors;
             internal
@@ -324,8 +334,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TextEditor<'_, Message>
                 .highlight(font, &mut highlighter, |emphasis: &Emphasis| {
                     emphasis.format(font, &colors)
                 });
-            internal.styled =
-                stays_styled(self.styles.is_empty(), highlighter.current_line(), lines);
+            internal.styled = stays_styled(
+                self.styles.is_empty() && !emoji,
+                highlighter.current_line(),
+                lines,
+            );
         }
 
         let style = Catalog::style(

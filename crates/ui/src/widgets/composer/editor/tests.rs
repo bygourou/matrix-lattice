@@ -163,6 +163,43 @@ fn the_highlighter_gives_each_line_its_own_spans() {
 }
 
 #[test]
+fn emoji_are_marked_without_any_style_range() {
+    // "ok " is 3 bytes, the flag 8 bytes.
+    let mut highlighter = StyleHighlighter::new(&Vec::new());
+    let spans: Vec<_> = highlighter
+        .highlight_line("ok \u{1F1EB}\u{1F1F7}")
+        .collect();
+    assert_eq!(spans, vec![(3..11, Emphasis::of_emoji())]);
+}
+
+#[test]
+fn emoji_inside_bold_keep_the_bold_and_take_the_emoji_font() {
+    let styles = [style(0, 9, StyleKind::Bold)];
+    // "a" then a thumbs up with a skin tone: 1 + 8 bytes.
+    assert_eq!(
+        line_spans(&styles, "a\u{1F44D}\u{1F3FD}", 0),
+        vec![
+            (0..1, emphasis(&[StyleKind::Bold])),
+            (
+                1..9,
+                emphasis(&[StyleKind::Bold]).merge(Emphasis::of_emoji())
+            ),
+        ]
+    );
+    let colors = StyleColors::default();
+    let format = Emphasis::of_emoji().format(Font::default(), &colors);
+    assert_eq!(
+        format.font.map(|font| font.family),
+        Some(crate::theme::fonts::EMOJI.family)
+    );
+}
+
+#[test]
+fn plain_text_has_no_emoji_marks() {
+    assert!(line_spans(&[], "plain text", 0).is_empty());
+}
+
+#[test]
 fn a_link_colour_wins_over_the_muted_one_and_plain_text_has_no_format() {
     let colors = StyleColors {
         link: Color::BLACK,
