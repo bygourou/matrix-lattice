@@ -108,7 +108,7 @@ impl App {
             message_dialogs: Default::default(),
             live_shares: screens::room::live_share::LiveShares::default(),
             invite_checks: Vec::new(),
-            invite_sends: Vec::new(),
+            slash_sends: Vec::new(),
             leave_forgets: Vec::new(),
             forget_sends: Vec::new(),
             room_settings: Default::default(),

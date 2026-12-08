@@ -216,11 +216,9 @@ impl App {
                 self.pick_picture(move |picked| Message::SlashAvatarRead(room.clone(), picked))
             }
             Intent::SetRoomAvatarUrl { room, url } => {
-                self.send(Command::Rooms(RoomsCmd::SetRoomAvatarUrl {
-                    request: RequestId::next(),
-                    room,
-                    url,
-                }));
+                self.send_slash(|request| {
+                    Command::Rooms(RoomsCmd::SetRoomAvatarUrl { request, room, url })
+                });
                 Task::none()
             }
             Intent::Invite { room, user, reason } => {
@@ -458,11 +456,9 @@ impl App {
                 self.pick_picture(move |picked| Message::SlashAvatarRead(room.clone(), picked))
             }
             Intent::SetRoomAvatarUrl { room, url } => {
-                self.send(Command::Rooms(RoomsCmd::SetRoomAvatarUrl {
-                    request: RequestId::next(),
-                    room,
-                    url,
-                }));
+                self.send_slash(|request| {
+                    Command::Rooms(RoomsCmd::SetRoomAvatarUrl { request, room, url })
+                });
                 Task::none()
             }
             Intent::Invite { room, user, reason } => {
@@ -493,21 +489,28 @@ impl App {
     }
 
     /// Sends the invite to the core. A refusal is toasted with the server's reason, see
-    /// [`Self::answer_invite_send`].
+    /// [`Self::answer_slash_send`].
     pub(super) fn send_invite(&mut self, invite: Invite) {
-        let request = RequestId::next();
-        self.invite_sends.push(request);
-        self.send(Command::Rooms(RoomsCmd::InviteUser {
-            request,
-            room: invite.room,
-            user: invite.user,
-            reason: invite.reason,
-        }));
+        self.send_slash(|request| {
+            Command::Rooms(RoomsCmd::InviteUser {
+                request,
+                room: invite.room,
+                user: invite.user,
+                reason: invite.reason,
+            })
+        });
     }
 
-    /// Toasts the refusal of an invite the app sent, with the server's reason, and forgets the
-    /// send once it is answered. Answers to other requests are ignored.
-    pub(super) fn answer_invite_send(&mut self, event: &Event) {
+    /// Sends a slash command the app runs, and tracks its answer so a refusal is toasted.
+    pub(super) fn send_slash(&mut self, command: impl FnOnce(RequestId) -> Command) {
+        let request = RequestId::next();
+        self.slash_sends.push(request);
+        self.send(command(request));
+    }
+
+    /// Toasts the refusal of a slash command the app sent, with the server's reason, and forgets
+    /// the send once it is answered. Answers to other requests are ignored.
+    pub(super) fn answer_slash_send(&mut self, event: &Event) {
         let (request, refusal) = match event {
             Event::Error {
                 request: Some(request),
@@ -518,13 +521,13 @@ impl App {
             _ => return,
         };
         let Some(index) = self
-            .invite_sends
+            .slash_sends
             .iter()
             .position(|pending| *pending == request)
         else {
             return;
         };
-        self.invite_sends.remove(index);
+        self.slash_sends.remove(index);
         if let Some(kind) = refusal {
             self.error_toast(crate::screens::composer::commands::failure_text(kind));
         }

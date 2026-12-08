@@ -221,6 +221,30 @@ fn gif_answer_for_another_room_is_not_attached() {
 }
 
 #[test]
+fn a_refused_room_avatar_is_toasted() {
+    let (mut app, mut endpoint) = shell_with_core();
+    let _ = app.composer_intent(screens::composer::Intent::SetRoomAvatarUrl {
+        room: RoomId::from("!room:lattice.test"),
+        url: MxcUri::from("mxc://lattice.test/avatar"),
+    });
+    let request = sent(&mut endpoint)
+        .into_iter()
+        .find_map(|cmd| match cmd {
+            Command::Rooms(RoomsCmd::SetRoomAvatarUrl { request, .. }) => Some(request),
+            _ => None,
+        })
+        .expect("the avatar was sent");
+
+    let toasts = app.next_toast_id;
+    let _ = app.update(core_event(Event::Error {
+        area: lattice_core::api::Area::Rooms,
+        request: Some(request),
+        kind: lattice_core::api::ErrorKind::Other("M_FORBIDDEN: nope".to_owned()),
+    }));
+    assert_eq!(app.next_toast_id, toasts + 1, "the refusal is reported");
+}
+
+#[test]
 fn slash_avatar_unreadable_shows_toast_and_sends_nothing() {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
