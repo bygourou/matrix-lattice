@@ -8,7 +8,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::theme::fonts::text;
 use iced::widget::{Column, container, row};
 use iced::{Background, Border, Element, Length, Task, Theme};
 use lattice_core::api::media::{MediaRef, ThumbnailSize, UrlPreview};
@@ -23,6 +22,7 @@ use crate::theme::Tokens;
 use crate::widgets::button;
 use crate::widgets::icon::{Icon, icon_button_labelled};
 use crate::widgets::media::image::{ImageView, Message as ImageMessage};
+use crate::widgets::rich_text::emoji;
 use crate::widgets::rich_text::{find_urls, may_hold_url};
 
 /// Cards drawn per message before the user shows the others.
@@ -436,19 +436,19 @@ impl Previews {
         }
         if let Some(site) = &preview.site_name {
             content = content.push(
-                text(site.as_str())
+                emoji::text(site.as_str())
                     .size(tokens.font.size_body_xs)
                     .color(colours.text_secondary),
             );
         }
         let title = preview.title.clone().unwrap_or_else(|| url.to_owned());
-        content = content.push(button::link(
+        content = content.push(button::user_link(
             &title,
             Some(super::Message::OpenLink(url.to_owned())),
         ));
         if let Some(description) = &preview.description {
             content = content.push(
-                text(description.as_str())
+                emoji::text(description.as_str())
                     .size(tokens.font.size_body_sm)
                     .color(colours.text_secondary),
             );

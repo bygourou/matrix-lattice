@@ -15,6 +15,7 @@ use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::button;
 use crate::widgets::icon::{Icon, icon};
+use crate::widgets::rich_text::emoji;
 
 /// Side of the pin icon, in logical pixels.
 const PIN_SIZE: f32 = 16.0;
@@ -158,7 +159,7 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     let colors = &tokens.colors;
     let Some(place) = parse_geo_uri(geo_uri) else {
-        return text(body)
+        return emoji::text(&body)
             .size(tokens.font.size_body_md)
             .color(colors.text_primary)
             .into();
@@ -168,7 +169,7 @@ pub fn view<'a>(
         None => t!("w11-location-title"),
     };
     let names = column![
-        text(title)
+        emoji::text(&title)
             .size(tokens.font.size_body_md)
             .color(colors.text_primary),
         text(place.label())
@@ -229,7 +230,7 @@ pub fn live_view<'a>(
                 .into()
         };
     let mut tile = column![
-        text(header)
+        emoji::text(&header)
             .size(tokens.font.size_body_sm)
             .color(colors.text_secondary),
         body
