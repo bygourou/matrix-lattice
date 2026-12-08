@@ -118,11 +118,14 @@ pub fn rooms(query: &str, rooms: &[RoomSummary]) -> Vec<Item> {
 /// and the contract has no canonical alias to show in its place.
 fn room_item(room: &RoomSummary) -> Item {
     let id = room.id.as_str();
-    Item::new(id, room.name.as_str()).with_leading(Leading::Avatar {
-        id: id.to_owned(),
-        name: Some(room.name.clone()),
-        mxc: room.avatar.clone(),
-    })
+    // The name is inserted as a pill that links the room ID, as a user row links the user.
+    Item::new(room.name.as_str(), room.name.as_str())
+        .with_mention(id)
+        .with_leading(Leading::Avatar {
+            id: id.to_owned(),
+            name: Some(room.name.clone()),
+            mxc: room.avatar.clone(),
+        })
 }
 
 /// The commands `/` offers that start with `query`, in element-web's order, each with its
@@ -280,7 +283,12 @@ mod tests {
         let items = rooms_items("gen", &rooms);
         assert_eq!(items.len(), 1, "a left room is not offered");
         assert_eq!(items[0].label, "General");
-        assert_eq!(items[0].text, "!general:example.org");
+        assert_eq!(items[0].text, "General", "the name is inserted, as a pill");
+        assert_eq!(
+            items[0].mention.as_deref(),
+            Some("!general:example.org"),
+            "the pill links the room ID"
+        );
         assert!(
             items[0].detail.is_empty(),
             "the ID is not shown: {:?}",

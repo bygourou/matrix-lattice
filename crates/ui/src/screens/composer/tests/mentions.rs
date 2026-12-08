@@ -109,6 +109,51 @@ fn accepting_user_inserts_display_name_pill() {
     assert_eq!(state.pills.len(), 1);
 }
 
+fn general_room() -> RoomSummary {
+    RoomSummary {
+        id: RoomId::from("!general:example.org"),
+        name: "General".to_owned(),
+        avatar: None,
+        last_message: None,
+        timestamp_ms: None,
+        unread_count: 0,
+        highlight_count: 0,
+        marked_unread: false,
+        is_dm: false,
+        is_encrypted: false,
+        is_favourite: false,
+        is_low_priority: false,
+        is_space: false,
+        member_count: 2,
+        membership: lattice_core::api::rooms::Membership::Joined,
+        topic: None,
+    }
+}
+
+#[test]
+fn accepting_room_inserts_its_name_as_a_pill_to_the_room_id() {
+    let mut state = open();
+    type_text(&mut state, "see #gen");
+    let _ = asked(&mut state);
+    state.suggest(
+        autocomplete::Kind::Room,
+        "gen".to_owned(),
+        &[],
+        &[general_room()],
+    );
+    let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
+    assert_eq!(state.editor.text(), "see General ");
+    let pills = state.editor.decorations(PILLS);
+    assert_eq!(pills.len(), 1, "the room is a pill");
+    assert_eq!(pills[0].range, 4..11);
+    let linked: Vec<&str> = state
+        .pills
+        .values()
+        .map(|pill| pill.user.as_str())
+        .collect();
+    assert_eq!(linked, ["!general:example.org"]);
+}
+
 #[test]
 fn accepting_user_without_name_inserts_id() {
     let mut state = open();
