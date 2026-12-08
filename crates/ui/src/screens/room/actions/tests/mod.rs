@@ -3,11 +3,12 @@ use lattice_core::api::timeline::{
     EventItem, EventKey, ImageInfo, MessageContent, MessageKind, Poll, PollAnswer, PollKind,
     SendState, StateChange, TimelineContent,
 };
-use lattice_core::api::{MxcUri, UserId};
+use lattice_core::api::{Command, Event, ExtrasCmd, ExtrasEvt, FeatureId, MxcUri, UserId};
 
 use super::*;
 use crate::extensions::Extension;
 use crate::screens::{call, extras};
+use crate::widgets::menu::{ITEM_HEIGHT, MAX_HEIGHT};
 
 const ROOM: &str = "!room:example.org";
 
@@ -498,6 +499,54 @@ fn local_echo_menu_has_no_extension_items() {
         call: &call,
     };
     assert!(extension_items(&ext, &ctx, &target(&echo)).is_empty());
+}
+
+/// The feature switch, the core's answer, then the message menu: the Save message entry is the
+/// menu's last entry, and the menu may grow past `MAX_HEIGHT`, so the entry is not cut off below
+/// the fold (it was, at 360 px, in the right-click and the options menus).
+#[test]
+fn save_message_entry_reaches_the_message_menus_after_the_feature_switch() {
+    let mut extras = extras::State::default();
+    extras.on_event(&Event::Extras(ExtrasEvt::Features {
+        request: None,
+        enabled: Vec::new(),
+    }));
+    let _ = extras.update(extras::Message::Toggle(FeatureId::SaveMessage, true));
+    let request = match extras.take_outbox().as_slice() {
+        [
+            Command::Extras(ExtrasCmd::SetFeature {
+                request,
+                feature: FeatureId::SaveMessage,
+                enabled: true,
+            }),
+        ] => *request,
+        other => panic!("expected one SetFeature, got {other:?}"),
+    };
+    extras.on_event(&Event::Extras(ExtrasEvt::Features {
+        request: Some(request),
+        enabled: vec![FeatureId::SaveMessage],
+    }));
+
+    let event = own_message();
+    let ext = Extensions::new();
+    let call = call::State;
+    let ctx = ExtCtx {
+        extras: &extras,
+        call: &call,
+    };
+    let target = target(&event);
+    let extra = extension_items(&ext, &ctx, &target);
+    let menu = message_menu(with_extensions(
+        menu_items(&target, &actions_for(&event).menu, &event),
+        extra,
+    ));
+    assert_eq!(
+        labels(menu.items()).last().map(String::as_str),
+        Some("Save message"),
+    );
+    assert!(menu.fits_window());
+    // The rows would not fit the capped list: the entry is below the fold without the fit.
+    assert!(menu.items().len() as f32 * ITEM_HEIGHT > MAX_HEIGHT);
 }
 
 #[test]

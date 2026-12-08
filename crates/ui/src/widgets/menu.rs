@@ -129,6 +129,11 @@ impl<M> Menu<M> {
         self
     }
 
+    /// Whether the list may grow to the window's height (see [`Menu::fit_window`]).
+    pub fn fits_window(&self) -> bool {
+        self.fit_window
+    }
+
     /// The largest size of the list: the menu width, and the height above which it scrolls
     /// (`None`: the window's height).
     fn max_size(&self) -> Option<Size> {
