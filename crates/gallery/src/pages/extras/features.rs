@@ -149,23 +149,31 @@ mod tests {
     }
 
     /// The descriptions under the switches. The dump prints no toggle labels, so the names
-    /// are checked by the screen's own tests; the descriptions show the eleven features.
-    const DESCRIPTIONS: [&str; 11] = [
+    /// are checked by the screen's own tests; the descriptions show the eighteen listed features.
+    /// User status is not listed for 1.0 (see `listed_features`), so it has no description here.
+    const DESCRIPTIONS: [&str; 18] = [
         "Right-click a room and choose",
         "Pin rooms from the room menu",
         "Show or hide each room list section",
         "from the menu of your avatar",
-        "Set an emoji and a short text",
         "Remembers message text on this device",
         "Right-click a message to save it",
         "Gather every message containing a word",
         "Adds a button to the composer to search GIFs",
         "Spelling and grammar checks in the composer",
         "Apply and stack custom themes",
+        "Removes tracking parameters",
+        "Sends files under a random name",
+        "Images and videos stay blurred",
+        "Stops sending read receipts",
+        "Hides the names, the avatars and the message previews",
+        "Adds Mute for 1 hour",
+        "Replaces the words or patterns you choose",
+        "Shows the message that a link to an event",
     ];
 
     #[test]
-    fn default_lists_the_eleven_features() {
+    fn default_lists_the_eighteen_features() {
         let out = dump("default");
         for description in DESCRIPTIONS {
             assert!(
