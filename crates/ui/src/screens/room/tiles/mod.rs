@@ -72,6 +72,7 @@ use crate::widgets::media::video_player::{SharedPlayer, VideoClip};
 use crate::widgets::media::video_tile::{format_duration, video_tile_with_frame};
 use crate::widgets::media::voice_tile::{VoiceProgress, voice_tile};
 use crate::widgets::menu::{Item, Menu, menu_button};
+use crate::widgets::rich_text::emoji;
 use crate::widgets::rich_text::{Doc, Look};
 use crate::widgets::separator;
 use crate::widgets::time::{ClockFormat, local_zone, now_ms, timeline_time};
@@ -658,7 +659,7 @@ pub fn voice_of(event: &EventItem) -> Option<MediaRef> {
 
 /// The text of a message as one plain line: its body, or the label of its media.
 fn plain_body<'a>(event: &EventItem, tokens: &Tokens) -> Element<'a, Message> {
-    text(message::body(event))
+    emoji::text(&message::body(event))
         .size(tokens.font.size_body_md)
         .color(tokens.colors.text_primary)
         .into()

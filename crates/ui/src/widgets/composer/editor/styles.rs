@@ -1,7 +1,11 @@
 use super::*;
 
+use crate::theme::fonts;
+use crate::widgets::rich_text::emoji;
+
 /// The emphasis of a span of text: the style kinds that cover it, merged. Strike and underline
-/// are marks, so they are not in it.
+/// are marks, so they are not in it. `emoji` is set on the emoji of the text (see [`line_spans`]):
+/// they are drawn in the emoji font, as the rich text widget draws them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Emphasis {
     bold: bool,
@@ -9,6 +13,7 @@ pub(super) struct Emphasis {
     code: bool,
     link: bool,
     muted: bool,
+    emoji: bool,
 }
 
 impl Emphasis {
@@ -26,6 +31,14 @@ impl Emphasis {
         emphasis
     }
 
+    /// The emphasis of an emoji.
+    pub(super) fn of_emoji() -> Self {
+        Self {
+            emoji: true,
+            ..Self::default()
+        }
+    }
+
     /// The emphasis of two kinds that both cover the same text.
     pub(super) fn merge(self, other: Self) -> Self {
         Self {
@@ -34,14 +47,18 @@ impl Emphasis {
             code: self.code || other.code,
             link: self.link || other.link,
             muted: self.muted || other.muted,
+            emoji: self.emoji || other.emoji,
         }
     }
 
     /// The format of this emphasis over the editor's font `base`. A link colour wins over the
-    /// muted one. Code uses the system monospace family, as the rich text widget does.
+    /// muted one. Code uses the system monospace family, as the rich text widget does. An emoji
+    /// uses the emoji font, and keeps the weight and slant of the other emphasis.
     pub(super) fn format(self, base: Font, colors: &StyleColors) -> highlighter::Format<Font> {
-        let font = (self.bold || self.italic || self.code).then_some(Font {
-            family: if self.code {
+        let font = (self.bold || self.italic || self.code || self.emoji).then_some(Font {
+            family: if self.emoji {
+                fonts::EMOJI.family
+            } else if self.code {
                 Font::MONOSPACE.family
             } else {
                 base.family
@@ -74,7 +91,7 @@ pub(super) fn line_spans(
     start: usize,
 ) -> Vec<(Range<usize>, Emphasis)> {
     let end = start + line.len();
-    let ranges: Vec<(Range<usize>, Emphasis)> = styles
+    let mut ranges: Vec<(Range<usize>, Emphasis)> = styles
         .iter()
         .filter_map(|style| {
             let emphasis = Emphasis::of(style.kind);
@@ -88,6 +105,12 @@ pub(super) fn line_spans(
             (from < to).then_some((from..to, emphasis))
         })
         .collect();
+    // The emoji of the line: a line holds whole emoji, as the lines are cut at `\n`.
+    ranges.extend(
+        emoji::ranges(line)
+            .into_iter()
+            .map(|range| (range, Emphasis::of_emoji())),
+    );
 
     let mut cuts = vec![0, line.len()];
     for (range, _) in &ranges {
