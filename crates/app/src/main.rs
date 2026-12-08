@@ -207,16 +207,17 @@ fn main() -> anyhow::Result<()> {
     let configure_spell_check = glue::configure_spell_check(spell.clone(), host_tx.clone());
     configure_spell_check(spell_enabled, spell_languages.clone());
 
-    let tray = glue::start_tray(host_tx);
+    // The menu and tray events reach the UI from the start. The tray icon is made only when the
+    // setting shows it: a setting that hides it makes no icon, so none flashes at start.
+    glue::route_menu_events(host_tx.clone());
+    let tray = glue::TrayHolder::new(move || glue::start_tray(host_tx.clone()));
+    let tray_supported = glue::tray_supported();
     let close_to_tray = matches!(
-        platform::tray::on_close_requested(minimise_to_tray, tray.is_some()),
+        platform::tray::on_close_requested(minimise_to_tray, tray_supported),
         platform::tray::CloseAction::Hide
     );
     let set_tray_visible = glue::tray_visibility(tray.clone());
-    if !minimise_to_tray {
-        // The setting says no tray icon: it is hidden from the start, as Element hides it.
-        set_tray_visible(false);
-    }
+    set_tray_visible(minimise_to_tray);
 
     // The login entry is not made for a `--profile-dir` launch: the login launch could not find
     // that directory (see `glue::autostart`).
@@ -248,7 +249,7 @@ fn main() -> anyhow::Result<()> {
         write_private_file: Arc::new(platform::paths::write_private_file),
         read_autostart,
         write_autostart,
-        tray_supported: tray.is_some(),
+        tray_supported,
         set_tray_visible,
         spell_languages: glue::spell_languages(spell.clone()),
         configure_spell_check,

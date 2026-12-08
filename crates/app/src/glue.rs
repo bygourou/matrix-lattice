@@ -140,10 +140,10 @@ pub fn forward_launches(
 
 /// The unread callback: each report is handed to one blocking worker, so the desktop receives
 /// them in order and the UI thread never waits for the desktop.
-/// The tray, when there is one, shows the same state.
+/// The tray, once it is shown, gets the same state (see [`TrayHolder`]).
 pub fn unread_reporter(
     runtime: &Handle,
-    tray: Option<Arc<dyn Tray>>,
+    tray: Arc<TrayHolder>,
 ) -> Arc<dyn Fn(u32, bool) + Send + Sync> {
     let badge = platform_badge();
     let (tx, rx) = std_mpsc::channel::<Badge>();
@@ -153,11 +153,7 @@ pub fn unread_reporter(
             if let Err(err) = badge.set(state) {
                 tracing::warn!(%err, "cannot update the unread badge");
             }
-            if let Some(tray) = &tray
-                && let Err(err) = tray.set_state(TrayState::from_badge(state), brand::APP_NAME)
-            {
-                tracing::warn!(%err, "cannot update the tray icon");
-            }
+            tray.set_unread(TrayState::from_badge(state));
         }
     });
     Arc::new(move |count, highlight| {
@@ -355,40 +351,66 @@ fn tray_host_event(event: TrayEvent) -> HostEvent {
     }
 }
 
-/// Shows the tray icon (the menu-bar icon on macOS) and routes its menu (and the menu bar's
-/// Quit) to the UI. `None` when this build or desktop has no tray: closing the window then
-/// quits. Call it on the thread that will run the event loop (Windows needs it).
+/// Routes the menu events of the platform to the UI: the menu bar's Quit (macOS) and the tray's
+/// own events. Call it once at start, before any tray is made, so the menu bar works without a
+/// tray icon.
 #[cfg(all(
     feature = "tray",
     any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
-pub fn start_tray(events: mpsc::UnboundedSender<HostEvent>) -> Option<Arc<dyn Tray>> {
+pub fn route_menu_events(events: mpsc::UnboundedSender<HostEvent>) {
     use platform::menu::{MenuAction, MenuCallback};
-    #[cfg(target_os = "linux")]
-    use platform::tray::linux::LinuxTray as OsTray;
-    #[cfg(target_os = "macos")]
-    use platform::tray::macos::MacTray as OsTray;
-    #[cfg(target_os = "windows")]
-    use platform::tray::windows::WindowsTray as OsTray;
-    use platform::tray::{TrayCallback, TrayLabels};
 
-    let tray_events = events.clone();
-    let on_tray: TrayCallback = Arc::new(move |event| {
-        let _ = tray_events.send(tray_host_event(event));
-    });
+    let on_tray = tray_callback(events.clone());
     // The other menu actions (zoom, fullscreen, settings) come with the menu bar (macOS).
     let on_menu: MenuCallback = Arc::new(move |action| {
         if action == MenuAction::Quit {
             let _ = events.send(HostEvent::Quit);
         }
     });
-    platform::menu::install_event_handlers(on_menu, on_tray.clone());
+    platform::menu::install_event_handlers(on_menu, on_tray);
+}
+
+/// Routes the menu events of this build: there are none without a tray.
+#[cfg(not(all(
+    feature = "tray",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+)))]
+pub fn route_menu_events(_events: mpsc::UnboundedSender<HostEvent>) {}
+
+/// The callback of the tray's own events: a click on the icon or a menu item.
+#[cfg(all(
+    feature = "tray",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+fn tray_callback(events: mpsc::UnboundedSender<HostEvent>) -> platform::tray::TrayCallback {
+    Arc::new(move |event| {
+        let _ = events.send(tray_host_event(event));
+    })
+}
+
+/// Makes the tray icon, which shows as soon as it is made. Call it only when the setting shows the
+/// icon (see [`TrayHolder`]). `None` when the platform cannot make one: closing the window then
+/// quits. Call it on the thread that will run the event loop (Windows needs it).
+#[cfg(all(
+    feature = "tray",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+pub fn start_tray(events: mpsc::UnboundedSender<HostEvent>) -> Option<Arc<dyn Tray>> {
+    use platform::tray::TrayLabels;
+    #[cfg(target_os = "linux")]
+    use platform::tray::linux::LinuxTray as OsTray;
+    #[cfg(target_os = "macos")]
+    use platform::tray::macos::MacTray as OsTray;
+    #[cfg(target_os = "windows")]
+    use platform::tray::windows::WindowsTray as OsTray;
+
     // English until the app has i18n of its own (platform takes translated labels).
     let labels = TrayLabels {
         toggle: "Show/Hide".to_owned(),
         quit: "Quit".to_owned(),
     };
-    match OsTray::new(on_tray, labels) {
+    match OsTray::new(tray_callback(events), labels) {
         Ok(tray) => Some(Arc::new(tray)),
         Err(err) => {
             tracing::warn!(%err, "no tray icon: closing the window quits");
@@ -397,13 +419,105 @@ pub fn start_tray(events: mpsc::UnboundedSender<HostEvent>) -> Option<Arc<dyn Tr
     }
 }
 
-/// Shows the tray icon. This build or OS has none: closing the window quits.
+/// Makes the tray icon. This build or OS has none: closing the window quits.
 #[cfg(not(all(
     feature = "tray",
     any(target_os = "linux", target_os = "macos", target_os = "windows")
 )))]
 pub fn start_tray(_events: mpsc::UnboundedSender<HostEvent>) -> Option<Arc<dyn Tray>> {
     None
+}
+
+/// Whether this build and desktop can make a tray icon. It checks without making one, so a setting
+/// that hides the icon shows none. Linux needs a tray host on the session bus; macOS and Windows
+/// always have a tray area (a tray that fails to start is logged when it is made).
+#[cfg(all(feature = "tray", target_os = "linux"))]
+pub fn tray_supported() -> bool {
+    platform::tray::linux::host_available()
+}
+
+/// Whether this build and desktop can make a tray icon: macOS and Windows always have a tray area.
+#[cfg(all(feature = "tray", any(target_os = "macos", target_os = "windows")))]
+pub fn tray_supported() -> bool {
+    true
+}
+
+/// Whether this build and desktop can make a tray icon: none in this build.
+#[cfg(not(all(
+    feature = "tray",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+)))]
+pub fn tray_supported() -> bool {
+    false
+}
+
+/// The tray icon, made the first time the setting shows it. The unread reporter and the visibility
+/// callback share it, so the unread state is applied whichever comes first. A setting that hides
+/// the icon from the start makes none, so no icon flashes at start.
+pub struct TrayHolder {
+    /// Makes the tray; `None` when the platform cannot make one.
+    make: Box<dyn Fn() -> Option<Arc<dyn Tray>> + Send + Sync>,
+    shown: Mutex<TrayShown>,
+}
+
+/// What a [`TrayHolder`] has: the tray once it is made, and the last unread state, which the tray
+/// gets when it is made.
+#[derive(Default)]
+struct TrayShown {
+    tray: Option<Arc<dyn Tray>>,
+    unread: Option<TrayState>,
+}
+
+impl TrayHolder {
+    /// A holder whose tray is made by `make` on the first show.
+    pub fn new(
+        make: impl Fn() -> Option<Arc<dyn Tray>> + Send + Sync + 'static,
+    ) -> Arc<TrayHolder> {
+        Arc::new(TrayHolder {
+            make: Box::new(make),
+            shown: Mutex::new(TrayShown::default()),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, TrayShown> {
+        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Records the unread state, and sets it on the tray when there is one.
+    pub fn set_unread(&self, state: TrayState) {
+        let mut shown = self.lock();
+        shown.unread = Some(state);
+        if let Some(tray) = &shown.tray
+            && let Err(err) = tray.set_state(state, brand::APP_NAME)
+        {
+            tracing::warn!(%err, "cannot update the tray icon");
+        }
+    }
+
+    /// Shows or hides the tray icon. The first show makes the tray; a hide before it makes nothing.
+    /// Hiding keeps the tray, since a process has one tray and it is only hidden.
+    pub fn set_visible(&self, visible: bool) {
+        let mut shown = self.lock();
+        if shown.tray.is_none() {
+            if !visible {
+                return;
+            }
+            let Some(tray) = (self.make)() else {
+                return;
+            };
+            if let Some(state) = shown.unread
+                && let Err(err) = tray.set_state(state, brand::APP_NAME)
+            {
+                tracing::warn!(%err, "cannot update the tray icon");
+            }
+            shown.tray = Some(tray);
+        }
+        if let Some(tray) = &shown.tray
+            && let Err(err) = tray.set_visible(visible)
+        {
+            tracing::warn!(%err, "cannot show or hide the tray icon");
+        }
+    }
 }
 
 /// The login entry of this profile, as the Host reads and sets it. `profile` is the profile of the
@@ -487,16 +601,9 @@ pub fn spell_suggester(spell: SpellService) -> Arc<SpellSuggester> {
     Arc::new(move |word: &str, limit: usize| spell.suggest(word, limit))
 }
 
-/// Shows or hides the tray icon. Without a tray there is nothing to show or hide. A failure is
-/// logged: the Linux tray applies the change later, on its own thread.
-pub fn tray_visibility(tray: Option<Arc<dyn Tray>>) -> Arc<dyn Fn(bool) + Send + Sync> {
-    Arc::new(move |visible: bool| {
-        if let Some(tray) = &tray
-            && let Err(err) = tray.set_visible(visible)
-        {
-            tracing::warn!(%err, "cannot show or hide the tray icon");
-        }
-    })
+/// Shows or hides the tray icon, making it on the first show (see [`TrayHolder::set_visible`]).
+pub fn tray_visibility(tray: Arc<TrayHolder>) -> Arc<dyn Fn(bool) + Send + Sync> {
+    Arc::new(move |visible: bool| tray.set_visible(visible))
 }
 
 /// The clipboard image reader: the system clipboard, read when the UI asks.
@@ -830,6 +937,89 @@ fn to_host_image(image: platform::clipboard::ClipboardImage) -> Option<Clipboard
 mod tests {
     use super::*;
     use lattice_core::api::{Command, RequestId, SettingsCmd};
+    use platform::tray::{MemoryTray, TrayCall};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A holder whose tray is a [`MemoryTray`], and how many times that tray was made.
+    fn holder_with_memory_tray() -> (Arc<TrayHolder>, Arc<MemoryTray>, Arc<AtomicUsize>) {
+        let tray = Arc::new(MemoryTray::default());
+        let made = Arc::new(AtomicUsize::new(0));
+        let holder = {
+            let tray = Arc::clone(&tray);
+            let made = Arc::clone(&made);
+            TrayHolder::new(move || {
+                made.fetch_add(1, Ordering::SeqCst);
+                Some(tray.clone() as Arc<dyn Tray>)
+            })
+        };
+        (holder, tray, made)
+    }
+
+    #[test]
+    fn a_tray_hidden_from_the_start_is_never_made() {
+        let (holder, tray, made) = holder_with_memory_tray();
+        holder.set_visible(false);
+        assert_eq!(made.load(Ordering::SeqCst), 0);
+        assert!(tray.calls().is_empty());
+    }
+
+    #[test]
+    fn unread_set_before_the_tray_is_shown_is_applied_on_creation() {
+        let (holder, tray, made) = holder_with_memory_tray();
+        holder.set_unread(TrayState::Highlight);
+        assert_eq!(made.load(Ordering::SeqCst), 0);
+        holder.set_visible(true);
+        assert_eq!(made.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            tray.calls(),
+            vec![
+                TrayCall::SetState {
+                    state: TrayState::Highlight,
+                    tooltip: brand::APP_NAME.to_owned(),
+                },
+                TrayCall::SetVisible(true),
+            ]
+        );
+    }
+
+    #[test]
+    fn turning_the_tray_on_later_makes_one_tray_and_hides_it_again() {
+        let (holder, tray, made) = holder_with_memory_tray();
+        holder.set_visible(true);
+        holder.set_visible(false);
+        holder.set_visible(true);
+        assert_eq!(made.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            tray.calls(),
+            vec![
+                TrayCall::SetVisible(true),
+                TrayCall::SetVisible(false),
+                TrayCall::SetVisible(true),
+            ]
+        );
+    }
+
+    #[test]
+    fn unread_set_while_the_tray_is_shown_reaches_it() {
+        let (holder, tray, _made) = holder_with_memory_tray();
+        holder.set_visible(true);
+        holder.set_unread(TrayState::Unread);
+        assert_eq!(
+            tray.calls().last(),
+            Some(&TrayCall::SetState {
+                state: TrayState::Unread,
+                tooltip: brand::APP_NAME.to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_platform_without_a_tray_makes_nothing_and_does_not_fail() {
+        let holder = TrayHolder::new(|| None);
+        holder.set_unread(TrayState::Unread);
+        holder.set_visible(true);
+        holder.set_visible(false);
+    }
 
     #[test]
     fn map_tiles_are_off_without_a_template() {
