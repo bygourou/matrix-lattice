@@ -560,7 +560,7 @@ impl App {
             let (_, room) = self.leave_forgets.remove(index);
             if refusal.is_none() {
                 let forget = RequestId::next();
-                self.forget_sends.push(forget);
+                self.forget_sends.push((forget, room.clone()));
                 self.send(Command::Rooms(RoomsCmd::Forget {
                     request: forget,
                     room,
@@ -571,13 +571,18 @@ impl App {
         let Some(index) = self
             .forget_sends
             .iter()
-            .position(|pending| *pending == request)
+            .position(|(pending, _)| *pending == request)
         else {
             return;
         };
-        self.forget_sends.remove(index);
-        if let Some(kind) = refusal {
-            self.error_toast(crate::screens::composer::commands::failure_text(kind));
+        let (_, room) = self.forget_sends.remove(index);
+        match refusal {
+            Some(kind) => {
+                self.error_toast(crate::screens::composer::commands::failure_text(kind));
+            }
+            // A forgotten room is in no list: its open view closes, so it does not stay stale.
+            None if self.room.current() == Some(&room) => self.room.close(),
+            None => {}
         }
     }
 
