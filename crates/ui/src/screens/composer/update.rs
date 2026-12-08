@@ -296,6 +296,10 @@ impl State {
             } => {
                 self.emoji.on_error(request);
                 self.attachment_answered(request);
+                if self.command_requests.remove(request) {
+                    self.intents
+                        .push(Intent::Notify(commands::failure_text(kind)));
+                }
                 if let Some(name) = self.attachment_requests.remove(request) {
                     let reason = match kind {
                         ErrorKind::Other(text) => text.clone(),

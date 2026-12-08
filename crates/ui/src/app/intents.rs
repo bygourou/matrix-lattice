@@ -492,14 +492,42 @@ impl App {
         }
     }
 
-    /// Sends the invite to the core.
-    pub(super) fn send_invite(&self, invite: Invite) {
+    /// Sends the invite to the core. A refusal is toasted with the server's reason, see
+    /// [`Self::answer_invite_send`].
+    pub(super) fn send_invite(&mut self, invite: Invite) {
+        let request = RequestId::next();
+        self.invite_sends.push(request);
         self.send(Command::Rooms(RoomsCmd::InviteUser {
-            request: RequestId::next(),
+            request,
             room: invite.room,
             user: invite.user,
             reason: invite.reason,
         }));
+    }
+
+    /// Toasts the refusal of an invite the app sent, with the server's reason, and forgets the
+    /// send once it is answered. Answers to other requests are ignored.
+    pub(super) fn answer_invite_send(&mut self, event: &Event) {
+        let (request, refusal) = match event {
+            Event::Error {
+                request: Some(request),
+                kind,
+                ..
+            } => (*request, Some(kind)),
+            Event::Rooms(RoomsEvt::ActionDone { request }) => (*request, None),
+            _ => return,
+        };
+        let Some(index) = self
+            .invite_sends
+            .iter()
+            .position(|pending| *pending == request)
+        else {
+            return;
+        };
+        self.invite_sends.remove(index);
+        if let Some(kind) = refusal {
+            self.error_toast(crate::screens::composer::commands::failure_text(kind));
+        }
     }
 
     /// Applies the core's answer to a profile look-up of `/invite`: the person exists, so the

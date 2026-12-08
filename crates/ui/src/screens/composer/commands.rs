@@ -5,7 +5,7 @@
 use lattice_core::api::rooms::RoomsCmd;
 use lattice_core::api::session::SessionCmd;
 use lattice_core::api::timeline::{TextFormat, TextKind};
-use lattice_core::api::{Command, MxcUri, RequestId, RoomId, UserId};
+use lattice_core::api::{Command, ErrorKind, MxcUri, RequestId, RoomId, UserId};
 
 use crate::t;
 use crate::widgets::effects::Kind;
@@ -254,6 +254,40 @@ fn join(args: &str) -> Slash {
         target: args.to_owned(),
         via: Vec::new(),
     }))
+}
+
+/// The request of a command a slash command runs, if it has one the composer toasts on failure.
+pub(super) fn request_of(command: &Command) -> Option<RequestId> {
+    match command {
+        Command::Session(SessionCmd::SetDisplayName { request, .. }) => Some(*request),
+        Command::Rooms(
+            RoomsCmd::Leave { request, .. }
+            | RoomsCmd::JoinRoom { request, .. }
+            | RoomsCmd::KickUser { request, .. }
+            | RoomsCmd::BanUser { request, .. }
+            | RoomsCmd::UnbanUser { request, .. }
+            | RoomsCmd::SetUserPowerLevel { request, .. }
+            | RoomsCmd::SetRoomNick { request, .. }
+            | RoomsCmd::SetRoomTopic { request, .. }
+            | RoomsCmd::SetRoomName { request, .. }
+            | RoomsCmd::SetDirect { request, .. }
+            | RoomsCmd::IgnoreUser { request, .. }
+            | RoomsCmd::UnignoreUser { request, .. },
+        ) => Some(*request),
+        _ => None,
+    }
+}
+
+/// The toast for a slash command the core refused. The core sends the server's message only with
+/// `ErrorKind::Other`; a refusal or a missing target gets a plain reason.
+pub(crate) fn failure_text(kind: &ErrorKind) -> String {
+    let reason = match kind {
+        ErrorKind::Other(message) => message.clone(),
+        ErrorKind::Forbidden => t!("w11-composer-command-forbidden"),
+        ErrorKind::NotFound => t!("w11-composer-command-not-found"),
+        _ => t!("w11-composer-command-failed-generic"),
+    };
+    t!("w11-composer-command-failed", reason = reason.as_str())
 }
 
 /// `/op @user level`: the power level is an integer.

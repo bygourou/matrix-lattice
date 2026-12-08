@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::screens::composer::commands::request_of;
+
 use crate::screens::composer::suggest::COMMANDS;
 
 /// What a send of `/name hi` does in the plain or the rich editor. `literal` is a message whose
@@ -116,4 +118,69 @@ fn unknown_command_is_refused_in_rich_mode_too() {
         state.command_error,
         Some(CommandError::Unknown("frobnicate".to_owned()))
     );
+}
+
+/// Each slash command that runs, with the refusal the core answers and the toast it must show.
+#[test]
+fn a_refused_command_toasts_the_answer_for_each_command() {
+    let cases = [
+        "/part",
+        "/join !lab:example.org",
+        "/kick @bob:example.org",
+        "/ban @bob:example.org",
+        "/unban @bob:example.org",
+        "/op @bob:example.org 50",
+        "/deop @bob:example.org",
+        "/nick Bob",
+        "/myroomnick Bob",
+        "/topic Hello",
+        "/roomname Lab",
+        "/ignore @bob:example.org",
+        "/unignore @bob:example.org",
+        "/converttodm",
+        "/converttoroom",
+    ];
+    for text in cases {
+        let mut state = open();
+        // The space closes the suggestions, which a bare command name would leave open.
+        type_text(&mut state, &format!("{text} "));
+        send(&mut state);
+        let request = state
+            .take_outbox()
+            .iter()
+            .find_map(request_of)
+            .unwrap_or_else(|| panic!("{text} sends no request"));
+        let _ = other_intents(&mut state);
+
+        let refusal = ErrorKind::Other("M_FORBIDDEN: You don't have permission".to_owned());
+        let _ = state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: refusal,
+        });
+        let toasts: Vec<String> = other_intents(&mut state)
+            .into_iter()
+            .filter_map(|intent| match intent {
+                Intent::Notify(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            toasts,
+            vec!["Command failed: M_FORBIDDEN: You don't have permission".to_owned()],
+            "{text}"
+        );
+
+        let _ = state.on_event(&Event::Error {
+            area: Area::Rooms,
+            request: Some(request),
+            kind: ErrorKind::NotFound,
+        });
+        assert!(
+            !other_intents(&mut state)
+                .iter()
+                .any(|intent| matches!(intent, Intent::Notify(_))),
+            "{text} answered twice"
+        );
+    }
 }

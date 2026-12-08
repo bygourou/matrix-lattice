@@ -64,6 +64,9 @@ impl State {
             }
             // A command runs; the attachments go out as usual, the text is not a message.
             Some(Slash::Run(command)) => {
+                if let Some(request) = commands::request_of(&command) {
+                    self.command_requests.insert(request);
+                }
                 self.outbox.push(command);
                 body.clear();
             }

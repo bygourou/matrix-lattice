@@ -285,6 +285,9 @@ pub struct App {
     /// The profile look-ups of `/invite` the app waits for, with the invite each one is for. The
     /// look-up is sent when the Preferences ask for it (see `App::invite`).
     invite_checks: Vec<(RequestId, Invite)>,
+    /// The `/invite` sends the app made and has no answer for yet: a refusal is toasted with the
+    /// server's reason.
+    invite_sends: Vec<RequestId>,
     /// State of the room settings screen.
     pub room_settings: screens::room_settings::State,
     /// State of the user settings screen.
