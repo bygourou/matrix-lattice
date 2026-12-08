@@ -6,11 +6,11 @@
 //! the display name the tiles know for the user (room members, names seen on earlier events:
 //! a user who left or was removed is no longer a member), else the user id.
 
-use crate::theme::fonts::text;
+use crate::theme::fonts;
 use std::collections::HashMap;
 
-use iced::Element;
 use iced::widget::{column, container, row};
+use iced::{Element, Length};
 use lattice_core::api::UserId;
 use lattice_core::api::timeline::{
     EventItem, MembershipChange, MembershipKind, ProfileChange, StateChange, TimelineContent,
@@ -20,6 +20,7 @@ use crate::app;
 use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::Tokens;
+use crate::widgets::ellipsis::ellipsis;
 
 /// Name shown for `user` in `event`: the display name of the sender when `user` is the sender
 /// (the only display name the event carries), the user id otherwise.
@@ -95,14 +96,25 @@ pub fn view<'a>(
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     let colour = tokens.colors.text_secondary;
-    let mut lines = column![text(main).size(tokens.font.size_body_sm).color(colour)];
+    // Each line is cut with an ellipsis at the text column's edge: a long name (up to 200 characters)
+    // would otherwise run past the window edge, as an iced text does not wrap or cut here.
+    let main = ellipsis(main)
+        .size(tokens.font.size_body_sm)
+        .font(fonts::text_font())
+        .color(colour);
+    let mut lines = column![main].width(Length::Fill);
     if let Some(detail) = detail {
-        lines = lines.push(text(detail).size(tokens.font.size_body_xs).color(colour));
+        let detail = ellipsis(detail)
+            .size(tokens.font.size_body_xs)
+            .font(fonts::text_font())
+            .color(colour);
+        lines = lines.push(detail);
     }
     let indent: Element<'a, app::Message> = super::indent(tokens);
     // No horizontal padding: the indent alone puts the text in the text column of the messages.
-    container(row![indent, lines])
+    container(row![indent, lines].width(Length::Fill))
         .padding([tokens.space.x1, 0.0])
+        .width(Length::Fill)
         .into()
 }
 
@@ -423,5 +435,28 @@ mod tests {
             }),
         );
         assert_eq!(detail(&e).as_deref(), Some("Moved"));
+    }
+
+    /// A 200-character display name has no space to wrap at, so an iced text would run past the
+    /// column. The row is cut with an ellipsis inside the 400 px it is given.
+    #[test]
+    fn a_long_membership_row_stays_inside_its_column() {
+        let name = "n".repeat(200);
+        let main = format!("{name} joined the room");
+        let tokens = Tokens::light();
+        let tile: Element<'_, app::Message> = container(view(
+            main.clone(),
+            Some("a long reason".to_owned()),
+            &tokens,
+        ))
+        .width(Length::Fixed(400.0))
+        .into();
+        let mut sim = iced_test::simulator(tile);
+        let bounds = sim.find(main.as_str()).expect("the row is shown").bounds();
+        assert!(
+            bounds.x + bounds.width <= 400.0 + 0.5,
+            "the row runs to {} px, past the 400 px column",
+            bounds.x + bounds.width
+        );
     }
 }
