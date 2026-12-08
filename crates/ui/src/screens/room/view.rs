@@ -228,7 +228,7 @@ impl State {
                                 .map(|message| app::Message::Room(Message::ReactionPicker(message)))
                         });
                     if bar_covered(popup_open, picker.is_some()) {
-                        return tile;
+                        return tile_actions.decorate_menu_only(&room.id, event, tile, ext, &ctx);
                     }
                     tile_actions.decorate_with_picker(&room.id, event, tile, ext, &ctx, picker)
                 }

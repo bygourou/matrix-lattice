@@ -2,6 +2,13 @@ use iced::widget::column;
 
 use super::*;
 
+/// What a row shows of its hover bar: the bar, with the reaction picker of the event when it is
+/// open, or no bar (a popup covers it). The context menu is there either way.
+enum Hover<'a> {
+    Bar(Option<Element<'a, app::Message>>),
+    Off,
+}
+
 impl State {
     /// Handles a message.
     pub fn update(&mut self, message: Message) {
@@ -243,6 +250,36 @@ impl State {
         ctx: &ExtCtx<'a>,
         picker: Option<Element<'a, app::Message>>,
     ) -> Element<'a, app::Message> {
+        self.decorate_inner(room, event, tile, ext, ctx, Hover::Bar(picker))
+    }
+
+    /// [`decorate`](Self::decorate) without the hover bar, for a row a popup covers: the bar is
+    /// left off, but the row keeps its context menu, so a right click still opens it.
+    pub fn decorate_menu_only<'a>(
+        &'a self,
+        room: &'a RoomId,
+        event: &'a EventItem,
+        tile: Element<'a, app::Message>,
+        ext: &'a Extensions,
+        ctx: &ExtCtx<'a>,
+    ) -> Element<'a, app::Message> {
+        self.decorate_inner(room, event, tile, ext, ctx, Hover::Off)
+    }
+
+    /// The row of `event` with its hover bar when `show_bar`, and its context menu either way.
+    fn decorate_inner<'a>(
+        &'a self,
+        room: &'a RoomId,
+        event: &'a EventItem,
+        tile: Element<'a, app::Message>,
+        ext: &'a Extensions,
+        ctx: &ExtCtx<'a>,
+        hover: Hover<'a>,
+    ) -> Element<'a, app::Message> {
+        let (show_bar, picker) = match hover {
+            Hover::Bar(picker) => (true, picker),
+            Hover::Off => (false, None),
+        };
         let target = Target {
             room: room.clone(),
             key: event.key.clone(),
@@ -258,7 +295,7 @@ impl State {
         } else {
             Vec::new()
         };
-        let base = if actions.bar.is_empty() {
+        let base = if !show_bar || actions.bar.is_empty() {
             tile
         } else {
             overhang(

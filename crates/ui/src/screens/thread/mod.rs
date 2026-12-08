@@ -738,7 +738,9 @@ impl State {
                             })
                         });
                     if room::bar_covered(popup_open, picker.is_some()) {
-                        return tile;
+                        return actions
+                            .decorate_menu_only(room, event, tile, ext, &ctx)
+                            .map(remap);
                     }
                     actions
                         .decorate_with_picker(room, event, tile, ext, &ctx, picker)

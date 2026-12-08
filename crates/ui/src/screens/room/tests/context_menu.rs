@@ -63,6 +63,11 @@ fn apply(state: &mut State, messages: Vec<app::Message>) {
 
 /// Whether a hover and a right click on the message `$one` of `state` emit an `OpenMenu`.
 fn right_click_opens_menu(state: &mut State, on_pill: bool) -> bool {
+    right_click_opens_menu_under(state, on_pill, false)
+}
+
+/// [`right_click_opens_menu`] with the composer popup open over the timeline when `popup` is set.
+fn right_click_opens_menu_under(state: &mut State, on_pill: bool, popup: bool) -> bool {
     let ext = Extensions::default();
     let extras = extras::State::default();
     let call = call::State;
@@ -72,11 +77,11 @@ fn right_click_opens_menu(state: &mut State, on_pill: bool) -> bool {
     };
     settle(state, &ext, &ctx);
     let body = {
-        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
+        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), popup, None));
         sim.find("Hello").expect("the message is shown").bounds()
     };
     let pill = {
-        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
+        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), popup, None));
         sim.find("Jump to latest")
             .ok()
             .map(|target| target.bounds())
@@ -91,14 +96,14 @@ fn right_click_opens_menu(state: &mut State, on_pill: bool) -> bool {
     );
     // The pointer comes onto the row first: the row's hover shows its bar.
     let entered: Vec<app::Message> = {
-        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
+        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), popup, None));
         sim.point_at(at);
         let _ = sim.simulate(hover(at));
         sim.into_messages().collect()
     };
     apply(state, entered);
     let messages: Vec<app::Message> = {
-        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
+        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), popup, None));
         // The simulator reads its cursor from `point_at`, not from the events (the drive's
         // emulator follows the events), so the pointer is put where the events move it.
         sim.point_at(at);
@@ -111,6 +116,17 @@ fn right_click_opens_menu(state: &mut State, on_pill: bool) -> bool {
             app::Message::Room(Message::Action(actions::Message::OpenMenu { .. }))
         )
     })
+}
+
+/// A composer popup (a mention or emoji list) over the timeline hides the hover bars, not the
+/// context menu: a row hovered under the popup still opens its menu on a right click.
+#[test]
+fn right_click_under_a_composer_popup_emits_open_menu() {
+    let mut state = room_with_message();
+    assert!(
+        right_click_opens_menu_under(&mut state, false, true),
+        "with a composer popup open, a right click on the message emits no OpenMenu"
+    );
 }
 
 #[test]
