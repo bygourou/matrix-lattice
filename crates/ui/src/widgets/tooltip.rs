@@ -17,6 +17,7 @@ use iced::widget::{container, tooltip as tooltip_widget};
 use iced::{Border, Element};
 
 use crate::theme::{self, Tokens};
+use crate::widgets::rich_text::emoji;
 
 pub use iced::widget::tooltip::Position;
 
@@ -31,14 +32,36 @@ pub fn tooltip<'a, M: 'a>(
     position: Position,
 ) -> Element<'a, M> {
     let tokens = theme::active();
+    let label = text(label.to_owned())
+        .size(tokens.font.size_body_sm)
+        .color(tokens.colors.text_primary);
+    bubble_tooltip(content, label, position)
+}
+
+/// [`tooltip`] whose text is user content (a space's name): its emoji are drawn in the emoji font.
+pub fn user_tooltip<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    label: &str,
+    position: Position,
+) -> Element<'a, M> {
+    let tokens = theme::active();
+    let label = emoji::text(label)
+        .size(tokens.font.size_body_sm)
+        .color(tokens.colors.text_primary);
+    bubble_tooltip(content, label, position)
+}
+
+/// The tooltip of `content`, its bubble holding `label`.
+fn bubble_tooltip<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    label: impl Into<Element<'a, M>>,
+    position: Position,
+) -> Element<'a, M> {
+    let tokens = theme::active();
     let gap = tokens.space.x1;
-    let bubble = container(
-        text(label.to_owned())
-            .size(tokens.font.size_body_sm)
-            .color(tokens.colors.text_primary),
-    )
-    .padding([tokens.space.x1, tokens.space.x2])
-    .style(move |_| bubble_style(&tokens));
+    let bubble = container(label)
+        .padding([tokens.space.x1, tokens.space.x2])
+        .style(move |_| bubble_style(&tokens));
     tooltip_widget(content, bubble, position)
         .gap(gap)
         .delay(DELAY)
