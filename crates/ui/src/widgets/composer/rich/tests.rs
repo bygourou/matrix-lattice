@@ -71,6 +71,17 @@ fn long_word_edits_catch_up_before_the_model_is_used() {
 }
 
 #[test]
+fn mentions_of_a_lagging_long_word_are_those_of_the_caught_up_model() {
+    let mut m = RichModel::new();
+    type_each(&mut m, &format!("hi @room {}", "y".repeat(100)));
+    assert!(m.lag.is_some(), "the long word waits for the model");
+    let lagging = m.mentions();
+    m.catch_up();
+    assert_eq!(lagging, m.mentions());
+    assert_eq!(lagging, Mentions::default());
+}
+
+#[test]
 fn short_words_go_to_the_model_at_once() {
     let mut m = RichModel::new();
     type_each(&mut m, "word word word word");

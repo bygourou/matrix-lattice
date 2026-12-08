@@ -38,15 +38,34 @@ pub fn labelled<'a, M: 'a>(content: impl Into<Element<'a, M>>, label: &str) -> E
 pub fn tagged<'a, M: 'a, T: Any>(content: impl Into<Element<'a, M>>, tag: T) -> Element<'a, M> {
     Element::new(Tagged {
         content: content.into(),
-        tag: Box::new(tag),
+        report: Report::Tag(Box::new(tag)),
     })
 }
 
+/// `content` reporting `text` to `Operation::text` before it operates (not drawn). iced's rich
+/// text reports nothing, so a rich text that draws `text` is given this to be seen by the UI dump
+/// and the drive, as a plain `text` is.
+pub fn reporting_text<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    text: String,
+) -> Element<'a, M> {
+    Element::new(Tagged {
+        content: content.into(),
+        report: Report::Text(text),
+    })
+}
+
+/// What a [`Tagged`] reports before its content operates.
+enum Report {
+    Tag(Box<dyn Any>),
+    Text(String),
+}
+
 /// Transparent wrapper: it lays out, draws and routes events exactly like `content`, and
-/// reports its tag before the content operates.
+/// reports its tag or text before the content operates.
 struct Tagged<'a, M> {
     content: Element<'a, M>,
-    tag: Box<dyn Any>,
+    report: Report,
 }
 
 impl<'a, M: 'a> Widget<M, Theme, Renderer> for Tagged<'a, M> {
@@ -105,7 +124,10 @@ impl<'a, M: 'a> Widget<M, Theme, Renderer> for Tagged<'a, M> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        operation.custom(None, layout.bounds(), &mut *self.tag);
+        match &mut self.report {
+            Report::Tag(tag) => operation.custom(None, layout.bounds(), &mut **tag),
+            Report::Text(text) => operation.text(None, layout.bounds(), text),
+        }
         self.content
             .as_widget_mut()
             .operate(tree, layout, renderer, operation);

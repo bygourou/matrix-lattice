@@ -69,9 +69,9 @@ impl Ellipsis {
     }
 
     /// Draws the emoji of the text in the emoji font (D23), as the rich text widget does. For user
-    /// content: a UI string has no emoji, so it is left as it is.
+    /// content: a text with no emoji is drawn as plain text, as it is without this call.
     pub fn emoji(mut self) -> Self {
-        self.emoji = true;
+        self.emoji = emoji::has_emoji(&self.content);
         self
     }
 

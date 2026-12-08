@@ -8,10 +8,12 @@ use std::iter::Peekable;
 use std::ops::Range;
 use std::str::CharIndices;
 
-use iced::Font;
+use iced::advanced::text::Wrapping;
 use iced::widget::text::Span;
+use iced::{Color, Element, Font, Length, Pixels, alignment};
 
 use crate::theme::fonts;
+use crate::widgets::accessible;
 
 /// Variation selector 16: asks for the emoji look of a symbol.
 const VS16: char = '\u{FE0F}';
@@ -272,15 +274,130 @@ pub(crate) fn runs(content: &str, text_font: Option<Font>) -> Vec<(&str, Option<
     out
 }
 
-/// Text with its emoji drawn in the emoji font, as the rich text widget draws them: one span per
-/// run of text, and one per emoji. The text runs use the text family (as `fonts::text` does) unless
-/// `.font` is set on the result. It takes the size, colour and wrapping of a `text`.
-pub fn text<'a, Message>(content: &str) -> iced::widget::text::Rich<'a, (), Message> {
-    let spans: Vec<Span<'static>> = runs(content, None)
-        .into_iter()
-        .map(|(run, font)| Span::new(run.to_owned()).font_maybe(font))
-        .collect();
-    iced::widget::rich_text(spans).font(fonts::text_font())
+/// Whether `text` has an emoji that [`text`] and `ellipsis(..).emoji()` draw in the emoji font. A
+/// text without one is drawn as plain text.
+pub fn has_emoji(text: &str) -> bool {
+    !ranges(text).is_empty()
+}
+
+/// Text with its emoji drawn in the emoji font. A text with no emoji is a plain `text`. A text
+/// with emoji is a rich text, one span per run of text and one per emoji, and it reports its whole
+/// string to the text operations, as a plain `text` does, so the UI dump and the drive see it.
+/// The text runs use the text family unless `.font` is set. It takes the size, colour, width,
+/// vertical alignment and wrapping of a `text`.
+pub fn text(content: &str) -> Text {
+    Text {
+        content: content.to_owned(),
+        size: None,
+        font: fonts::text_font(),
+        color: None,
+        width: None,
+        align_y: None,
+        wrapping: None,
+    }
+}
+
+/// The builder of [`text`]. Build it into an element with `.into()`.
+pub struct Text {
+    content: String,
+    size: Option<Pixels>,
+    font: Font,
+    color: Option<Color>,
+    width: Option<Length>,
+    align_y: Option<alignment::Vertical>,
+    wrapping: Option<Wrapping>,
+}
+
+impl Text {
+    /// Size of the text, in logical pixels.
+    pub fn size(mut self, size: impl Into<Pixels>) -> Self {
+        self.size = Some(size.into());
+        self
+    }
+
+    /// Font of the text runs (the emoji keep the emoji font).
+    pub fn font(mut self, font: impl Into<Font>) -> Self {
+        self.font = font.into();
+        self
+    }
+
+    /// Colour of the text.
+    pub fn color(mut self, color: impl Into<Color>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    /// Width of the widget.
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.width = Some(width.into());
+        self
+    }
+
+    /// Vertical alignment of the text in its line box.
+    pub fn align_y(mut self, align: impl Into<alignment::Vertical>) -> Self {
+        self.align_y = Some(align.into());
+        self
+    }
+
+    /// Wrapping of the text.
+    pub fn wrapping(mut self, wrapping: Wrapping) -> Self {
+        self.wrapping = Some(wrapping);
+        self
+    }
+}
+
+impl<'a, M: 'a> From<Text> for Element<'a, M> {
+    fn from(text: Text) -> Self {
+        let Text {
+            content,
+            size,
+            font,
+            color,
+            width,
+            align_y,
+            wrapping,
+        } = text;
+        if !has_emoji(&content) {
+            let mut plain = iced::widget::text(content).font(font);
+            if let Some(size) = size {
+                plain = plain.size(size);
+            }
+            if let Some(color) = color {
+                plain = plain.color(color);
+            }
+            if let Some(width) = width {
+                plain = plain.width(width);
+            }
+            if let Some(align_y) = align_y {
+                plain = plain.align_y(align_y);
+            }
+            if let Some(wrapping) = wrapping {
+                plain = plain.wrapping(wrapping);
+            }
+            return plain.into();
+        }
+        let spans: Vec<Span<'static>> = runs(&content, None)
+            .into_iter()
+            .map(|(run, run_font)| Span::new(run.to_owned()).font_maybe(run_font))
+            .collect();
+        let mut rich = iced::widget::rich_text(spans).font(font);
+        if let Some(size) = size {
+            rich = rich.size(size);
+        }
+        if let Some(color) = color {
+            rich = rich.color(color);
+        }
+        if let Some(width) = width {
+            rich = rich.width(width);
+        }
+        if let Some(align_y) = align_y {
+            rich = rich.align_y(align_y);
+        }
+        if let Some(wrapping) = wrapping {
+            rich = rich.wrapping(wrapping);
+        }
+        accessible::reporting_text(rich, content)
+    }
 }
 
 /// The byte offset just past the emoji sequence that starts at byte `at` of `text`, or `None`
@@ -366,7 +483,7 @@ fn in_ranges(ch: char, ranges: &[(u32, u32)]) -> bool {
 mod tests {
     use iced::Font;
 
-    use super::{count, ranges, runs};
+    use super::{count, has_emoji, ranges, runs};
     use crate::theme::fonts::EMOJI;
 
     #[test]
@@ -444,6 +561,14 @@ mod tests {
         assert_eq!(ranges("日本🦀語"), one(6..10));
         // Two emoji with nothing between them stay two ranges.
         assert_eq!(ranges("🦀🎉"), vec![0..4, 4..8]);
+    }
+
+    #[test]
+    fn has_emoji_is_false_for_text_without_one() {
+        assert!(!has_emoji("Hello, see you there"));
+        assert!(!has_emoji(""));
+        assert!(has_emoji("Hello \u{1F980}"));
+        assert!(has_emoji("\u{1F44D}\u{1F3FD}"));
     }
 
     #[test]

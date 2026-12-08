@@ -213,8 +213,13 @@ impl RichModel {
     }
 
     /// Mentions in the content, for `m.mentions`.
+    ///
+    /// Read from the model as it is, not from `caught_up`: a text the model lags behind has no
+    /// mention node (a mention is an atomic piece, and `defers` only lags a text without one), so
+    /// the model in step with the last edit has the same mentions. Rebuilding the lagging text here
+    /// would replay a long word a second time per send.
     pub fn mentions(&self) -> Mentions {
-        let state = self.caught_up().get_mentions_state();
+        let state = self.model.get_mentions_state();
         let sorted = |set: std::collections::HashSet<String>| {
             let mut v: Vec<String> = set.into_iter().collect();
             v.sort();
