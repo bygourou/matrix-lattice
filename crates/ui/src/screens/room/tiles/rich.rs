@@ -296,8 +296,6 @@ pub fn body<'a>(
     plain(message::body(event), tokens.font.size_body_md, colour)
 }
 
-/// The plain body of a message as one text. It breaks inside a word wider than the bubble (a
-/// long unbroken string) instead of running past the bubble's edge.
 /// The plain text of a body, with its emoji drawn in the emoji font (see `emoji::text`).
 fn plain_text(content: String, size: f32, colour: Color) -> emoji::Text {
     emoji::text(&content)
@@ -306,6 +304,8 @@ fn plain_text(content: String, size: f32, colour: Color) -> emoji::Text {
         .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
 }
 
+/// The plain body of a message as one text. It breaks inside a word wider than the bubble (a
+/// long unbroken string) instead of running past the bubble's edge.
 fn plain<'a>(content: String, size: f32, colour: Color) -> Element<'a, Message> {
     plain_text(content, size, colour).into()
 }
