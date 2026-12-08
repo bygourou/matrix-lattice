@@ -234,13 +234,16 @@ impl State {
     /// Renders the screen. Extension entries (tile overlays) render as app messages, so the
     /// whole view is in `app::Message`; the room's own messages are `app::Message::Room`.
     /// `composer` is drawn under the timeline of a joined room (6.5a; the app builds it).
-    /// `call` is the call view of the room (the app builds it, sized for the pane): it sits
-    /// between the header and the timeline, and the timeline takes what it leaves.
+    /// `composer_popup` is whether a popup of the composer is open (see
+    /// `composer::State::popup_open`): the rows behind it then get no hover bar. `call` is the
+    /// call view of the room (the app builds it, sized for the pane): it sits between the header
+    /// and the timeline, and the timeline takes what it leaves.
     pub fn view<'a>(
         &'a self,
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
         composer: Element<'a, app::Message>,
+        composer_popup: bool,
         call: Option<Element<'a, app::Message>>,
     ) -> Element<'a, app::Message> {
         let Some(room) = self.room.as_ref() else {
@@ -263,7 +266,7 @@ impl State {
         .map(app::Message::Room);
         let joined = room.membership == Membership::Joined;
         let body = if joined {
-            self.timeline_view(room, ext, ctx)
+            self.timeline_view(room, ext, ctx, composer_popup)
         } else {
             invite::view(room, &self.invite).map(|m| app::Message::Room(Message::Invite(m)))
         };

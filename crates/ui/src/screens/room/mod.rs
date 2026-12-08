@@ -58,6 +58,14 @@ use crate::widgets::virtual_list::{self, Anchor, Edge};
 /// Events requested per backwards pagination.
 const PAGE_SIZE: u16 = 50;
 
+/// Whether the hover bar of a timeline row is left off while a popup is open over the timeline
+/// (a composer's, of the room or of the thread pane). The bar and its tooltips would draw over
+/// the popup, so the rows behind it get none; the row whose reaction picker is open keeps its
+/// bar, since the picker hangs from it.
+pub fn bar_covered(popup_open: bool, picker_on_row: bool) -> bool {
+    popup_open && !picker_on_row
+}
+
 /// How long a jump's highlight stays on its event before it clears by itself.
 const HIGHLIGHT_FOR: Duration = Duration::from_secs(5);
 

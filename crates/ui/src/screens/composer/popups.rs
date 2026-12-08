@@ -309,6 +309,18 @@ impl State {
         self.external_popup.is_some()
     }
 
+    /// Whether a popup of the composer is open over the timeline: the emoji picker (not while
+    /// recording), the attach or schedule menu, the spelling or Autocorrect popover, or the
+    /// autocomplete list. The GIF picker is the extras' popover, so it is not counted here.
+    pub fn popup_open(&self) -> bool {
+        (self.picker.is_some() && self.recording.is_none())
+            || self.attach_open
+            || self.schedule_open
+            || self.spelling_popup.is_some()
+            || self.external_popup.is_some()
+            || self.autocomplete.is_open()
+    }
+
     /// Records a replacement of the whole text (a switch, a draft load, an edit, a send, a cancel):
     /// bumps the revision, and clears the marks of the Autocorrect mod, which were for the text
     /// replaced. The mod checks the new text (see [`State::text_revision`]).

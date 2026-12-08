@@ -20,6 +20,7 @@ impl App {
                 &self.extensions,
                 &ctx,
                 self.composer.view(&self.extensions, &ctx),
+                self.timeline_popup_open(),
                 self.open_call_view(),
             )
         };
@@ -292,7 +293,15 @@ impl App {
             .thread_composer
             .view(&self.extensions, &ctx)
             .map(thread_composer_message);
-        self.thread.view(&self.extensions, &ctx, composer)
+        self.thread
+            .view(&self.extensions, &ctx, composer, self.timeline_popup_open())
+    }
+
+    /// Whether a popup of a composer is open over the timeline panes: the room's composer, or the
+    /// thread composer while the thread pane is open.
+    pub(super) fn timeline_popup_open(&self) -> bool {
+        self.composer.popup_open()
+            || (self.thread.key().is_some() && self.thread_composer.popup_open())
     }
 
     /// Renders the current screen.
@@ -318,6 +327,7 @@ impl App {
                     &self.extensions,
                     &ctx,
                     self.composer.view(&self.extensions, &ctx),
+                    self.timeline_popup_open(),
                     self.open_call_view(),
                 )
             }

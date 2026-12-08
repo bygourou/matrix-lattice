@@ -1,4 +1,5 @@
 use super::*;
+use crate::screens::{call, extras};
 use lattice_core::api::timeline::{
     FileInfo, MessageContent, MessageKind, TimelineContent, TimelineItemId,
 };
@@ -771,4 +772,37 @@ fn reply_and_edit_actions_queue_thread_intents_with_the_key() {
             Intent::Reply(EventKey::Remote(root("$r1"))),
         ]
     );
+}
+
+/// Whether the hover bar of the reply `$r1` is in the thread view, with `popup` open over the
+/// timeline panes. The reply itself must be in the view (checked), so an absent bar is not an
+/// empty thread.
+fn bar_in_thread_view(state: &State, popup: bool) -> bool {
+    let ext = Extensions::default();
+    let extras = extras::State::default();
+    let call = call::State;
+    let ctx = ExtCtx {
+        extras: &extras,
+        call: &call,
+    };
+    let mut sim = iced_test::simulator(state.view(&ext, &ctx, Column::new().into(), popup));
+    assert!(sim.find("Hello").is_ok(), "the reply is in the view");
+    // The React buttons of the bar are the quick reactions' glyphs.
+    sim.find("👍").is_ok()
+}
+
+#[test]
+fn open_popup_leaves_thread_replies_without_a_bar() {
+    let mut state = State::default();
+    state.open(thread_room(), root("$root"));
+    let _ = state.take_outbox();
+    let _ = state.on_diff(ListDiff::Reset(vec![reply("$r1")]));
+    assert!(!bar_in_thread_view(&state, true));
+}
+
+#[test]
+fn reply_with_its_picker_open_keeps_its_bar_under_a_popup() {
+    let mut state = State::default();
+    let _ = open_thread_picker(&mut state);
+    assert!(bar_in_thread_view(&state, true));
 }

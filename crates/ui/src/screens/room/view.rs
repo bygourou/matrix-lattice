@@ -196,10 +196,13 @@ impl State {
         room: &'a RoomSummary,
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
+        composer_popup: bool,
     ) -> Element<'a, app::Message> {
         let tokens = theme::active();
         let extras = ctx.extras;
         let call = ctx.call;
+        // A popup over the timeline: the composer's, or the GIF picker of this room's composer.
+        let popup_open = composer_popup || extras.gif_picker_open_for(&room.id, None);
         let tile_state = &self.tiles;
         let tile_actions = &self.actions;
         let highlighted = self.highlighted.as_ref();
@@ -224,6 +227,9 @@ impl State {
                             emoji_picker::view(picker, &images)
                                 .map(|message| app::Message::Room(Message::ReactionPicker(message)))
                         });
+                    if bar_covered(popup_open, picker.is_some()) {
+                        return tile;
+                    }
                     tile_actions.decorate_with_picker(&room.id, event, tile, ext, &ctx, picker)
                 }
                 TimelineItemKind::Virtual(_) => tile,

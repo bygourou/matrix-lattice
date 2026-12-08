@@ -603,7 +603,8 @@ fn call_view_sits_under_the_room_header() {
         call: &call,
     };
     let tiles: Element<'_, app::Message> = text("Call tiles").into();
-    let mut sim = iced_test::simulator(state.view(&ext, &ctx, Column::new().into(), Some(tiles)));
+    let mut sim =
+        iced_test::simulator(state.view(&ext, &ctx, Column::new().into(), false, Some(tiles)));
     let header = sim
         .find("Design review")
         .expect("the room name is in the header")
