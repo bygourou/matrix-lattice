@@ -265,7 +265,8 @@ fn account_row<'a, M: Clone + 'a>(
 /// The open state of a context menu: the window position it opened at, if open.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ContextMenuState {
-    /// Where the menu opened, in window coordinates. `None` when closed.
+    /// Where the menu opened: the point a popover published, in the space of its layout (the
+    /// window, moved by the scroll of any list around it). `None` when closed.
     pub open_at: Option<Point>,
 }
 
@@ -765,7 +766,9 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for Popover<'a, M> {
         };
         let anchor = match anchor {
             Anchor::Trigger => layout.bounds() + translation,
-            Anchor::Point(point) => Rectangle::new(point, Size::ZERO),
+            // A point a popover published is in its layout's space, as a trigger's bounds are:
+            // the translation (a scroll's) takes it to the window.
+            Anchor::Point(point) => Rectangle::new(point + translation, Size::ZERO),
         };
         Some(overlay::Element::new(Box::new(PopoverOverlay {
             list: &mut self.list,
@@ -1166,6 +1169,59 @@ mod tests {
         let row = Point::new(field.center().x, field.y + field.height + 20.0);
         let _ = press(cache, &mut renderer, window, row, &mut messages);
         assert_eq!(messages, vec!["Giphy".to_owned()]);
+    }
+
+    /// A context menu in a scrolled list opens at the pointer, on screen. The popover publishes
+    /// its point in the space of its layout, which the scroll moves: the pointer at window y 100,
+    /// in a list scrolled by 400, is at layout y 500. The overlay adds the scroll back, as it does
+    /// for a trigger's bounds, so the list lies under the pointer, not 400 pixels below it.
+    #[test]
+    fn a_context_menu_in_a_scrolled_list_opens_under_the_pointer() {
+        let renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("a tiny-skia renderer");
+        let window = Size::new(800.0, 600.0);
+        let scroll = 400.0;
+        let pointer = Point::new(100.0, 100.0);
+        let mut popover: Element<'static, u8> = Element::new(Popover {
+            base: Space::new().width(200.0).height(20.0).into(),
+            list: Space::new().width(120.0).height(200.0).into(),
+            open: Some(Anchor::Point(Point::new(pointer.x, pointer.y + scroll))),
+            dismiss: 0,
+            on_open: None,
+            max: None,
+            align: Align::Start,
+            close_on_release: true,
+        });
+        let mut tree = iced::advanced::widget::Tree::new(popover.as_widget());
+        let node = popover.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &iced::advanced::layout::Limits::new(Size::ZERO, window),
+        );
+        let viewport = Rectangle::with_size(window);
+        let mut overlay = popover
+            .as_widget_mut()
+            .overlay(
+                &mut tree,
+                iced::advanced::layout::Layout::new(&node),
+                &renderer,
+                &viewport,
+                Vector::new(0.0, -scroll),
+            )
+            .expect("an open popover has its list as an overlay");
+        let list = overlay.as_overlay_mut().layout(&renderer, window);
+        let placed = list.children()[0].bounds();
+        let expected = place(Rectangle::new(pointer, Size::ZERO), placed.size(), window);
+        assert_eq!(
+            placed.position(),
+            expected,
+            "the list opens at {:?}, not under the pointer at {pointer:?}",
+            placed.position()
+        );
     }
 
     #[test]
