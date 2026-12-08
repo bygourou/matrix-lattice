@@ -269,6 +269,11 @@ w11-composer-unknown-command = Commande non reconnue : /{ $command }
 w11-composer-invalid-command = Utilisation : { $usage }
 w11-composer-attachment-refused = Impossible d’envoyer { $name } : { $reason }
 w11-composer-attachment-refused-generic = le serveur l’a refusé
+w11-composer-command-failed = Échec de la commande : { $reason }
+w11-composer-command-failed-generic = la commande n’a pas pu être exécutée
+w11-composer-command-forbidden = vous n’avez pas la permission nécessaire
+w11-composer-command-not-found = la salle ou la personne est introuvable
+w11-autocomplete-at-room = Prévenir toute la salle
 
 # Les fichiers d’un brouillon sont conservés jusqu’à 20 Mo au total (F43b) : au-delà, seul le texte est enregistré.
 w11-draft-files-too-big = Les pièces jointes de plus de 20 Mo ne sont pas conservées dans le brouillon

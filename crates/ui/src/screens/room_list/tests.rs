@@ -566,6 +566,34 @@ fn cancel_leave_queues_nothing() {
 }
 
 #[test]
+fn leave_can_forget_the_room_as_well() {
+    let mut state = with_rooms(&["!a:x"]);
+    let _task = state.update(Message::MenuAction(RoomId::from("!a:x"), RoomAction::Leave));
+    let _task = state.update(Message::ToggleLeaveForget(true));
+    let _task = state.update(Message::ConfirmLeave);
+    let request = match state.take_outbox().as_slice() {
+        [Command::Rooms(RoomsCmd::Leave { request, room })] if room.as_str() == "!a:x" => *request,
+        other => panic!("expected one leave, got {} commands", other.len()),
+    };
+    assert_eq!(
+        state.take_intents(),
+        vec![Intent::ForgetAfterLeave {
+            request,
+            room: RoomId::from("!a:x"),
+        }]
+    );
+}
+
+#[test]
+fn leave_without_the_box_asks_for_no_forget() {
+    let mut state = with_rooms(&["!a:x"]);
+    let _task = state.update(Message::MenuAction(RoomId::from("!a:x"), RoomAction::Leave));
+    let _task = state.update(Message::ConfirmLeave);
+    assert_eq!(state.take_outbox().len(), 1);
+    assert!(state.take_intents().is_empty());
+}
+
+#[test]
 fn invite_row_has_no_context_menu() {
     let invite = RoomSummary {
         membership: Membership::Invited,
@@ -606,7 +634,7 @@ fn only_joined_rooms_have_a_context_menu() {
 
 #[test]
 fn leave_dialog_labels_resolve() {
-    let dialog = leave_dialog("Team Lattice");
+    let dialog = leave_dialog("Team Lattice", false);
     let labels = dialog.button_labels();
     assert!(labels.contains(&"Leave"), "{labels:?}");
     assert!(labels.contains(&"Cancel"), "{labels:?}");

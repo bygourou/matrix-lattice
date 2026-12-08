@@ -32,6 +32,7 @@ w6-room-list-menu-notifications = Notifications
 w6-room-list-menu-remove-low-priority = Retirer de la priorité basse
 w6-room-list-leave-title = Quitter le salon ?
 w6-room-list-leave-body = Voulez-vous vraiment quitter { $room } ?
+w6-room-list-leave-forget = Oublier aussi ce salon
 w6-quick-switcher-error = Impossible d’ouvrir cet élément. Veuillez réessayer.
 w6-quick-switcher-alias-members = { $alias } · { $members }
 

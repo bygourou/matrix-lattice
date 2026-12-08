@@ -113,6 +113,18 @@ impl RichModel {
         self.cache.text != before
     }
 
+    /// Replaces the display text `start..end` by the at-room pill (`@room`), as one model edit.
+    /// Returns `false`, and changes no text, when the model refuses it (inside a link or a code
+    /// block).
+    pub fn insert_at_room(&mut self, start: usize, end: usize) -> bool {
+        self.catch_up();
+        let before = self.cache.text.clone();
+        self.select(start, end);
+        self.model.insert_at_room_mention(Vec::new());
+        self.refresh();
+        self.cache.text != before
+    }
+
     /// The display ranges of the mention pills, in text order.
     pub fn pills(&self) -> Vec<Range<usize>> {
         self.cache.pills()

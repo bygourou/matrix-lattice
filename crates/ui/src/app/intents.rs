@@ -216,11 +216,9 @@ impl App {
                 self.pick_picture(move |picked| Message::SlashAvatarRead(room.clone(), picked))
             }
             Intent::SetRoomAvatarUrl { room, url } => {
-                self.send(Command::Rooms(RoomsCmd::SetRoomAvatarUrl {
-                    request: RequestId::next(),
-                    room,
-                    url,
-                }));
+                self.send_slash(|request| {
+                    Command::Rooms(RoomsCmd::SetRoomAvatarUrl { request, room, url })
+                });
                 Task::none()
             }
             Intent::Invite { room, user, reason } => {
@@ -458,11 +456,9 @@ impl App {
                 self.pick_picture(move |picked| Message::SlashAvatarRead(room.clone(), picked))
             }
             Intent::SetRoomAvatarUrl { room, url } => {
-                self.send(Command::Rooms(RoomsCmd::SetRoomAvatarUrl {
-                    request: RequestId::next(),
-                    room,
-                    url,
-                }));
+                self.send_slash(|request| {
+                    Command::Rooms(RoomsCmd::SetRoomAvatarUrl { request, room, url })
+                });
                 Task::none()
             }
             Intent::Invite { room, user, reason } => {
@@ -492,14 +488,97 @@ impl App {
         }
     }
 
-    /// Sends the invite to the core.
-    pub(super) fn send_invite(&self, invite: Invite) {
-        self.send(Command::Rooms(RoomsCmd::InviteUser {
-            request: RequestId::next(),
-            room: invite.room,
-            user: invite.user,
-            reason: invite.reason,
-        }));
+    /// Sends the invite to the core. A refusal is toasted with the server's reason, see
+    /// [`Self::answer_slash_send`].
+    pub(super) fn send_invite(&mut self, invite: Invite) {
+        self.send_slash(|request| {
+            Command::Rooms(RoomsCmd::InviteUser {
+                request,
+                room: invite.room,
+                user: invite.user,
+                reason: invite.reason,
+            })
+        });
+    }
+
+    /// Sends a slash command the app runs, and tracks its answer so a refusal is toasted.
+    pub(super) fn send_slash(&mut self, command: impl FnOnce(RequestId) -> Command) {
+        let request = RequestId::next();
+        self.slash_sends.push(request);
+        self.send(command(request));
+    }
+
+    /// Toasts the refusal of a slash command the app sent, with the server's reason, and forgets
+    /// the send once it is answered. Answers to other requests are ignored.
+    pub(super) fn answer_slash_send(&mut self, event: &Event) {
+        let (request, refusal) = match event {
+            Event::Error {
+                request: Some(request),
+                kind,
+                ..
+            } => (*request, Some(kind)),
+            Event::Rooms(RoomsEvt::ActionDone { request }) => (*request, None),
+            _ => return,
+        };
+        let Some(index) = self
+            .slash_sends
+            .iter()
+            .position(|pending| *pending == request)
+        else {
+            return;
+        };
+        self.slash_sends.remove(index);
+        if let Some(kind) = refusal {
+            self.error_toast(crate::screens::composer::commands::failure_text(kind));
+        }
+    }
+
+    /// Records a leave the room list sent with "forget this room too": the room is forgotten
+    /// once the leave is answered.
+    pub(super) fn track_leave_forget(&mut self, request: RequestId, room: RoomId) {
+        self.leave_forgets.push((request, room));
+    }
+
+    /// Sends the forget of a room the app just left, once the leave is answered. A failed leave
+    /// keeps the room and sends nothing; a refused forget is toasted with the server's reason.
+    /// Answers to other requests are ignored.
+    pub(super) fn answer_leave_forget(&mut self, event: &Event) {
+        let (request, refusal) = match event {
+            Event::Error {
+                request: Some(request),
+                kind,
+                ..
+            } => (*request, Some(kind)),
+            Event::Rooms(RoomsEvt::ActionDone { request }) => (*request, None),
+            _ => return,
+        };
+        if let Some(index) = self
+            .leave_forgets
+            .iter()
+            .position(|(pending, _)| *pending == request)
+        {
+            let (_, room) = self.leave_forgets.remove(index);
+            if refusal.is_none() {
+                let forget = RequestId::next();
+                self.forget_sends.push(forget);
+                self.send(Command::Rooms(RoomsCmd::Forget {
+                    request: forget,
+                    room,
+                }));
+            }
+            return;
+        }
+        let Some(index) = self
+            .forget_sends
+            .iter()
+            .position(|pending| *pending == request)
+        else {
+            return;
+        };
+        self.forget_sends.remove(index);
+        if let Some(kind) = refusal {
+            self.error_toast(crate::screens::composer::commands::failure_text(kind));
+        }
     }
 
     /// Applies the core's answer to a profile look-up of `/invite`: the person exists, so the

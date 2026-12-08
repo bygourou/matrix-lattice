@@ -285,6 +285,14 @@ pub struct App {
     /// The profile look-ups of `/invite` the app waits for, with the invite each one is for. The
     /// look-up is sent when the Preferences ask for it (see `App::invite`).
     invite_checks: Vec<(RequestId, Invite)>,
+    /// The slash-command sends the app made (`/invite`, `/roomavatar`) and has no answer for yet:
+    /// a refusal is toasted with the server's reason.
+    slash_sends: Vec<RequestId>,
+    /// The leaves the room list sent with "forget this room too", not answered yet: the room is
+    /// forgotten once its leave is answered.
+    leave_forgets: Vec<(RequestId, RoomId)>,
+    /// The forgets the app sent after a leave, not answered yet: a refusal is toasted.
+    forget_sends: Vec<RequestId>,
     /// State of the room settings screen.
     pub room_settings: screens::room_settings::State,
     /// State of the user settings screen.

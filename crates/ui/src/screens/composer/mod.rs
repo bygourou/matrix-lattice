@@ -4,7 +4,7 @@
 //! what needs the app (clipboard, the file picker, the last editable event) goes out as intents.
 
 mod banner;
-mod commands;
+pub(crate) mod commands;
 mod drafts;
 mod emoticons;
 mod popups;
@@ -15,7 +15,7 @@ mod view;
 
 use view::*;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -225,6 +225,8 @@ pub struct State {
     attachment_waiting: VecDeque<Command>,
     /// The request of the `SendAttachment` sent and not answered yet, if any.
     attachment_in_flight: Option<RequestId>,
+    /// The requests of the slash commands sent and not answered yet. A refusal of one is toasted.
+    command_requests: HashSet<RequestId>,
     /// Whether the notice that the files of a draft are not kept was shown. Once per composer:
     /// the notice is not repeated on each save.
     draft_files_notified: bool,
@@ -466,6 +468,7 @@ impl State {
             attachment_requests: HashMap::new(),
             attachment_waiting: VecDeque::new(),
             attachment_in_flight: None,
+            command_requests: HashSet::new(),
             recording: None,
         }
     }

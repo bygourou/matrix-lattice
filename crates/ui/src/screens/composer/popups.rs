@@ -40,7 +40,12 @@ impl State {
             }
             autocomplete::Out::Accepted { trigger, item } => {
                 // In rich mode a user becomes a pill of the model: one unit, sent as a link.
-                if let Some(user) = item.mention.as_deref() {
+                // `@room` becomes the at-room pill, which the send turns into `m.mentions.room`.
+                if item.mention.as_deref() == Some(suggest::AT_ROOM) {
+                    if self.editor.insert_at_room(trigger.range.clone()) {
+                        return;
+                    }
+                } else if let Some(user) = item.mention.as_deref() {
                     let url = format!("https://matrix.to/#/{user}");
                     if self
                         .editor
@@ -57,7 +62,10 @@ impl State {
                     self.prefs.insert_trailing_colon,
                 );
                 if let (true, Some(user)) = (applied, item.mention.as_deref()) {
-                    self.add_pill(start..start + item.text.len(), user, &item.text);
+                    // The plain `@room` text is an at-room mention when sent, not a user pill.
+                    if user != suggest::AT_ROOM {
+                        self.add_pill(start..start + item.text.len(), user, &item.text);
+                    }
                 }
                 if let (true, Some(emoticon)) = (applied, &item.emoticon) {
                     self.record_emoticon(emoticon.clone());

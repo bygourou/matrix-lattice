@@ -71,6 +71,7 @@ w6-room-list-menu-remove-low-priority = Remove from low priority
 w6-room-list-menu-leave = Leave
 w6-room-list-leave-title = Leave room?
 w6-room-list-leave-body = Are you sure you want to leave { $room }?
+w6-room-list-leave-forget = Also forget this room
 w6-room-list-cancel = Cancel
 w6-room-list-leave = Leave
 w6-room-list-compose = Add

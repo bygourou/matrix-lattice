@@ -757,13 +757,17 @@ async fn invalid_room_id_ends_empty() {
 
 /// Like `harness`, with our own member event (joined as "Me") in the room state.
 async fn harness_with_own_member() -> Harness {
+    harness_with_state(members_state()).await
+}
+
+/// Like `harness_with_own_member`, with `state` as the room state before our own member event.
+async fn harness_with_state(mut state: Vec<Value>) -> Harness {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
     let me = client
         .user_id()
         .expect("the mock client is logged in")
         .to_string();
-    let mut state = members_state();
     state.push(member(&me, "join", Some("Me")));
     mount_sync(
         &server,
@@ -878,6 +882,44 @@ async fn set_direct_true_marks_room_for_members() {
             r"^/_matrix/client/v3/user/.*/account_data/m\.direct$",
         ))
         .and(body_partial_json(json!({ (BOB): [ROOM] })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(1)
+        .mount(h.server.server())
+        .await;
+    let request = RequestId::next();
+
+    set_direct(request, RoomId::from(ROOM), true, &h.ctx).await;
+
+    let got = await_event(
+        &mut h.rx,
+        TIMEOUT,
+        |evt| matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request),
+    )
+    .await;
+    assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+    h.server.server().verify().await;
+}
+
+/// A room with nobody else: `set_is_direct` would write nothing, so the room is keyed by our own id.
+#[tokio::test]
+async fn set_direct_true_alone_marks_room_under_own_id() {
+    // The room state without its member events: our own member is the one member of the room.
+    let state: Vec<Value> = members_state()
+        .into_iter()
+        .filter(|event| event["type"] != "m.room.member")
+        .collect();
+    let mut h = harness_with_state(state).await;
+    let me = h
+        .ctx
+        .client()
+        .and_then(|client| client.user_id().map(ToString::to_string))
+        .expect("the mock client is logged in");
+    mount_members(&h.server, vec![member(&me, "join", Some("Me"))]).await;
+    Mock::given(method("PUT"))
+        .and(path_regex(
+            r"^/_matrix/client/v3/user/.*/account_data/m\.direct$",
+        ))
+        .and(body_json(json!({ (me.clone()): [ROOM] })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
         .expect(1)
         .mount(h.server.server())

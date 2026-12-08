@@ -350,6 +350,90 @@ fn right_panel_invite_opens_the_invite_dialog() {
     assert!(!app.dialogs.start_dm.busy());
 }
 
+/// The request of the first command of `sent` that `pick` accepts.
+fn request_where(
+    sent: Vec<Command>,
+    pick: impl Fn(&Command) -> Option<RequestId>,
+) -> Option<RequestId> {
+    sent.iter().find_map(pick)
+}
+
+#[test]
+fn leave_and_forget_forgets_the_room_once_it_is_left() {
+    let (mut app, mut endpoint) = shell_with_core();
+    let room = RoomId::from("!design:lattice.test");
+    let _ = app.update(Message::RoomList(screens::room_list::Message::MenuAction(
+        room.clone(),
+        screens::room_list::RoomAction::Leave,
+    )));
+    let _ = app.update(Message::RoomList(
+        screens::room_list::Message::ToggleLeaveForget(true),
+    ));
+    let _ = app.update(Message::RoomList(screens::room_list::Message::ConfirmLeave));
+    let leave = request_where(sent(&mut endpoint), |cmd| match cmd {
+        Command::Rooms(RoomsCmd::Leave { request, .. }) => Some(*request),
+        _ => None,
+    })
+    .expect("the room was left");
+
+    // Not forgotten before the leave is answered.
+    assert!(
+        !sent(&mut endpoint)
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Rooms(RoomsCmd::Forget { .. })))
+    );
+
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::ActionDone {
+        request: leave,
+    })));
+    let forget = request_where(sent(&mut endpoint), |cmd| match cmd {
+        Command::Rooms(RoomsCmd::Forget {
+            request,
+            room: forgotten,
+        }) => {
+            assert_eq!(forgotten, &room);
+            Some(*request)
+        }
+        _ => None,
+    })
+    .expect("the left room was forgotten");
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::ActionDone {
+        request: forget,
+    })));
+    assert!(app.leave_forgets.is_empty());
+    assert!(app.forget_sends.is_empty());
+}
+
+#[test]
+fn a_failed_leave_forgets_nothing() {
+    let (mut app, mut endpoint) = shell_with_core();
+    let _ = app.update(Message::RoomList(screens::room_list::Message::MenuAction(
+        RoomId::from("!design:lattice.test"),
+        screens::room_list::RoomAction::Leave,
+    )));
+    let _ = app.update(Message::RoomList(
+        screens::room_list::Message::ToggleLeaveForget(true),
+    ));
+    let _ = app.update(Message::RoomList(screens::room_list::Message::ConfirmLeave));
+    let leave = request_where(sent(&mut endpoint), |cmd| match cmd {
+        Command::Rooms(RoomsCmd::Leave { request, .. }) => Some(*request),
+        _ => None,
+    })
+    .expect("the room was left");
+
+    let _ = app.update(core_event(Event::Error {
+        area: lattice_core::api::Area::Rooms,
+        request: Some(leave),
+        kind: lattice_core::api::ErrorKind::Forbidden,
+    }));
+    assert!(app.leave_forgets.is_empty());
+    assert!(
+        !sent(&mut endpoint)
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Rooms(RoomsCmd::Forget { .. })))
+    );
+}
+
 #[test]
 fn invites_sent_close_the_invite_dialog_with_a_toast() {
     let mut app = App::new(None);
