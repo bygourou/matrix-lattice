@@ -209,7 +209,16 @@ impl State {
         let surface = tokens.colors.bg_subtle_secondary;
         let reaction_picker = self.reaction_picker.as_ref();
         let picker_images = &self.picker_emoji;
+        let divider = self.divider.clone();
         let row = move |item: &'a TimelineItem| -> Element<'a, app::Message> {
+            // The SDK's read marker is not drawn: the divider is the one of the first unread
+            // message, and a second one would sit at the bottom of the list.
+            if matches!(
+                item.kind,
+                TimelineItemKind::Virtual(VirtualItem::ReadMarker)
+            ) {
+                return iced::widget::space().into();
+            }
             let ctx = ExtCtx { extras, call };
             let tile = tile_state.view(item, &room.id, ext, &ctx);
             let tile = if is_highlighted(item, highlighted) {
@@ -217,7 +226,7 @@ impl State {
             } else {
                 tile
             };
-            match &item.kind {
+            let element = match &item.kind {
                 TimelineItemKind::Event(event) => {
                     // The picker is drawn on the event it is open for, from its React button.
                     let picker = reaction_picker
@@ -228,11 +237,20 @@ impl State {
                                 .map(|message| app::Message::Room(Message::ReactionPicker(message)))
                         });
                     if bar_covered(popup_open, picker.is_some()) {
-                        return tile_actions.decorate_menu_only(&room.id, event, tile, ext, &ctx);
+                        tile_actions.decorate_menu_only(&room.id, event, tile, ext, &ctx)
+                    } else {
+                        tile_actions.decorate_with_picker(&room.id, event, tile, ext, &ctx, picker)
                     }
-                    tile_actions.decorate_with_picker(&room.id, event, tile, ext, &ctx, picker)
                 }
                 TimelineItemKind::Virtual(_) => tile,
+            };
+            if divider.as_ref() == Some(&item.id) {
+                Column::new()
+                    .push(tiles::read_marker_divider(&theme::active()))
+                    .push(element)
+                    .into()
+            } else {
+                element
             }
         };
         let list = virtual_list::virtual_list(&self.list, row, |message| {

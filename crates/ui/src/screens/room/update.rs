@@ -345,6 +345,8 @@ impl State {
         self.fully_read = None;
         self.unread_request = None;
         self.first_unread = None;
+        self.divider_after = None;
+        self.divider = None;
         self.paginate_request = None;
         self.reaction_picker = None;
         self.packs_request = None;
@@ -374,11 +376,27 @@ impl State {
             .first_unread
             .as_ref()
             .and_then(|event| self.event_index(event));
+        self.divider = self.unread_divider();
         self.typing_names = self
             .typing
             .iter()
             .map(|user| self.display_name(user))
             .collect();
+    }
+
+    /// The item the "New messages" divider is drawn above: the first message after
+    /// `divider_after` that is not the user's own, since own messages are not unread. `None`
+    /// without that read marker, or when no message after it is someone else's.
+    fn unread_divider(&self) -> Option<TimelineItemId> {
+        let index = self.event_index(self.divider_after.as_ref()?)?;
+        self.list
+            .items()
+            .iter()
+            .skip(index + 1)
+            .find_map(|item| match &item.kind {
+                TimelineItemKind::Event(event) if !event.is_own => Some(item.id.clone()),
+                TimelineItemKind::Event(_) | TimelineItemKind::Virtual(_) => None,
+            })
     }
 
     /// Runs what a list change asks for: the edge requests and the read marker. Returns

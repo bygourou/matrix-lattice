@@ -34,12 +34,12 @@ fn room_with_message() -> State {
 
 /// A composer of 300 pixels under the timeline, as the app lays it out: the bottom message sits
 /// above the composer and inside the timeline's viewport.
-fn composer<'a>() -> Element<'a, app::Message> {
+pub(super) fn composer<'a>() -> Element<'a, app::Message> {
     iced::widget::space().height(300.0).into()
 }
 
 /// A frame drawn, as the app draws one: the rows are measured and their reports applied.
-fn settle(state: &mut State, ext: &Extensions, ctx: &ExtCtx<'_>) {
+pub(super) fn settle(state: &mut State, ext: &Extensions, ctx: &ExtCtx<'_>) {
     for _ in 0..3 {
         let messages: Vec<app::Message> = {
             let mut sim = iced_test::simulator(state.view(ext, ctx, composer(), false, None));

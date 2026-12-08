@@ -11,6 +11,7 @@ mod jumps;
 mod lifecycle;
 mod picker;
 mod popups;
+mod unread_divider;
 
 use dates::*;
 use intents::*;
