@@ -25,6 +25,7 @@ use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
+use crate::widgets::ellipsis::ellipsis;
 use crate::widgets::error_text::error_text;
 use crate::widgets::text_field::text_field;
 use crate::widgets::time::{self, ClockFormat};
@@ -439,12 +440,24 @@ impl State {
             .clone()
             .unwrap_or_else(|| device.id.as_str().to_owned());
         let title: Element<'a, Message> = if editable && !current {
+            // The box alone is the checkbox: a checkbox label is not width-limited, so a long name
+            // ran past the row and over the buttons. The name is cut with an ellipsis instead.
             let id = device.id.clone();
-            checkbox(
-                name,
+            let tick = checkbox(
+                String::new(),
                 self.selected.contains(&device.id),
                 Some(move |on: bool| Message::Toggle(id.clone(), on)),
-            )
+            );
+            let label = ellipsis(name)
+                .size(tokens.font.size_root)
+                .font(theme::fonts::text_font())
+                .color(tokens.colors.text_primary)
+                .emoji();
+            row![tick, label]
+                .spacing(tokens.space.x2)
+                .align_y(Vertical::Center)
+                .width(Length::Fill)
+                .into()
         } else {
             text(name)
                 .size(tokens.font.size_root)

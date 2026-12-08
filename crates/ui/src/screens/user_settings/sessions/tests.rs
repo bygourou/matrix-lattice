@@ -764,3 +764,31 @@ fn long_device_name_keeps_the_buttons_laid_out() {
         assert!(bounds.width > 0.0, "{label} keeps its width");
     }
 }
+
+/// A long name on another device is cut before the buttons of its row: its box is at the start
+/// of the row and the name ends where the Verify button begins.
+#[test]
+fn long_other_device_name_ends_before_its_buttons() {
+    let long = "x".repeat(200);
+    let state = listed_with(OwnDevices {
+        current: DeviceId::from(CURRENT),
+        devices: vec![
+            own(
+                CURRENT,
+                Some("Alice's desktop"),
+                DeviceVerification::Verified,
+            ),
+            own(BOB, Some(&long), DeviceVerification::Unverified),
+        ],
+        manage_url: None,
+    });
+    let mut sim = iced_test::simulator(state.view());
+    let name = sim.find(long.as_str()).expect("the name is shown").bounds();
+    let verify = sim.find("Verify").expect("the button is shown").bounds();
+    assert!(
+        name.x + name.width <= verify.x + 0.5,
+        "the name runs to {} px, over the Verify button at {} px",
+        name.x + name.width,
+        verify.x
+    );
+}
