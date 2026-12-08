@@ -5,12 +5,13 @@
 //! The entries are data (a [`Menu`]). Only joined rooms have entries: an invite, a knock, a
 //! room left or a ban gets no menu, so its row gets none either.
 
-use lattice_core::api::rooms::{Membership, RoomSummary};
+use lattice_core::api::rooms::{Membership, NotifyMode, RoomSummary};
 
 use super::Message;
 use crate::app;
 use crate::extensions::MenuItem;
 use crate::t;
+use crate::widgets::icon::Icon;
 use crate::widgets::menu::{Item, Menu};
 
 /// What an entry of a room's context menu does.
@@ -22,6 +23,8 @@ pub enum Action {
     SetFavourite(bool),
     /// Adds (`true`) or removes the low-priority tag.
     SetLowPriority(bool),
+    /// Sets our notification mode for the room (the Notifications group of the menu).
+    SetNotifications(NotifyMode),
     /// Opens the "Add to space" dialog: the room joins a space we can edit.
     AddToSpace,
     /// Opens the "Move to space" dialog: the room joins a space, and leaves the list's space.
@@ -44,9 +47,37 @@ pub(super) fn offers_menu(room: &RoomSummary) -> bool {
     room.membership == Membership::Joined
 }
 
+/// The Notifications group of `room`'s menu: a heading, then the four modes of the room settings
+/// tab, the one in effect checked (`notify`, `None` while the core has not answered).
+fn notification_group(room: &RoomSummary, notify: Option<NotifyMode>) -> Vec<Item<Message>> {
+    let modes = [
+        (NotifyMode::Default, t!("w6-room-notif-default")),
+        (NotifyMode::AllMessages, t!("w6-room-notif-all")),
+        (NotifyMode::MentionsOnly, t!("w6-room-notif-mentions")),
+        (NotifyMode::Mute, t!("w6-room-notif-off")),
+    ];
+    let mut group = vec![Item::Header(t!("w6-room-list-menu-notifications"))];
+    group.extend(modes.into_iter().map(|(mode, label)| Item::Action {
+        label,
+        icon: (notify == Some(mode)).then_some(Icon::Check),
+        on_select: Some(Message::MenuAction(
+            room.id.clone(),
+            Action::SetNotifications(mode),
+        )),
+        destructive: false,
+    }));
+    group.push(Item::Separator);
+    group
+}
+
 /// The menu of `room`, `None` when the room has no entries (see [`offers_menu`]). The developer
-/// tools entry is listed when `developer_mode` is on (the Developer mode switch).
-pub(super) fn items(room: &RoomSummary, developer_mode: bool) -> Option<Menu<Message>> {
+/// tools entry is listed when `developer_mode` is on (the Developer mode switch). `notify` is the
+/// room's notification mode once the core answered (see [`notification_group`]).
+pub(super) fn items(
+    room: &RoomSummary,
+    developer_mode: bool,
+    notify: Option<NotifyMode>,
+) -> Option<Menu<Message>> {
     if !offers_menu(room) {
         return None;
     }
@@ -95,6 +126,8 @@ pub(super) fn items(room: &RoomSummary, developer_mode: bool) -> Option<Menu<Mes
         entry(t!("w11-room-list-menu-settings"), Action::Settings, false),
         entry(t!("w11-room-list-menu-report"), Action::Report, true),
     ];
+    // The Notifications group follows the tag entries, before the space entries.
+    items.splice(3..3, notification_group(room, notify));
     if developer_mode {
         items.push(entry(t!("w11-devtools-title"), Action::DevTools, false));
     }

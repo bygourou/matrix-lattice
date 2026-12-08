@@ -28,6 +28,7 @@ w6-room-list-compose-start-chat = Démarrer une nouvelle discussion
 w6-room-list-compose-explore = Explorer les salons publics
 w6-room-list-menu-remove-favourite = Retirer des favoris
 w6-room-list-menu-low-priority = Priorité basse
+w6-room-list-menu-notifications = Notifications
 w6-room-list-menu-remove-low-priority = Retirer de la priorité basse
 w6-room-list-leave-title = Quitter le salon ?
 w6-room-list-leave-body = Voulez-vous vraiment quitter { $room } ?

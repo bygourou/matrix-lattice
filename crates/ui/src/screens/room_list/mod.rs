@@ -23,7 +23,8 @@ use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{Row, column, container};
 use iced::{Element, Length, Point, Subscription, Task};
 use lattice_core::api::rooms::{
-    RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd, SyncStatus, UnreadThreadRoom,
+    NotifyMode, RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd, SyncStatus,
+    UnreadThreadRoom,
 };
 use lattice_core::api::{Area, Command, Event, ListDiff, RequestId, RoomId, RoomsEvt, SessionEvt};
 
@@ -44,6 +45,15 @@ pub use header::chip;
 
 /// How many rows before the end of the list the viewport may be when more rooms are asked.
 const LOAD_MORE_MARGIN: usize = 20;
+
+/// The notification mode of the room whose context menu is open, asked when the menu opens.
+#[derive(Debug)]
+struct MenuNotify {
+    /// The request for the mode of the open menu's room; the answer with another ID is stale.
+    request: RequestId,
+    /// The mode in effect, `None` until the core answers.
+    mode: Option<NotifyMode>,
+}
 
 /// Screen state.
 #[derive(Debug)]
@@ -68,6 +78,8 @@ pub struct State {
     context_room: Option<RoomId>,
     /// The open state of the context menu, at the pointer position it opened at.
     context_menu: ContextMenuState,
+    /// The notification mode of the open menu's room (its Notifications group checks it).
+    menu_notify: Option<MenuNotify>,
     /// What the compose menu asked for, waiting for the app (see [`State::take_intents`]).
     intents: Vec<Intent>,
     /// The room waiting for the leave confirmation, with its name.
@@ -97,6 +109,7 @@ impl Default for State {
             filters_expanded: false,
             context_room: None,
             context_menu: ContextMenuState::default(),
+            menu_notify: None,
             intents: Vec::new(),
             leave: None,
             // Private until the app says otherwise: the receipts are then never public by mistake.
@@ -329,6 +342,7 @@ impl State {
     fn close_context_menu(&mut self) {
         self.context_menu.close();
         self.context_room = None;
+        self.menu_notify = None;
     }
 
     /// Opens the context menu of `room` at `at`. A room with no entries (an invite) gets none.
@@ -340,6 +354,17 @@ impl State {
             .find(|candidate| candidate.id == room)
             .is_some_and(context_menu::offers_menu);
         if has_menu {
+            // The menu's Notifications group checks the room's mode, which the core answers.
+            let request = RequestId::next();
+            self.outbox
+                .push(Command::Rooms(RoomsCmd::GetRoomNotificationMode {
+                    request,
+                    room: room.clone(),
+                }));
+            self.menu_notify = Some(MenuNotify {
+                request,
+                mode: None,
+            });
             self.context_room = Some(room);
             self.context_menu.open(at);
         }
@@ -380,6 +405,14 @@ impl State {
                     room,
                     value,
                 }))
+            }
+            RoomAction::SetNotifications(mode) => {
+                self.outbox
+                    .push(Command::Rooms(RoomsCmd::SetRoomNotificationMode {
+                        request: RequestId::next(),
+                        room,
+                        mode,
+                    }))
             }
             RoomAction::AddToSpace => self.open_space_picker(room, space_picker::Mode::Add),
             RoomAction::MoveToSpace => self.open_space_picker(room, space_picker::Mode::Move),
@@ -442,6 +475,15 @@ impl State {
             Event::Rooms(RoomsEvt::RoomListLoaded)
             | Event::Session(SessionEvt::LoggedOut { .. }) => {
                 self.syncing = false;
+            }
+            Event::Rooms(RoomsEvt::RoomNotificationMode { request, mode }) => {
+                if let Some(menu) = self
+                    .menu_notify
+                    .as_mut()
+                    .filter(|menu| menu.request == *request)
+                {
+                    menu.mode = Some(*mode);
+                }
             }
             _ => {}
         }
@@ -555,9 +597,10 @@ impl State {
         let context_state = self.context_menu;
         // The entries of the open menu are built once here; the rows only clone them.
         let developer_mode = self.developer_mode;
+        let notify = self.menu_notify.as_ref().and_then(|menu| menu.mode);
         let open_entries = context_room
             .and_then(|id| self.list.items().iter().find(|room| &room.id == id))
-            .map(|room| menu_entries(room, developer_mode, ext, ctx))
+            .map(|room| menu_entries(room, developer_mode, notify, ext, ctx))
             .unwrap_or_default();
         let threads = &self.unread_threads;
         let rows = virtual_list::virtual_list(
@@ -680,10 +723,11 @@ impl State {
 fn menu_entries(
     room: &RoomSummary,
     developer_mode: bool,
+    notify: Option<NotifyMode>,
     ext: &Extensions,
     ctx: &ExtCtx<'_>,
 ) -> Vec<MenuItem> {
-    let mut entries = context_menu::items(room, developer_mode)
+    let mut entries = context_menu::items(room, developer_mode, notify)
         .map(context_menu::to_app)
         .unwrap_or_default();
     let extra = ext.room_menu.menu_items(

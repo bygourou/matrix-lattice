@@ -65,6 +65,7 @@ w6-room-list-menu-mark-unread = Mark as unread
 w6-room-list-menu-favourite = Favourite
 w6-room-list-menu-remove-favourite = Remove from favourites
 w6-room-list-menu-low-priority = Low priority
+w6-room-list-menu-notifications = Notifications
 w6-room-list-menu-remove-low-priority = Remove from low priority
 w6-room-list-menu-leave = Leave
 w6-room-list-leave-title = Leave room?
