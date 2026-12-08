@@ -113,6 +113,7 @@ w6-panel-send-message = Alefaso hafatra
 w6-panel-verify = Hamarinina
 w6-panel-remove = Esory amin'ny efitrano
 w6-panel-ban = Fandrarana ny efitrano
+w6-panel-admin-tools = Fitaovan'i tomponandraikitra
 w6-thread-title = Taridresaka
 w6-panel-pinned = Mipaingotra
 w6-panel-settings = Fikirana

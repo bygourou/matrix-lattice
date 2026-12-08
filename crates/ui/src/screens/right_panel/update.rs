@@ -103,8 +103,10 @@ impl State {
             }
             Message::ReportUser(user) => self.intents.push(Intent::ReportUser(user)),
             Message::CopyUserId(user) => self.intents.push(Intent::CopyUserId(user)),
+            Message::ShareLink(user) => self.intents.push(Intent::CopyUserLink(user)),
             Message::StartDm(user) => {
                 let request = self.track();
+                self.dm_request = Some(request);
                 self.outbox
                     .push(Command::Rooms(RoomsCmd::CreateDm { request, user }));
             }

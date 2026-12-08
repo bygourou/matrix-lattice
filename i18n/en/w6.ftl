@@ -422,6 +422,9 @@ w6-panel-verify = Verify
 w6-panel-remove = Remove from room
 w6-panel-ban = Ban from room
 w6-panel-error-action = The action failed. Try again.
+w6-panel-security = Security
+w6-panel-admin-tools = Admin Tools
+w6-panel-share-link = Share Link
 
 ## 6.8 thread view
 w6-thread-title = Thread

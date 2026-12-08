@@ -287,6 +287,7 @@ w6-composer-cmd-me = Envoyer une action
 w6-panel-filter = Filtrer les membres
 w6-panel-no-matches = Aucun membre ne correspond à ce filtre
 w6-panel-error-action = L’action a échoué. Réessayez.
+w6-panel-security = Sécurité
 
 ## 6.8 thread view
 w6-thread-close = Fermer le fil de discussion

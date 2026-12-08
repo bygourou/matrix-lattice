@@ -431,11 +431,17 @@ impl PanelPage {
                 PanelIntent::Invite(room) => format!("intent: invite {}", room.as_str()),
                 PanelIntent::Verify(user) => format!("intent: verify {}", user.as_str()),
                 PanelIntent::CopyUserId(user) => format!("intent: copy user id {}", user.as_str()),
+                PanelIntent::CopyUserLink(user) => {
+                    format!("intent: copy user link {}", user.as_str())
+                }
                 PanelIntent::OpenSettings(room) => {
                     format!("intent: open settings {}", room.as_str())
                 }
                 PanelIntent::OpenThread(root) => {
                     format!("intent: open thread {}", root.as_str())
+                }
+                PanelIntent::OpenRoom(room) => {
+                    format!("intent: open room {}", room.as_str())
                 }
                 PanelIntent::SaveFile { name, .. } => format!("intent: save file {name}"),
                 PanelIntent::OpenEvent { room, event } => {

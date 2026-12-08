@@ -87,6 +87,9 @@ pub struct State {
     own_user: Option<UserId>,
     /// Requests the panel sent and that are not answered yet. An error for one of them is shown.
     pending: HashSet<RequestId>,
+    /// The direct message asked by "Send message", while its answer is awaited: the answer opens
+    /// the room.
+    dm_request: Option<RequestId>,
     /// The last member action or unpin failed.
     failed: bool,
     /// The pinned messages of the open room, and the unpins in flight.
@@ -276,6 +279,8 @@ pub enum Message {
     ReportUser(UserId),
     /// Copies the user ID of a member to the clipboard.
     CopyUserId(UserId),
+    /// Copies the matrix.to link of a member to the clipboard.
+    ShareLink(UserId),
 }
 
 /// What the panel asks the app to do.
@@ -295,10 +300,14 @@ pub enum Intent {
     ReportUser(UserId),
     /// Copy the user ID of a member to the clipboard.
     CopyUserId(UserId),
+    /// Copy the matrix.to link of a member to the clipboard.
+    CopyUserLink(UserId),
     /// Start verifying the user (6.6).
     Verify(UserId),
     /// Open the settings of the room.
     OpenSettings(RoomId),
+    /// Open a room (the direct message asked by "Send message" is ready).
+    OpenRoom(RoomId),
     /// Open the thread rooted on this event in the timeline.
     OpenThread(EventId),
     /// Save a file of the room: the source to download, and the name it has.

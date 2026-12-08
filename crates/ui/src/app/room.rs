@@ -49,6 +49,8 @@ impl App {
         for intent in self.right_panel.take_intents() {
             tasks.push(self.right_panel_intent(intent));
         }
+        // An intent may have selected a room (the direct message is ready): open it now.
+        self.open_selected_room();
         for intent in self.spaces.take_intents() {
             tasks.push(self.spaces_intent(intent));
         }

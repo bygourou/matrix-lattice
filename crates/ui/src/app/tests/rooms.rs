@@ -306,6 +306,39 @@ fn direct_message_ready_closes_the_start_chat_dialog_and_opens_the_room() {
 }
 
 #[test]
+fn send_message_answer_opens_the_direct_message() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    let _ = app.room_list.on_diff(ListDiff::Reset(vec![room_summary(
+        "!dm:lattice.test",
+        Membership::Joined,
+    )]));
+    let _ = app
+        .right_panel
+        .update(screens::right_panel::Message::StartDm(UserId::from(
+            "@ann:lattice.test",
+        )));
+    let request = app
+        .right_panel
+        .take_outbox()
+        .into_iter()
+        .find_map(|cmd| match cmd {
+            Command::Rooms(RoomsCmd::CreateDm { request, .. }) => Some(request),
+            _ => None,
+        })
+        .expect("the panel asked the direct message");
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::DmReady {
+        request,
+        room: RoomId::from("!dm:lattice.test"),
+        existed: true,
+    })));
+    assert_eq!(
+        app.room.current().map(RoomId::as_str),
+        Some("!dm:lattice.test")
+    );
+}
+
+#[test]
 fn right_panel_invite_opens_the_invite_dialog() {
     let mut app = App::new(None);
     app.screen = Screen::Shell;

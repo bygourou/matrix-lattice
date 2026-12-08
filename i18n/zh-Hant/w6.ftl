@@ -114,6 +114,7 @@ w6-panel-send-message = 傳送訊息
 w6-panel-verify = 驗證
 w6-panel-remove = 踢出此聊天室
 w6-panel-ban = 從聊天室封鎖
+w6-panel-admin-tools = 管理員工具
 w6-thread-title = 討論串
 w6-panel-pinned = 已釘選
 w6-panel-settings = 設定

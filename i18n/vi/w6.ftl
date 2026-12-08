@@ -110,6 +110,7 @@ w6-panel-send-message = Gửi tin nhắn
 w6-panel-verify = Xác thực
 w6-panel-remove = Loại bỏ khỏi phòng
 w6-panel-ban = Cấm khỏi phòng
+w6-panel-admin-tools = Công cụ quản trị
 w6-thread-title = Chủ đề
 w6-panel-pinned = Đã ghim
 w6-panel-settings = Cài đặt

@@ -106,6 +106,7 @@ w6-panel-send-message = Senda skilaboð
 w6-panel-verify = Sannreyna
 w6-panel-remove = Fjarlægja úr spjallrás
 w6-panel-ban = Banna úr herbergi
+w6-panel-admin-tools = Kerfisstjóratól
 w6-thread-title = Spjallþráður
 w6-panel-pinned = Fest
 w6-panel-settings = Stillingar

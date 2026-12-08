@@ -186,6 +186,18 @@ fn row_button_styled<'a>(
     message: Message,
     destructive: bool,
 ) -> Element<'a, Message> {
+    row_action(icon_name, label, Some(message), destructive)
+}
+
+/// A full-width row of an icon and a label, the menu row look shared with the member page. It is
+/// pressed to send `message`; with no message it is disabled. A destructive row draws its label
+/// in the critical colour.
+pub(super) fn row_action<'a>(
+    icon_name: Icon,
+    label: String,
+    message: Option<Message>,
+    destructive: bool,
+) -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
     let ink = if destructive {
@@ -208,7 +220,7 @@ fn row_button_styled<'a>(
         .width(Length::Fill)
         .height(Length::Fixed(ROW_HEIGHT))
         .padding([0.0, tokens.space.x4])
-        .on_press(message)
+        .on_press_maybe(message)
         .style(move |_, status| {
             let mut style = menu::row_style(&style_tokens, status, destructive);
             // The hover fill is drawn by `hover_bg`, so it can fade.

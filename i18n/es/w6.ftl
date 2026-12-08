@@ -109,6 +109,7 @@ w6-panel-send-message = Enviar mensaje
 w6-panel-verify = Verificar
 w6-panel-remove = Sacar de la sala
 w6-panel-ban = Vetar de la sala
+w6-panel-admin-tools = Herramientas de administración
 w6-thread-title = Hilo
 w6-panel-pinned = Fijado
 w6-panel-settings = Ajustes

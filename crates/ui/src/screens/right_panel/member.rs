@@ -1,27 +1,34 @@
-//! Member info: the page of one member of the people list. Its identity, its power (a dropdown
-//! for the members below us, the role as text otherwise), and the actions: message, verify, and
-//! for moderators remove and ban. A remove or a ban asks for a reason and a confirmation first.
+//! Member info: the page of one member of the people list, laid out after Element's user info
+//! panel. A centred header (the avatar, the name, the user ID with a copy button, the invite
+//! note), the flat action rows (message, share link, ignore), a security section with verify, the
+//! admin tools for moderators (the power dropdown, remove, ban) and report last. The destructive actions are red text rows. A
+//! kick or a ban asks for a reason and a confirmation first.
 
 use std::fmt;
 
 use crate::theme::fonts::text;
+use crate::theme::{self, fonts};
+use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{column, container, row};
 use iced::{Element, Length};
 use lattice_core::api::rooms::{Member, MemberState};
 
+use super::summary::row_action;
 use super::{ADMIN_POWER, Confirm, MODERATOR_POWER, Message, display_name, power_label};
 use crate::screens::extras::streamer;
 use crate::t;
-use crate::theme;
 use crate::widgets::avatar::Avatar;
 use crate::widgets::button::{self, Kind, Size};
 use crate::widgets::dropdown::dropdown;
 use crate::widgets::error_text::error_text;
+use crate::widgets::icon::{self, Icon, IconButtonSize};
 use crate::widgets::scroll;
+use crate::widgets::separator;
 use crate::widgets::text_field::text_field;
+use crate::widgets::tooltip::Position;
 
 /// Side of the member's avatar, in logical pixels.
-const AVATAR_SIZE: f32 = 64.0;
+const AVATAR_SIZE: f32 = 80.0;
 
 /// What the member page shows besides the member.
 pub struct Actions<'a> {
@@ -96,81 +103,71 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
     let tokens = theme::active();
     let colors = &tokens.colors;
     let name = display_name(member);
+    let joined = member.state == MemberState::Joined;
 
+    // The header: centred, the avatar over the name and the user ID with its copy button.
     let avatar: Element<'_, Message> = Avatar::new(member.id.as_str(), Some(name))
         .mxc(member.avatar.as_ref())
         .size(AVATAR_SIZE)
         .view();
-    let id = text(streamer::name(member.id.as_str()).into_owned())
-        .size(tokens.font.size_body_sm)
-        .color(colors.text_secondary);
-
-    let mut content = column![avatar, id]
+    let display = text(name)
+        .size(tokens.font.size_heading_sm)
+        .font(fonts::weight(tokens.font.weight_semibold))
+        .color(colors.text_primary);
+    let id_row = row![
+        text(streamer::name(member.id.as_str()).into_owned())
+            .size(tokens.font.size_body_sm)
+            .color(colors.text_secondary),
+        icon::round_icon_button_labelled(
+            Icon::Copy,
+            IconButtonSize::Small,
+            Some(Message::CopyUserId(member.id.clone())),
+            &t!("w11-panel-copy-user-id"),
+            Position::Bottom,
+        ),
+    ]
+    .spacing(tokens.space.x1)
+    .align_y(Vertical::Center);
+    let mut header = column![avatar, display, id_row]
         .spacing(tokens.space.x2)
+        .align_x(Horizontal::Center)
         .width(Length::Fill);
     if member.state == MemberState::Invited {
-        content = content.push(
+        header = header.push(
             text(t!("w6-panel-section-invited"))
                 .size(tokens.font.size_body_sm)
                 .color(colors.text_secondary),
         );
     }
-    match actions.own_power {
-        Some(own) => content = content.push(power_section(member, own)),
-        None => {
-            if let Some(label) = power_label(member.power_level) {
-                content = content.push(
-                    text(label)
-                        .size(tokens.font.size_body_sm)
-                        .color(colors.text_secondary),
-                );
-            }
-        }
+    // The role as text, when the dropdown does not show it.
+    let role = match actions.own_power {
+        Some(_) => None,
+        None => power_label(member.power_level),
+    };
+    if let Some(label) = role {
+        header = header.push(
+            text(label)
+                .size(tokens.font.size_body_sm)
+                .color(colors.text_secondary),
+        );
     }
 
-    // The action buttons fill the panel's width, as the member list of Element's panel does.
-    let joined = member.state == MemberState::Joined;
+    // The flat rows: message for a joined member, the link for anyone, ignore for anyone but us.
+    let mut quick = column![].width(Length::Fill);
     if joined && !actions.is_self {
-        content = content.push(button::wide(
-            Kind::Secondary,
-            &t!("w6-panel-send-message"),
+        quick = quick.push(row_action(
+            Icon::Chat,
+            t!("w6-panel-send-message"),
             Some(Message::StartDm(member.id.clone())),
-            Size::Medium,
-        ));
-        content = content.push(button::wide(
-            Kind::Secondary,
-            &t!("w6-panel-verify"),
-            Some(Message::Verify(member.id.clone())),
-            Size::Medium,
+            false,
         ));
     }
-    content = content.push(button::wide(
-        Kind::Secondary,
-        &t!("w11-panel-copy-user-id"),
-        Some(Message::CopyUserId(member.id.clone())),
-        Size::Medium,
+    quick = quick.push(row_action(
+        Icon::Link,
+        t!("w6-panel-share-link"),
+        Some(Message::ShareLink(member.id.clone())),
+        false,
     ));
-    if actions.can_moderate {
-        match actions.confirm {
-            Some(confirm) => {
-                content = content.push(confirm_section(member, confirm, actions.reason));
-            }
-            None => {
-                content = content.push(button::wide(
-                    Kind::DestructiveSecondary,
-                    &t!("w6-panel-remove"),
-                    Some(Message::AskKick(member.id.clone())),
-                    Size::Medium,
-                ));
-                content = content.push(button::wide(
-                    Kind::DestructiveSecondary,
-                    &t!("w6-panel-ban"),
-                    Some(Message::AskBan(member.id.clone())),
-                    Size::Medium,
-                ));
-            }
-        }
-    }
     if !actions.is_self {
         let (label, message) = if actions.ignored {
             (
@@ -181,31 +178,100 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
             (t!("w11-panel-ignore"), Message::Ignore(member.id.clone()))
         };
         let on_press = (!actions.ignore_busy).then_some(message);
-        content = content.push(button::wide(
-            Kind::Secondary,
-            &label,
-            on_press,
-            Size::Medium,
-        ));
-        content = content.push(button::wide(
-            Kind::DestructiveSecondary,
-            &t!("w11-panel-report-user"),
+        quick = quick.push(row_action(Icon::NotificationsOff, label, on_press, false));
+    }
+
+    let mut page = column![header, quick]
+        .spacing(tokens.space.x4)
+        .width(Length::Fill);
+
+    // The security section: verify, for a joined member other than us.
+    if joined && !actions.is_self {
+        let verify = row_action(
+            Icon::CheckCircle,
+            t!("w6-panel-verify"),
+            Some(Message::Verify(member.id.clone())),
+            false,
+        );
+        page = page
+            .push(separator::horizontal())
+            .push(column![heading(t!("w6-panel-security")), verify].spacing(tokens.space.x2));
+    }
+
+    // The admin tools: the power dropdown for the members below us, remove and ban for the
+    // moderators. A kick or a ban in question replaces its two rows with the confirmation.
+    if actions.own_power.is_some() || actions.can_moderate {
+        let mut admin = column![heading(t!("w6-panel-admin-tools"))]
+            .spacing(tokens.space.x2)
+            .width(Length::Fill);
+        if let Some(own) = actions.own_power {
+            admin = admin.push(inset(power_section(member, own)));
+        }
+        if actions.can_moderate {
+            match actions.confirm {
+                Some(confirm) => {
+                    admin = admin.push(inset(confirm_section(member, confirm, actions.reason)));
+                }
+                None => {
+                    admin = admin.push(row_action(
+                        Icon::Leave,
+                        t!("w6-panel-remove"),
+                        Some(Message::AskKick(member.id.clone())),
+                        true,
+                    ));
+                    admin = admin.push(row_action(
+                        Icon::Lock,
+                        t!("w6-panel-ban"),
+                        Some(Message::AskBan(member.id.clone())),
+                        true,
+                    ));
+                }
+            }
+        }
+        page = page.push(separator::horizontal()).push(admin);
+    }
+
+    // Report is last, on its own rule, and it is a red text row like the other destructive ones.
+    if !actions.is_self {
+        page = page.push(separator::horizontal()).push(row_action(
+            Icon::Warning,
+            t!("w11-panel-report-user"),
             Some(Message::ReportUser(member.id.clone())),
-            Size::Medium,
+            true,
         ));
     }
     if actions.failed {
-        content = content.push(error_text(t!("w6-panel-error-action")));
+        page = page.push(inset(error_text(t!("w6-panel-error-action"))));
     }
 
     scroll::vertical(
-        container(content)
-            .padding(tokens.space.x4)
+        container(page)
+            .padding([tokens.space.x4, 0.0])
             .width(Length::Fill),
     )
     .width(Length::Fill)
     .height(Length::Fill)
     .into()
+}
+
+/// `content` inset from the panel's edges, as the flat rows are not: the dropdown, the
+/// confirmation and the error text.
+fn inset<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(content)
+        .padding([0.0, theme::active().space.x4])
+        .width(Length::Fill)
+        .into()
+}
+
+/// A section heading, inset like the dropdown: small, medium weight, in the secondary colour.
+fn heading<'a>(label: String) -> Element<'a, Message> {
+    let tokens = theme::active();
+    inset(
+        text(label)
+            .size(tokens.font.size_body_sm)
+            .font(fonts::weight(tokens.font.weight_medium))
+            .color(tokens.colors.text_secondary),
+    )
 }
 
 /// The power dropdown of `member`, for our level `own`.
