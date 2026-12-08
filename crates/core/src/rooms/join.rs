@@ -10,7 +10,7 @@ use crate::api::rooms::{Membership, RoomPreviewInfo};
 use crate::api::{Event, RequestId, RoomId, RoomsEvt};
 use crate::ctx::CoreCtx;
 
-use super::{RoomsError, report};
+use super::{RoomsError, report, report_command};
 
 /// Joins by ID, alias or matrix.to link; answers `RoomsEvt::Joined`.
 pub(super) async fn join(request: RequestId, target: String, via: Vec<String>, ctx: &CoreCtx) {
@@ -19,7 +19,10 @@ pub(super) async fn join(request: RequestId, target: String, via: Vec<String>, c
             request,
             room: RoomId::from(room.room_id().as_str()),
         })),
-        Err(err) => fail(request, "join", &err, ctx),
+        Err(err) => {
+            tracing::warn!(error = %err, "join failed");
+            report_command(request, &err, ctx);
+        }
     }
 }
 

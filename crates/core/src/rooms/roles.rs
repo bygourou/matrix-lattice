@@ -8,7 +8,7 @@ use matrix_sdk::ruma::events::room::power_levels::{RoomPowerLevels, UserPowerLev
 use matrix_sdk::ruma::{Int, OwnedUserId};
 use serde_json::Value;
 
-use super::general::{answer, find};
+use super::general::{answer, answer_command, find};
 use super::state_writes::{modify, object_mut};
 use super::{RoomsError, report};
 use crate::api::rooms::{EventPowerLevel, Permissions, PowerDefaults, UserPowerLevel};
@@ -48,7 +48,7 @@ pub(super) async fn set_user_level(
         Ok(room) => set_user(ctx, &room, &user, level).await,
         Err(err) => Err(err),
     };
-    answer(request, outcome, ctx);
+    answer_command(request, outcome, ctx);
 }
 
 /// Sets the level needed for an event type.

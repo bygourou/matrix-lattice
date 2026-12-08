@@ -6,7 +6,7 @@ use matrix_sdk::ruma::events::RoomAccountDataEventType;
 use matrix_sdk::ruma::serde::Raw;
 use serde_json::{Value, json};
 
-use super::{RoomsError, report};
+use super::{RoomsError, report, report_command};
 use crate::api::rooms::RoomSettings;
 use crate::api::{Event, MxcUri, RequestId, RoomId, RoomsEvt};
 use crate::ctx::CoreCtx;
@@ -39,7 +39,7 @@ pub(super) async fn set_name(request: RequestId, room: RoomId, name: String, ctx
             .map_err(RoomsError::from_sdk),
         Err(err) => Err(err),
     };
-    answer(request, outcome, ctx);
+    answer_command(request, outcome, ctx);
 }
 
 /// Sets the topic.
@@ -52,7 +52,7 @@ pub(super) async fn set_topic(request: RequestId, room: RoomId, topic: String, c
             .map_err(RoomsError::from_sdk),
         Err(err) => Err(err),
     };
-    answer(request, outcome, ctx);
+    answer_command(request, outcome, ctx);
 }
 
 /// Uploads and sets the avatar.
@@ -182,6 +182,17 @@ pub(super) fn answer(request: RequestId, outcome: Result<(), RoomsError>, ctx: &
         Err(err) => {
             tracing::warn!(error = %err, "room settings change failed");
             report(request, &err, ctx);
+        }
+    }
+}
+
+/// [`answer`] for a slash command: a server message on a 403 or 404 reaches the toast.
+pub(super) fn answer_command(request: RequestId, outcome: Result<(), RoomsError>, ctx: &CoreCtx) {
+    match outcome {
+        Ok(()) => ctx.emit(Event::Rooms(RoomsEvt::ActionDone { request })),
+        Err(err) => {
+            tracing::warn!(error = %err, "room command failed");
+            report_command(request, &err, ctx);
         }
     }
 }
