@@ -27,6 +27,7 @@ const UNREAD_DOT_SLOT: f32 = 8.0;
 pub fn view<'a>(
     notifications: &'a Paged<NotificationEntry>,
     mentions: bool,
+    rooms_unread: bool,
 ) -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
@@ -45,7 +46,7 @@ pub fn view<'a>(
                     .color(colors.text_secondary),
             );
         } else if notifications.loaded() && !notifications.failed() && !notifications.has_next() {
-            let heading = empty_heading(mentions);
+            let heading = empty_heading(mentions, rooms_unread);
             let mut empty = column![].spacing(tokens.space.x1);
             if let Some(heading) = heading {
                 empty = empty.push(
@@ -96,11 +97,12 @@ pub fn view<'a>(
         .into()
 }
 
-/// The heading of the empty page. "You're all caught up" is only true of the full list: the
-/// Mentions filter is empty when no highlight is on the server, which says nothing about the
-/// unread badges of the rooms, so it gets no heading of its own.
-fn empty_heading(mentions: bool) -> Option<String> {
-    (!mentions).then(|| t!("w11-notif-empty-heading").to_string())
+/// The heading of the empty page. "You're all caught up" is only true of the full list, and only
+/// when no room has an unread badge or a mention: the Mentions filter is empty when no highlight
+/// is on the server, and the server list says nothing about the rooms' badges, so neither gets
+/// the heading while a room is unread (`rooms_unread`).
+fn empty_heading(mentions: bool, rooms_unread: bool) -> Option<String> {
+    (!mentions && !rooms_unread).then(|| t!("w11-notif-empty-heading").to_string())
 }
 
 /// The filter chips: "All" and "Mentions" (the highlights only). The chip of the filter in use is
@@ -213,11 +215,17 @@ mod tests {
 
     #[test]
     fn mentions_empty_page_has_no_caught_up_heading() {
-        assert!(empty_heading(true).is_none());
+        assert!(empty_heading(true, false).is_none());
     }
 
     #[test]
     fn full_empty_page_keeps_caught_up_heading() {
-        assert!(empty_heading(false).is_some_and(|heading| !heading.is_empty()));
+        assert!(empty_heading(false, false).is_some_and(|heading| !heading.is_empty()));
+    }
+
+    #[test]
+    fn unread_room_hides_caught_up_heading() {
+        assert!(empty_heading(false, true).is_none());
+        assert!(empty_heading(true, true).is_none());
     }
 }
