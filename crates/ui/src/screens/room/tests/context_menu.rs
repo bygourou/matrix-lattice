@@ -308,3 +308,221 @@ fn right_click_over_the_jump_pill_on_a_message_emits_open_menu() {
         "a right click over the jump pill, on the message under it, emits no OpenMenu"
     );
 }
+
+/// Whether a hover and a right click at `point_of` the bounds of the text `label` in `state` emit
+/// an `OpenMenu`. The pointer comes onto the row first, as a user's does.
+fn right_click_near_opens_menu(
+    state: &mut State,
+    label: &str,
+    point_of: impl Fn(iced::Rectangle) -> Point,
+) -> bool {
+    let ext = Extensions::default();
+    let extras = extras::State::default();
+    let call = call::State;
+    let ctx = ExtCtx {
+        extras: &extras,
+        call: &call,
+    };
+    settle(state, &ext, &ctx);
+    let at = {
+        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
+        point_of(sim.find(label).expect("the row's text is shown").bounds())
+    };
+    let entered: Vec<app::Message> = {
+        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
+        sim.point_at(at);
+        let _ = sim.simulate(hover(at));
+        sim.into_messages().collect()
+    };
+    apply(state, entered);
+    let messages: Vec<app::Message> = {
+        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
+        sim.point_at(at);
+        let _ = sim.simulate(right_click(at));
+        sim.into_messages().collect()
+    };
+    messages.iter().any(|message| {
+        matches!(
+            message,
+            app::Message::Room(Message::Action(actions::Message::OpenMenu { .. }))
+        )
+    })
+}
+
+/// The centre of `bounds`: the point a right click on the text itself lands on.
+fn centre(bounds: iced::Rectangle) -> Point {
+    Point::new(
+        bounds.x + bounds.width / 2.0,
+        bounds.y + bounds.height / 2.0,
+    )
+}
+
+/// A message `id` whose body is `body`, with `html` as its formatted body, sent by the own user
+/// when `is_own`, and read by `read_by`.
+fn message_with(
+    id: &str,
+    body: &str,
+    html: Option<&str>,
+    is_own: bool,
+    read_by: Vec<UserId>,
+) -> TimelineItem {
+    let mut item = message_item(id);
+    if let TimelineItemKind::Event(event) = &mut item.kind {
+        event.is_own = is_own;
+        event.read_by = read_by;
+        if let lattice_core::api::timeline::TimelineContent::Message(message) = &mut event.content {
+            message.body = body.to_owned();
+            message.formatted_html = html.map(str::to_owned);
+        }
+    }
+    item
+}
+
+/// A timeline with the one message `item`, joined and loaded.
+fn room_with(item: TimelineItem) -> State {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let _ = state.on_diff(ListDiff::Reset(vec![item]));
+    state
+}
+
+#[test]
+fn right_click_on_a_plain_body_emits_open_menu() {
+    let mut state = room_with(message_with("$one", "Hello", None, false, Vec::new()));
+    assert!(right_click_near_opens_menu(&mut state, "Hello", centre));
+}
+
+#[test]
+fn right_click_on_an_own_message_emits_open_menu() {
+    let mut state = room_with(message_with("$one", "Hello", None, true, Vec::new()));
+    assert!(
+        right_click_near_opens_menu(&mut state, "Hello", centre),
+        "a right click on an own message emits no OpenMenu"
+    );
+}
+
+#[test]
+fn right_click_on_another_senders_message_emits_open_menu() {
+    let mut state = room_with(message_with("$one", "Hello", None, false, Vec::new()));
+    assert!(
+        right_click_near_opens_menu(&mut state, "Hello", centre),
+        "a right click on another sender's message emits no OpenMenu"
+    );
+}
+
+#[test]
+fn right_click_on_a_message_with_read_receipts_emits_open_menu() {
+    let read_by = vec![UserId::from("@bob:lattice.test")];
+    let mut state = room_with(message_with("$one", "Hello", None, true, read_by));
+    assert!(
+        right_click_near_opens_menu(&mut state, "Hello", centre),
+        "a right click on a message with read receipts emits no OpenMenu"
+    );
+}
+
+#[test]
+fn right_click_on_a_body_with_a_user_pill_emits_open_menu() {
+    let html = "Hello <a href=\"https://matrix.to/#/@bob:lattice.test\">Bob</a>";
+    let mut state = room_with(message_with(
+        "$one",
+        "Hello Bob",
+        Some(html),
+        false,
+        Vec::new(),
+    ));
+    assert!(
+        right_click_near_opens_menu(&mut state, "Hello Bob", centre),
+        "a right click on a user pill in the body emits no OpenMenu"
+    );
+}
+
+#[test]
+fn right_click_on_a_body_with_a_link_emits_open_menu() {
+    let html = "see <a href=\"https://example.org/page\">example</a>";
+    let mut state = room_with(message_with(
+        "$one",
+        "see example",
+        Some(html),
+        false,
+        Vec::new(),
+    ));
+    assert!(
+        right_click_near_opens_menu(&mut state, "see example", centre),
+        "a right click on a link in the body emits no OpenMenu"
+    );
+}
+
+/// The point below an image's sender line, on the picture: the image is a button, and the
+/// right press must reach the row's menu as it does on text.
+fn on_the_picture(sender: iced::Rectangle) -> Point {
+    Point::new(sender.x + 40.0, sender.y + sender.height + 60.0)
+}
+
+#[test]
+fn right_click_on_an_image_tile_emits_open_menu() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let _ = state.on_diff(ListDiff::Reset(vec![image_item("$photo")]));
+    assert!(
+        right_click_near_opens_menu(&mut state, "Alice", on_the_picture),
+        "a right click on an image tile emits no OpenMenu"
+    );
+}
+
+#[test]
+fn escape_closes_an_open_message_menu() {
+    use iced::keyboard::key::Named;
+    let mut state = room_with_message();
+    let _ = state.update(Message::Action(actions::Message::OpenMenu {
+        target: target("$one"),
+        at: Point::new(40.0, 40.0),
+    }));
+    let ext = Extensions::default();
+    let extras = extras::State::default();
+    let call = call::State;
+    let ctx = ExtCtx {
+        extras: &extras,
+        call: &call,
+    };
+    let messages: Vec<app::Message> = {
+        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
+        let _ = sim.tap_key(Named::Escape);
+        sim.into_messages().collect()
+    };
+    assert!(
+        messages.iter().any(|message| matches!(
+            message,
+            app::Message::Room(Message::Action(actions::Message::CloseMenu))
+        )),
+        "Escape sends no CloseMenu while the message menu is open"
+    );
+}
+
+/// The reaction picker of a message's bar is open over the timeline (a popover of the bar): a
+/// right click on the message still opens its menu.
+#[test]
+fn right_click_with_the_reaction_picker_open_emits_open_menu() {
+    let mut state = room_with(message_with("$one", "Hello", None, true, Vec::new()));
+    let _ = state.update(Message::Action(actions::Message::ReactMore(target("$one"))));
+    let ext = Extensions::default();
+    let extras = extras::State::default();
+    let call = call::State;
+    let ctx = ExtCtx {
+        extras: &extras,
+        call: &call,
+    };
+    settle(&mut state, &ext, &ctx);
+    let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
+    assert!(sim.find("Hello").is_ok(), "the row is in the view");
+    let at = centre(sim.find("Hello").expect("the row's text is shown").bounds());
+    sim.point_at(at);
+    let _ = sim.simulate(right_click(at));
+    let messages: Vec<app::Message> = sim.into_messages().collect();
+    assert!(
+        messages.iter().any(|message| matches!(
+            message,
+            app::Message::Room(Message::Action(actions::Message::OpenMenu { .. }))
+        )),
+        "with the reaction picker open, a right click on the message emits no OpenMenu"
+    );
+}
