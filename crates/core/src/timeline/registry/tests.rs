@@ -2474,3 +2474,130 @@ async fn redacted_reply_loaded_from_history_stays_in_the_thread() {
         "the redacted history reply stays in the thread, in its place"
     );
 }
+
+/// A text message from `sender`, as the server returns it.
+fn message(id: &str, sender: &str, body: &str) -> Value {
+    json!({
+        "type": "m.room.message",
+        "event_id": id,
+        "sender": sender,
+        "origin_server_ts": 1_700_000_000_000u64,
+        "content": { "msgtype": "m.text", "body": body },
+    })
+}
+
+/// Syncs `ignored` as the `m.ignored_user_list` account data, once.
+async fn sync_ignored(server: &MatrixMockServer, client: &Client, ignored: &[&str]) {
+    static BATCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(100);
+    let batch = BATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let users: serde_json::Map<String, Value> = ignored
+        .iter()
+        .map(|user| (user.to_string(), json!({})))
+        .collect();
+    let guard = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "next_batch": format!("ig{batch}"),
+            "account_data": { "events": [{
+                "type": "m.ignored_user_list",
+                "content": { "ignored_users": users },
+            }] },
+        })))
+        .mount_as_scoped(server.server())
+        .await;
+    client
+        .sync_once(Default::default())
+        .await
+        .expect("sync succeeds");
+    drop(guard);
+}
+
+/// Whether `list` shows the event `id`.
+fn shows(list: &[TimelineItem], id: &str) -> bool {
+    list.iter().any(|item| {
+        matches!(&item.kind, TimelineItemKind::Event(event)
+            if event.key == EventKey::Remote(EventId::from(id)))
+    })
+}
+
+/// Applies the diffs of `stream` to `list` until `done` holds, within `TIMEOUT`.
+async fn apply_until(
+    stream: &mut ListStream<TimelineItem>,
+    list: &mut Vec<TimelineItem>,
+    what: &str,
+    done: impl Fn(&[TimelineItem]) -> bool,
+) {
+    let reached = tokio::time::timeout(TIMEOUT, async {
+        while !done(list) {
+            let diff = stream.next().await.expect("stream still open");
+            diff.apply(list).expect("diff applies to the snapshot");
+        }
+    })
+    .await;
+    assert!(
+        reached.is_ok(),
+        "{what}: {} items, hi shown {}, mine shown {}",
+        list.len(),
+        shows(list, "$hi:localhost"),
+        shows(list, "$mine:localhost"),
+    );
+}
+
+/// Ignoring a user hides their events and keeps the others, including our own. Unignoring
+/// brings their history back from the server.
+#[tokio::test]
+async fn ignore_hides_the_user_and_unignore_restores_history() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    let own = client.user_id().expect("logged in").to_string();
+    let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+    subscribe(
+        &reg,
+        ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+        &ctx,
+    )
+    .await;
+    let ListDiff::Reset(mut list) = next_diff(&mut stream).await else {
+        panic!("expected a snapshot");
+    };
+    // The history the server returns when the timeline back-paginates.
+    let history: Vec<Raw<AnyTimelineEvent>> = [
+        message("$hi:localhost", "@alice:localhost", "hi"),
+        message("$mine:localhost", &own, "mine"),
+    ]
+    .into_iter()
+    .map(|event| serde_json::from_value(event).expect("event parses"))
+    .collect();
+    server
+        .mock_room_messages()
+        .ok(matrix_sdk::test_utils::mocks::RoomMessagesResponseTemplate::default().events(history))
+        .mount()
+        .await;
+    sync_once_scoped(
+        &server,
+        &client,
+        json!([
+            message("$hi:localhost", "@alice:localhost", "hi"),
+            message("$mine:localhost", &own, "mine"),
+        ]),
+    )
+    .await;
+    apply_until(&mut stream, &mut list, "after sync", |l| {
+        shows(l, "$hi:localhost") && shows(l, "$mine:localhost")
+    })
+    .await;
+
+    sync_ignored(&server, &client, &["@alice:localhost"]).await;
+    apply_until(&mut stream, &mut list, "after ignore", |l| {
+        shows(l, "$mine:localhost") && !shows(l, "$hi:localhost")
+    })
+    .await;
+
+    sync_ignored(&server, &client, &[]).await;
+    apply_until(&mut stream, &mut list, "after unignore", |l| {
+        shows(l, "$hi:localhost") && shows(l, "$mine:localhost")
+    })
+    .await;
+}

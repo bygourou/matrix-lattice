@@ -12,13 +12,16 @@ use std::time::Duration;
 use eyeball_im::VectorDiff;
 use futures_util::{Stream, StreamExt};
 use matrix_sdk::Client;
-use matrix_sdk::ruma::events::AnySyncTimelineEvent;
+use matrix_sdk::event_handler::EventHandlerHandle;
+use matrix_sdk::ruma::events::{AnyGlobalAccountDataEvent, AnySyncTimelineEvent};
+use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{OwnedEventId, OwnedUserId};
 use matrix_sdk_ui::timeline::{
     RoomExt, Timeline, TimelineEventFocusThreadMode, TimelineEventItemId, TimelineFocus,
     TimelineItem as SdkItem, default_event_filter,
 };
 use matrix_sdk_ui::unable_to_decrypt_hook::UtdHookManager;
+use tokio::sync::Notify;
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 
@@ -50,6 +53,65 @@ const ACK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How many passes `rebuild_open` makes before it logs the timelines still stale.
 const REBUILD_PASSES: usize = 3;
+
+/// The account data type of the ignored user list.
+const IGNORED_LIST_TYPE: &str = "m.ignored_user_list";
+
+/// The ignore-list handler of one client: `changed` is notified on each ignored-user-list event
+/// of sync. Dropping it removes the handler.
+struct IgnoredWatch {
+    client: Client,
+    handle: Option<EventHandlerHandle>,
+    changed: Arc<Notify>,
+}
+
+impl IgnoredWatch {
+    fn new(client: &Client) -> Self {
+        let changed = Arc::new(Notify::new());
+        let notify = Arc::clone(&changed);
+        let handle = client.add_event_handler(move |raw: Raw<AnyGlobalAccountDataEvent>| {
+            if raw.get_field::<String>("type").ok().flatten().as_deref() == Some(IGNORED_LIST_TYPE)
+            {
+                notify.notify_one();
+            }
+            async {}
+        });
+        Self {
+            client: client.clone(),
+            handle: Some(handle),
+            changed,
+        }
+    }
+}
+
+impl Drop for IgnoredWatch {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            self.client.remove_event_handler(handle);
+        }
+    }
+}
+
+/// Loads the history of a rebuilt timeline back from the server. The SDK clears its cached
+/// events when the ignore list changes, so a rebuilt timeline starts empty. Stops at the start
+/// of the room, after `REFILL_STEPS` pages, or at the first error (logged).
+async fn refill(timeline: &Timeline) {
+    for _ in 0..REFILL_STEPS {
+        match timeline.paginate_backwards(REFILL_EVENTS).await {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(err) => {
+                tracing::warn!(error = %err, "history not reloaded after an ignore change");
+                return;
+            }
+        }
+    }
+}
+
+/// Pages of history a rebuilt timeline loads back after the ignore list changed, and the events
+/// per page (see `refill`).
+const REFILL_STEPS: usize = 8;
+const REFILL_EVENTS: u16 = 20;
 
 /// Shared state of the timeline area. Clones share the same state.
 #[derive(Debug, Clone, Default)]
@@ -542,7 +604,8 @@ impl Registry {
     /// open timelines when the "show hidden events" setting changes. Started once per
     /// registry, on first use.
     ///
-    /// The tasks are registered with the core under `timeline.watch` and `timeline.hidden`:
+    /// The tasks are registered with the core under `timeline.watch`, `timeline.hidden` and
+    /// `timeline.ignored`:
     /// they are aborted when the core stops, so they live as long as the core, not longer.
     fn ensure_watcher(&self, ctx: &CoreCtx) {
         {
@@ -567,6 +630,8 @@ impl Registry {
         let events = ctx.subscribe_events();
         let hidden = tokio::spawn(self.clone().watch_hidden_events(ctx.clone(), events));
         ctx.replace_task("timeline.hidden", hidden.abort_handle());
+        let ignored = tokio::spawn(self.clone().watch_ignored(ctx.clone()));
+        ctx.replace_task("timeline.ignored", ignored.abort_handle());
     }
 
     /// Rebuilds the open timelines when the "show hidden events" setting changes. The setting is
@@ -595,7 +660,7 @@ impl Registry {
     /// `REBUILD_PASSES` passes. Work stops when the client changes meanwhile.
     async fn rebuild_open(&self, ctx: &CoreCtx, mut show_hidden: bool) {
         for _ in 0..REBUILD_PASSES {
-            if !self.rebuild_pass(ctx, show_hidden).await {
+            if !self.rebuild_pass(ctx, show_hidden, false).await {
                 return;
             }
             show_hidden = hidden_events_shown(ctx).await;
@@ -607,21 +672,71 @@ impl Registry {
         tracing::warn!("open timelines still built with another setting after the passes");
     }
 
+    /// Rebuilds the open timelines after the ignore list changed: all of them, not only the
+    /// stale ones. The SDK has cleared its cached events for the change, so each rebuilt
+    /// timeline is refilled from the server first (see `refill`).
+    async fn rebuild_all(&self, ctx: &CoreCtx) {
+        let show_hidden = hidden_events_shown(ctx).await;
+        self.rebuild_pass(ctx, show_hidden, true).await;
+    }
+
+    /// Follows the ignore list of the client, across client changes, and rebuilds the open
+    /// timelines each time the list arrives in sync. The SDK's observable of the list is not
+    /// used: it ends as soon as it is polled before the list was ever set, so the first ignore
+    /// would go unseen.
+    async fn watch_ignored(self, ctx: CoreCtx) {
+        let mut changes = ctx.client_changes();
+        loop {
+            let Some(client) = ctx.client() else {
+                if changes.changed().await.is_err() {
+                    return;
+                }
+                continue;
+            };
+            let watch = IgnoredWatch::new(&client);
+            loop {
+                tokio::select! {
+                    () = watch.changed.notified() => self.rebuild_all(&ctx).await,
+                    changed = changes.changed() => {
+                        if changed.is_err() {
+                            return;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Every open timeline: the rooms, and the threads as (room, root).
+    fn open_keys(&self) -> (Vec<RoomId>, Vec<(RoomId, OwnedEventId)>) {
+        let state = lock(&self.state);
+        (
+            state.open.keys_where(|_| true),
+            state.threads.keys_where(|_| true),
+        )
+    }
+
     /// One pass of `rebuild_open`. Returns `false` when it stopped because the client is gone
-    /// or changed: nothing built for it is stored.
-    async fn rebuild_pass(&self, ctx: &CoreCtx, show_hidden: bool) -> bool {
+    /// or changed: nothing built for it is stored. `all` rebuilds every open timeline, and
+    /// refills each one from the server (see `refill`).
+    async fn rebuild_pass(&self, ctx: &CoreCtx, show_hidden: bool, all: bool) -> bool {
         // Read before the client, as `open` does: a client change after this point makes
         // `replace_if` and `replace_thread_if` refuse what was built for the old client.
         let generation = self.generation();
         let Some(client) = ctx.client() else {
             return false;
         };
-        let (rooms, threads) = self.stale(show_hidden);
+        let (rooms, threads) = if all {
+            self.open_keys()
+        } else {
+            self.stale(show_hidden)
+        };
         for room in rooms {
             // Held as a focus command holds it, so a focus change of the room waits for it.
             let room_lock = self.focus_lock(&room);
             let _turn = room_lock.lock().await;
-            if !self.room_is_stale(&room, show_hidden) {
+            if !all && !self.room_is_stale(&room, show_hidden) {
                 continue;
             }
             let sdk_room = match sdk_room(&client, &room) {
@@ -649,12 +764,15 @@ impl Registry {
                     continue;
                 }
             };
+            if all {
+                refill(&timeline).await;
+            }
             if !self.replace_if(generation, &room, target, timeline, show_hidden) {
                 return false;
             }
         }
         for (room, root) in threads {
-            if !self.thread_is_stale(&room, &root, show_hidden) {
+            if !all && !self.thread_is_stale(&room, &root, show_hidden) {
                 continue;
             }
             let sdk_room = match sdk_room(&client, &room) {
@@ -684,6 +802,9 @@ impl Registry {
                     continue;
                 }
             };
+            if all {
+                refill(&timeline).await;
+            }
             if !self.replace_thread_if(generation, &room, &root, timeline, show_hidden) {
                 return false;
             }
