@@ -879,6 +879,24 @@ impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for PopoverOverlay<'_, '_, M
         }
     }
 
+    /// The list's own overlays (a pick list's menu, say) sit above the panel. Without this they
+    /// are never built: the list's first press only opens them, and the press on the list's
+    /// rows would close the popover as a press outside it.
+    fn overlay<'b>(
+        &'b mut self,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+    ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
+        let viewport = layout.bounds();
+        self.list.as_widget_mut().overlay(
+            &mut *self.tree,
+            layout.child(0),
+            renderer,
+            &viewport,
+            Vector::ZERO,
+        )
+    }
+
     fn mouse_interaction(
         &self,
         layout: Layout<'_>,
@@ -899,6 +917,8 @@ impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for PopoverOverlay<'_, '_, M
 mod tests {
     use iced::Background;
     use iced::Color;
+    use iced::advanced::renderer::Headless;
+    use iced_test::runtime::user_interface::{Cache, UserInterface};
 
     use super::*;
 
@@ -1051,6 +1071,97 @@ mod tests {
         let pointer = Rectangle::new(Point::new(10.0, 150.0), Size::ZERO);
         let short = Size::new(800.0, 200.0);
         assert_eq!(place(pointer, list, short), Point::new(10.0, 8.0));
+    }
+
+    /// The source dropdown of the GIF picker, in the popover it opens in (the composer's GIF
+    /// button). The dropdown is labelled "Source", as the picker labels it.
+    fn source_popover() -> Element<'static, String> {
+        let trigger: Element<'static, String> = Space::new().width(80.0).height(30.0).into();
+        let sources = crate::widgets::accessible::labelled(
+            crate::widgets::dropdown::dropdown(
+                vec!["Giphy".to_owned(), "Klipy".to_owned()],
+                Some("Klipy".to_owned()),
+                "Source",
+                |choice: String| choice,
+            ),
+            "Source",
+        );
+        popover(trigger, sources, true, "dismissed".to_owned())
+    }
+
+    /// The bounds of the accessible label "Source", as an operation reports them (overlays too).
+    struct SourceBounds(Option<Rectangle>);
+
+    impl Operation for SourceBounds {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+
+        fn custom(
+            &mut self,
+            _id: Option<&iced::advanced::widget::Id>,
+            bounds: Rectangle,
+            state: &mut dyn std::any::Any,
+        ) {
+            if let Some(label) = state.downcast_ref::<crate::widgets::accessible::AccessibleLabel>()
+                && label.0 == "Source"
+            {
+                self.0 = Some(bounds);
+            }
+        }
+    }
+
+    /// One press and release at `at` on the source popover, built fresh so the overlays are laid
+    /// out. The messages sent go to `messages`.
+    fn press(
+        cache: Cache,
+        renderer: &mut iced::Renderer,
+        window: Size,
+        at: Point,
+        messages: &mut Vec<String>,
+    ) -> Cache {
+        let mut ui = UserInterface::build(source_popover(), window, cache, renderer);
+        let events = [
+            Event::Mouse(mouse::Event::CursorMoved { position: at }),
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ];
+        let _ = ui.update(
+            &events,
+            mouse::Cursor::Available(at),
+            renderer,
+            &mut iced::advanced::clipboard::Null,
+            messages,
+        );
+        ui.into_cache()
+    }
+
+    #[test]
+    fn a_pick_list_in_a_popover_opens_its_menu_and_sends_the_pick() {
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("a tiny-skia renderer");
+        let window = Size::new(400.0, 300.0);
+
+        let mut ui =
+            UserInterface::build(source_popover(), window, Cache::default(), &mut renderer);
+        let mut bounds = SourceBounds(None);
+        ui.operate(&renderer, &mut bounds);
+        let field = bounds.0.expect("the source dropdown is labelled");
+        let cache = ui.into_cache();
+
+        // The first press on the field opens the list: it sends nothing. The second press is on
+        // the first row, just under the field, and picks Giphy (Klipy is the selected one).
+        let mut messages = Vec::new();
+        let cache = press(cache, &mut renderer, window, field.center(), &mut messages);
+        assert!(messages.is_empty(), "opening the list sends nothing");
+        // The list hangs 4px below the field and its first row is 36.8px tall: aim at its middle.
+        let row = Point::new(field.center().x, field.y + field.height + 20.0);
+        let _ = press(cache, &mut renderer, window, row, &mut messages);
+        assert_eq!(messages, vec!["Giphy".to_owned()]);
     }
 
     #[test]
