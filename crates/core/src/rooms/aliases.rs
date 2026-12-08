@@ -103,13 +103,12 @@ async fn add_local_alias(room: &Room, alias: &str) -> Result<(), RoomsError> {
         .map_err(RoomsError::Http)
 }
 
-/// Removes the alias from our homeserver.
+/// Removes the alias from our homeserver. An alias the server no longer maps (for instance one
+/// unpublished, which drops its mapping) is already gone: the removal is done, as it is for the
+/// mapping removal of unpublishing.
 async fn remove_local_alias(room: &Room, alias: &str) -> Result<(), RoomsError> {
     let alias = parse(alias)?;
-    room.client()
-        .remove_room_alias(&alias)
-        .await
-        .map_err(RoomsError::Http)
+    remove_alias_mapping(room, &alias).await
 }
 
 /// Lists the alias in the canonical alias event and in the room directory, or takes it out of
@@ -456,6 +455,33 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (ctx, mut rx) = joined_ctx(&server, dir.path()).await;
         mock_call(&server, "DELETE", DIRECTORY, ok(), None, 1).await;
+        let request = RequestId::next();
+
+        remove_local(request, RoomId::from(ROOM), ALIAS.to_owned(), &ctx).await;
+
+        assert_eq!(
+            answer_of(&mut rx, request).await,
+            Some(Event::Rooms(RoomsEvt::ActionDone { request }))
+        );
+        server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn remove_local_unknown_alias_is_done() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = joined_ctx(&server, dir.path()).await;
+        mock_call(
+            &server,
+            "DELETE",
+            DIRECTORY,
+            ResponseTemplate::new(404).set_body_json(json!({
+                "errcode": "M_NOT_FOUND", "error": "Unknown room alias"
+            })),
+            None,
+            1,
+        )
+        .await;
         let request = RequestId::next();
 
         remove_local(request, RoomId::from(ROOM), ALIAS.to_owned(), &ctx).await;
