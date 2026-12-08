@@ -13,6 +13,7 @@ use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
+use crate::widgets::ellipsis::ellipsis;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::{menu, motion, scroll, separator};
 
@@ -47,7 +48,9 @@ pub fn view<'a>(
         .mxc(summary.and_then(|summary| summary.avatar.as_ref()))
         .size(AVATAR_SIZE)
         .view();
-    let title = text(streamer::name(name).into_owned())
+    // One line that ends with an ellipsis: a long name stays within the panel, centred.
+    let title = ellipsis(streamer::name(name).into_owned())
+        .width(Length::Shrink)
         .size(tokens.font.size_heading_md)
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(colors.text_primary);

@@ -13,6 +13,7 @@ use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme;
 use crate::widgets::avatar::Avatar;
+use crate::widgets::ellipsis::ellipsis;
 use crate::widgets::text_field::text_field;
 use crate::widgets::virtual_list::{self, State as ListState};
 use crate::widgets::{button, separator};
@@ -159,13 +160,13 @@ fn member_row(member: &Member) -> Element<'_, Message> {
         .size(AVATAR_SIZE)
         .view();
     let mut names = column![
-        text(streamer::name(name).into_owned())
+        ellipsis(streamer::name(name).into_owned())
             .size(tokens.font.size_body_md)
             .color(colors.text_primary),
     ];
     if name != member.id.as_str() {
         names = names.push(
-            text(streamer::name(member.id.as_str()).into_owned())
+            ellipsis(streamer::name(member.id.as_str()).into_owned())
                 .size(tokens.font.size_body_xs)
                 .color(colors.text_secondary),
         );
