@@ -321,18 +321,18 @@ mod tests {
         assert_eq!(encryption["content"]["algorithm"], "m.megolm.v1.aes-sha2");
     }
 
-    #[tokio::test]
-    async fn create_dm_reuses_existing_dm() {
+    /// Syncs one joined room `DM` whose state is `state`, marked by `m.direct` as the DM with
+    /// bob, then asks the DM with bob on a server that must not get a `createRoom`.
+    async fn create_dm_with_room_state(state: Value) -> (Option<Event>, Vec<Value>) {
         let server = MatrixMockServer::new().await;
         let dir = tempfile::tempdir().unwrap();
         let (ctx, mut rx) = ctx_with_client(&server, dir.path()).await;
-        // A joined room that the account data `m.direct` marks as the DM with bob.
         Mock::given(method("GET"))
             .and(path("/_matrix/client/v3/sync"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "next_batch": "s1",
                 "rooms": { "join": { DM: {
-                    "state": { "events": [] },
+                    "state": { "events": state },
                     "timeline": { "events": [], "limited": false, "prev_batch": "p" }
                 } } },
                 "account_data": { "events": [
@@ -355,15 +355,46 @@ mod tests {
             matches!(evt, Event::Rooms(RoomsEvt::DmReady { request: got, .. }) if *got == request)
         })
         .await;
-        assert_eq!(
+        (got, create_bodies(&server).await)
+    }
+
+    #[tokio::test]
+    async fn create_dm_reuses_existing_dm() {
+        let (got, creations) = create_dm_with_room_state(json!([])).await;
+
+        assert!(matches!(
             got,
             Some(Event::Rooms(RoomsEvt::DmReady {
-                request,
-                room: RoomId::from(DM),
+                room,
                 existed: true,
-            }))
-        );
-        assert!(create_bodies(&server).await.is_empty());
+                ..
+            })) if room == RoomId::from(DM)
+        ));
+        assert!(creations.is_empty(), "no createRoom for an existing DM");
+    }
+
+    #[tokio::test]
+    async fn create_dm_reuses_dm_while_user_is_invited() {
+        // The DM we created: bob is still only invited, and the room is joined.
+        let invite = json!({
+            "type": "m.room.member",
+            "state_key": BOB,
+            "sender": "@alice:localhost",
+            "event_id": "$invite:localhost",
+            "origin_server_ts": 1_700_000_000_000u64,
+            "content": { "membership": "invite", "is_direct": true }
+        });
+        let (got, creations) = create_dm_with_room_state(json!([invite])).await;
+
+        assert!(matches!(
+            got,
+            Some(Event::Rooms(RoomsEvt::DmReady {
+                room,
+                existed: true,
+                ..
+            })) if room == RoomId::from(DM)
+        ));
+        assert!(creations.is_empty(), "no second DM while bob is invited");
     }
 
     #[tokio::test]
