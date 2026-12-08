@@ -323,10 +323,20 @@ fn bucket_of(kind: MembershipKind) -> Bucket {
     }
 }
 
+/// The longest name the summary shows, in characters; a longer one is cut with an ellipsis. The
+/// summary is one line, so a long name would push the row past its edge.
+const NAME_MAX_CHARS: usize = 40;
+
 /// The name shown for the user of `change`: the row's own, else a known display name, else the
-/// user id.
+/// user id, cut to [`NAME_MAX_CHARS`] characters.
 fn shown_name(change: &Change, known: &HashMap<String, String>) -> String {
-    state::resolve_name(change.name.as_deref(), &change.user, known)
+    let name = state::resolve_name(change.name.as_deref(), &change.user, known);
+    if name.chars().count() <= NAME_MAX_CHARS {
+        return name;
+    }
+    let mut cut: String = name.chars().take(NAME_MAX_CHARS - 1).collect();
+    cut.push('…');
+    cut
 }
 
 /// The summary of a run. A creation run: "Alice created and configured the room." A membership
@@ -915,6 +925,31 @@ mod tests {
         assert_eq!(
             summary_of(&two),
             "2 membership changes: @b:x and @c:x joined"
+        );
+    }
+
+    /// A join of `user` whose row carries the display name `name`.
+    fn named_join(user: &str, name: &str) -> TimelineItem {
+        item(
+            "@actor:x",
+            None,
+            TimelineContent::Membership(MembershipChange {
+                user: UserId::from(user),
+                change: MembershipKind::Joined,
+                reason: None,
+                user_name: Some(name.to_owned()),
+            }),
+        )
+    }
+
+    #[test]
+    fn a_long_display_name_is_cut_in_the_summary() {
+        let long = "x".repeat(200);
+        let items = vec![named_join("@b:x", &long), joined("@c:x")];
+        let cut = format!("{}…", "x".repeat(39));
+        assert_eq!(
+            summary_of(&items),
+            format!("2 membership changes: {cut} and @c:x joined")
         );
     }
 }
