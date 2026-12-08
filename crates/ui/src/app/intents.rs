@@ -530,6 +530,54 @@ impl App {
         }
     }
 
+    /// Records a leave the room list sent with "forget this room too": the room is forgotten
+    /// once the leave is answered.
+    pub(super) fn track_leave_forget(&mut self, request: RequestId, room: RoomId) {
+        self.leave_forgets.push((request, room));
+    }
+
+    /// Sends the forget of a room the app just left, once the leave is answered. A failed leave
+    /// keeps the room and sends nothing; a refused forget is toasted with the server's reason.
+    /// Answers to other requests are ignored.
+    pub(super) fn answer_leave_forget(&mut self, event: &Event) {
+        let (request, refusal) = match event {
+            Event::Error {
+                request: Some(request),
+                kind,
+                ..
+            } => (*request, Some(kind)),
+            Event::Rooms(RoomsEvt::ActionDone { request }) => (*request, None),
+            _ => return,
+        };
+        if let Some(index) = self
+            .leave_forgets
+            .iter()
+            .position(|(pending, _)| *pending == request)
+        {
+            let (_, room) = self.leave_forgets.remove(index);
+            if refusal.is_none() {
+                let forget = RequestId::next();
+                self.forget_sends.push(forget);
+                self.send(Command::Rooms(RoomsCmd::Forget {
+                    request: forget,
+                    room,
+                }));
+            }
+            return;
+        }
+        let Some(index) = self
+            .forget_sends
+            .iter()
+            .position(|pending| *pending == request)
+        else {
+            return;
+        };
+        self.forget_sends.remove(index);
+        if let Some(kind) = refusal {
+            self.error_toast(crate::screens::composer::commands::failure_text(kind));
+        }
+    }
+
     /// Applies the core's answer to a profile look-up of `/invite`: the person exists, so the
     /// invite is sent; the person is not found, so the warning opens; another failure is a toast
     /// and nothing is sent. Answers to other requests are ignored.

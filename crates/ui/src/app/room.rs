@@ -381,6 +381,10 @@ impl App {
                 Task::none()
             }
             Intent::OpenDevtools(room) => self.show_devtools(room),
+            Intent::ForgetAfterLeave { request, room } => {
+                self.track_leave_forget(request, room);
+                Task::none()
+            }
             Intent::OpenNotifications => self.open_notifications(),
             Intent::NewRoom => self.open_create_room(),
             Intent::StartChat => self.open_start_dm(),

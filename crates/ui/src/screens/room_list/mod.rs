@@ -33,6 +33,7 @@ use crate::extensions::{ExtCtx, Extensions, MenuItem, RoomListTarget, RoomTarget
 use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme;
+use crate::widgets::checkbox::checkbox;
 use crate::widgets::menu::{self, ContextMenuState, Item, Menu};
 use crate::widgets::modal;
 use crate::widgets::spinner;
@@ -84,6 +85,8 @@ pub struct State {
     intents: Vec<Intent>,
     /// The room waiting for the leave confirmation, with its name.
     leave: Option<(RoomId, String)>,
+    /// Whether the open leave dialog also forgets the room once it is left.
+    leave_forget: bool,
     /// Whether "mark as read" sends a private read receipt (see [`State::set_private_receipts`]).
     private_receipts: bool,
     /// Developer mode is on: the room menus list the developer tools entry.
@@ -112,6 +115,7 @@ impl Default for State {
             menu_notify: None,
             intents: Vec::new(),
             leave: None,
+            leave_forget: false,
             // Private until the app says otherwise: the receipts are then never public by mistake.
             private_receipts: true,
             developer_mode: false,
@@ -159,6 +163,8 @@ pub enum Message {
     MenuAction(RoomId, RoomAction),
     /// The leave confirmation was confirmed: the room is left.
     ConfirmLeave,
+    /// The leave dialog's "forget this room too" box was ticked or unticked.
+    ToggleLeaveForget(bool),
     /// The leave confirmation was cancelled (its buttons, the scrim).
     CancelLeave,
     /// Escape: closes the leave confirmation when one is open, else collapses the filter row.
@@ -191,6 +197,9 @@ pub enum Intent {
     OpenNotifications,
     /// The room's "Developer tools" entry: the app opens the developer tools dialog of the room.
     OpenDevtools(RoomId),
+    /// The leave dialog's "forget this room too" was confirmed: the app forgets the room once the
+    /// leave sent with `request` is answered.
+    ForgetAfterLeave { request: RequestId, room: RoomId },
 }
 
 impl State {
@@ -276,11 +285,20 @@ impl State {
             }
             Message::ConfirmLeave => {
                 if let Some((room, _name)) = self.leave.take() {
+                    let request = RequestId::next();
                     self.outbox.push(Command::Rooms(RoomsCmd::Leave {
-                        request: RequestId::next(),
-                        room,
+                        request,
+                        room: room.clone(),
                     }));
+                    if std::mem::take(&mut self.leave_forget) {
+                        self.intents
+                            .push(Intent::ForgetAfterLeave { request, room });
+                    }
                 }
+                Task::none()
+            }
+            Message::ToggleLeaveForget(on) => {
+                self.leave_forget = on;
                 Task::none()
             }
             Message::CancelLeave => {
@@ -429,6 +447,7 @@ impl State {
                     .map(|candidate| candidate.name.clone())
                     .unwrap_or_default();
                 self.leave = Some((room, name));
+                self.leave_forget = false;
             }
         }
     }
@@ -673,7 +692,7 @@ impl State {
             None => base,
             Some((_, name)) => modal::modal(
                 base,
-                leave_dialog(name),
+                leave_dialog(name, self.leave_forget),
                 Some(app::Message::RoomList(Message::CancelLeave)),
             ),
         }
@@ -743,12 +762,21 @@ fn menu_entries(
     entries
 }
 
-/// The leave confirmation for the room called `name`. Its buttons: Cancel, then Leave.
-fn leave_dialog<'a>(name: &str) -> modal::Dialog<'a, app::Message> {
-    let body = text(t!(
-        "w6-room-list-leave-body",
-        room = streamer::name(name).into_owned()
-    ));
+/// The leave confirmation for the room called `name`: the question, and a box to forget the room
+/// as well once it is left. Its buttons: Cancel, then Leave.
+fn leave_dialog<'a>(name: &str, forget: bool) -> modal::Dialog<'a, app::Message> {
+    let body = column![
+        text(t!(
+            "w6-room-list-leave-body",
+            room = streamer::name(name).into_owned()
+        )),
+        checkbox(
+            t!("w6-room-list-leave-forget"),
+            forget,
+            Some(|on: bool| app::Message::RoomList(Message::ToggleLeaveForget(on))),
+        ),
+    ]
+    .spacing(theme::active().space.x2);
     modal::Dialog::new(t!("w6-room-list-leave-title"), body)
         .secondary(
             t!("w6-room-list-cancel"),

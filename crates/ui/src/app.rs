@@ -288,6 +288,11 @@ pub struct App {
     /// The `/invite` sends the app made and has no answer for yet: a refusal is toasted with the
     /// server's reason.
     invite_sends: Vec<RequestId>,
+    /// The leaves the room list sent with "forget this room too", not answered yet: the room is
+    /// forgotten once its leave is answered.
+    leave_forgets: Vec<(RequestId, RoomId)>,
+    /// The forgets the app sent after a leave, not answered yet: a refusal is toasted.
+    forget_sends: Vec<RequestId>,
     /// State of the room settings screen.
     pub room_settings: screens::room_settings::State,
     /// State of the user settings screen.

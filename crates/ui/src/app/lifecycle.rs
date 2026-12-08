@@ -109,6 +109,8 @@ impl App {
             live_shares: screens::room::live_share::LiveShares::default(),
             invite_checks: Vec::new(),
             invite_sends: Vec::new(),
+            leave_forgets: Vec::new(),
+            forget_sends: Vec::new(),
             room_settings: Default::default(),
             user_settings: Default::default(),
             search: Default::default(),
