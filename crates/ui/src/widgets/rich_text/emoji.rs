@@ -248,6 +248,30 @@ pub fn ranges(text: &str) -> Vec<Range<usize>> {
     found
 }
 
+/// Text with its emoji drawn in the emoji font, as the rich text widget draws them: one span per
+/// run of text, and one per emoji. The result takes the size, colour and wrapping of a `text`,
+/// and its font is the one set on it, for the text around the emoji.
+pub fn text<'a, Message>(content: &str) -> iced::widget::text::Rich<'a, (), Message> {
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for range in ranges(content) {
+        if at < range.start {
+            spans.push(iced::widget::text::Span::new(
+                content[at..range.start].to_owned(),
+            ));
+        }
+        spans.push(
+            iced::widget::text::Span::new(content[range.clone()].to_owned())
+                .font(crate::theme::fonts::EMOJI),
+        );
+        at = range.end;
+    }
+    if at < content.len() {
+        spans.push(iced::widget::text::Span::new(content[at..].to_owned()));
+    }
+    iced::widget::rich_text(spans)
+}
+
 /// The byte offset just past the emoji sequence that starts at byte `at` of `text`, or `None`
 /// when no emoji starts there.
 fn sequence_end(text: &str, at: usize) -> Option<usize> {

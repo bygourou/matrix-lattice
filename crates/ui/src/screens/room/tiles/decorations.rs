@@ -30,6 +30,7 @@ use crate::widgets::accessible;
 use crate::widgets::avatar::{self, Avatar};
 use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
+use crate::widgets::rich_text::emoji;
 use crate::widgets::tooltip::{self, Position};
 
 /// Longest reply excerpt, in characters, before the ellipsis.
@@ -119,10 +120,10 @@ fn quote<'a>(preview: &ReplyPreview, tokens: &Tokens) -> Element<'a, app::Messag
         .clone()
         .unwrap_or_else(|| preview.sender.as_str().to_owned());
     let lines = column![
-        text(streamer::name(&name).into_owned())
+        emoji::text(&streamer::name(&name))
             .size(tokens.font.size_body_xs)
             .color(tokens.colors.text_primary),
-        text(reply_excerpt(&streamer::preview(&preview.body)))
+        emoji::text(&reply_excerpt(&streamer::preview(&preview.body)))
             .size(tokens.font.size_body_sm)
             .color(tokens.colors.text_secondary),
     ];
@@ -597,7 +598,7 @@ fn thread_card<'a>(
                     .view(),
             )
             .push(
-                text(shown_name)
+                emoji::text(&shown_name)
                     .size(tokens.font.size_body_sm)
                     .font(crate::theme::fonts::weight(tokens.font.weight_semibold))
                     .color(colours.text_primary)
@@ -605,7 +606,7 @@ fn thread_card<'a>(
             )
             .push(
                 container(
-                    text(first_line)
+                    emoji::text(&first_line)
                         .size(tokens.font.size_body_sm)
                         .color(colours.text_secondary)
                         .wrapping(Wrapping::None),
