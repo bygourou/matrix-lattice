@@ -5,7 +5,8 @@
 //! Anything in doubt is not an emoji, so the message is drawn as ordinary text.
 
 use std::iter::Peekable;
-use std::str::Chars;
+use std::ops::Range;
+use std::str::CharIndices;
 
 /// Variation selector 16: asks for the emoji look of a symbol.
 const VS16: char = '\u{FE0F}';
@@ -215,52 +216,85 @@ const TEXT_DEFAULT: &[(u32, u32)] = &[
 /// `None` when any other character is there, or a lone regional indicator, or a digit
 /// without its keycap. An empty text has no emoji and is `Some(0)`.
 pub fn count(text: &str) -> Option<usize> {
-    let mut chars = text.chars().peekable();
     let mut units = 0;
-    while let Some(ch) = chars.next() {
+    let mut at = 0;
+    while let Some(ch) = text[at..].chars().next() {
         if ch.is_ascii_whitespace() {
+            at += ch.len_utf8();
             continue;
         }
-        if is_regional(ch) {
-            // A flag is a pair of indicators. A lone one is not counted.
-            if chars.peek().is_some_and(|&next| is_regional(next)) {
-                chars.next();
-            } else {
-                return None;
-            }
-        } else if ch.is_ascii_digit() || ch == '#' || ch == '*' {
-            if chars.peek() == Some(&VS16) {
-                chars.next();
-            }
-            if chars.next() != Some(KEYCAP) {
-                return None;
-            }
-        } else if is_presentation(ch) {
-            skip_sequence(&mut chars)?;
-        } else if is_text_default(ch) {
-            if chars.peek() != Some(&VS16) {
-                return None;
-            }
-            skip_sequence(&mut chars)?;
-        } else {
-            return None;
-        }
+        at = sequence_end(text, at)?;
         units += 1;
     }
     Some(units)
 }
 
+/// The byte ranges of the emoji in `text`, in order: each sequence (skin tone, ZWJ family,
+/// flag, keycap, tag, symbol with U+FE0F) is one range, and the text between them is not in
+/// any. A caller draws the emoji ranges apart from the rest of its text. The same doubt rule as
+/// [`count`] applies: a sequence that does not parse is not an emoji, and nor is its first part.
+pub fn ranges(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(ch) = text[at..].chars().next() {
+        match sequence_end(text, at) {
+            Some(end) => {
+                found.push(at..end);
+                at = end;
+            }
+            None => at += ch.len_utf8(),
+        }
+    }
+    found
+}
+
+/// The byte offset just past the emoji sequence that starts at byte `at` of `text`, or `None`
+/// when no emoji starts there.
+fn sequence_end(text: &str, at: usize) -> Option<usize> {
+    let rest = text.get(at..)?;
+    let mut chars = rest.char_indices().peekable();
+    let (_, ch) = chars.next()?;
+    if is_regional(ch) {
+        // A flag is a pair of indicators. A lone one is not an emoji.
+        let (_, next) = chars.next()?;
+        if !is_regional(next) {
+            return None;
+        }
+    } else if ch.is_ascii_digit() || ch == '#' || ch == '*' {
+        if peek_char(&mut chars) == Some(VS16) {
+            chars.next();
+        }
+        if chars.next()?.1 != KEYCAP {
+            return None;
+        }
+    } else if is_presentation(ch) {
+        skip_sequence(&mut chars)?;
+    } else if is_text_default(ch) {
+        if peek_char(&mut chars) != Some(VS16) {
+            return None;
+        }
+        skip_sequence(&mut chars)?;
+    } else {
+        return None;
+    }
+    Some(at + chars.peek().map_or(rest.len(), |&(offset, _)| offset))
+}
+
+fn peek_char(chars: &mut Peekable<CharIndices<'_>>) -> Option<char> {
+    chars.peek().map(|&(_, ch)| ch)
+}
+
 /// Consumes the rest of an emoji sequence: variation selectors, skin tones, tags, and any
 /// ZWJ followed by another emoji. `None` when a ZWJ is not followed by an emoji.
-fn skip_sequence(chars: &mut Peekable<Chars<'_>>) -> Option<()> {
+fn skip_sequence(chars: &mut Peekable<CharIndices<'_>>) -> Option<()> {
     loop {
-        match chars.peek().copied() {
+        match peek_char(chars) {
             Some(VS16 | '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0020}'..='\u{E007F}') => {
                 chars.next();
             }
             Some(ZWJ) => {
                 chars.next();
-                let next = chars.next()?;
+                let (_, next) = chars.next()?;
                 if !is_pictographic(next) {
                     return None;
                 }
@@ -295,7 +329,7 @@ fn in_ranges(ch: char, ranges: &[(u32, u32)]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::count;
+    use super::{count, ranges};
 
     #[test]
     fn single_and_repeated_emoji_are_counted() {
@@ -340,5 +374,55 @@ mod tests {
         assert_eq!(count("\u{2605}\u{FE0F}"), None);
         // Without a VS16 a text-default symbol is text.
         assert_eq!(count("☀"), None);
+    }
+
+    /// The one range `range`, as the list [`ranges`] returns for a single emoji.
+    fn one(range: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
+        vec![range]
+    }
+
+    #[test]
+    fn ranges_take_each_tricky_sequence_whole() {
+        for text in [
+            "👍🏽",
+            "👨\u{200D}👩\u{200D}👧",
+            "🇫🇷",
+            "1\u{FE0F}\u{20E3}",
+            "❤️",
+            "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+            "✔\u{FE0F}",
+        ] {
+            assert_eq!(ranges(text), one(0..text.len()), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn ranges_find_emoji_among_text_and_skip_the_rest() {
+        // "hi " is 3 bytes, the crab 4, " and " 5, the thumb 8.
+        assert_eq!(ranges("hi 🦀 and 👍🏽!"), vec![3..7, 12..20]);
+        // A keycap after text: "a " is 2 bytes, the keycap 7.
+        assert_eq!(ranges("a 1\u{FE0F}\u{20E3} b"), one(2..9));
+        // Multi-byte text around an emoji: 日本 is 6 bytes.
+        assert_eq!(ranges("日本🦀語"), one(6..10));
+        // Two emoji with nothing between them stay two ranges.
+        assert_eq!(ranges("🦀🎉"), vec![0..4, 4..8]);
+    }
+
+    #[test]
+    fn ranges_leave_out_what_is_not_emoji() {
+        assert!(ranges("").is_empty());
+        assert!(ranges("room 1 #general").is_empty());
+        assert!(ranges("☀").is_empty());
+        assert!(ranges("\u{2713}\u{FE0F}").is_empty());
+        // A lone regional indicator, and a ZWJ with nothing emoji after it.
+        assert!(ranges("🇫x").is_empty());
+        assert!(ranges("👨\u{200D}x").is_empty());
+    }
+
+    #[test]
+    fn ranges_and_count_agree_on_pure_emoji() {
+        let text = "👍🏽 🦀 🇫🇷";
+        assert_eq!(count(text), Some(3));
+        assert_eq!(ranges(text).len(), 3);
     }
 }

@@ -9,7 +9,7 @@
 //! `emoji`.
 
 mod doc_widget;
-mod emoji;
+pub(crate) mod emoji;
 mod flow;
 mod highlight;
 mod model;

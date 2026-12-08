@@ -198,6 +198,84 @@ fn a_toggle_is_drawn_with_its_label_and_clicks_its_block() {
     assert_ne!(toggle_label(true), toggle_label(false));
 }
 
+/// The text and font of each span of one paragraph of `inlines`, with its pieces.
+fn paragraph_spans(inlines: Vec<Inline>) -> (Vec<(String, Option<iced::Font>)>, Vec<Piece>) {
+    let flow = flatten(&Doc::new(vec![Block::Paragraph(inlines)], 0), &|_| false);
+    let (spans, pieces) = spans_of(
+        &Tokens::default(),
+        &flow.rows[0],
+        &[],
+        14.0,
+        &BTreeMap::new(),
+    );
+    let texts = spans
+        .iter()
+        .map(|span| (String::from(&*span.text), span.font))
+        .collect();
+    (texts, pieces)
+}
+
+fn plain(text: &str, link: Option<&str>) -> Inline {
+    Inline::Text {
+        text: text.to_owned(),
+        style: Style::default(),
+        link: link.map(str::to_owned),
+        spoiler: None,
+    }
+}
+
+#[test]
+fn emoji_runs_are_drawn_in_the_emoji_font_and_the_text_around_them_is_not() {
+    let (spans, _) = paragraph_spans(vec![plain("hi 👍🏽 ok", None)]);
+    let emoji: Vec<(String, bool)> = spans
+        .into_iter()
+        .map(|(text, font)| (text, font == Some(fonts::EMOJI)))
+        .collect();
+    assert_eq!(
+        emoji,
+        vec![
+            ("hi ".to_owned(), false),
+            ("👍🏽".to_owned(), true),
+            (" ok".to_owned(), false),
+        ]
+    );
+}
+
+#[test]
+fn a_zwj_family_and_a_flag_are_one_emoji_span_each() {
+    let family = "👨\u{200D}👩\u{200D}👧";
+    let flag = "🇫🇷";
+    let (spans, _) = paragraph_spans(vec![plain(&format!("{family}{flag}"), None)]);
+    let texts: Vec<&str> = spans.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(texts, vec![family, flag]);
+    assert!(spans.iter().all(|(_, font)| *font == Some(fonts::EMOJI)));
+}
+
+#[test]
+fn a_link_keeps_its_target_on_each_fragment_of_its_emoji() {
+    let url = "https://example.org/x";
+    let (spans, pieces) = paragraph_spans(vec![plain("a🦀b", Some(url))]);
+    assert_eq!(spans.len(), 3);
+    assert_eq!(pieces.len(), spans.len());
+    assert_eq!(spans[1].1, Some(fonts::EMOJI));
+    // The pieces still say where each span is: they cover the run byte for byte.
+    let ranges: Vec<_> = pieces.iter().map(|piece| piece.range.clone()).collect();
+    assert_eq!(ranges, vec![0..1, 1..5, 5..6]);
+    assert!(
+        pieces
+            .iter()
+            .all(|piece| piece.target == Some(Target::Href(url.to_owned())))
+    );
+}
+
+#[test]
+fn text_without_emoji_is_one_span_in_the_text_font() {
+    let (spans, pieces) = paragraph_spans(vec![plain("plain text", None)]);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(pieces.len(), 1);
+    assert_ne!(spans[0].1, Some(fonts::EMOJI));
+}
+
 /// The relative luminance of a colour, as WCAG defines it.
 fn luminance(colour: Color) -> f32 {
     let linear = |v: f32| {

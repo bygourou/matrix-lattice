@@ -1,3 +1,4 @@
+use super::super::emoji;
 use super::*;
 
 /// The rows of `flow` that the selection covers, each with its cuts: the bytes where a row's
@@ -69,8 +70,9 @@ pub(super) fn scroll_code(
     true
 }
 
-/// The spans of a row, split at `cuts`, with one piece per span. The spans borrow the text of
-/// the row, the pieces say where each span is in the row and what it does.
+/// The spans of a row, split at `cuts` and at the emoji of its text, with one piece per span. The
+/// spans borrow the text of the row, the pieces say where each span is in the row and what it does.
+/// An emoji is drawn in the emoji font, whatever the font of its run (see [`emoji::ranges`]).
 pub(super) fn spans_of<'r>(
     t: &Tokens,
     row: &'r Row,
@@ -102,22 +104,40 @@ pub(super) fn spans_of<'r>(
             _ => None,
         };
         let whole = label.is_some() || badge.is_some();
+        // The emoji of a text run are cut out of it, so each one is its own span.
+        let emoji_runs = if whole {
+            Vec::new()
+        } else {
+            emoji::ranges(&run.text)
+        };
         let mut from = start;
-        let inside = cuts
+        let mut inside: Vec<usize> = cuts
             .iter()
             .copied()
-            .filter(|cut| !whole && *cut > start && *cut < end);
-        for to in inside.chain(std::iter::once(end)) {
+            .chain(
+                emoji_runs
+                    .iter()
+                    .flat_map(|range| [start + range.start, start + range.end]),
+            )
+            .filter(|cut| !whole && *cut > start && *cut < end)
+            .collect();
+        inside.sort_unstable();
+        inside.dedup();
+        for to in inside.into_iter().chain(std::iter::once(end)) {
             let fragment = match &label {
                 Some(label) => Some(Span::new(label.clone())),
                 None => run.text.get(from - start..to - start).map(Span::new),
             };
+            let is_emoji = emoji_runs
+                .iter()
+                .any(|range| start + range.start <= from && to <= start + range.end);
+            let font = if is_emoji { fonts::EMOJI } else { attr.font };
             if to > from
                 && let Some(text) = fragment
             {
                 let mut span = text
                     .size(size)
-                    .font(attr.font)
+                    .font(font)
                     .color(glyph_color(&run.role, attr.color))
                     .strikethrough(attr.strike)
                     .underline(attr.underline);
