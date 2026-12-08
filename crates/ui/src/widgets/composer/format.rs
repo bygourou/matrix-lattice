@@ -2,9 +2,10 @@
 //! are pure: [`plan`] says which bytes to replace and what to select afterwards, and
 //! [`State::apply_format`](super::State::apply_format) applies it as one undoable edit.
 //!
-//! The markers follow element-web (`editor/operations.ts`): `**` bold, `*` italics, `<del>`
-//! strikethrough, backticks for code (a fenced block when the selection spans lines), `> ` on
-//! each quoted line, and `[text](url)` for a link. A selection already wrapped in its markers
+//! The markers follow element-web (`editor/operations.ts`): `**` bold, `*` italics, `~~`
+//! strikethrough (GFM: the Markdown body renders it as `<del>`, whereas a typed `<del>` is
+//! escaped and shows as text), backticks for code (a fenced block when the selection spans
+//! lines), `> ` on each quoted line, and `[text](url)` for a link. A selection already wrapped in its markers
 //! is unwrapped instead. With no selection the markers are inserted and the caret goes between
 //! them.
 
@@ -17,7 +18,7 @@ pub enum FormatAction {
     Bold,
     /// `*text*`.
     Italics,
-    /// `<del>text</del>`.
+    /// `~~text~~`.
     Strikethrough,
     /// `` `text` ``, or a fenced block when the selection spans lines.
     Code,
@@ -45,7 +46,7 @@ pub fn plan(text: &str, selection: Range<usize>, action: FormatAction) -> Edit {
     match action {
         FormatAction::Bold => wrap(text, selection, "**", "**"),
         FormatAction::Italics => wrap(text, selection, "*", "*"),
-        FormatAction::Strikethrough => wrap(text, selection, "<del>", "</del>"),
+        FormatAction::Strikethrough => wrap(text, selection, "~~", "~~"),
         FormatAction::Code => code(text, selection),
         FormatAction::Quote => quote(text, selection),
         FormatAction::Link => link(text, selection),
@@ -260,10 +261,7 @@ mod tests {
         let edit = plan("**hi**", 0..6, FormatAction::Bold);
         assert_eq!(edit.select, 0..2, "the unwrapped text is selected");
         assert_eq!(apply("*hi*", 0..4, FormatAction::Italics), "hi");
-        assert_eq!(
-            apply("<del>x</del>", 0..12, FormatAction::Strikethrough),
-            "x"
-        );
+        assert_eq!(apply("~~x~~", 0..5, FormatAction::Strikethrough), "x");
     }
 
     #[test]
@@ -346,7 +344,7 @@ mod tests {
         assert_eq!(edit.with, "``");
         assert_eq!(edit.select, 1..1);
         let edit = plan("ab", 1..1, FormatAction::Strikethrough);
-        assert_eq!(edit.select.start, "<del>".len());
+        assert_eq!(edit.select.start, "~~".len());
     }
 
     /// Selects `range` of the composer's text, anchor first, as a mouse drag would.

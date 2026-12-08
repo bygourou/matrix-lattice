@@ -10,6 +10,7 @@ mod attach;
 mod drafts;
 mod emoticons;
 mod mentions;
+mod plain_format;
 mod rich;
 mod schedule;
 mod send;
