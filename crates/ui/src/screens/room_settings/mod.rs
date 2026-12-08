@@ -238,7 +238,7 @@ impl State {
     /// Applies a core event to every tab: each one keeps the answers to its own requests.
     pub fn on_event(&mut self, event: &Event) {
         if let Some(session) = self.session.as_mut() {
-            session.general.on_event(event);
+            session.general.on_event(event, &mut self.outbox);
             if let Event::Rooms(lattice_core::api::RoomsEvt::ActionDone { request }) = event {
                 session.general.refresh_avatar(*request, &mut self.outbox);
             }

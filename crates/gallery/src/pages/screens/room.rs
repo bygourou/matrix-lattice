@@ -494,6 +494,12 @@ mod tests {
     }
 
     #[test]
+    fn left_offers_forget_room() {
+        let out = dump("left");
+        assert!(out.contains("Forget room"), "{out}");
+    }
+
+    #[test]
     fn replaced_shows_the_banner_to_the_new_room() {
         let out = dump("replaced");
         assert!(

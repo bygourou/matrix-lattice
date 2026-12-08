@@ -322,30 +322,34 @@ impl State {
                 t!("w6-room-roles-load-failed"),
             ),
             Status::Loaded(permissions) => {
-                let mut items = vec![loaded(
-                    permissions,
-                    self.failed,
-                    self.defaults_pending(),
-                    is_space,
-                    &tokens,
-                )];
-                if matches!(self.banned, Load::Failed) {
-                    items.push(line(
+                let banned = if matches!(self.banned, Load::Failed) {
+                    Some(line(
                         &tokens,
                         tokens.colors.text_critical_primary,
                         t!("w11-roles-banned-load-failed"),
-                    ));
+                    ))
                 } else if self.shows_banned()
                     && let Some(banned) = self.banned.loaded()
                 {
-                    items.push(banned_section(
+                    Some(banned_section(
                         banned,
                         &self.unbans,
                         self.unban_failed,
                         &tokens,
-                    ));
-                }
-                column(items).spacing(tokens.space.x3).into()
+                    ))
+                } else {
+                    None
+                };
+                column![loaded(
+                    permissions,
+                    self.failed,
+                    self.defaults_pending(),
+                    is_space,
+                    banned,
+                    &tokens,
+                )]
+                .spacing(tokens.space.x3)
+                .into()
             }
         }
     }
@@ -664,13 +668,15 @@ fn role_control<'a>(
     }
 }
 
-/// The loaded tab: privileged users, then the permissions. The defaults are text while a
-/// defaults change is waiting for the core.
+/// The loaded tab: privileged users, then the banned users (`banned`, when listed), then the
+/// permissions. The banned users sit above the permissions, as in Element, so a long permissions
+/// list does not hide them. The defaults are text while a defaults change is waiting for the core.
 fn loaded<'a>(
     permissions: &'a Permissions,
     failed: bool,
     defaults_pending: bool,
     is_space: bool,
+    banned: Option<Element<'a, Message>>,
     tokens: &Tokens,
 ) -> Element<'a, Message> {
     let own = permissions.own_level;
@@ -696,6 +702,7 @@ fn loaded<'a>(
             .iter()
             .map(|entry| user_row(permissions, entry, tokens)),
     );
+    items.extend(banned);
 
     items.push(heading(tokens, t!("w6-room-roles-permissions")));
     items.extend(DefaultField::ALL.iter().map(|&field| {

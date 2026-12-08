@@ -319,6 +319,14 @@ impl App {
         }
     }
 
+    /// Closes the open room once its forget was answered: a forgotten room is in no list, so the
+    /// view must not keep showing it.
+    pub(super) fn settle_forgotten(&mut self) {
+        if self.room.invite_forgotten() {
+            self.room.close();
+        }
+    }
+
     /// Opens the message search: in the open room, or in all the rooms without one.
     pub(super) fn open_search(&mut self) {
         self.search.set_rooms(self.room_list.rooms());

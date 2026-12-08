@@ -535,6 +535,20 @@ mod tests {
     }
 
     #[test]
+    fn roles_banned_sits_between_privileged_users_and_permissions() {
+        // The tab label "Roles & Permissions" comes first in the dump: search from the privileged
+        // users heading on.
+        let out = dump("roles_banned");
+        let privileged = out.find("Privileged Users").expect("privileged heading");
+        let banned = out.find("Banned users").expect("banned heading");
+        let permissions = privileged
+            + out[privileged..]
+                .find("Permissions")
+                .expect("permissions heading");
+        assert!(privileged < banned && banned < permissions, "{out}");
+    }
+
+    #[test]
     fn roles_banned_no_unban_hides_the_unban_button() {
         let out = dump("roles_banned_no_unban");
         assert!(out.contains("Banned users"), "{out}");

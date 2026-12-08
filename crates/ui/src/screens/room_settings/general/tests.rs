@@ -46,7 +46,7 @@ fn loaded_with(own_user: Option<UserId>, aliases: RoomAliases) -> State {
             },
             other => panic!("unexpected {other:?}"),
         };
-        state.on_event(&Event::Rooms(event));
+        state.on_event(&Event::Rooms(event), &mut Vec::new());
     }
     state
 }
@@ -78,7 +78,10 @@ fn avatar_preview_shows_the_new_picture_and_keeps_the_drafts() {
     };
     state.update(Message::Name("Typed meanwhile".to_owned()), &mut Vec::new());
 
-    state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request: upload }));
+    state.on_event(
+        &Event::Rooms(RoomsEvt::ActionDone { request: upload }),
+        &mut Vec::new(),
+    );
     let mut out = Vec::new();
     state.refresh_avatar(upload, &mut out);
     let read = match single(&out) {
@@ -87,10 +90,13 @@ fn avatar_preview_shows_the_new_picture_and_keeps_the_drafts() {
     };
     let mut fresh = settings("Design review");
     fresh.avatar = Some(MxcUri::from("mxc://lattice.test/avatar"));
-    state.on_event(&Event::Rooms(RoomsEvt::RoomSettings {
-        request: read,
-        settings: fresh,
-    }));
+    state.on_event(
+        &Event::Rooms(RoomsEvt::RoomSettings {
+            request: read,
+            settings: fresh,
+        }),
+        &mut Vec::new(),
+    );
 
     let loaded = state.settings.loaded().expect("the settings are loaded");
     assert!(loaded.has_avatar);
@@ -161,7 +167,7 @@ fn save_name_is_optimistic_and_reverts_on_error() {
     };
     assert_eq!(name_of(&state), Some("Renamed"));
 
-    state.on_event(&failed(request));
+    state.on_event(&failed(request), &mut Vec::new());
 
     assert_eq!(name_of(&state), Some("Design review"));
     assert_eq!(state.name_draft, "Renamed", "the draft stays as typed");
@@ -266,12 +272,12 @@ fn two_changes_first_fails_keeps_second() {
         other => panic!("expected a name and a topic, got {other:?}"),
     };
 
-    state.on_event(&failed(name));
+    state.on_event(&failed(name), &mut Vec::new());
 
     assert_eq!(name_of(&state), Some("Design review"));
     assert_eq!(topic_of(&state), Some("Daily"));
 
-    state.on_event(&failed(topic));
+    state.on_event(&failed(topic), &mut Vec::new());
 
     assert_eq!(topic_of(&state), Some("Weekly"));
 }
@@ -294,10 +300,10 @@ fn two_names_first_fails_keeps_second() {
         other => panic!("expected two names, got {other:?}"),
     };
 
-    state.on_event(&failed(first));
+    state.on_event(&failed(first), &mut Vec::new());
     assert_eq!(name_of(&state), Some("Second"));
 
-    state.on_event(&failed(second));
+    state.on_event(&failed(second), &mut Vec::new());
     assert_eq!(name_of(&state), Some("Design review"));
 }
 
@@ -312,8 +318,11 @@ fn action_done_forgets_the_change() {
         other => panic!("expected SetRoomTopic, got {other:?}"),
     };
 
-    state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request }));
-    state.on_event(&failed(request));
+    state.on_event(
+        &Event::Rooms(RoomsEvt::ActionDone { request }),
+        &mut Vec::new(),
+    );
+    state.on_event(&failed(request), &mut Vec::new());
 
     assert_eq!(topic_of(&state), Some("Daily"));
     assert!(!state.failed);
@@ -448,7 +457,7 @@ fn alias_error_restores_the_addresses() {
         other => panic!("expected RemoveLocalAlias, got {other:?}"),
     };
 
-    state.on_event(&failed(request));
+    state.on_event(&failed(request), &mut Vec::new());
 
     assert_eq!(state.aliases.loaded().map(|a| a.local.len()), Some(1));
     assert_eq!(
@@ -474,7 +483,7 @@ fn alias_error_keeps_the_other_addresses_changes() {
         other => panic!("expected publish and remove, got {other:?}"),
     };
 
-    state.on_event(&failed(remove));
+    state.on_event(&failed(remove), &mut Vec::new());
 
     let shown = state.aliases.loaded();
     assert_eq!(
@@ -487,5 +496,75 @@ fn alias_error_keeps_the_other_addresses_changes() {
     assert_eq!(
         shown.map(|a| a.published.clone()),
         Some(vec!["#a:lattice.test".to_owned()])
+    );
+}
+
+#[test]
+fn removed_address_is_sent_in_full_and_the_list_is_read_again_once_answered() {
+    let mut state = loaded_with(None, aliases(&["#a:lattice.test", "#b:lattice.test"], None));
+    let mut out = Vec::new();
+    state.update(Message::RemoveAlias("#b:lattice.test".to_owned()), &mut out);
+    let request = match single(&out) {
+        Command::Rooms(RoomsCmd::RemoveLocalAlias { request, alias, .. }) => {
+            assert_eq!(alias, "#b:lattice.test");
+            *request
+        }
+        other => panic!("expected RemoveLocalAlias, got {other:?}"),
+    };
+
+    let mut after = Vec::new();
+    state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request }), &mut after);
+    let refresh = match single(&after) {
+        Command::Rooms(RoomsCmd::GetAliases { request, .. }) => *request,
+        other => panic!("expected GetAliases, got {other:?}"),
+    };
+    // The server answers with its own list, which the tab shows in place of the optimistic one.
+    state.on_event(
+        &Event::Rooms(RoomsEvt::Aliases {
+            request: refresh,
+            aliases: aliases(&["#a:lattice.test"], None),
+        }),
+        &mut Vec::new(),
+    );
+    assert_eq!(
+        state.aliases.loaded().map(|a| a.local.clone()),
+        Some(vec!["#a:lattice.test".to_owned()])
+    );
+}
+
+#[test]
+fn address_refresh_waits_until_no_other_address_change_is_in_flight() {
+    let mut state = loaded_with(None, aliases(&["#a:lattice.test", "#b:lattice.test"], None));
+    let mut out = Vec::new();
+    state.update(
+        Message::Publish("#a:lattice.test".to_owned(), true),
+        &mut out,
+    );
+    state.update(Message::RemoveAlias("#b:lattice.test".to_owned()), &mut out);
+    let (publish, remove) = match out.as_slice() {
+        [
+            Command::Rooms(RoomsCmd::SetAliasPublished {
+                request: publish, ..
+            }),
+            Command::Rooms(RoomsCmd::RemoveLocalAlias {
+                request: remove, ..
+            }),
+        ] => (*publish, *remove),
+        other => panic!("expected two address commands, got {other:?}"),
+    };
+
+    let mut after = Vec::new();
+    state.on_event(
+        &Event::Rooms(RoomsEvt::ActionDone { request: publish }),
+        &mut after,
+    );
+    assert!(after.is_empty(), "the remove still waits: {after:?}");
+    state.on_event(
+        &Event::Rooms(RoomsEvt::ActionDone { request: remove }),
+        &mut after,
+    );
+    assert!(
+        matches!(single(&after), Command::Rooms(RoomsCmd::GetAliases { .. })),
+        "{after:?}"
     );
 }

@@ -399,13 +399,13 @@ fn context_menu_unread_room_offers_mark_as_read() {
         ..room("!a:x")
     };
     let read = room("!b:x");
-    let unread_labels = labels(&context_menu::items(&unread, false).expect("a menu"));
+    let unread_labels = labels(&context_menu::items(&unread, false, None).expect("a menu"));
     assert!(
         unread_labels.contains(&"Mark as read".to_owned()),
         "{unread_labels:?}"
     );
     assert!(!unread_labels.contains(&"Mark as unread".to_owned()));
-    let read_labels = labels(&context_menu::items(&read, false).expect("a menu"));
+    let read_labels = labels(&context_menu::items(&read, false, None).expect("a menu"));
     assert!(
         read_labels.contains(&"Mark as unread".to_owned()),
         "{read_labels:?}"
@@ -430,7 +430,7 @@ fn favourite_toggle_queues_set_favourite() {
 
 #[test]
 fn context_menu_offers_settings() {
-    let labels = labels(&context_menu::items(&room("!a:x"), false).expect("a menu"));
+    let labels = labels(&context_menu::items(&room("!a:x"), false, None).expect("a menu"));
     let settings = labels
         .iter()
         .position(|label| label == "Settings")
@@ -451,6 +451,8 @@ fn report_action_emits_report_room() {
         RoomId::from("!a:x"),
         Point::new(10.0, 20.0),
     ));
+    // Opening the menu queues the read of the notification mode: not what these tests check.
+    let _ = state.take_outbox();
     let _task = state.update(Message::MenuAction(
         RoomId::from("!a:x"),
         RoomAction::Report,
@@ -473,6 +475,8 @@ fn settings_action_emits_open_settings() {
         RoomId::from("!a:x"),
         Point::new(10.0, 20.0),
     ));
+    // Opening the menu queues the read of the notification mode: not what these tests check.
+    let _ = state.take_outbox();
     let _task = state.update(Message::MenuAction(
         RoomId::from("!a:x"),
         RoomAction::Settings,
@@ -495,6 +499,8 @@ fn copy_link_action_emits_copy_link() {
         RoomId::from("!a:x"),
         Point::new(10.0, 20.0),
     ));
+    // Opening the menu queues the read of the notification mode: not what these tests check.
+    let _ = state.take_outbox();
     let _task = state.update(Message::MenuAction(
         RoomId::from("!a:x"),
         RoomAction::CopyLink,
@@ -517,6 +523,8 @@ fn leave_needs_confirmation() {
         RoomId::from("!a:x"),
         Point::new(10.0, 20.0),
     ));
+    // Opening the menu queues the read of the notification mode: not what these tests check.
+    let _ = state.take_outbox();
     let _task = state.update(Message::MenuAction(RoomId::from("!a:x"), RoomAction::Leave));
     assert!(state.take_outbox().is_empty());
     let _task = state.update(Message::ConfirmLeave);
@@ -542,7 +550,7 @@ fn invite_row_has_no_context_menu() {
         membership: Membership::Invited,
         ..room("!i:x")
     };
-    assert!(context_menu::items(&invite, false).is_none());
+    assert!(context_menu::items(&invite, false, None).is_none());
     let mut state = State::default();
     let _task = state.on_diff(ListDiff::Reset(vec![invite]));
     let _task = state.update(Message::OpenMenu(
@@ -559,7 +567,7 @@ fn only_joined_rooms_have_a_context_menu() {
         membership,
         ..room("!m:x")
     };
-    assert!(context_menu::items(&with_membership(Membership::Joined), false).is_some());
+    assert!(context_menu::items(&with_membership(Membership::Joined), false, None).is_some());
     for membership in [
         Membership::Invited,
         Membership::Knocked,
@@ -568,7 +576,7 @@ fn only_joined_rooms_have_a_context_menu() {
     ] {
         let room = with_membership(membership);
         assert!(
-            context_menu::items(&room, false).is_none(),
+            context_menu::items(&room, false, None).is_none(),
             "{membership:?}"
         );
         assert!(!context_menu::offers_menu(&room), "{membership:?}");
@@ -807,13 +815,13 @@ fn room_list_menu_appends_extension_items_after_separator() {
         call: &call,
     };
     let target = room("!a:x");
-    let own = context_menu::items(&target, false)
+    let own = context_menu::items(&target, false, None)
         .map(context_menu::to_app)
         .unwrap_or_default();
     let mut expected = entry_labels(&own);
     expected.extend(["---".to_owned(), "Extra".to_owned()]);
     assert_eq!(
-        entry_labels(&menu_entries(&target, false, &ext, &ctx)),
+        entry_labels(&menu_entries(&target, false, None, &ext, &ctx)),
         expected
     );
 }
@@ -828,10 +836,10 @@ fn room_list_menu_without_extension_items_has_no_separator() {
         call: &call,
     };
     let target = room("!a:x");
-    let own = context_menu::items(&target, false)
+    let own = context_menu::items(&target, false, None)
         .map(context_menu::to_app)
         .unwrap_or_default();
-    let entries = menu_entries(&target, false, &ext, &ctx);
+    let entries = menu_entries(&target, false, None, &ext, &ctx);
     assert_eq!(entry_labels(&entries), entry_labels(&own));
     assert!(!matches!(entries.last(), Some(Item::Separator)));
 }
@@ -839,10 +847,10 @@ fn room_list_menu_without_extension_items_has_no_separator() {
 #[test]
 fn developer_tools_entry_is_listed_only_in_developer_mode() {
     let target = room("!a:x");
-    let off = labels(&context_menu::items(&target, false).expect("a menu"));
+    let off = labels(&context_menu::items(&target, false, None).expect("a menu"));
     assert!(!off.contains(&"Developer tools".to_owned()), "{off:?}");
 
-    let on = labels(&context_menu::items(&target, true).expect("a menu"));
+    let on = labels(&context_menu::items(&target, true, None).expect("a menu"));
     assert!(on.contains(&"Developer tools".to_owned()), "{on:?}");
     assert_eq!(on.last().map(String::as_str), Some("Leave"));
 
@@ -973,7 +981,7 @@ fn only_command(state: &mut State) -> Command {
 
 #[test]
 fn context_menu_offers_add_and_move_to_space() {
-    let labels = labels(&context_menu::items(&room("!a:x"), false).expect("a menu"));
+    let labels = labels(&context_menu::items(&room("!a:x"), false, None).expect("a menu"));
     assert!(labels.contains(&t!("w16-space-menu-add")), "{labels:?}");
     assert!(labels.contains(&t!("w16-space-menu-move")), "{labels:?}");
 }
@@ -1066,4 +1074,89 @@ fn space_picker_failure_keeps_it_open_and_success_closes_it() {
     };
     state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request }));
     assert!(state.space_picker.is_none());
+}
+
+/// The labels of the entries that carry a check mark.
+fn checked_labels(menu: &Menu<Message>) -> Vec<String> {
+    menu.items()
+        .iter()
+        .filter_map(|item| match item {
+            Item::Action {
+                label,
+                icon: Some(crate::widgets::icon::Icon::Check),
+                ..
+            } => Some(label.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn context_menu_lists_the_notification_modes_with_the_one_in_effect_checked() {
+    let labels = labels(
+        &context_menu::items(&room("!a:x"), false, Some(NotifyMode::MentionsOnly)).expect("a menu"),
+    );
+    for label in [
+        "Match default setting",
+        "All messages",
+        "@mentions & keywords",
+        "Off",
+    ] {
+        assert!(labels.contains(&label.to_owned()), "{labels:?}");
+    }
+    let menu =
+        context_menu::items(&room("!a:x"), false, Some(NotifyMode::MentionsOnly)).expect("a menu");
+    assert_eq!(checked_labels(&menu), ["@mentions & keywords"]);
+    let unknown = context_menu::items(&room("!a:x"), false, None).expect("a menu");
+    assert!(checked_labels(&unknown).is_empty());
+}
+
+#[test]
+fn opening_the_menu_asks_for_the_room_notification_mode() {
+    let mut state = with_rooms(&["!a:x"]);
+    let _task = state.update(Message::OpenMenu(RoomId::from("!a:x"), Point::ORIGIN));
+    let outbox = state.take_outbox();
+    let request = match outbox.as_slice() {
+        [Command::Rooms(RoomsCmd::GetRoomNotificationMode { request, room })]
+            if room.as_str() == "!a:x" =>
+        {
+            *request
+        }
+        other => panic!("expected a mode request, got {other:?}"),
+    };
+    state.on_event(&Event::Rooms(RoomsEvt::RoomNotificationMode {
+        request,
+        mode: NotifyMode::AllMessages,
+    }));
+    assert_eq!(
+        state.menu_notify.as_ref().and_then(|menu| menu.mode),
+        Some(NotifyMode::AllMessages)
+    );
+}
+
+#[test]
+fn stale_notification_mode_answer_is_ignored() {
+    let mut state = with_rooms(&["!a:x"]);
+    let _task = state.update(Message::OpenMenu(RoomId::from("!a:x"), Point::ORIGIN));
+    state.take_outbox();
+    state.on_event(&Event::Rooms(RoomsEvt::RoomNotificationMode {
+        request: RequestId::next(),
+        mode: NotifyMode::Mute,
+    }));
+    assert_eq!(state.menu_notify.as_ref().and_then(|menu| menu.mode), None);
+}
+
+#[test]
+fn notification_entry_queues_set_room_notification_mode() {
+    let mut state = with_rooms(&["!a:x"]);
+    let _task = state.update(Message::MenuAction(
+        RoomId::from("!a:x"),
+        RoomAction::SetNotifications(NotifyMode::Mute),
+    ));
+    let outbox = state.take_outbox();
+    assert!(matches!(
+        outbox.as_slice(),
+        [Command::Rooms(RoomsCmd::SetRoomNotificationMode { room, mode: NotifyMode::Mute, .. })]
+            if room.as_str() == "!a:x"
+    ));
 }

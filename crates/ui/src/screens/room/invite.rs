@@ -28,6 +28,11 @@ const INVITER_AVATAR_SIZE: f32 = 32.0;
 /// Side of the spinner while the invite loads, in logical pixels.
 const SPINNER_SIZE: f32 = 16.0;
 
+/// The Forget button of a left or banned room. Disabled while another request is in flight.
+fn forget_button<'a>(busy: bool) -> Element<'a, Message> {
+    button::secondary(&t!("w6-room-forget"), (!busy).then_some(Message::Forget)).into()
+}
+
 /// Messages of the screen: the buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Message {
@@ -37,6 +42,8 @@ pub enum Message {
     Decline,
     /// Join the room (left rooms).
     Join,
+    /// Forget the room (left or banned rooms): it leaves our list and the core drops its state.
+    Forget,
 }
 
 /// What the screen knows: the invite preview and the requests in flight.
@@ -56,6 +63,10 @@ pub struct State {
     declined: bool,
     /// The action in flight is a decline.
     action_declines: bool,
+    /// The action in flight is a forget.
+    action_forgets: bool,
+    /// A forget sent from this screen was answered: the room is gone from our list.
+    forgotten: bool,
     /// Who removed us from the room (a kick or a ban), once answered; `None` when we left.
     removal: Option<Removal>,
     /// The removal request in flight.
@@ -66,6 +77,11 @@ impl State {
     /// Whether a decline sent from this screen succeeded.
     pub fn declined(&self) -> bool {
         self.declined
+    }
+
+    /// Whether a forget sent from this screen succeeded: the open room must close.
+    pub fn forgotten(&self) -> bool {
+        self.forgotten
     }
 
     /// Forgets the preview and the requests: the room view opened another room.
@@ -97,6 +113,7 @@ impl State {
             (message, room.membership),
             (Message::Accept | Message::Decline, Membership::Invited)
                 | (Message::Join, Membership::Left)
+                | (Message::Forget, Membership::Left | Membership::Banned)
         );
         if self.action_request.is_some() || !applies {
             return None;
@@ -118,9 +135,14 @@ impl State {
                 target: room.id.as_str().to_owned(),
                 via: via(&room.id),
             },
+            Message::Forget => RoomsCmd::Forget {
+                request,
+                room: room_id,
+            },
         };
         self.action_request = Some(request);
         self.action_declines = matches!(message, Message::Decline);
+        self.action_forgets = matches!(message, Message::Forget);
         self.action_failed = false;
         Some(Command::Rooms(command))
     }
@@ -140,6 +162,7 @@ impl State {
             {
                 self.action_request = None;
                 self.declined = self.action_declines;
+                self.forgotten = self.action_forgets;
             }
             Event::Rooms(RoomsEvt::Removal {
                 request, removal, ..
@@ -226,7 +249,8 @@ pub fn view<'a>(room: &'a RoomSummary, state: &'a State) -> Element<'a, Message>
                 }
             }
             let join = button::primary(&t!("w6-room-join"), (!busy).then_some(Message::Join));
-            content = content.push(join);
+            let forget = forget_button(busy);
+            content = content.push(Row::new().spacing(tokens.space.x2).push(join).push(forget));
         }
         Membership::Knocked => {
             content = content.push(note(&t!("w6-room-requested")));
@@ -247,6 +271,7 @@ pub fn view<'a>(room: &'a RoomSummary, state: &'a State) -> Element<'a, Message>
                     reason = reason.as_str()
                 )));
             }
+            content = content.push(forget_button(busy));
         }
         Membership::Joined => {}
     }
@@ -443,6 +468,48 @@ mod tests {
             Some(Command::Rooms(RoomsCmd::JoinRoom { target, via, .. }))
                 if target == "!room:example.org" && via == ["example.org"]
         ));
+    }
+
+    #[test]
+    fn forget_is_sent_for_a_left_or_banned_room() {
+        for membership in [Membership::Left, Membership::Banned] {
+            let mut state = State::default();
+            let command = state.command(Message::Forget, &room_with(membership));
+            assert!(matches!(
+                command,
+                Some(Command::Rooms(RoomsCmd::Forget { room, .. }))
+                    if room == RoomId::from("!room:example.org")
+            ));
+        }
+    }
+
+    #[test]
+    fn forget_is_refused_for_a_joined_or_invited_room() {
+        let mut state = State::default();
+        assert!(
+            state
+                .command(Message::Forget, &room_with(Membership::Joined))
+                .is_none()
+        );
+        assert!(
+            state
+                .command(Message::Forget, &room_with(Membership::Invited))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn forget_answer_marks_the_room_forgotten() {
+        let mut state = State::default();
+        let Some(Command::Rooms(RoomsCmd::Forget { request, .. })) =
+            state.command(Message::Forget, &room_with(Membership::Left))
+        else {
+            panic!("expected a forget command");
+        };
+        assert!(!state.forgotten());
+        state.on_event(&Event::Rooms(RoomsEvt::ActionDone { request }));
+        assert!(state.forgotten());
+        assert!(!state.declined());
     }
 
     #[test]
