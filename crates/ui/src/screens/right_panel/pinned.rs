@@ -16,6 +16,7 @@ use crate::theme;
 use crate::widgets::button;
 use crate::widgets::error_text::error_text;
 use crate::widgets::icon::{self, Icon};
+use crate::widgets::rich_text::emoji;
 use crate::widgets::time::{ClockFormat, local_zone, timeline_time};
 use crate::widgets::tooltip::Position;
 use crate::widgets::virtual_list::{self, State as ListState};
@@ -287,10 +288,10 @@ fn row_view<'a>(event: &'a PinnedEvent, members: &'a [Member]) -> Element<'a, Me
     );
 
     let mut details = column![
-        text(sender)
+        emoji::text(&sender)
             .size(tokens.font.size_body_md)
             .color(colors.text_primary),
-        text(body)
+        emoji::text(&body)
             .size(tokens.font.size_body_sm)
             .color(colors.text_secondary),
     ]

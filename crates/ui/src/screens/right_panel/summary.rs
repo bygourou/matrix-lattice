@@ -15,6 +15,7 @@ use crate::theme::{self, fonts};
 use crate::widgets::avatar::Avatar;
 use crate::widgets::ellipsis::ellipsis;
 use crate::widgets::icon::{self, Icon};
+use crate::widgets::rich_text::emoji;
 use crate::widgets::{menu, motion, scroll, separator};
 
 /// Side of the room avatar, in logical pixels.
@@ -80,7 +81,7 @@ pub fn view<'a>(
         .filter(|topic| !topic.trim().is_empty())
     {
         content = content.push(
-            text(shown_topic(topic))
+            emoji::text(&shown_topic(topic))
                 .size(tokens.font.size_body_sm)
                 .color(colors.text_secondary),
         );

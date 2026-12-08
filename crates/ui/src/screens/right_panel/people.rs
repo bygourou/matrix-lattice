@@ -161,6 +161,7 @@ fn member_row(member: &Member) -> Element<'_, Message> {
         .view();
     let mut names = column![
         ellipsis(streamer::name(name).into_owned())
+            .emoji()
             .size(tokens.font.size_body_md)
             .color(colors.text_primary),
     ];
