@@ -138,6 +138,13 @@ impl<T> State<T> {
         self.timeline.anchor
     }
 
+    /// Whether the viewport shows the bottom of the list, by its offset: the anchor can lag a
+    /// layout change (a short list that fits), the offset does not. Always true in plain mode.
+    pub fn at_bottom(&self) -> bool {
+        self.mode != Mode::Timeline
+            || self.offset >= self.bottom_offset() - timeline::STICK_THRESHOLD
+    }
+
     /// The generation: bumped by every diff, and different for each list built.
     pub fn generation(&self) -> u64 {
         self.generation
