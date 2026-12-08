@@ -14,6 +14,7 @@ use matrix_sdk::room::RoomMember;
 use matrix_sdk::ruma::api::client::membership::invite_user::v3::{
     InvitationRecipient, InviteUserId, Request as InviteRequest,
 };
+use matrix_sdk::ruma::events::direct::DirectEventContent;
 use matrix_sdk::ruma::events::room::member::MembershipState;
 use matrix_sdk::ruma::events::room::power_levels::UserPowerLevel;
 use matrix_sdk::ruma::serde::Raw;
@@ -440,9 +441,55 @@ async fn set_nick(room: &RoomId, name: Option<String>, ctx: &CoreCtx) -> Result<
 
 async fn set_direct_flag(room: &RoomId, is_direct: bool, ctx: &CoreCtx) -> Result<(), RoomsError> {
     let room = find_room(room, ctx)?;
-    room.set_is_direct(is_direct)
+    if !is_direct {
+        return room
+            .set_is_direct(false)
+            .await
+            .map_err(RoomsError::from_sdk);
+    }
+    mark_direct(&room).await
+}
+
+/// Marks a room in `m.direct`, keyed by each other active member. The SDK's `set_is_direct` keys
+/// the room by other members only, so a room with nobody else would stay unmarked: such a room is
+/// keyed by the user's own id instead, so the mark still lands in `m.direct`.
+async fn mark_direct(room: &Room) -> Result<(), RoomsError> {
+    let client = room.client();
+    let mut content = client
+        .account()
+        .account_data::<DirectEventContent>()
         .await
-        .map_err(RoomsError::from_sdk)
+        .map_err(RoomsError::from_sdk)?
+        .map(|raw| raw.deserialize())
+        .transpose()
+        .map_err(|err| RoomsError::Sdk(err.to_string()))?
+        .unwrap_or_default();
+    let own: OwnedUserId = room.own_user_id().to_owned();
+    let members = room
+        .members(RoomMemberships::ACTIVE)
+        .await
+        .map_err(RoomsError::from_sdk)?;
+    let mut targets: Vec<OwnedUserId> = members
+        .iter()
+        .map(|member| member.user_id().to_owned())
+        .filter(|user| *user != own)
+        .collect();
+    if targets.is_empty() {
+        targets.push(own);
+    }
+    let room_id: OwnedRoomId = room.room_id().to_owned();
+    for user in &targets {
+        let entry = content.entry((&**user).into()).or_default();
+        if !entry.contains(&room_id) {
+            entry.push(room_id.clone());
+        }
+    }
+    client
+        .account()
+        .set_account_data(content)
+        .await
+        .map_err(RoomsError::from_sdk)?;
+    Ok(())
 }
 
 async fn moderate_user(

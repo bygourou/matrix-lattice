@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use eyeball_im::VectorDiff;
 use futures_util::StreamExt;
+use matrix_sdk::event_handler::EventHandlerHandle;
 use matrix_sdk::ruma::events::room::message::Relation;
 use matrix_sdk::ruma::events::{
-    AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
+    AnyGlobalAccountDataEvent, AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
 };
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::{Client, Room, RoomDisplayName, RoomState};
@@ -94,6 +95,9 @@ async fn produce(
     let mut notable = client.room_info_notable_update_receiver();
     // Subscribed before reading the space children, so no space update gets lost either.
     let mut room_updates = client.subscribe_to_all_room_updates();
+    // A DM flag is global account data, so no room update carries it: it re-reads the filter.
+    let direct_changed = Arc::new(Notify::new());
+    let _direct_watch = DirectWatch::attach(&client, Arc::clone(&direct_changed));
 
     // Empty initial list until the first real reset.
     if sink.reset(Vec::new()).await == SinkState::Closed {
@@ -224,6 +228,11 @@ async fn produce(
                     applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden);
                 }
             }
+            _ = direct_changed.notified() => {
+                // Every row is read again, so a room that became or stopped being a DM moves
+                // between People and Rooms.
+                applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden);
+            }
             _ = more_rooms.notified() => controller.add_one_page(),
             changed = sync_rx.changed() => {
                 // Stop+Start can coalesce into one change: only the service in use keeps
@@ -252,6 +261,39 @@ async fn produce(
             if !send_sorted(&mut sink, &snapshot, &unnamed, sort, &mut sent).await {
                 return;
             }
+        }
+    }
+}
+
+/// The `m.direct` handler of the room list: it wakes the producer when the DM rooms change in
+/// sync. Dropping it removes the handler.
+struct DirectWatch {
+    client: Client,
+    handle: Option<EventHandlerHandle>,
+}
+
+impl DirectWatch {
+    fn attach(client: &Client, changed: Arc<Notify>) -> Self {
+        let handle = client.add_event_handler(move |raw: Raw<AnyGlobalAccountDataEvent>| {
+            let changed = Arc::clone(&changed);
+            async move {
+                let kind = raw.get_field::<String>("type").ok().flatten();
+                if kind.as_deref() == Some("m.direct") {
+                    changed.notify_one();
+                }
+            }
+        });
+        Self {
+            client: client.clone(),
+            handle: Some(handle),
+        }
+    }
+}
+
+impl Drop for DirectWatch {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            self.client.remove_event_handler(handle);
         }
     }
 }
