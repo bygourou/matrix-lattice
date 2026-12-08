@@ -20,6 +20,7 @@ impl App {
                 &self.extensions,
                 &ctx,
                 self.composer.view(&self.extensions, &ctx),
+                self.composer.popup_open(),
                 self.open_call_view(),
             )
         };
@@ -316,6 +317,7 @@ impl App {
                     &self.extensions,
                     &ctx,
                     self.composer.view(&self.extensions, &ctx),
+                    self.composer.popup_open(),
                     self.open_call_view(),
                 )
             }

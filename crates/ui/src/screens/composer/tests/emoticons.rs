@@ -477,3 +477,14 @@ fn edit_of_an_emote_prefills_me() {
     let _ = state.edit(&emote);
     assert_eq!(state.editor.text(), "/me waves");
 }
+
+#[test]
+fn emoji_picker_counts_as_an_open_popup() {
+    let mut state = State::default();
+    state.set_room(Some(room()));
+    assert!(!state.popup_open());
+    let _ = state.update(Message::TogglePicker);
+    assert!(state.popup_open());
+    let _ = state.update(Message::TogglePicker);
+    assert!(!state.popup_open());
+}

@@ -27,6 +27,13 @@ pub(super) fn is_superseded(kind: &ErrorKind) -> bool {
     matches!(kind, ErrorKind::Other(message) if message.contains("superseded"))
 }
 
+/// Whether the hover bar of a row is left off while a popup is open over the timeline. The bar
+/// and its tooltips would draw over the popup, so the rows behind it get none; the row whose
+/// reaction picker is open keeps its bar, since the picker hangs from it.
+pub(super) fn bar_covered(popup_open: bool, picker_on_row: bool) -> bool {
+    popup_open && !picker_on_row
+}
+
 /// Whether `item` is the event the last jump landed on.
 pub(super) fn is_highlighted(item: &TimelineItem, highlighted: Option<&EventId>) -> bool {
     match (&item.kind, highlighted) {
@@ -196,10 +203,13 @@ impl State {
         room: &'a RoomSummary,
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
+        composer_popup: bool,
     ) -> Element<'a, app::Message> {
         let tokens = theme::active();
         let extras = ctx.extras;
         let call = ctx.call;
+        // A popup over the timeline: the composer's, or the GIF picker of this room's composer.
+        let popup_open = composer_popup || extras.gif_picker_open_for(&room.id, None);
         let tile_state = &self.tiles;
         let tile_actions = &self.actions;
         let highlighted = self.highlighted.as_ref();
@@ -224,6 +234,9 @@ impl State {
                             emoji_picker::view(picker, &images)
                                 .map(|message| app::Message::Room(Message::ReactionPicker(message)))
                         });
+                    if bar_covered(popup_open, picker.is_some()) {
+                        return tile;
+                    }
                     tile_actions.decorate_with_picker(&room.id, event, tile, ext, &ctx, picker)
                 }
                 TimelineItemKind::Virtual(_) => tile,

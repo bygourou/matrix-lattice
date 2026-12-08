@@ -9,6 +9,7 @@ mod intents;
 mod jumps;
 mod lifecycle;
 mod picker;
+mod popups;
 
 use dates::*;
 use intents::*;
