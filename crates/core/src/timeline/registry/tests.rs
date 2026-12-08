@@ -2318,3 +2318,157 @@ async fn redacted_event_without_a_remembered_thread_stays_in_the_main_timeline()
         vec![(EventKey::Remote(EventId::from("$reply:localhost")), true)]
     );
 }
+
+/// A redaction of `target` that a sync delivers, sent by its author.
+fn redaction_of(target: &str) -> Value {
+    json!({
+        "type": "m.room.redaction",
+        "event_id": "$redaction-of-reply:localhost",
+        "sender": "@alice:localhost",
+        "origin_server_ts": 1_700_000_000_500u64,
+        "redacts": target,
+        "content": { "redacts": target },
+    })
+}
+
+/// Applies the diffs of `stream` to `list` for a short while: the list shows what the SDK sends
+/// after the sync. Returns how many diffs arrived.
+async fn drain(stream: &mut ListStream<TimelineItem>, list: &mut Vec<TimelineItem>) -> usize {
+    let mut count = 0;
+    let _ = tokio::time::timeout(Duration::from_millis(500), async {
+        while let Some(diff) = stream.next().await {
+            diff.apply(list).expect("diff applies to the list");
+            count += 1;
+        }
+    })
+    .await;
+    count
+}
+
+/// A reply redacted while its thread is open stays in the thread as a placeholder.
+#[tokio::test]
+async fn redacted_thread_reply_stays_in_the_open_thread() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    mount_thread(&server, text(ROOT, "root"), vec![]).await;
+    let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+    subscribe(
+        &reg,
+        ListSubscription::new(
+            ListKey::Thread {
+                room: room.clone(),
+                root: EventId::from(ROOT),
+            },
+            sink,
+        ),
+        &ctx,
+    )
+    .await;
+    let ListDiff::Reset(mut list) = next_diff(&mut stream).await else {
+        panic!("expected a snapshot");
+    };
+    sync_once_scoped(
+        &server,
+        &client,
+        json!([
+            text(ROOT, "root"),
+            thread_reply("$a:localhost", ROOT, "first"),
+            thread_reply("$b:localhost", ROOT, "second")
+        ]),
+    )
+    .await;
+    drain(&mut stream, &mut list).await;
+    assert_eq!(
+        event_keys(&list).len(),
+        3,
+        "root and both replies are in the thread"
+    );
+
+    sync_once_scoped(&server, &client, json!([redaction_of("$b:localhost")])).await;
+    assert!(
+        drain(&mut stream, &mut list).await > 0,
+        "the redaction reaches the thread"
+    );
+
+    assert_eq!(
+        keys_and_redacted(&list),
+        vec![
+            (EventKey::Remote(EventId::from(ROOT)), false),
+            (EventKey::Remote(EventId::from("$a:localhost")), false),
+            (EventKey::Remote(EventId::from("$b:localhost")), true),
+        ],
+        "the redacted reply stays in the thread"
+    );
+}
+
+/// A reply loaded from history, then redacted, stays in the thread as a placeholder.
+#[tokio::test]
+async fn redacted_reply_loaded_from_history_stays_in_the_thread() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, mut rx) = context(&client);
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    mount_thread(
+        &server,
+        text(ROOT, "root"),
+        vec![
+            thread_reply("$a:localhost", ROOT, "first"),
+            thread_reply("$b:localhost", ROOT, "second"),
+        ],
+    )
+    .await;
+    let request = RequestId::next();
+    paginate_thread(&reg, request, room.clone(), EventId::from(ROOT), 20, &ctx).await;
+    await_event(&mut rx, TIMEOUT, |evt| {
+        matches!(evt, Event::Timeline(TimelineEvt::Paginated { request: got, .. }) if *got == request)
+            || matches!(evt, Event::Error { request: Some(got), .. } if *got == request)
+    })
+    .await;
+    let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+    subscribe(
+        &reg,
+        ListSubscription::new(
+            ListKey::Thread {
+                room: room.clone(),
+                root: EventId::from(ROOT),
+            },
+            sink,
+        ),
+        &ctx,
+    )
+    .await;
+    let ListDiff::Reset(mut list) = next_diff(&mut stream).await else {
+        panic!("expected a snapshot");
+    };
+    fill_until(&mut stream, &mut list, 3).await;
+    assert_eq!(
+        event_keys(&list).len(),
+        3,
+        "the history replies are in the thread"
+    );
+    let before = keys_and_redacted(&list);
+
+    sync_once_scoped(&server, &client, json!([redaction_of("$b:localhost")])).await;
+    assert!(
+        drain(&mut stream, &mut list).await > 0,
+        "the redaction reaches the thread"
+    );
+
+    // The reply keeps its place in the thread: only its content changes.
+    let redacted_b: Vec<(EventKey, bool)> = before
+        .into_iter()
+        .map(|(key, redacted)| {
+            (
+                key.clone(),
+                redacted || key == EventKey::Remote(EventId::from("$b:localhost")),
+            )
+        })
+        .collect();
+    assert_eq!(
+        keys_and_redacted(&list),
+        redacted_b,
+        "the redacted history reply stays in the thread, in its place"
+    );
+}
