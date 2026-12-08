@@ -346,6 +346,18 @@ impl Text {
     }
 }
 
+#[cfg(test)]
+impl Text {
+    /// The runs of the text with the font each is drawn in, as the element of `From<Text>` splits
+    /// them (an emoji in the emoji font, the rest in the widget's font).
+    pub(crate) fn drawn_runs(&self) -> Vec<(String, Option<Font>)> {
+        runs(&self.content, None)
+            .into_iter()
+            .map(|(run, font)| (run.to_owned(), font))
+            .collect()
+    }
+}
+
 impl<'a, M: 'a> From<Text> for Element<'a, M> {
     fn from(text: Text) -> Self {
         let Text {

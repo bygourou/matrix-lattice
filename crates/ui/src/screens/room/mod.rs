@@ -32,7 +32,7 @@ use lattice_core::api::media::MediaRef;
 use lattice_core::api::rooms::{Membership, RoomSummary};
 use lattice_core::api::timeline::{
     EventItem, EventKey, ImagePack, SendState, StateChange, TimelineCmd, TimelineContent,
-    TimelineEvt, TimelineItem, TimelineItemKind, VirtualItem,
+    TimelineEvt, TimelineItem, TimelineItemId, TimelineItemKind, VirtualItem,
 };
 use lattice_core::api::{
     Command, ErrorKind, Event, EventId, ListDiff, RequestId, RoomId, RoomsCmd, RoomsEvt, UserId,
@@ -175,6 +175,12 @@ pub struct State {
     first_unread: Option<EventId>,
     /// Index of `first_unread` in the list, computed when the timeline changes.
     first_unread_index: Option<usize>,
+    /// The read marker of the room as it was when it was opened with unread messages, for the
+    /// "New messages" divider. Unlike `first_unread` it is kept until the room is left, so the
+    /// divider stays while the user reads.
+    divider_after: Option<EventId>,
+    /// The item the divider is drawn above, computed when the timeline changes.
+    divider: Option<TimelineItemId>,
     /// The reaction picker of a message, while it is open: the message reacted to, and the
     /// picker (see [`State::open_reaction_picker`]).
     reaction_picker: Option<(actions::Target, emoji_picker::State)>,
@@ -241,6 +247,8 @@ impl Default for State {
             unread_request: None,
             first_unread: None,
             first_unread_index: None,
+            divider_after: None,
+            divider: None,
             reaction_picker: None,
             packs_request: None,
             names_request: None,

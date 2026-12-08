@@ -468,13 +468,15 @@ pub fn context_menu<'a, M: Clone + 'a>(
     on_open: impl Fn(Point) -> M + 'a,
     on_close: M,
 ) -> Element<'a, M> {
+    // The list's own limit, as a menu button's: a fitted list grows to the window's height.
+    let max = items.max_size();
     Element::new(Popover {
         base: content.into(),
         list: list_or_space(state.is_open(), items),
         open: state.open_at.map(Anchor::Point),
         dismiss: on_close,
         on_open: Some(Box::new(on_open)),
-        max: Some(MENU_SIZE),
+        max,
         align: Align::Start,
         close_on_release: true,
     })

@@ -130,6 +130,7 @@ impl State {
                 self.unread_request = None;
                 if self.current() == Some(room) {
                     self.first_unread = event.clone();
+                    self.divider_after = event.clone();
                     self.refresh_derived();
                 }
                 Task::none()

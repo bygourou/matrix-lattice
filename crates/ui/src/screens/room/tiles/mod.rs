@@ -665,6 +665,14 @@ fn plain_body<'a>(event: &EventItem, tokens: &Tokens) -> Element<'a, Message> {
         .into()
 }
 
+/// The "New messages" divider. The room draws it above the first unread message, the thread
+/// view where its read marker is.
+pub(super) fn read_marker_divider<'a>(tokens: &Tokens) -> Element<'a, app::Message> {
+    container(separator::with_label(t!("w6-tile-read-marker")))
+        .padding(tokens.space.x1)
+        .into()
+}
+
 /// The row of a timeline separator: a day, the read marker or the beginning of the room.
 /// `open_day` is the day separator whose jump menu is open, if any.
 fn virtual_row<'a>(
@@ -680,9 +688,7 @@ fn virtual_row<'a>(
             jumps,
             tokens,
         ),
-        VirtualItem::ReadMarker => container(separator::with_label(t!("w6-tile-read-marker")))
-            .padding(tokens.space.x1)
-            .into(),
+        VirtualItem::ReadMarker => read_marker_divider(tokens),
         VirtualItem::TimelineStart => notice::centred(t!("w6-tile-timeline-start"), tokens),
     }
 }
