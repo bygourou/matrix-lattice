@@ -108,6 +108,24 @@ async fn refill(timeline: &Timeline) {
     }
 }
 
+/// Loads the newest events of every joined room back from the server. The room list's previews
+/// come from the cached events, which the SDK cleared for the ignore change, so each room's
+/// newest page is loaded again. A room that cannot be loaded is logged and skipped.
+async fn refill_rooms(client: &Client) {
+    for room in client.joined_rooms() {
+        let (cache, _handles) = match room.event_cache().await {
+            Ok(opened) => opened,
+            Err(err) => {
+                tracing::warn!(error = %err, "room not reloaded after an ignore change");
+                continue;
+            }
+        };
+        if let Err(err) = cache.pagination().run_backwards_once(REFILL_EVENTS).await {
+            tracing::warn!(error = %err, "room history not reloaded after an ignore change");
+        }
+    }
+}
+
 /// Pages of history a rebuilt timeline loads back after the ignore list changed, and the events
 /// per page (see `refill`).
 const REFILL_STEPS: usize = 8;
@@ -674,10 +692,14 @@ impl Registry {
 
     /// Rebuilds the open timelines after the ignore list changed: all of them, not only the
     /// stale ones. The SDK has cleared its cached events for the change, so each rebuilt
-    /// timeline is refilled from the server first (see `refill`).
+    /// timeline is refilled from the server first (see `refill`). The other rooms are refilled
+    /// after them, for the room list's previews.
     async fn rebuild_all(&self, ctx: &CoreCtx) {
         let show_hidden = hidden_events_shown(ctx).await;
         self.rebuild_pass(ctx, show_hidden, true).await;
+        if let Some(client) = ctx.client() {
+            refill_rooms(&client).await;
+        }
     }
 
     /// Follows the ignore list of the client, across client changes, and rebuilds the open
