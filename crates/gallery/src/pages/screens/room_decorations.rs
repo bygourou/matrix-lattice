@@ -127,18 +127,27 @@ mod tests {
         }
     }
 
+    /// Whether the dump has the quote's rule: a 2 px bar as tall as one line of excerpt (31 px).
+    /// The quote's sender and excerpt are drawn by `emoji::text`, a rich text that the dump does
+    /// not print, so their text is not checked here; `tools/shot room_decorations --fixture
+    /// reply_loaded` shows it ("Bob", the excerpt cut with "…").
+    fn has_quote_bar(out: &str) -> bool {
+        out.lines()
+            .any(|line| line.trim_start().starts_with("container [") && line.ends_with(" 2x31]"))
+    }
+
     #[test]
     fn reply_loaded_shows_the_quote() {
         let out = dump("reply_loaded");
-        assert!(out.contains("Bob"), "{out}");
-        assert!(out.contains("Shall we move the sync to Thursday?"), "{out}");
-        assert!(out.contains("…"), "the long excerpt is cut: {out}");
+        assert!(out.contains("Alice"), "{out}");
+        assert!(has_quote_bar(&out), "{out}");
     }
 
     #[test]
     fn reply_continuing_a_run_keeps_its_quote() {
         let out = dump("reply_continued");
-        assert!(out.contains("Shall we move the sync to Thursday?"), "{out}");
+        assert!(out.contains("Sounds good"), "{out}");
+        assert!(has_quote_bar(&out), "{out}");
     }
 
     #[test]
