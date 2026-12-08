@@ -62,6 +62,9 @@ pub enum TimelineCmd {
         /// The custom emoji the text uses: each `:shortcode:` is sent as an image in the HTML
         /// body. Empty for a text without custom emoji.
         emoticons: Vec<Emoticon>,
+        /// Whether the text mentions the whole room (the composer's `@room` pill): sent as
+        /// `m.mentions.room`, so the room counts it as a mention.
+        mentions_room: bool,
     },
     /// Retries a failed send (also re-enables the send queue); answers [`TimelineEvt::Done`].
     RetrySend {

@@ -1,6 +1,7 @@
 //! Sending messages (W3.2a).
 
-use matrix_sdk::ruma::events::AnyMessageLikeEventContent;
+use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
+use matrix_sdk::ruma::events::{AnyMessageLikeEventContent, Mentions};
 use matrix_sdk_ui::timeline::Timeline;
 
 use crate::api::timeline::{Emoticon, TextFormat, TextKind, TimelineEvt};
@@ -17,6 +18,23 @@ pub(super) struct NewText {
     pub format: TextFormat,
     pub kind: TextKind,
     pub emoticons: Vec<Emoticon>,
+    pub mentions_room: bool,
+}
+
+/// The content of a queued text: [`compose::text_content`], with `m.mentions.room` set when the
+/// composer's `@room` pill is in the text.
+fn content_of(
+    body: &str,
+    format: TextFormat,
+    kind: TextKind,
+    emoticons: &[Emoticon],
+    mentions_room: bool,
+) -> RoomMessageEventContent {
+    let mut content = compose::text_content(body, format, kind, emoticons);
+    if mentions_room {
+        content.mentions.get_or_insert_with(Mentions::new).room = true;
+    }
+    content
 }
 
 /// Queues a text, emote or notice in `timeline`: the local echo appears at once, the
@@ -27,8 +45,9 @@ async fn send_text(
     format: TextFormat,
     kind: TextKind,
     emoticons: &[Emoticon],
+    mentions_room: bool,
 ) -> Result<(), TimelineError> {
-    let content = compose::text_content(body, format, kind, emoticons);
+    let content = content_of(body, format, kind, emoticons, mentions_room);
     timeline
         .send(AnyMessageLikeEventContent::RoomMessage(content))
         .await?;
@@ -44,6 +63,7 @@ pub(super) async fn handle(reg: &registry::Registry, text: NewText, ctx: &CoreCt
         format,
         kind,
         emoticons,
+        mentions_room,
     } = text;
     if body.trim().is_empty() {
         ctx.error(
@@ -62,7 +82,7 @@ pub(super) async fn handle(reg: &registry::Registry, text: NewText, ctx: &CoreCt
                     room: room.clone(),
                 }));
             }
-            send_text(&timeline, &body, format, kind, &emoticons).await
+            send_text(&timeline, &body, format, kind, &emoticons, mentions_room).await
         }
         Err(err) => Err(err),
     };
@@ -117,9 +137,16 @@ mod tests {
         let (_, diffs) = timeline.subscribe().await;
         let mut diffs = pin!(diffs);
 
-        send_text(&timeline, "hello", TextFormat::Plain, TextKind::Text, &[])
-            .await
-            .unwrap();
+        send_text(
+            &timeline,
+            "hello",
+            TextFormat::Plain,
+            TextKind::Text,
+            &[],
+            false,
+        )
+        .await
+        .unwrap();
 
         // The local echo reaches the timeline in the background: follow the diffs.
         let mut pending_seen = false;
@@ -139,6 +166,14 @@ mod tests {
         assert_eq!(sent.unwrap(), Some(event_id!("$sent:localhost").to_owned()));
     }
 
+    #[test]
+    fn room_mention_sets_m_mentions_room() {
+        let with = content_of("hi @room", TextFormat::Plain, TextKind::Text, &[], true);
+        assert!(with.mentions.is_some_and(|mentions| mentions.room));
+        let without = content_of("hi", TextFormat::Plain, TextKind::Text, &[], false);
+        assert!(without.mentions.is_none());
+    }
+
     #[tokio::test]
     async fn empty_body_is_rejected() {
         let dir = tempfile::tempdir().unwrap();
@@ -153,6 +188,7 @@ mod tests {
             format: TextFormat::Markdown,
             kind: TextKind::Text,
             emoticons: Vec::new(),
+            mentions_room: false,
         };
         handle(&registry::Registry::default(), text, &ctx).await;
 

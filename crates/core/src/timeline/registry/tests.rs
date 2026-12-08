@@ -1160,6 +1160,7 @@ async fn send_while_focused_returns_to_live_and_emits_event() {
             format: TextFormat::Plain,
             kind: TextKind::Text,
             emoticons: Vec::new(),
+            mentions_room: false,
         },
         &ctx,
     )
@@ -1441,6 +1442,7 @@ fn commands(room: &RoomId) -> Vec<(RequestId, TimelineCmd)> {
             format: TextFormat::Plain,
             kind: TextKind::Text,
             emoticons: Vec::new(),
+            mentions_room: false,
         },
     ));
     let (request, room2) = cmd(RequestId::next());

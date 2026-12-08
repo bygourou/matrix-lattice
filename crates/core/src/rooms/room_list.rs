@@ -510,7 +510,7 @@ pub(super) fn to_vm(room: &Room) -> RoomSummary {
         last_message: last_message(&room.latest_event()),
         timestamp_ms: room.latest_event_timestamp().map(|ts| u64::from(ts.0)),
         unread_count: unread_messages(room),
-        highlight_count: room.unread_notification_counts().highlight_count,
+        highlight_count: unread_mentions(room),
         marked_unread: room.is_marked_unread(),
         is_dm: room.is_dm(),
         is_encrypted: room.encryption_state().is_encrypted(),
@@ -533,8 +533,10 @@ pub(crate) fn unread_messages(room: &Room) -> u64 {
     }
 }
 
-/// Unread mentions of `room`, for the Mentions filter: the client-side count, else the server's
-/// highlight count (the mentions Element's badge counts), as `unread_messages` does for messages.
+/// Unread mentions of `room`, for the red badge and the Mentions filter, so both agree: the
+/// client-side count, else the server's highlight count (the mentions Element's badge counts), as
+/// `unread_messages` does for messages. The server's count may be wrong for an encrypted room (see
+/// plan/sdk-notes/notifications.md), so the client count comes first.
 pub(super) fn unread_mentions(room: &Room) -> u64 {
     match room.num_unread_mentions() {
         0 => room.unread_notification_counts().highlight_count,

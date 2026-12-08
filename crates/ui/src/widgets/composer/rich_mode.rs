@@ -118,6 +118,16 @@ impl State {
         self.rich.as_ref().and_then(|rich| rich.message_html())
     }
 
+    /// Whether the message mentions the room: the rich `@room` pill, or `@room` typed in the
+    /// text (plain or rich; see [`mentions_room_text`]). Like Element, the power to notify the
+    /// room is not checked here: the server decides what `m.mentions.room` is worth.
+    pub fn mentions_room(&self) -> bool {
+        match &self.rich {
+            Some(rich) => rich.mentions().has_at_room || mentions_room_text(&rich.plain_text()),
+            None => mentions_room_text(&self.text()),
+        }
+    }
+
     /// Rebuilds the model from `text` (normalised and cut already) and shows its display text.
     pub(super) fn reset_rich(&mut self, text: &str) {
         let old = self.text();
@@ -299,5 +309,53 @@ impl State {
             format: TextFormat::Html,
             attachments: self.attachments(),
         });
+    }
+}
+
+/// Whether `text` has `@room` as a word: at the start or after whitespace or an opening bracket
+/// or quote, and followed by the end, whitespace, or punctuation that does not join a word. So
+/// `@room!` and `@room.` count, while `@roomy`, `@room.org` and `a@room` do not.
+pub fn mentions_room_text(text: &str) -> bool {
+    const TOKEN: &str = "@room";
+    text.match_indices(TOKEN).any(|(at, _)| {
+        let before_ok = text[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| c.is_whitespace() || "([{\"'".contains(c));
+        let rest = &text[at + TOKEN.len()..];
+        let after_ok = match rest.chars().next() {
+            None => true,
+            Some(c) if c.is_whitespace() => true,
+            Some(c) if ".,!?;:)]}\"'".contains(c) => {
+                !rest[c.len_utf8()..].starts_with(char::is_alphanumeric)
+            }
+            Some(_) => false,
+        };
+        before_ok && after_ok
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mentions_room_text;
+
+    #[test]
+    fn at_room_word_is_matched() {
+        assert!(mentions_room_text("@room"));
+        assert!(mentions_room_text("hi @room"));
+        assert!(mentions_room_text("@room hello"));
+        assert!(mentions_room_text("hi @room!"));
+        assert!(mentions_room_text("(@room)"));
+        assert!(mentions_room_text("end @room."));
+    }
+
+    #[test]
+    fn at_room_inside_a_word_is_not_matched() {
+        assert!(!mentions_room_text(""));
+        assert!(!mentions_room_text("hi"));
+        assert!(!mentions_room_text("@roomy"));
+        assert!(!mentions_room_text("@room.org"));
+        assert!(!mentions_room_text("mail a@room"));
+        assert!(!mentions_room_text("@ROOM"));
     }
 }

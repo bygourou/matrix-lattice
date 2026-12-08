@@ -27,6 +27,7 @@ const UNREAD_DOT_SLOT: f32 = 8.0;
 pub fn view<'a>(
     notifications: &'a Paged<NotificationEntry>,
     mentions: bool,
+    rooms_unread: bool,
 ) -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
@@ -45,11 +46,17 @@ pub fn view<'a>(
                     .color(colors.text_secondary),
             );
         } else if notifications.loaded() && !notifications.failed() && !notifications.has_next() {
-            page = page.push(
-                column![
-                    text(t!("w11-notif-empty-heading"))
+            let heading = empty_heading(mentions, rooms_unread);
+            let mut empty = column![].spacing(tokens.space.x1);
+            if let Some(heading) = heading {
+                empty = empty.push(
+                    text(heading)
                         .size(tokens.font.size_body_md)
                         .color(colors.text_primary),
+                );
+            }
+            page = page.push(
+                empty.push(
                     text(if mentions {
                         t!("w11-notif-empty-mentions")
                     } else {
@@ -57,8 +64,7 @@ pub fn view<'a>(
                     })
                     .size(tokens.font.size_body_sm)
                     .color(colors.text_secondary),
-                ]
-                .spacing(tokens.space.x1),
+                ),
             );
         }
     } else {
@@ -89,6 +95,14 @@ pub fn view<'a>(
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+/// The heading of the empty page. "You're all caught up" is only true of the full list, and only
+/// when no room has an unread badge or a mention: the Mentions filter is empty when no highlight
+/// is on the server, and the server list says nothing about the rooms' badges, so neither gets
+/// the heading while a room is unread (`rooms_unread`).
+fn empty_heading(mentions: bool, rooms_unread: bool) -> Option<String> {
+    (!mentions && !rooms_unread).then(|| t!("w11-notif-empty-heading").to_string())
 }
 
 /// The filter chips: "All" and "Mentions" (the highlights only). The chip of the filter in use is
@@ -193,4 +207,25 @@ fn row_view<'a>(entry: &'a NotificationEntry, index: Option<usize>) -> Element<'
         button::content(details, index.map(Message::OpenNotification)),
         &label,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::empty_heading;
+
+    #[test]
+    fn mentions_empty_page_has_no_caught_up_heading() {
+        assert!(empty_heading(true, false).is_none());
+    }
+
+    #[test]
+    fn full_empty_page_keeps_caught_up_heading() {
+        assert!(empty_heading(false, false).is_some_and(|heading| !heading.is_empty()));
+    }
+
+    #[test]
+    fn unread_room_hides_caught_up_heading() {
+        assert!(empty_heading(false, true).is_none());
+        assert!(empty_heading(true, true).is_none());
+    }
 }

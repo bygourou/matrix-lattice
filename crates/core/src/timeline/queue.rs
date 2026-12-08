@@ -458,6 +458,7 @@ mod tests {
                 format: TextFormat::Plain,
                 kind: TextKind::Text,
                 emoticons: Vec::new(),
+                mentions_room: false,
             },
             &ctx,
         )
@@ -592,6 +593,7 @@ mod tests {
                 format: TextFormat::Plain,
                 kind: TextKind::Text,
                 emoticons: Vec::new(),
+                mentions_room: false,
             },
             &ctx,
         )
@@ -664,6 +666,7 @@ mod tests {
                 format: TextFormat::Plain,
                 kind: TextKind::Text,
                 emoticons: Vec::new(),
+                mentions_room: false,
             },
             &ctx,
         )
@@ -779,6 +782,7 @@ mod tests {
                 format: TextFormat::Plain,
                 kind: TextKind::Text,
                 emoticons: Vec::new(),
+                mentions_room: false,
             },
             &ctx,
         )
@@ -846,6 +850,7 @@ mod tests {
                     format: TextFormat::Plain,
                     kind: TextKind::Text,
                     emoticons: Vec::new(),
+                    mentions_room: false,
                 },
                 &ctx,
             )
@@ -934,6 +939,7 @@ mod tests {
                 format: TextFormat::Plain,
                 kind: TextKind::Text,
                 emoticons: Vec::new(),
+                mentions_room: false,
             },
             &ctx,
         )

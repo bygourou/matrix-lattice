@@ -30,6 +30,62 @@ fn backspace(state: &mut State) {
 }
 
 #[test]
+fn at_room_pill_sends_m_mentions_room() {
+    let mut state = open();
+    state.editor.set_rich_html("<p>@room hello</p>").unwrap();
+    send(&mut state);
+    let cmds = messages(&mut state);
+    let [TimelineCmd::SendText { mentions_room, .. }] = cmds.as_slice() else {
+        panic!("{cmds:?}");
+    };
+    assert!(*mentions_room, "{cmds:?}");
+}
+
+#[test]
+fn typed_at_room_in_plain_text_sets_mentions_room() {
+    let mut state = open();
+    type_text(&mut state, "hi @room");
+    send(&mut state);
+    let cmds = messages(&mut state);
+    let [
+        TimelineCmd::SendText {
+            mentions_room,
+            body,
+            ..
+        },
+    ] = cmds.as_slice()
+    else {
+        panic!("{cmds:?}");
+    };
+    assert_eq!(body, "hi @room");
+    assert!(*mentions_room, "{cmds:?}");
+}
+
+#[test]
+fn typed_at_room_in_rich_text_sets_mentions_room() {
+    let mut state = rich();
+    type_text(&mut state, "hi @room");
+    send(&mut state);
+    let cmds = messages(&mut state);
+    let [TimelineCmd::SendText { mentions_room, .. }] = cmds.as_slice() else {
+        panic!("{cmds:?}");
+    };
+    assert!(*mentions_room, "{cmds:?}");
+}
+
+#[test]
+fn at_room_inside_a_word_sends_no_mentions_room() {
+    let mut state = open();
+    type_text(&mut state, "mail a@room.org");
+    send(&mut state);
+    let cmds = messages(&mut state);
+    let [TimelineCmd::SendText { mentions_room, .. }] = cmds.as_slice() else {
+        panic!("{cmds:?}");
+    };
+    assert!(!*mentions_room, "{cmds:?}");
+}
+
+#[test]
 fn rich_pick_inserts_a_pill_and_sends_it_as_a_link() {
     let mut state = rich();
     pick_alice(&mut state, "hi @al");
