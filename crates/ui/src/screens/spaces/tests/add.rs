@@ -293,3 +293,21 @@ fn add_cancel_while_sending_is_ignored() {
             .is_some_and(|adding| adding.sending.len() == 1)
     );
 }
+
+#[test]
+fn add_existing_keeps_direct_messages_apart_from_rooms() {
+    let mut state = exploring();
+    let mut dm = room("!m:x", "Alice", false);
+    dm.is_dm = true;
+    state.open_add_existing(&[dm, room("!d:x", "Zeta", false)]);
+    let adding = state.adding.as_ref().expect("the picker is open");
+    let flags: Vec<(String, bool)> = adding
+        .candidates
+        .iter()
+        .map(|candidate| (candidate.name.clone(), candidate.is_dm))
+        .collect();
+    assert_eq!(
+        flags,
+        vec![("Alice".to_owned(), true), ("Zeta".to_owned(), false)]
+    );
+}

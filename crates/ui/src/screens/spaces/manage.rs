@@ -195,6 +195,7 @@ impl State {
         match create.step {
             Step::Access => create.step = Step::Details,
             Step::Details if create.details_valid() => create.step = Step::Rooms,
+            Step::Details if create.name.trim().is_empty() => create.name_missing = true,
             Step::Details | Step::Rooms => {}
         }
     }

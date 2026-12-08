@@ -29,6 +29,9 @@ pub(super) struct CreateSpace {
     pub(super) rooms: [String; ROOM_COUNT],
     /// Whether the last create failed: the form stays filled.
     pub(super) failed: bool,
+    /// Next was pressed on the details with no name: the name field shows why it is missing.
+    /// Cleared when the name is typed again.
+    pub(super) name_missing: bool,
 }
 
 /// How many first rooms the form offers.
@@ -49,6 +52,7 @@ impl Default for CreateSpace {
                 String::new(),
             ],
             failed: false,
+            name_missing: false,
         }
     }
 }
@@ -74,6 +78,8 @@ pub(super) struct Candidate {
     pub(super) label: String,
     /// The room is a space.
     pub(super) is_space: bool,
+    /// The room is a direct message: the picker lists them under their own heading.
+    pub(super) is_dm: bool,
 }
 
 /// The picker of the rooms to add to the explored space.

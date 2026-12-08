@@ -57,10 +57,12 @@ pub fn page() -> Page {
             "explore_failed_more",
             "explore_remove_failed",
             "explore_add_existing",
+            "explore_add_existing_dm",
             "explore_add_none",
             "explore_add_failed",
             "explore_no_power",
             "create_space_access",
+            "create_space_name_missing",
             "create_space_details_public",
             "create_space_rooms",
             "create_space_creating",
@@ -162,6 +164,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "explore_failed_more"
         | "explore_remove_failed"
         | "explore_add_existing"
+        | "explore_add_existing_dm"
         | "explore_add_none"
         | "explore_add_failed"
         | "explore_no_power" => {
@@ -211,6 +214,16 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                     let _ = state.update(Message::AddFilter("e".to_owned()));
                     let _ = state.update(Message::AddToggle(RoomId::from(fixtures::SYNC_ID)));
                 }
+                "explore_add_existing_dm" => {
+                    let mut rooms = fixtures::rooms();
+                    let mut dm = rooms[1].clone();
+                    dm.id = RoomId::from("!alice-dm:lattice.test");
+                    dm.name = "Alice".to_owned();
+                    dm.is_dm = true;
+                    dm.is_space = false;
+                    rooms.push(dm);
+                    state.open_add_existing(&rooms);
+                }
                 "explore_add_none" => {
                     state.open_add_existing(&fixtures::rooms());
                     let _ = state.update(Message::AddFilter("zzz".to_owned()));
@@ -232,6 +245,12 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                 }
                 _ => {}
             }
+        }
+        "create_space_name_missing" => {
+            let _ = state.update(Message::OpenCreateSpace);
+            let _ = state.update(Message::CreateNext);
+            // Next on the empty name: the field asks for one, the step stays.
+            let _ = state.update(Message::CreateNext);
         }
         "create_space_access"
         | "create_space_details_public"
@@ -528,7 +547,25 @@ mod tests {
         assert!(out.contains("Design sync"), "{out}");
         assert!(out.contains("Engineering"), "{out}");
         assert!(!out.contains("Lunch club"), "{out}");
-        assert!(!out.contains("Add existing room"), "{out}");
+        assert!(out.contains("Add existing rooms"), "{out}");
+        assert!(!out.contains("Explore rooms"), "{out}");
+    }
+
+    #[test]
+    fn explore_add_existing_lists_direct_messages_under_their_heading() {
+        let out = dump("explore_add_existing_dm");
+        let heading = out.find("Direct messages").expect("the DM heading");
+        let dm = out.find("Alice").expect("the DM row");
+        let room = out.find("Design sync").expect("a room row");
+        assert!(room < heading, "rooms come before the DM heading: {out}");
+        assert!(heading < dm, "the DM sits under its heading: {out}");
+    }
+
+    #[test]
+    fn create_space_name_missing_asks_for_a_name_and_keeps_the_step() {
+        let out = dump("create_space_name_missing");
+        assert!(out.contains("Please enter a name for the space"), "{out}");
+        assert!(!out.contains("Explore rooms"), "{out}");
     }
 
     #[test]

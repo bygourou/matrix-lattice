@@ -512,6 +512,7 @@ impl State {
                     room.name.clone()
                 },
                 is_space: room.is_space,
+                is_dm: room.is_dm,
             })
             .collect();
         candidates.sort_by(|a, b| {

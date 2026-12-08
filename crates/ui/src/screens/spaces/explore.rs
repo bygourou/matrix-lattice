@@ -49,8 +49,14 @@ pub fn view(state: &State) -> Element<'_, Message> {
             || explored.space.as_str().to_owned(),
             |space| space.name.clone(),
         );
+    // While the picker is open, its title is "Add existing rooms", not "Explore rooms".
+    let kicker = if state.adding.is_some() {
+        t!("w11-spaces-add-title")
+    } else {
+        t!("w6-spaces-explore-rooms")
+    };
     let title = column![
-        text(t!("w6-spaces-explore-rooms"))
+        text(kicker)
             .size(tokens.font.size_body_sm)
             .color(colors.text_secondary),
         ellipsis(shown_name(&name))
@@ -186,8 +192,20 @@ fn picker(adding: &AddExisting) -> Element<'_, Message> {
     if adding.shown.is_empty() {
         rows = rows.push(notice(t!("w11-spaces-add-none")));
     }
-    for candidate in adding.matching() {
+    // Rooms first, then the direct messages under their own heading (the order of the list is
+    // kept within each group).
+    for candidate in adding.matching().filter(|candidate| !candidate.is_dm) {
         rows = rows.push(candidate_row(adding, candidate, sending));
+    }
+    let mut dms = adding
+        .matching()
+        .filter(|candidate| candidate.is_dm)
+        .peekable();
+    if dms.peek().is_some() {
+        rows = rows.push(section_heading(t!("w11-spaces-add-dms")));
+        for candidate in dms {
+            rows = rows.push(candidate_row(adding, candidate, sending));
+        }
     }
 
     let mut content = Column::new()
@@ -265,13 +283,21 @@ fn access_step(create: &CreateSpace) -> Element<'_, Message> {
 fn details_step(create: &CreateSpace, sending: bool) -> Element<'_, Message> {
     let tokens = theme::active();
     let name_label = t!("w11-spaces-create-name");
-    let mut column = Column::new().spacing(tokens.space.x3).push(field(
+    let mut name = text_field(
         Some(name_label.as_str()),
         &create.name,
         "",
         Message::CreateName,
-        sending,
-    ));
+    );
+    if create.name_missing {
+        name = name.error(&t!("w11-spaces-create-name-required"));
+    }
+    let name: Element<'_, Message> = if sending {
+        name.disabled().into()
+    } else {
+        name.into()
+    };
+    let mut column = Column::new().spacing(tokens.space.x3).push(name);
     if create.access == RoomAccess::Public {
         let alias_label = t!("w11-spaces-create-alias");
         let alias_placeholder = t!("w11-spaces-create-alias-placeholder");
@@ -366,6 +392,9 @@ fn create_buttons(create: &CreateSpace, sending: bool) -> Element<'_, Message> {
         (!sending).then_some(Message::CreateCancel),
     ));
     let complete = !sending && create.details_valid();
+    // Next on the details stays on while only the name is missing: the press shows why (see
+    // `CreateSpace::name_missing`). An address still missing keeps it off.
+    let next_details = !sending && (create.name.trim().is_empty() || create.details_valid());
     let forward = match create.step {
         Step::Access => button::primary(
             &t!("w11-spaces-create-next"),
@@ -373,7 +402,7 @@ fn create_buttons(create: &CreateSpace, sending: bool) -> Element<'_, Message> {
         ),
         Step::Details => button::primary(
             &t!("w11-spaces-create-next"),
-            complete.then_some(Message::CreateNext),
+            next_details.then_some(Message::CreateNext),
         ),
         Step::Rooms => {
             let label = if sending {
@@ -410,6 +439,16 @@ fn candidate_row<'a>(
 /// name of a room, a space or a topic can name people or projects).
 fn shown_name(name: &str) -> String {
     streamer::name(name).into_owned()
+}
+
+/// The heading of a group of rows in the picker.
+fn section_heading<'a>(label: String) -> Element<'a, Message> {
+    let tokens = theme::active();
+    text(label)
+        .size(tokens.font.size_body_sm)
+        .font(fonts::weight(tokens.font.weight_semibold))
+        .color(tokens.colors.text_secondary)
+        .into()
 }
 
 /// A line of secondary text that stands for the state of the list (loading, empty).
