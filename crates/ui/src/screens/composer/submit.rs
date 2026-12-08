@@ -116,7 +116,8 @@ impl State {
         let sends = !body.is_empty() || !attachments.is_empty();
         if !body.is_empty() {
             let emoticons = self.emoticons_in(&body);
-            let command = self.message(room.clone(), body, format, kind, emoticons);
+            let mentions_room = self.editor.mentions_room();
+            let command = self.message(room.clone(), body, format, kind, emoticons, mentions_room);
             self.outbox.push(Command::Timeline(command));
         }
         if !attachments.is_empty() {
@@ -383,6 +384,7 @@ impl State {
         format: TextFormat,
         kind: TextKind,
         emoticons: Vec<Emoticon>,
+        mentions_room: bool,
     ) -> TimelineCmd {
         let request = RequestId::next();
         match (&self.mode, &self.thread) {
@@ -428,6 +430,7 @@ impl State {
                 format,
                 kind,
                 emoticons,
+                mentions_room,
             },
         }
     }

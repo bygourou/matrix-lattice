@@ -76,6 +76,7 @@ impl AreaHandler for TimelineHandler {
                 format,
                 kind,
                 emoticons,
+                mentions_room,
             } => {
                 let text = send::NewText {
                     request,
@@ -84,6 +85,7 @@ impl AreaHandler for TimelineHandler {
                     format,
                     kind,
                     emoticons,
+                    mentions_room,
                 };
                 send::handle(&self.registry, text, ctx).await
             }

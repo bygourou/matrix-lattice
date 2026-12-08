@@ -118,6 +118,14 @@ impl State {
         self.rich.as_ref().and_then(|rich| rich.message_html())
     }
 
+    /// Whether the rich text has the `@room` pill, so the message mentions the room. Always
+    /// `false` outside rich mode: the plain text has no pill.
+    pub fn mentions_room(&self) -> bool {
+        self.rich
+            .as_ref()
+            .is_some_and(|rich| rich.mentions().has_at_room)
+    }
+
     /// Rebuilds the model from `text` (normalised and cut already) and shows its display text.
     pub(super) fn reset_rich(&mut self, text: &str) {
         let old = self.text();

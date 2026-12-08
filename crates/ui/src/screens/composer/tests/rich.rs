@@ -30,6 +30,30 @@ fn backspace(state: &mut State) {
 }
 
 #[test]
+fn at_room_pill_sends_m_mentions_room() {
+    let mut state = open();
+    state.editor.set_rich_html("<p>@room hello</p>").unwrap();
+    send(&mut state);
+    let cmds = messages(&mut state);
+    let [TimelineCmd::SendText { mentions_room, .. }] = cmds.as_slice() else {
+        panic!("{cmds:?}");
+    };
+    assert!(*mentions_room, "{cmds:?}");
+}
+
+#[test]
+fn typed_at_room_in_plain_text_does_not_set_mentions_room() {
+    let mut state = open();
+    type_text(&mut state, "hi @room");
+    send(&mut state);
+    let cmds = messages(&mut state);
+    let [TimelineCmd::SendText { mentions_room, .. }] = cmds.as_slice() else {
+        panic!("{cmds:?}");
+    };
+    assert!(!*mentions_room, "{cmds:?}");
+}
+
+#[test]
 fn rich_pick_inserts_a_pill_and_sends_it_as_a_link() {
     let mut state = rich();
     pick_alice(&mut state, "hi @al");
