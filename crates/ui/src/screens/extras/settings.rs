@@ -75,6 +75,14 @@ fn page_label(page: SettingsPage) -> String {
     }
 }
 
+/// The features the Features page lists. User status is not listed for 1.0: no switch offers it,
+/// so its code path stays inert.
+fn listed_features() -> impl Iterator<Item = FeatureId> {
+    FeatureId::ALL
+        .into_iter()
+        .filter(|feature| *feature != FeatureId::UserStatus)
+}
+
 /// The Features page: the intro, the failure or loading line, then one block per feature.
 fn features_page<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
     let colours = &tokens.colors;
@@ -100,7 +108,7 @@ fn features_page<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
                 .into(),
         );
     }
-    for feature in FeatureId::ALL {
+    for feature in listed_features() {
         lines.push(feature_block(state, tokens, feature));
     }
     scroll::vertical(
@@ -181,6 +189,12 @@ fn feature_description(feature: FeatureId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_status_is_not_listed_for_1_0() {
+        assert!(listed_features().all(|feature| feature != FeatureId::UserStatus));
+        assert!(listed_features().any(|feature| feature == FeatureId::StatusControl));
+    }
 
     #[test]
     fn every_feature_has_a_name_and_a_description() {
