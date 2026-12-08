@@ -294,6 +294,7 @@ impl State {
                 let server = self.own_server.clone();
                 self.edit_create(|create| {
                     create.name = name;
+                    create.name_missing = false;
                     if !create.alias_edited {
                         create.alias = address(&address_from_name(&create.name), server.as_deref());
                     }

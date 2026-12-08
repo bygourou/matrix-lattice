@@ -19,6 +19,7 @@ use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::accessible;
+use crate::widgets::ellipsis::ellipsis;
 use crate::widgets::icon::{
     self, Icon, IconButtonSize, round_icon_button, round_icon_button_labelled,
 };
@@ -216,11 +217,10 @@ pub fn view<'a>(
         tooltip::tooltip(compose_trigger, &compose_label, Position::Bottom)
     };
 
-    let title = text(streamer::name(&title).into_owned())
+    let title = ellipsis(streamer::name(&title).into_owned())
         .size(tokens.font.size_heading_sm)
         .font(fonts::weight(tokens.font.weight_semibold))
-        .color(tokens.colors.text_primary)
-        .width(Length::Fill);
+        .color(tokens.colors.text_primary);
     let title_row: Element<'a, Message> = row![title, bell, sort, compose]
         .spacing(tokens.space.x2)
         .padding(Padding {

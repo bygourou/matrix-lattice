@@ -13,13 +13,20 @@ use ui::widgets::modal;
 use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `empty` (default: the dialog just opened), `filled_private` (a name
-/// typed: an invite-only room, encrypted), `public` (a public room with its address), `busy`
-/// (Create room pressed, the core has not answered yet) and `error` (the core refuses the
-/// creation).
+/// typed: an invite-only room, encrypted), `public` (a public room with its address), `bad_alias`
+/// (a public room whose address has a space and a capital: the field says why), `busy` (Create
+/// room pressed, the core has not answered yet) and `error` (the core refuses the creation).
 pub fn page() -> Page {
     Page {
         name: "create_room",
-        fixtures: &["empty", "filled_private", "public", "busy", "error"],
+        fixtures: &[
+            "empty",
+            "filled_private",
+            "public",
+            "bad_alias",
+            "busy",
+            "error",
+        ],
         build,
     }
 }
@@ -37,6 +44,11 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             fill_private(&mut state);
             state.update(Message::RuleChanged(Rule::Public));
             state.update(Message::AliasChanged("lattice-team".to_owned()));
+        }
+        "bad_alias" => {
+            fill_private(&mut state);
+            state.update(Message::RuleChanged(Rule::Public));
+            state.update(Message::AliasChanged("Bad Addr!".to_owned()));
         }
         "busy" => {
             fill_private(&mut state);
@@ -163,6 +175,12 @@ mod tests {
         assert!(out.contains("Address"), "{out}");
         assert!(out.contains("lattice-team"), "{out}");
         assert!(!out.contains("You can't disable this later"), "{out}");
+    }
+
+    #[test]
+    fn bad_alias_fixture_says_the_address_cannot_be_used() {
+        let out = dump("bad_alias");
+        assert!(out.contains("Use only lowercase letters"), "{out}");
     }
 
     #[test]

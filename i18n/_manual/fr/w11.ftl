@@ -612,3 +612,7 @@ w11-search-quick-searching = Recherche en cours…
 # Session terminée par le serveur : affiché sur le formulaire de connexion.
 w11-auth-signed-out = Vous avez été déconnecté. Reconnectez-vous pour continuer.
 w11-auth-soft-logout-intro-sso = Connectez-vous pour retrouver l'accès à votre compte.
+w11-spaces-add-title = Ajouter des salons existants
+w11-spaces-add-dms = Messages directs
+w11-spaces-create-name-required = Saisissez un nom pour l’espace.
+w11-create-room-alias-invalid = Utilisez uniquement des lettres minuscules, des chiffres et . _ - = /

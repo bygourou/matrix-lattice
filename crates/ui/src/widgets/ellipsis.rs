@@ -243,6 +243,18 @@ mod tests {
     }
 
     #[test]
+    fn a_200_character_name_fits_its_width_on_one_line() {
+        // The QA name (200 characters) in a 300-pixel slot: one line, cut with the mark, no wider
+        // than the slot.
+        let name = "n".repeat(200);
+        let shown = truncate(&one_line(&name), 300.0, by_chars);
+        assert!(shown.ends_with('…'));
+        assert!(!shown.contains('\n'));
+        assert!(by_chars(&shown) <= 300.0);
+        assert_eq!(shown.chars().count(), 30);
+    }
+
+    #[test]
     fn long_text_ends_with_the_mark_and_fits() {
         let shown = truncate("abcdefghij", 55.0, by_chars);
         assert_eq!(shown, "abcd…");

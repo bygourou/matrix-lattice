@@ -462,6 +462,7 @@ w6-room-roles-default = Default
 w6-room-roles-custom = Custom ({ $level })
 w6-room-roles-privileged = Privileged Users
 w6-room-roles-no-privileged = No users have specific privileges in this room
+w6-room-roles-no-privileged-space = No users have specific privileges in this space
 w6-room-roles-permissions = Permissions
 w6-room-roles-default-users = Default role
 w6-room-roles-default-events = Send messages

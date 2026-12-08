@@ -355,7 +355,7 @@ impl State {
                 .map(app::Message::RoomSettings),
             Section::Roles => session
                 .roles
-                .view()
+                .view(session.is_space)
                 .map(Message::Roles)
                 .map(app::Message::RoomSettings),
             Section::Notifications => session

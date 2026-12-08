@@ -544,3 +544,20 @@ pub(super) fn address_of(state: &State) -> String {
         .map(|create| create.alias.clone())
         .unwrap_or_default()
 }
+
+#[test]
+fn next_with_an_empty_name_asks_for_one_and_clears_when_typed() {
+    let mut state = joined_state();
+    let _ = state.update(Message::OpenCreateSpace);
+    let _ = state.update(Message::CreateNext);
+    let _ = state.update(Message::CreateNext);
+    let create = state.create.as_ref().expect("the form is open");
+    assert_eq!(create.step, Step::Details, "an empty name keeps the step");
+    assert!(create.name_missing, "the name field asks for a name");
+
+    let _ = state.update(Message::CreateName("Team".to_owned()));
+    let create = state.create.as_ref().expect("the form is open");
+    assert!(!create.name_missing, "typing a name clears the message");
+    let _ = state.update(Message::CreateNext);
+    assert_eq!(state.create.as_ref().map(|c| c.step), Some(Step::Rooms));
+}

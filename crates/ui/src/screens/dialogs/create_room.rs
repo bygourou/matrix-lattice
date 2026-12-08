@@ -304,12 +304,24 @@ impl State {
         self.rule != Rule::Public && self.encryption_on
     }
 
-    /// Whether Create room is allowed: a name, and an address for a public room.
+    /// Whether Create room is allowed: a name, and a valid address for a public room.
     fn can_create(&self) -> bool {
         self.open
             && !self.busy()
             && !self.name.trim().is_empty()
-            && (self.rule != Rule::Public || !address_local(&self.alias).is_empty())
+            && (self.rule != Rule::Public || address_valid(address_local(&self.alias)))
+    }
+
+    /// The line under the address field, while the typed address cannot be an address of a
+    /// room. Nothing while it is empty (the hint asks for one) or while the room is created.
+    fn address_error(&self) -> Option<String> {
+        let local = address_local(&self.alias);
+        (self.open
+            && !self.busy()
+            && self.rule == Rule::Public
+            && !local.is_empty()
+            && !address_valid(local))
+        .then(|| t!("w11-create-room-alias-invalid"))
     }
 
     /// The line under the name field, while Create room is off for want of a name. Nothing while
@@ -430,6 +442,9 @@ impl State {
             if let Some(hint) = self.address_hint() {
                 address = address.help(&hint);
             }
+            if let Some(error) = self.address_error() {
+                address = address.error(&error);
+            }
             column = column.push(field(address, busy));
         } else {
             let encryption_label = t!("w11-create-room-encryption");
@@ -472,6 +487,16 @@ fn field(field: TextField<'_, Message>, busy: bool) -> Element<'_, Message> {
     } else {
         field.into()
     }
+}
+
+/// Whether a local part can name a room: lowercase letters, digits and `. _ - = /`, as the
+/// Matrix spec allows in a room alias. Checked here before the request, so a typo shows on the
+/// field instead of as a server error.
+fn address_valid(local: &str) -> bool {
+    !local.is_empty()
+        && local
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-=/".contains(c))
 }
 
 /// The local part of an address: `#alias:server` gives `alias`.
@@ -567,6 +592,29 @@ mod tests {
         assert!(!state.can_create());
         state.update(Message::Create);
         assert!(sent(&mut state).is_empty());
+    }
+
+    #[test]
+    fn public_room_rejects_an_address_that_is_not_one() {
+        let mut state = filled("Team");
+        state.update(Message::RuleChanged(Rule::Public));
+        state.update(Message::AliasChanged("Bad Addr!".to_owned()));
+        assert!(!state.can_create(), "a space or a capital is no address");
+        assert!(state.address_error().is_some());
+        state.update(Message::Create);
+        assert!(sent(&mut state).is_empty());
+
+        state.update(Message::AliasChanged("#team:lattice.test".to_owned()));
+        assert!(state.can_create());
+        assert_eq!(state.address_error(), None);
+    }
+
+    #[test]
+    fn an_empty_address_is_asked_for_not_called_invalid() {
+        let mut state = filled("Team");
+        state.update(Message::RuleChanged(Rule::Public));
+        assert_eq!(state.address_error(), None, "the hint asks for one instead");
+        assert!(state.address_hint().is_some());
     }
 
     #[test]

@@ -579,3 +579,15 @@ fn defaults_built_from_confirmed_values() {
         other => panic!("expected one SetPowerDefaults, got {other:?}"),
     }
 }
+
+#[test]
+fn no_privileged_copy_names_the_space_for_a_space() {
+    assert_eq!(
+        no_privileged_copy(true),
+        "No users have specific privileges in this space"
+    );
+    assert_eq!(
+        no_privileged_copy(false),
+        "No users have specific privileges in this room"
+    );
+}

@@ -58,6 +58,7 @@ pub fn page() -> Page {
             "space_general",
             "space_visibility_public",
             "space_visibility_private",
+            "space_roles_none",
         ],
         build,
     }
@@ -88,6 +89,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         },
         banned: fixtures::banned(),
         can_unban: fixture != "roles_banned_no_unban",
+        no_privileged: fixture == "space_roles_none",
         moderation: match fixture {
             "bridges" => fixtures::moderation_bridges(),
             "advanced_acl" => fixtures::moderation_acl(),
@@ -107,7 +109,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "space_visibility_public" | "space_visibility_private" => {
             let _ = state.update(Message::Select(Section::Visibility));
         }
-        "roles" | "roles_banned" | "roles_banned_no_unban" => {
+        "roles" | "roles_banned" | "roles_banned_no_unban" | "space_roles_none" => {
             let _ = state.update(Message::Select(Section::Roles));
         }
         "notifications" => {
@@ -176,6 +178,8 @@ struct Data {
     can_unban: bool,
     /// The bridges and the server ACL of the room.
     moderation: RoomModeration,
+    /// No user has a power level of their own: the Roles tab says so.
+    no_privileged: bool,
 }
 
 /// Answers every load the dialog queued with the fixture's data (or with a failure, for
@@ -238,7 +242,11 @@ fn answer_loads(state: &mut State, own_level: i64, answers: Answers, data: &Data
             Command::Rooms(RoomsCmd::GetPermissions { request, .. }) => {
                 Event::Rooms(RoomsEvt::Permissions {
                     request,
-                    permissions: fixtures::permissions(own_level),
+                    permissions: if data.no_privileged {
+                        fixtures::permissions_without_users(own_level)
+                    } else {
+                        fixtures::permissions(own_level)
+                    },
                 })
             }
             Command::Rooms(RoomsCmd::GetRoomNotificationMode { request, .. }) => {
@@ -502,6 +510,16 @@ mod tests {
                 .any(|line| line == "intent: open !design-v10:lattice.test"),
             "{log:?}"
         );
+    }
+
+    #[test]
+    fn space_roles_none_says_no_one_has_privileges_in_this_space() {
+        let out = dump("space_roles_none");
+        assert!(
+            out.contains("No users have specific privileges in this space"),
+            "{out}"
+        );
+        assert!(!out.contains("in this room"), "{out}");
     }
 
     #[test]

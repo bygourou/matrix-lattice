@@ -232,13 +232,7 @@ impl State {
         let list = virtual_list::virtual_list(&self.list, row, |message| {
             app::Message::Room(Message::Timeline(message))
         });
-        let pills = container(self.jump_pills())
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(iced::alignment::Horizontal::Center)
-            .align_y(iced::alignment::Vertical::Bottom)
-            .padding(tokens.space.x2);
-        let mut layers: Vec<Element<'a, app::Message>> = vec![list, pills.into()];
+        let mut layers: Vec<Element<'a, app::Message>> = vec![list];
         if let Some(trigger) = self.chat_effect {
             layers.push(effects::overlay(trigger));
         }
@@ -246,6 +240,16 @@ impl State {
             .width(Length::Fill)
             .height(Length::Fill)
             .push(stack(layers));
+        // The pills sit under the list, not over it: the list ends above them, so no message is
+        // covered whatever the layout (bubbles, compact, modern).
+        if let Some(pills) = self.jump_pills() {
+            body = body.push(
+                container(pills)
+                    .width(Length::Fill)
+                    .align_x(iced::alignment::Horizontal::Center)
+                    .padding(tokens.space.x2),
+            );
+        }
         if let Some(line) = self.typing_line() {
             body = body.push(line);
         }
@@ -276,12 +280,18 @@ impl State {
     /// to the newest message once the user scrolled away from the bottom. While the timeline
     /// is focused on a jumped-to event, the newest message is "Jump to present" instead: it
     /// also returns the core timeline to the live end, which "Jump to latest" does not.
-    pub(super) fn jump_pills<'a>(&'a self) -> Element<'a, app::Message> {
+    /// `None` when no pill is due: nothing above, and the newest message is in view.
+    pub(super) fn jump_pills<'a>(&'a self) -> Option<Element<'a, app::Message>> {
         let tokens = theme::active();
+        let unread = self.unread_above_view();
+        let latest = !self.focused && self.list.anchor() == Anchor::Free && !self.list.at_bottom();
+        if !unread && !self.focused && !latest {
+            return None;
+        }
         let mut pills = Column::new()
             .spacing(tokens.space.x2)
             .align_x(iced::alignment::Horizontal::Center);
-        if self.unread_above_view() {
+        if unread {
             pills = pills.push(button::secondary(
                 &t!("w6-room-jump-unread"),
                 Some(app::Message::Room(Message::JumpToUnread)),
@@ -292,13 +302,13 @@ impl State {
                 &t!("w11-jump-present"),
                 Some(app::Message::Room(Message::JumpToPresent)),
             ));
-        } else if self.list.anchor() == Anchor::Free {
+        } else if latest {
             pills = pills.push(button::secondary(
                 &t!("w6-room-jump-bottom"),
                 Some(app::Message::Room(Message::JumpToBottom)),
             ));
         }
-        pills.into()
+        Some(pills.into())
     }
 
     /// The typing line, when someone is typing.

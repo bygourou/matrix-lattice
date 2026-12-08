@@ -334,6 +334,21 @@ mod tests {
     }
 
     #[test]
+    fn at_bottom_follows_the_offset_not_a_stale_anchor() {
+        // A short list that fits the viewport is at its bottom, whatever the anchor says.
+        let mut state = timeline(3, 20.0);
+        state.scrolled(0.0, 200.0, 60.0);
+        state.timeline.anchor = Anchor::Free;
+        assert!(state.at_bottom());
+        // A long list scrolled up is not.
+        let mut state = timeline(50, 20.0);
+        state.scrolled(700.0, 200.0, 1000.0);
+        assert!(!state.at_bottom());
+        state.scrolled(800.0, 200.0, 1000.0);
+        assert!(state.at_bottom());
+    }
+
+    #[test]
     fn measure_while_pinned_keeps_bottom() {
         let mut state = timeline(50, 20.0);
         state.scrolled(800.0, 200.0, 1000.0);

@@ -773,7 +773,8 @@ fn security_invite_rules_failed_says_so() {
 fn security_search_idle_shows_the_index() {
     let out = dump("security_search_idle");
     assert!(out.contains("Message search"), "{out}");
-    assert!(out.contains("Not currently indexing"), "{out}");
+    assert!(out.contains("Local index up to date"), "{out}");
+    assert!(!out.contains("Not currently indexing"), "{out}");
     assert!(out.contains("If disabled"), "{out}");
     assert!(
         out.contains("Indexed rooms: 4. Space used: 3.0 MB."),

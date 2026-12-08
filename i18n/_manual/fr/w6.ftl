@@ -362,3 +362,4 @@ w6-user-settings-notif-email-none = Aucune adresse e-mail ne reçoit de notifica
 w6-user-settings-appearance-text-size-title = Taille du texte
 w6-user-settings-appearance-text-size-percent = { $percent } %
 w6-user-settings-appearance-error = Impossible d’enregistrer la modification.
+w6-room-roles-no-privileged-space = Aucun utilisateur n’a de privilège spécifique dans cet espace

@@ -6,6 +6,7 @@ w11-spaces-add-existing = Pridėti esamą kambarį
 w11-spaces-add = Pridėti
 w11-spaces-create-title = Sukurti erdvę
 w11-spaces-create-name = Pavadinimas
+w11-spaces-create-name-required = Prašome įvesti pavadinimą šiai erdvei
 w11-spaces-create-topic = Aprašas
 w11-spaces-create-public = Viešas
 w11-spaces-create-private = Privatus

@@ -15,7 +15,6 @@
 //! The dialog's colours come from the active tokens. The scrim is `gray_1400` at 30%, as
 //! Element's backdrop, so a theme changes it with the rest.
 
-use crate::theme::fonts::text;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button::{self as button_style, Status};
 use iced::widget::{Button, Space, column, container, mouse_area, opaque, responsive, row, stack};
@@ -23,6 +22,7 @@ use iced::{Background, Border, Color, Element, Length};
 
 use super::accessible;
 use super::button;
+use super::ellipsis::ellipsis;
 use super::icon::{self, Icon};
 use super::motion;
 use super::shadow::shadowed;
@@ -210,11 +210,11 @@ fn dialog_box<'a, M: Clone + 'a>(dialog: Dialog<'a, M>, on_dismiss: Option<M>) -
     let ring = tokens.colors.alpha_gray_200;
     let shadow = tokens.shadow.raised;
 
-    let title = text(dialog.title)
+    // One line that ends with an ellipsis: a long name (a room or space title) stays in the row.
+    let title = ellipsis(dialog.title)
         .size(tokens.font.size_heading_md)
         .font(fonts::weight(tokens.font.weight_semibold))
-        .color(tokens.colors.text_primary)
-        .width(Length::Fill);
+        .color(tokens.colors.text_primary);
     let header: Element<'a, M> = if dialog.close_button {
         row![title, close_button(on_dismiss)]
             .spacing(space.x2)
@@ -415,6 +415,7 @@ fn buttons_fit(labels: &[&str], width: f32, tokens: &Tokens) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::fonts::text;
 
     #[test]
     fn dialog_buttons_order_secondary_then_primary() {
