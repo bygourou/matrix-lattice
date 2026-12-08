@@ -197,3 +197,54 @@ fn a_toggle_is_drawn_with_its_label_and_clicks_its_block() {
     assert_eq!(pieces[0].target, Some(Target::CodeToggle(*id)));
     assert_ne!(toggle_label(true), toggle_label(false));
 }
+
+/// The relative luminance of a colour, as WCAG defines it.
+fn luminance(colour: Color) -> f32 {
+    let linear = |v: f32| {
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(colour.r) + 0.7152 * linear(colour.g) + 0.0722 * linear(colour.b)
+}
+
+/// The WCAG contrast ratio of two colours, from 1 to 21.
+fn contrast(a: Color, b: Color) -> f32 {
+    let (x, y) = (luminance(a), luminance(b));
+    let (light, dark) = if x > y { (x, y) } else { (y, x) };
+    (light + 0.05) / (dark + 0.05)
+}
+
+#[test]
+fn code_tokens_are_distinct_and_readable_in_both_themes() {
+    use super::super::model::Token;
+    let tokens = [
+        Token::Keyword,
+        Token::String,
+        Token::Number,
+        Token::Function,
+        Token::Type,
+        Token::Comment,
+    ];
+    for theme in [Tokens::light(), Tokens::dark()] {
+        // The code background is the darker of the two greys a block can sit on: the worst case.
+        let background = theme.colors.bg_subtle_secondary;
+        for (index, &token) in tokens.iter().enumerate() {
+            let colour = super::helpers::token_color(&theme, token);
+            let ratio = contrast(colour, background);
+            assert!(
+                ratio >= 4.5,
+                "{token:?} is {ratio:.2}:1 on the code background"
+            );
+            for &other in &tokens[index + 1..] {
+                assert_ne!(
+                    colour,
+                    super::helpers::token_color(&theme, other),
+                    "{token:?} and {other:?} share a colour"
+                );
+            }
+        }
+    }
+}
