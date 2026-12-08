@@ -60,6 +60,7 @@ pub(super) async fn produce(
         let ListDiff::Reset(snapshot) = snapshot else {
             return;
         };
+        let mut rows = ThreadRows::new(matches!(source, Source::Thread { .. }), &snapshot);
         if sink.reset(snapshot).await == SinkState::Closed {
             return;
         }
@@ -73,6 +74,7 @@ pub(super) async fn produce(
             Watch {
                 checks: &checks,
                 fill: &fill,
+                rows: &mut rows,
             },
             timeline.room(),
         )
@@ -155,11 +157,12 @@ pub(in crate::timeline) enum Next {
     Stop,
 }
 
-/// What `relay` looks at in each diff, to start the checks the SDK does not do itself.
-#[derive(Clone, Copy)]
+/// What `relay` looks at in each diff, to start the checks the SDK does not do itself, and the
+/// rows it keeps for a thread.
 pub(in crate::timeline) struct Watch<'a> {
     checks: &'a EndChecks,
     fill: &'a ProfileFill,
+    rows: &'a mut ThreadRows,
 }
 
 /// Sends the diffs of one subscription until it must restart or the list is over.
@@ -172,7 +175,7 @@ pub(in crate::timeline) async fn relay(
     watch: Watch<'_>,
     room: &matrix_sdk::Room,
 ) -> Next {
-    let Watch { checks, fill } = watch;
+    let Watch { checks, fill, rows } = watch;
     let mut diffs = pin!(diffs);
     loop {
         tokio::select! {
@@ -185,6 +188,7 @@ pub(in crate::timeline) async fn relay(
                     fill.scan_diff(&diff);
                     let mut diff = list_diff(diff, own, strict, checks.ends());
                     item::fill_redactions(room, &mut diff).await;
+                    rows.track(room, &mut diff).await;
                     match sink.send(diff) {
                         SinkState::Sent => {}
                         // The sink's snapshot could not be taken from `items()`: it would

@@ -194,7 +194,7 @@ pub(super) async fn fill_redactions(room: &Room, diff: &mut ListDiff<TimelineIte
 }
 
 /// The redaction in an `unsigned` object: its sender, and its reason when it is not empty.
-fn redaction_from_unsigned(unsigned: &serde_json::Value) -> Option<Redaction> {
+pub(super) fn redaction_from_unsigned(unsigned: &serde_json::Value) -> Option<Redaction> {
     let because = unsigned.get("redacted_because")?;
     let by = because.get("sender")?.as_str()?;
     let reason = because

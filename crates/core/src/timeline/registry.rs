@@ -778,11 +778,13 @@ mod access;
 mod open;
 mod paginate;
 mod produce;
+mod thread_rows;
 
 pub(super) use access::*;
 pub(super) use open::*;
 pub(super) use paginate::*;
 pub(super) use produce::*;
+pub(super) use thread_rows::*;
 
 #[cfg(test)]
 mod tests;
