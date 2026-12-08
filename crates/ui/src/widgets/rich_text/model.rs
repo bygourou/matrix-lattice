@@ -94,6 +94,10 @@ pub struct Style {
     pub strike: bool,
     pub underline: bool,
     pub code: bool,
+    /// The text colour of a `font color` or `span data-mx-color`, as red, green and blue.
+    pub fg: Option<[u8; 3]>,
+    /// The background of a `span data-mx-bg-color` (or `font data-mx-bg-color`).
+    pub bg: Option<[u8; 3]>,
 }
 
 /// A piece of a code line, with the class of its syntax token.

@@ -16,6 +16,13 @@ use iced::futures::{SinkExt, Stream};
 
 pub use tokens::Tokens;
 
+/// A colour the message itself gives (a `font color` or a `data-mx-color`), as red, green and blue.
+/// It is the content's colour, not the palette's: it is built here, with the other colours the UI
+/// draws from.
+pub fn message_colour([red, green, blue]: [u8; 3]) -> iced::Color {
+    iced::Color::from_rgb8(red, green, blue)
+}
+
 /// The active tokens and the iced theme built from them, kept together so that
 /// [`active_iced_theme`] clones a cached value.
 #[derive(Clone)]

@@ -41,7 +41,7 @@ pub(crate) fn build(
         TextFormat::Markdown => (pill_labels(text), markdown_to_html(text, has_emoticons)),
         TextFormat::Html => (
             html_text(text).trim_end().to_owned(),
-            Some(clean_html(text)),
+            Some(sanitize::sanitize(text)),
         ),
         TextFormat::Rainbow => (text.to_owned(), Some(rainbow_html(text))),
     };
@@ -201,18 +201,6 @@ fn unescape_label(label: &str) -> String {
         }
     }
     out
-}
-
-/// User HTML sanitised, keeping the Matrix spoiler and colour attributes.
-fn clean_html(html: &str) -> String {
-    sanitize::builder()
-        .add_tag_attributes(
-            "span",
-            ["data-mx-spoiler", "data-mx-color", "data-mx-bg-color"],
-        )
-        .add_tag_attributes("font", ["color", "data-mx-color", "data-mx-bg-color"])
-        .clean(html)
-        .to_string()
 }
 
 /// The text of `html`: its tags removed and the basic entities unescaped.
@@ -629,6 +617,19 @@ mod tests {
         let html = formatted.expect("formatted body");
         assert!(html.contains(">&lt;</font>"), "{html}");
         assert!(!html.contains("<i>"), "{html}");
+    }
+
+    #[test]
+    fn markdown_code_block_keeps_its_language() {
+        let content = build(
+            "```python\ndef hello():\n    return\n```",
+            TextFormat::Markdown,
+            TextKind::Text,
+        );
+
+        let (_, formatted) = parts(&content);
+        let html = formatted.expect("a code block has html");
+        assert!(html.contains(r#"<code class="language-python">"#), "{html}");
     }
 
     #[test]

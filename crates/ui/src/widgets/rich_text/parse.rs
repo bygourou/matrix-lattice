@@ -6,7 +6,9 @@
 //! the output is bounded by the input, and no recursion goes deeper than [`MAX_DEPTH`].
 //!
 //! Handled: `b strong i em s strike del u code a[href] p br h1-h6 blockquote ul ol[start] li
-//! pre hr div span`, and `pre > code.language-xxx`. `mx-reply`, `script` and `style` are skipped
+//! pre hr div span font`, and `pre > code.language-xxx`. A `font[color]` and a
+//! `span[data-mx-color]` colour their text, a `data-mx-bg-color` their background (see
+//! [`coloured`]); a colour that is not hex is ignored. `mx-reply`, `script` and `style` are skipped
 //! with their content. Any other element renders its children. Links keep their `href` only
 //! with the scheme `http`, `https`, `mailto` or `matrix`.
 //!
@@ -449,7 +451,8 @@ impl Walk<'_> {
                 };
                 self.children(id, depth, &inner, flow);
             }
-            // `span`, and any element this reader does not know: its children, as they are.
+            "font" | "span" => self.children(id, depth, &coloured(ctx, attrs), flow),
+            // Any element this reader does not know: its children, as they are.
             _ => self.children(id, depth, ctx, flow),
         }
     }
@@ -687,6 +690,43 @@ impl Walk<'_> {
         }
         out
     }
+}
+
+/// `ctx` with the colours of a `font` or `span`: `color` (or `data-mx-color`) is the text colour,
+/// `data-mx-bg-color` the background. A colour that is not hex is ignored, and an element without
+/// colours keeps those of its parent.
+fn coloured(ctx: &Ctx, attrs: &[(String, String)]) -> Ctx {
+    let text = attr(attrs, "color")
+        .or_else(|| attr(attrs, "data-mx-color"))
+        .and_then(hex_colour);
+    let background = attr(attrs, "data-mx-bg-color").and_then(hex_colour);
+    Ctx {
+        style: Style {
+            fg: text.or(ctx.style.fg),
+            bg: background.or(ctx.style.bg),
+            ..ctx.style
+        },
+        ..ctx.clone()
+    }
+}
+
+/// The colour of `#rgb` or `#rrggbb` as its red, green and blue, `None` for any other value.
+fn hex_colour(value: &str) -> Option<[u8; 3]> {
+    let hex = value.strip_prefix('#')?;
+    let digits = hex
+        .chars()
+        .map(|ch| ch.to_digit(16))
+        .collect::<Option<Vec<u32>>>()?;
+    let [red, green, blue] = match digits.as_slice() {
+        [r, g, b] => [r * 17, g * 17, b * 17],
+        [r1, r2, g1, g2, b1, b2] => [r1 * 16 + r2, g1 * 16 + g2, b1 * 16 + b2],
+        _ => return None,
+    };
+    Some([
+        u8::try_from(red).ok()?,
+        u8::try_from(green).ok()?,
+        u8::try_from(blue).ok()?,
+    ])
 }
 
 /// The value of attribute `name`.

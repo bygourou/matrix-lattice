@@ -7,6 +7,7 @@ use lattice_core::api::{MediaCmd, UserId};
 use super::*;
 
 mod attach;
+mod commands;
 mod drafts;
 mod emoticons;
 mod mentions;

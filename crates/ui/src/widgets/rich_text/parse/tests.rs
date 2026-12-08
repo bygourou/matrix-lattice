@@ -887,6 +887,140 @@ fn known_code_blocks_carry_their_highlight() {
     ));
 }
 
+/// The text colour and the background of a run, as red, green and blue each.
+type Colours = (Option<[u8; 3]>, Option<[u8; 3]>);
+
+/// The colours of the run whose text is `text`, if there is one.
+fn colours_of(doc: &Doc, text: &str) -> Option<Colours> {
+    first_runs(doc).iter().find_map(|inline| match inline {
+        Inline::Text {
+            text: run, style, ..
+        } if run == text => Some((style.fg, style.bg)),
+        _ => None,
+    })
+}
+
+#[test]
+fn font_colour_reaches_its_run() {
+    let doc = parse(r##"<font color="#f00">red</font> <font color="#0f0">green</font>"##);
+    assert_eq!(colours_of(&doc, "red"), Some((Some([255, 0, 0]), None)));
+    assert_eq!(colours_of(&doc, "green"), Some((Some([0, 255, 0]), None)));
+}
+
+#[test]
+fn span_data_mx_colours_reach_their_run() {
+    let doc = parse(
+        r##"<span data-mx-color="#0f0" data-mx-bg-color="#abc">g</span><span data-mx-bg-color="#123">b</span>"##,
+    );
+    assert_eq!(
+        colours_of(&doc, "g"),
+        Some((Some([0, 255, 0]), Some([0xaa, 0xbb, 0xcc])))
+    );
+    assert_eq!(
+        colours_of(&doc, "b"),
+        Some((None, Some([0x11, 0x22, 0x33])))
+    );
+}
+
+#[test]
+fn colour_that_is_not_hex_is_ignored() {
+    let doc = parse(
+        r##"<font color="red">a</font><font color="#12">b</font><span data-mx-color="url(x)">c</span>"##,
+    );
+    assert!(first_runs(&doc).iter().all(|inline| match inline {
+        Inline::Text { style, .. } => style.fg.is_none() && style.bg.is_none(),
+        _ => true,
+    }));
+    assert_eq!(doc.plain_text(), "abc");
+}
+
+#[test]
+fn colour_is_kept_inside_a_nested_element() {
+    let doc = parse(r##"<font color="#f00"><b>bold</b></font>"##);
+    let inlines = first_runs(&doc);
+    assert!(inlines.iter().any(|inline| matches!(
+        inline,
+        Inline::Text { text, style, .. } if text == "bold" && style.bold && style.fg == Some([255, 0, 0])
+    )));
+}
+
+/// The tokens of the first code block, as (text, token) segments of its first line.
+fn first_line_tokens(doc: &Doc) -> Vec<(String, super::super::model::Token)> {
+    match doc.blocks.first() {
+        Some(Block::Code {
+            highlight: Some(lines),
+            ..
+        }) => lines[0]
+            .iter()
+            .map(|segment| (segment.text.clone(), segment.token))
+            .collect(),
+        other => panic!("expected a highlighted code block, got {other:?}"),
+    }
+}
+
+#[test]
+fn element_python_block_is_highlighted() {
+    use super::super::model::Token;
+    let doc = parse("<pre><code class=\"language-python\">def f(x):\n    return x\n</code></pre>");
+    assert!(matches!(
+        &doc.blocks[0],
+        Block::Code { language: Some(language), highlight: Some(lines), .. }
+            if language == "python" && lines.len() == 2
+    ));
+    let tokens = first_line_tokens(&doc);
+    assert!(
+        tokens.contains(&("def".to_owned(), Token::Keyword)),
+        "{tokens:?}"
+    );
+}
+
+#[test]
+fn element_rust_and_js_blocks_are_highlighted() {
+    use super::super::model::Token;
+    let rust = parse("<pre><code class=\"language-rust\">let s = \"a\";</code></pre>");
+    let tokens = first_line_tokens(&rust);
+    assert!(
+        tokens.contains(&("let".to_owned(), Token::Keyword)),
+        "{tokens:?}"
+    );
+    assert!(
+        tokens.contains(&("\"a\"".to_owned(), Token::String)),
+        "{tokens:?}"
+    );
+
+    let js = parse("<pre><code class=\"language-js\">const n = 42;</code></pre>");
+    let tokens = first_line_tokens(&js);
+    assert!(
+        tokens.contains(&("const".to_owned(), Token::Keyword)),
+        "{tokens:?}"
+    );
+    assert!(
+        tokens.contains(&("42".to_owned(), Token::Number)),
+        "{tokens:?}"
+    );
+}
+
+#[test]
+fn block_without_language_stays_plain() {
+    use super::super::model::Token;
+    let doc = parse("<pre><code>x = 42\n</code></pre>");
+    let Block::Code {
+        language,
+        highlight,
+        ..
+    } = &doc.blocks[0]
+    else {
+        panic!("expected a code block, got {:?}", doc.blocks[0]);
+    };
+    assert_eq!(language, &None);
+    assert!(highlight.as_ref().is_none_or(|lines| {
+        lines
+            .iter()
+            .flatten()
+            .all(|segment| segment.token == Token::Plain)
+    }));
+}
+
 #[test]
 fn plain_url_becomes_link_in_text() {
     let out = runs(&parse("see HTTPS://example.org/a now"));

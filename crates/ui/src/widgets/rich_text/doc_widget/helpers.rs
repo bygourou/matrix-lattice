@@ -178,8 +178,8 @@ pub(super) fn attr_of(t: &Tokens, row: &Row, run: &Run) -> Attr {
     match &run.role {
         Role::Text => Attr {
             font: plain_font,
-            color: t.colors.text_primary,
-            background: code_background,
+            color: rgb_or(run.style.fg, t.colors.text_primary),
+            background: code_background.or_else(|| run.style.bg.map(rgb)),
             underline: run.style.underline,
             strike,
             target: None,
@@ -418,13 +418,24 @@ pub(super) fn big_emoji_size(t: &Tokens) -> f32 {
     (t.font.size_body_md * BIG_EMOJI_SCALE).min(BIG_EMOJI_MAX)
 }
 
-/// The colour of a code token. Plain code is the primary text colour.
+/// A colour of the message as red, green and blue, drawn as an iced colour.
+fn rgb(colour: [u8; 3]) -> Color {
+    crate::theme::message_colour(colour)
+}
+
+/// The colour of a formatted text run: its own colour if it has one, else `default`.
+fn rgb_or(own: Option<[u8; 3]>, default: Color) -> Color {
+    own.map_or(default, rgb)
+}
+
+/// The colour of a code token. Plain code is the primary text colour. A keyword has its own
+/// colour, apart from a string's, in both themes.
 pub(super) fn token_color(t: &Tokens, token: super::super::model::Token) -> Color {
     use super::super::model::Token;
     match token {
         Token::Plain => t.colors.text_primary,
         Token::Comment => t.colors.text_secondary,
-        Token::Keyword => t.colors.text_action_accent,
+        Token::Keyword => t.colors.text_decorative_3,
         Token::String => t.colors.text_success_primary,
         Token::Number => t.colors.text_warning_primary,
         Token::Function => t.colors.text_decorative_2,

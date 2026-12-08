@@ -39,7 +39,12 @@ impl State {
         let parsed = match self.mode {
             Mode::Edit { .. } => None,
             _ if self.send_unparsed => None,
-            // Rich text is HTML from the model: what it says is sent, never a command.
+            // Rich mode sends HTML, but what the user typed is the plain text of the editor: a
+            // command is read from that, as in the plain editor.
+            _ if self.editor.is_rich() => {
+                commands::parse(&self.editor.plain_text(), &room, TextFormat::Plain)
+            }
+            // Other HTML is never a command.
             _ if format == TextFormat::Html => None,
             _ => commands::parse(&text, &room, format),
         };
