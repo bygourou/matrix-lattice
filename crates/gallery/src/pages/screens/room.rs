@@ -274,7 +274,13 @@ impl PageView for RoomPage {
             call: &self.call,
         };
         self.state
-            .view(&self.ext, &ctx, iced::widget::Column::new().into(), None)
+            .view(
+                &self.ext,
+                &ctx,
+                iced::widget::Column::new().into(),
+                false,
+                None,
+            )
             .map(map_message)
     }
 

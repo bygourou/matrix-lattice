@@ -42,7 +42,7 @@ fn composer<'a>() -> Element<'a, app::Message> {
 fn settle(state: &mut State, ext: &Extensions, ctx: &ExtCtx<'_>) {
     for _ in 0..3 {
         let messages: Vec<app::Message> = {
-            let mut sim = iced_test::simulator(state.view(ext, ctx, composer(), None));
+            let mut sim = iced_test::simulator(state.view(ext, ctx, composer(), false, None));
             let _ = sim.simulate([iced::Event::Window(iced::window::Event::RedrawRequested(
                 iced::time::Instant::now(),
             ))]);
@@ -72,11 +72,11 @@ fn right_click_opens_menu(state: &mut State, on_pill: bool) -> bool {
     };
     settle(state, &ext, &ctx);
     let body = {
-        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), None));
+        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
         sim.find("Hello").expect("the message is shown").bounds()
     };
     let pill = {
-        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), None));
+        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
         sim.find("Jump to latest")
             .ok()
             .map(|target| target.bounds())
@@ -91,14 +91,14 @@ fn right_click_opens_menu(state: &mut State, on_pill: bool) -> bool {
     );
     // The pointer comes onto the row first: the row's hover shows its bar.
     let entered: Vec<app::Message> = {
-        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), None));
+        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
         sim.point_at(at);
         let _ = sim.simulate(hover(at));
         sim.into_messages().collect()
     };
     apply(state, entered);
     let messages: Vec<app::Message> = {
-        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), None));
+        let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
         // The simulator reads its cursor from `point_at`, not from the events (the drive's
         // emulator follows the events), so the pointer is put where the events move it.
         sim.point_at(at);
@@ -155,7 +155,7 @@ fn opening_the_menu_of_a_message_shows_its_entries() {
         extras: &extras,
         call: &call,
     };
-    let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), None));
+    let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
     assert!(
         sim.find("Reply").is_ok(),
         "the menu of a message shows no entries once opened"

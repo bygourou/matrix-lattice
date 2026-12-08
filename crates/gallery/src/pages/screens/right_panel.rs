@@ -472,7 +472,7 @@ impl PanelPage {
 impl PageView for PanelPage {
     fn view(&self) -> Element<'_, PageMsg> {
         self.state
-            .view()
+            .view(false)
             .map(|message| PageMsg::new(Msg::Panel(message)))
     }
 

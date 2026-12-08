@@ -137,7 +137,9 @@ impl PageView for ThreadPage {
             call: &self.call,
         };
         let composer: Element<'_, app::Message> = Column::new().into();
-        self.state.view(&self.ext, &ctx, composer).map(PageMsg::new)
+        self.state
+            .view(&self.ext, &ctx, composer, false)
+            .map(PageMsg::new)
     }
 
     /// Applies one of the thread's messages and logs it. The task it returns is not run (the
