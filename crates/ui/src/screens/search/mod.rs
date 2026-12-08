@@ -198,10 +198,16 @@ impl State {
         self.open
     }
 
-    /// Keeps the joined rooms, for the group names of the all rooms scope.
+    /// Keeps the joined rooms, for the group names of the all rooms scope. A room list change
+    /// (a message arrived, the index may have taken it since) reruns a query that found nothing:
+    /// the index gives no signal per message, so the panel would otherwise stay on "No messages
+    /// found" until the query is typed again.
     pub fn set_rooms(&mut self, rooms: &[RoomSummary]) {
         self.rooms.clear();
         self.rooms.extend_from_slice(rooms);
+        if self.status() == Status::NoResults && self.run.is_some() {
+            self.run();
+        }
     }
 
     /// Keeps the account display settings.
@@ -809,6 +815,43 @@ mod tests {
 
         let _ = state.update(Message::Input(String::new()));
         assert_eq!(state.status(), Status::Idle);
+    }
+
+    /// X1: a message sent after an empty search is found once the room list moves on, without
+    /// typing the query again; a search still in flight, or none at all, is not rerun.
+    #[test]
+    fn a_room_change_reruns_a_query_that_found_nothing() {
+        let mut state = State::default();
+        state.open(Some(room()));
+        let _ = state.update(Message::Input("stale17".to_owned()));
+        assert!(take_searches(&mut state).is_empty());
+
+        // Nothing searched yet: no rerun.
+        state.set_rooms(&[]);
+        assert!(take_searches(&mut state).is_empty());
+
+        let _ = state.update(Message::Submit);
+        let first = only_request(&mut state);
+        // In flight: no rerun either.
+        state.set_rooms(&[]);
+        assert!(take_searches(&mut state).is_empty());
+
+        let _ = state.on_event(&results(first, Vec::new(), None));
+        assert_eq!(state.status(), Status::NoResults);
+        state.set_rooms(&[]);
+        let rerun = only_request(&mut state);
+        assert_ne!(rerun, first);
+        assert_eq!(state.status(), Status::Loading);
+
+        let _ = state.on_event(&results(
+            rerun,
+            vec![hit("!room:example.org", "$new")],
+            None,
+        ));
+        assert_eq!(state.status(), Status::Results);
+        // Hits found: a room change leaves the results alone.
+        state.set_rooms(&[]);
+        assert!(take_searches(&mut state).is_empty());
     }
 
     #[test]

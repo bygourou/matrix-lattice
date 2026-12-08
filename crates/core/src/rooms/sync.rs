@@ -54,15 +54,21 @@ const SILENT_AFTER: Duration = Duration::from_secs(4);
 /// answer. A cut found by it shows `Offline` at most `QUIET_PROBE_EVERY + OFFLINE_AFTER` (10 s)
 /// after the cut when the probes fail at once, wherever in the stretch the cut falls.
 const QUIET_PROBE_EVERY: Duration = Duration::from_secs(5);
-/// A probe that has no answer after this long failed. Above the slowest answer of a loaded but
-/// alive server (the `slow` preset delays up to 5 s): a slow server must not look down.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
-/// Probes failing for this long, counted from the END of the first failed probe, and at least
-/// [`OFFLINE_FAILURES`] in a row, without one answering, make the outage real: `Offline` is
-/// published. Alone, a failed request is not: the next probe succeeds. A cut whose probes fail
-/// at once (reset, refused) shows `Offline` after at most `QUIET_PROBE_EVERY + OFFLINE_AFTER`
-/// (10 s, the target); one whose probes hang shows it after the second timeout, up to
-/// `QUIET_PROBE_EVERY + 2 * PROBE_TIMEOUT + PROBE_EVERY` (18 s).
+/// A probe that has no answer after this long failed (enforced by [`run_status`], so a hung
+/// connection counts too). Just above the slowest answer of a loaded but alive server (the
+/// `slow` preset delays up to 5 s): a slow server must not look down.
+const PROBE_TIMEOUT: Duration = Duration::from_millis(5_500);
+/// A probe still unanswered this long after it was sent gets a second one alongside (never more
+/// than [`MAX_IN_FLIGHT`]): a blackholed server then fails two probes [`PROBE_EVERY`] apart
+/// instead of two timeouts in a row.
+const MAX_IN_FLIGHT: usize = 2;
+/// Probes failing for this long, counted from the SENDING of the first failed probe, and at
+/// least [`OFFLINE_FAILURES`] in a row, without one answering, make the outage real: `Offline`
+/// is published. Alone, a failed request is not: the next probe succeeds. A cut whose probes
+/// fail at once (reset, refused) shows `Offline` after at most `QUIET_PROBE_EVERY +
+/// OFFLINE_AFTER` (10 s, the target); one whose probes hang (blackhole) shows it when the
+/// second probe, sent [`PROBE_EVERY`] after the first, times out: at most `QUIET_PROBE_EVERY +
+/// PROBE_EVERY + PROBE_TIMEOUT` (11.5 s), 6.5 s after the first hung probe.
 const OFFLINE_AFTER: Duration = Duration::from_secs(5);
 /// Failed probes in a row needed for `Offline`: one timeout is never an outage.
 const OFFLINE_FAILURES: u32 = 2;
@@ -292,23 +298,28 @@ async fn run_status<R: Future<Output = ()>, P: Future<Output = bool>>(
     let mut restart_at: Option<Instant> = None;
     let mut health = Health::new(stall_after);
     let mut beats_open = true;
-    // The next probe is due at `next_probe`; one is in flight from the instant it holds.
+    // The next probe is due at `next_probe`; the ones in flight, oldest first.
     let mut next_probe: Option<Instant> = None;
-    let mut in_flight: Option<InFlight<P>> = None;
+    let mut in_flight: Vec<InFlight<P>> = Vec::new();
     loop {
         if health.armed {
-            if in_flight.is_none() && next_probe.is_none() {
-                next_probe = Some(Instant::now());
+            match in_flight.first() {
+                None if next_probe.is_none() => next_probe = Some(Instant::now()),
+                // Unanswered for PROBE_EVERY: one more alongside, a hang is found sooner.
+                Some(oldest) if in_flight.len() == 1 && next_probe.is_none() => {
+                    next_probe = Some(oldest.started + PROBE_EVERY);
+                }
+                _ => {}
             }
         } else {
             next_probe = None;
-            in_flight = None;
+            in_flight.clear();
         }
         let deadline = health.deadline;
         let confirm = health.confirm_at();
         let offline = health.offline_at();
         let silent = health.silent_deadline();
-        let probe_due = next_probe.filter(|_| in_flight.is_none());
+        let probe_due = next_probe.filter(|_| in_flight.len() < MAX_IN_FLIGHT);
         // Biased: once `stop` has replaced the service, its Idle state must not be published
         // here. A phase comes before a response: `Running` is set before the request is sent.
         let status = tokio::select! {
@@ -373,13 +384,15 @@ async fn run_status<R: Future<Output = ()>, P: Future<Output = bool>>(
             }
             () = sleep_until(probe_due.unwrap_or_else(Instant::now)), if probe_due.is_some() => {
                 next_probe = None;
-                in_flight = Some(InFlight { probe: Box::pin(probe()) });
+                in_flight.push(InFlight {
+                    started: Instant::now(),
+                    probe: Box::pin(tokio::time::timeout(PROBE_TIMEOUT, probe())),
+                });
                 None
             }
-            answered = probe_result(&mut in_flight), if in_flight.is_some() => {
-                in_flight = None;
+            (answered, started) = probe_result(&mut in_flight), if !in_flight.is_empty() => {
                 next_probe = Some(Instant::now() + PROBE_EVERY);
-                let (status, back) = health.probed(answered, Instant::now());
+                let (status, back) = health.probed(answered, started, Instant::now());
                 if back {
                     // The outage is over: no need to wait for the backoff of the retry.
                     tracing::info!("sync: the homeserver answers again, restarting the sync");
@@ -411,17 +424,35 @@ enum Report {
     Recovered,
 }
 
-/// A probe running.
+/// A probe running, cut at [`PROBE_TIMEOUT`].
 struct InFlight<P> {
-    probe: Pin<Box<P>>,
+    /// When it was sent.
+    started: Instant,
+    probe: Pin<Box<tokio::time::Timeout<P>>>,
 }
 
-/// The answer of the probe in flight; never resolves when none runs.
-async fn probe_result<P: Future<Output = bool>>(in_flight: &mut Option<InFlight<P>>) -> bool {
-    match in_flight {
-        Some(running) => running.probe.as_mut().await,
-        None => std::future::pending().await,
-    }
+/// The first answer of the probes in flight (a timeout is a failure), with when that probe was
+/// sent; it leaves the list. Never resolves when none runs.
+async fn probe_result<P: Future<Output = bool>>(
+    in_flight: &mut Vec<InFlight<P>>,
+) -> (bool, Instant) {
+    std::future::poll_fn(|cx| {
+        let ready = in_flight
+            .iter_mut()
+            .enumerate()
+            .find_map(|(index, running)| match running.probe.as_mut().poll(cx) {
+                std::task::Poll::Ready(result) => Some((index, result.unwrap_or(false))),
+                std::task::Poll::Pending => None,
+            });
+        match ready {
+            Some((index, answered)) => {
+                let done = in_flight.remove(index);
+                std::task::Poll::Ready((answered, done.started))
+            }
+            None => std::task::Poll::Pending,
+        }
+    })
+    .await
 }
 
 /// What the sync responses say about the connection, as the status to publish.
@@ -442,7 +473,7 @@ struct Health {
     /// A failure is being probed: set by [`Health::suspect`], ended by a response, a probe that
     /// answers, or a stop.
     armed: bool,
-    /// When the first probe that failed since the last answer ended.
+    /// When the first probe that failed since the last answer was sent.
     probe_failing: Option<Instant>,
     /// How many probes failed in a row since the last answer.
     probe_failures: u32,
@@ -606,19 +637,28 @@ impl Health {
         self.show(SyncStatus::Offline)
     }
 
-    /// A probe ended at `now`. Returns the status to publish, and
+    /// A probe sent at `started` ended at `now`. Returns the status to publish, and
     /// whether the homeserver is back after failing (the sync is to be restarted at once).
     /// An answer clears `Offline` (as `Connecting`: the server answers, the sync not yet) and
     /// pauses the probing for [`QUIET_PROBE_EVERY`]. A failure of the sync that the server answers (an error, a stall)
     /// is not touched by it: only a sync response clears that.
-    fn probed(&mut self, answered: bool, now: Instant) -> (Option<SyncStatus>, bool) {
+    fn probed(
+        &mut self,
+        answered: bool,
+        started: Instant,
+        now: Instant,
+    ) -> (Option<SyncStatus>, bool) {
         if !self.armed {
             return (None, false);
         }
         if !answered {
-            // Counted from the end of the first failure: a probe that merely timed out on a
-            // slow server must not use up the window by its own duration.
-            self.probe_failing.get_or_insert(now);
+            // Counted from the sending of the first failure: a hung probe has used up most of
+            // the window by its timeout. A single slow timeout is no outage anyway: it takes
+            // OFFLINE_FAILURES in a row without an answer.
+            self.probe_failing = Some(
+                self.probe_failing
+                    .map_or(started, |first| first.min(started)),
+            );
             self.probe_failures = self.probe_failures.saturating_add(1);
             return (None, false);
         }
