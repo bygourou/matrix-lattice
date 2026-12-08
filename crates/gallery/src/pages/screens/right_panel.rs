@@ -437,6 +437,9 @@ impl PanelPage {
                 PanelIntent::OpenThread(root) => {
                     format!("intent: open thread {}", root.as_str())
                 }
+                PanelIntent::OpenRoom(room) => {
+                    format!("intent: open room {}", room.as_str())
+                }
                 PanelIntent::SaveFile { name, .. } => format!("intent: save file {name}"),
                 PanelIntent::OpenEvent { room, event } => {
                     format!("intent: open event {} in {}", event.as_str(), room.as_str())

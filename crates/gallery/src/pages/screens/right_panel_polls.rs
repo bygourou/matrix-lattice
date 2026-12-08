@@ -112,6 +112,9 @@ impl PanelPage {
                 PanelIntent::OpenSettings(room) => {
                     format!("intent: open settings {}", room.as_str())
                 }
+                PanelIntent::OpenRoom(room) => {
+                    format!("intent: open room {}", room.as_str())
+                }
                 PanelIntent::OpenThread(root) => {
                     format!("intent: open thread {}", root.as_str())
                 }
