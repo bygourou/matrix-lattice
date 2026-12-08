@@ -106,6 +106,9 @@ pub struct State {
     key_error: bool,
     /// Whether the last change of a rule, of the ignored matches, or the read failed.
     action_error: bool,
+    /// Whether the last check of a composer failed. The settings page hints at it; the next answer
+    /// with matches clears it.
+    check_failed: bool,
     /// The server field, as typed.
     server: String,
     /// The language field, as typed.
@@ -211,6 +214,7 @@ impl fmt::Debug for State {
             .field("save_note", &self.save_note)
             .field("key_error", &self.key_error)
             .field("action_error", &self.action_error)
+            .field("check_failed", &self.check_failed)
             .field("server_len", &self.server.len())
             .field("language_len", &self.language.len())
             .field("username_len", &self.username.len())
@@ -251,6 +255,7 @@ impl State {
             self.reset_slot(slot);
             self.paint(slot);
         }
+        self.check_failed = false;
     }
 
     /// Forgets the session: the settings, the form, the key field and the checks. The decorations
@@ -270,6 +275,7 @@ impl State {
         self.save_note = None;
         self.key_error = false;
         self.action_error = false;
+        self.check_failed = false;
         self.server.clear();
         self.language.clear();
         self.username.clear();
@@ -285,6 +291,11 @@ impl State {
     /// Takes the decorations the composers must show.
     pub fn take_paints(&mut self) -> Vec<Paint> {
         std::mem::take(&mut self.paints)
+    }
+
+    /// Whether the last check of a composer failed (the settings page then hints at it).
+    pub fn check_failed(&self) -> bool {
+        self.check_failed
     }
 
     /// The settings as the core last answered them, `None` until the first read.
@@ -495,11 +506,12 @@ impl State {
         state.checked = Some(text);
         state.matches = matches;
         self.paint(slot);
+        self.check_failed = false;
     }
 
     /// Core errors of this mod. A failed save shows its note, a failed key save its line, any other
-    /// failed settings request the action line. A failed check is silent: the decorations stay as
-    /// they are.
+    /// failed settings request the action line. A failed check sets the hint of the settings page;
+    /// the decorations stay as they are.
     pub fn on_error(&mut self, request: RequestId, kind: &ErrorKind) {
         let latest = self.settings_latest == Some(request);
         if latest {
@@ -517,6 +529,9 @@ impl State {
             self.key_error = true;
         } else if latest {
             self.action_error = true;
+        }
+        if self.slot_of(request).is_some() {
+            self.check_failed = true;
         }
         for slot in ComposerSlot::ALL {
             let state = self.slot_mut(slot);
@@ -564,6 +579,9 @@ impl State {
             .help(&t!("w10-autocorrect-server-help"))
             .into(),
         );
+        if self.check_failed {
+            lines.push(critical(tokens, t!("w10-autocorrect-check-failed")));
+        }
         let language_label = t!("w10-autocorrect-language");
         lines.push(
             text_field(

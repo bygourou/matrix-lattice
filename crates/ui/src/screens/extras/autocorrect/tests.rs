@@ -132,13 +132,28 @@ fn ignore_drops_the_matches_of_the_rule_on_that_text() {
 }
 
 #[test]
-fn a_failed_check_is_silent() {
+fn a_failed_check_shows_the_hint_and_keeps_the_decorations() {
     let mut state = loaded();
     let request = check(&mut state, ComposerSlot::Thread, "teh cat is").expect("sent");
-    state.on_error(request, &ErrorKind::Network);
+    state.on_error(request, &ErrorKind::Other("HTTP status 500".to_owned()));
+    assert!(state.check_failed());
     assert!(!state.action_error);
     assert!(state.take_paints().is_empty());
     assert!(!state.awaits(request));
+}
+
+#[test]
+fn matches_of_the_next_check_clear_the_failed_hint() {
+    let mut state = loaded();
+    let failed = check(&mut state, ComposerSlot::Room, "teh cat").expect("sent");
+    state.on_error(failed, &ErrorKind::Network);
+    assert!(state.check_failed());
+    let next = check(&mut state, ComposerSlot::Room, "teh cats").expect("sent");
+    state.on_matches(
+        next,
+        vec![found(0, 3, AutocorrectKind::Spelling, "MORFOLOGIK")],
+    );
+    assert!(!state.check_failed());
 }
 
 #[test]

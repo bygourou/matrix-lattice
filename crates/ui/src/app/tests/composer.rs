@@ -447,6 +447,18 @@ fn the_matches_are_painted_on_the_composer_that_was_checked() {
 }
 
 #[test]
+fn matches_that_arrive_are_underlined_over_their_ranges() {
+    let (app, _endpoint) = app_with_a_match();
+    let ranges: Vec<_> = app
+        .composer
+        .decorations(screens::extras::autocorrect::SOURCE)
+        .iter()
+        .map(|mark| mark.range.clone())
+        .collect();
+    assert_eq!(ranges, vec![0..5]);
+}
+
+#[test]
 fn a_click_on_a_match_opens_its_popover_on_that_composer() {
     let (mut app, _endpoint) = app_with_a_match();
     app.decoration_clicked(
