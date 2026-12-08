@@ -8,6 +8,7 @@ use lattice_core::api::calls::{
 };
 use lattice_core::api::{Area, Command, DeviceId, ErrorKind, Event, RequestId, RoomId, UserId};
 
+use super::lobby::{self, LOBBY_CHROME, PREVIEW_HEIGHT, PREVIEW_MIN_HEIGHT};
 use super::tiles::{Slot, frame_for, local_frame, order, spotlight_focus};
 use super::view::share_action;
 use super::{CallLayout, CallMessage, CallScreen};
@@ -406,6 +407,23 @@ fn video_lobby() -> (CallScreen, RequestId) {
     let _ = state.update(CallMessage::OpenLobby(CallIntent::Video));
     let request = camera_request(&state.take_outbox(), true);
     (state, request)
+}
+
+/// The camera preview gives way to the lobby's controls: at 1280x800 the call pane is 408 px tall,
+/// and the controls fit it with a preview of 168 px, so Join needs no scrolling.
+#[test]
+fn lobby_preview_shrinks_so_the_controls_fit_the_1280x800_call_pane() {
+    let available = 408.0;
+    let preview = lobby::preview_height(available);
+    assert!(preview < PREVIEW_HEIGHT);
+    assert!(preview >= PREVIEW_MIN_HEIGHT);
+    assert!(LOBBY_CHROME + preview <= available);
+}
+
+#[test]
+fn lobby_preview_is_bounded_by_its_minimum_and_maximum() {
+    assert_eq!(lobby::preview_height(10_000.0), PREVIEW_HEIGHT);
+    assert_eq!(lobby::preview_height(0.0), PREVIEW_MIN_HEIGHT);
 }
 
 #[test]

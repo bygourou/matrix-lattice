@@ -140,7 +140,7 @@ pub(super) fn bar_button<'a>(
         BarAction::Options => {
             let opened = target.clone();
             let items = if options_open {
-                Menu::new(with_extensions(
+                message_menu(with_extensions(
                     menu_items(target, menu, event),
                     extra.to_vec(),
                 ))
@@ -212,6 +212,12 @@ pub(super) fn extension_items(
         ),
         EventKey::Local(_) => Vec::new(),
     }
+}
+
+/// The menu of a message: its entries, with the list allowed the window's height. The entries of
+/// the extensions come last, so a list capped at `MAX_HEIGHT` would cut them off (Save message).
+pub(super) fn message_menu(items: Vec<MenuItem>) -> Menu<app::Message> {
+    Menu::new(items).fit_window()
 }
 
 /// The entries `own` of a menu, then `extra` after a separator when there are some.

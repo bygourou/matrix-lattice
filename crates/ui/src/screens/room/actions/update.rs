@@ -274,7 +274,7 @@ impl State {
         let (state, items) = if menu_open {
             (
                 self.menu,
-                Menu::new(with_extensions(
+                message_menu(with_extensions(
                     menu_items(&target, &actions.menu, event),
                     extra,
                 )),
