@@ -10,7 +10,6 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::theme::fonts::text;
 use iced::widget::image::Handle;
 use iced::{Color, Element, Task};
 use lattice_core::api::timeline::{
@@ -22,6 +21,7 @@ use super::Message;
 use super::message;
 use super::state;
 use crate::theme::Tokens;
+use crate::widgets::rich_text::emoji;
 use crate::widgets::rich_text::{Doc, Look, Target, may_hold_url, parse, rich_text_with_look};
 
 /// The parsed documents of the messages, the spoilers the user revealed, and the parses in
@@ -298,12 +298,16 @@ pub fn body<'a>(
 
 /// The plain body of a message as one text. It breaks inside a word wider than the bubble (a
 /// long unbroken string) instead of running past the bubble's edge.
-fn plain<'a>(content: String, size: f32, colour: Color) -> Element<'a, Message> {
-    text(content)
+/// The plain text of a body, with its emoji drawn in the emoji font (see `emoji::text`).
+fn plain_text(content: String, size: f32, colour: Color) -> emoji::Text {
+    emoji::text(&content)
         .size(size)
         .color(colour)
         .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-        .into()
+}
+
+fn plain<'a>(content: String, size: f32, colour: Color) -> Element<'a, Message> {
+    plain_text(content, size, colour).into()
 }
 
 #[cfg(test)]
@@ -523,6 +527,27 @@ mod tests {
             source(&item).as_deref(),
             Some("&lt;b&gt;x&lt;/b&gt; &amp; &quot;y&quot; &#39;z&#39;<br>https://a.org")
         );
+    }
+
+    /// The emoji of a plain body (no parsed document) are drawn in the emoji font, as the parsed
+    /// bodies are: the grey outlines of the emoji font's fallback are what this guards.
+    #[test]
+    fn plain_body_draws_its_emoji_in_the_emoji_font() {
+        use crate::theme::fonts;
+        for emoji_text in [
+            "\u{1F44D}",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "\u{1F1EB}\u{1F1F7}",
+            "1\u{FE0F}\u{20E3}",
+            "\u{2764}\u{FE0F}",
+        ] {
+            let content = format!("say {emoji_text} ok");
+            let runs = plain_text(content, 14.0, Color::BLACK).drawn_runs();
+            assert!(
+                runs.contains(&(emoji_text.to_owned(), Some(fonts::EMOJI))),
+                "{emoji_text:?} in the emoji font: {runs:?}"
+            );
+        }
     }
 
     /// A 200-character word with no space breaks across lines in a 200 px bubble: the text is
