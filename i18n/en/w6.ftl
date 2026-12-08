@@ -24,6 +24,7 @@ auth-error-rate-limit = Too many attempts in a short time. Wait some time before
 auth-error-other = Something went wrong. Please try again.
 auth-picker-title = Choose a server
 auth-picker-hint = Enter a server name such as matrix.org, or the address of a homeserver.
+auth-picker-invalid = This doesn't look like a valid server address.
 auth-picker-label = Server name or URL
 auth-browser-title = Go to your browser to complete sign in
 auth-browser-body = Finish signing in in your browser. This screen continues when you are done.

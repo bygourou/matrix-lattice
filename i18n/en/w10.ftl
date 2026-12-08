@@ -176,6 +176,7 @@ w10-subs-jump-named = Jump to the message from { $sender }
 
 w10-settings-autocorrect = Autocorrect
 w10-autocorrect-intro = Underlines spelling and grammar problems as you type in the composer. Click an underlined word to see its suggestions.
+w10-autocorrect-check-failed = The last spelling check failed. Check the server address, and that the server is running. Nothing is underlined until a check works.
 w10-autocorrect-privacy = The text of the composer is sent to the LanguageTool server below, a moment after you stop typing. Nothing is sent while Autocorrect is off.
 w10-autocorrect-loading = Loading the Autocorrect settings…
 w10-autocorrect-server = LanguageTool server
