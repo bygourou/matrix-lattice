@@ -539,6 +539,30 @@ impl App {
         self.leave_forgets.push((request, room));
     }
 
+    /// Closes the open room once a leave of it is answered, whatever sent the leave (the room
+    /// list, `/part`, a report, a space): a left room is in no list, so its view must not stay
+    /// open. A failed leave keeps the room open. Answers to other requests are ignored.
+    pub(super) fn answer_leave_sent(&mut self, event: &Event) {
+        let (request, left) = match event {
+            Event::Rooms(RoomsEvt::ActionDone { request }) => (*request, true),
+            Event::Error {
+                request: Some(request),
+                ..
+            } => (*request, false),
+            _ => return,
+        };
+        if let Some(index) = self
+            .leave_sends
+            .iter()
+            .position(|(pending, _)| *pending == request)
+        {
+            let (_, room) = self.leave_sends.remove(index);
+            if left && self.room.current() == Some(&room) {
+                self.room.close();
+            }
+        }
+    }
+
     /// Sends the forget of a room the app just left, once the leave is answered. A failed leave
     /// keeps the room and sends nothing; a refused forget is toasted with the server's reason.
     /// Answers to other requests are ignored.

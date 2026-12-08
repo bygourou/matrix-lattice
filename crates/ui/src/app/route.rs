@@ -130,6 +130,7 @@ impl App {
                 self.answer_invite_check(&event);
                 self.answer_slash_send(&event);
                 self.answer_leave_forget(&event);
+                self.answer_leave_sent(&event);
                 self.message_dialogs.on_event(&event);
                 let dialog_map = self
                     .message_dialogs

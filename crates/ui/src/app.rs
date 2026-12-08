@@ -294,6 +294,9 @@ pub struct App {
     /// The forgets the app sent after a leave, not answered yet: a refusal is toasted, and a
     /// forget that succeeds closes the room when it is the open one.
     forget_sends: Vec<(RequestId, RoomId)>,
+    /// The leaves sent from any entry point, not answered yet: a leave that succeeds closes the
+    /// room when it is the open one.
+    leave_sends: Vec<(RequestId, RoomId)>,
     /// State of the room settings screen.
     pub room_settings: screens::room_settings::State,
     /// State of the user settings screen.

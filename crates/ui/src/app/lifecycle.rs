@@ -111,6 +111,7 @@ impl App {
             slash_sends: Vec::new(),
             leave_forgets: Vec::new(),
             forget_sends: Vec::new(),
+            leave_sends: Vec::new(),
             room_settings: Default::default(),
             user_settings: Default::default(),
             search: Default::default(),
@@ -227,7 +228,8 @@ impl App {
     /// Sends a command a screen queued. A room the user leaves stops the live share run there
     /// first: the stop is sent before the leave, while the core still knows the room.
     pub(super) fn send_queued(&mut self, cmd: Command) {
-        if let Command::Rooms(RoomsCmd::Leave { room, .. }) = &cmd {
+        if let Command::Rooms(RoomsCmd::Leave { request, room, .. }) = &cmd {
+            self.leave_sends.push((*request, room.clone()));
             self.live_shares.stop(room);
             for stop in self.live_shares.take_outbox() {
                 self.send(stop);
