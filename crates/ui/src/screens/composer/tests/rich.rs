@@ -3,7 +3,7 @@
 
 use iced::widget::text_editor::{Action, Edit, Motion};
 
-use super::mentions::pick_alice;
+use super::mentions::{alice, pick_alice};
 use super::*;
 use crate::widgets::composer::{RICH_PILLS, RichAction};
 
@@ -27,6 +27,25 @@ fn backspace(state: &mut State) {
     let _ = state.update(Message::Editor(editor::Message::Edit(Action::Edit(
         Edit::Backspace,
     ))));
+}
+
+#[test]
+fn at_room_row_in_rich_mode_is_a_pill_that_sends_mentions_room() {
+    let mut state = rich();
+    type_text(&mut state, "hi @");
+    let _ = asked(&mut state);
+    state.suggest(autocomplete::Kind::User, String::new(), &[alice()], &[]);
+    let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
+    assert!(
+        state.pills.is_empty(),
+        "the at-room pill is not a user pill"
+    );
+    send(&mut state);
+    let cmds = messages(&mut state);
+    let [TimelineCmd::SendText { mentions_room, .. }] = cmds.as_slice() else {
+        panic!("{cmds:?}");
+    };
+    assert!(*mentions_room, "{cmds:?}");
 }
 
 #[test]

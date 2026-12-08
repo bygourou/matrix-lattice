@@ -533,6 +533,7 @@ w11-composer-command-failed = Échec de la commande : { $reason }
 w11-composer-command-failed-generic = la commande n’a pas pu être exécutée
 w11-composer-command-forbidden = vous n’avez pas la permission nécessaire
 w11-composer-command-not-found = la salle ou la personne est introuvable
+w11-autocomplete-at-room = Prévenir toute la salle
 w11-draft-files-too-big = Les pièces jointes de plus de 20 Mo ne sont pas conservées dans le brouillon
 w11-a11y-voice-call = Appel audio
 w11-a11y-video-call = Appel vidéo

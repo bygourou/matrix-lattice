@@ -191,6 +191,25 @@ impl State {
     /// changes nothing, when the composer is not in rich mode or disabled, the range is not in the
     /// text, or the model refuses the mention (inside a link or a code block).
     pub fn insert_mention(&mut self, range: Range<usize>, url: &str, label: &str) -> bool {
+        self.insert_pill(range, |rich, start, end| {
+            rich.insert_mention(start, end, url, label)
+        })
+    }
+
+    /// Turns the text `range` into the at-room pill (`@room`), in rich mode. The same rules as
+    /// [`Self::insert_mention`] apply: it is one model edit, and it returns `false` when nothing
+    /// changed.
+    pub fn insert_at_room(&mut self, range: Range<usize>) -> bool {
+        self.insert_pill(range, |rich, start, end| rich.insert_at_room(start, end))
+    }
+
+    /// Runs `insert` on the rich model for `range`, when the composer is in rich mode and the
+    /// range is valid, then refreshes the text. Returns whether the model changed the text.
+    fn insert_pill(
+        &mut self,
+        range: Range<usize>,
+        insert: impl FnOnce(&mut rich::RichModel, usize, usize) -> bool,
+    ) -> bool {
         if !self.enabled || !self.is_rich() {
             return false;
         }
@@ -203,7 +222,7 @@ impl State {
             return false;
         }
         let inserted = match self.rich.as_mut() {
-            Some(rich) => rich.insert_mention(range.start, range.end, url, label),
+            Some(rich) => insert(rich, range.start, range.end),
             None => false,
         };
         if !inserted {

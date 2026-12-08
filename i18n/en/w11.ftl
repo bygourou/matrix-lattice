@@ -557,6 +557,7 @@ w11-composer-command-failed = Command failed: { $reason }
 w11-composer-command-failed-generic = the command could not be run
 w11-composer-command-forbidden = you do not have the permission for it
 w11-composer-command-not-found = the room or the person was not found
+w11-autocomplete-at-room = Notify the whole room
 
 # The files of a draft are kept up to 20 MB in all (F43b): a larger set is saved as text only.
 w11-draft-files-too-big = Attachments over 20 MB are not kept in the draft

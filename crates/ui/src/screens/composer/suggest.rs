@@ -46,8 +46,23 @@ pub(crate) const COMMANDS: [&str; 35] = [
     "converttoroom",
 ];
 
+/// The mention value of the `@room` row. A user ID always starts with `@`, so no member has it: the
+/// popup tells the row apart by it and inserts the at-room pill.
+pub(crate) const AT_ROOM: &str = "room";
+
+/// The `@room` row, when `needle` (lowercase) is empty or the start of "room". It is always
+/// offered: `Permissions` does not carry the `notifications.room` level, so the composer cannot tell
+/// whether the user may notify the room. The server refuses the send when they may not.
+fn at_room_row(needle: &str) -> Option<Item> {
+    "room".starts_with(needle).then(|| {
+        Item::new("@room", "@room")
+            .with_detail(t!("w11-autocomplete-at-room"))
+            .with_mention(AT_ROOM)
+    })
+}
+
 /// The joined members whose display name or ID contains `query` (any case), names starting with
-/// the query first. At most [`MAX_ROWS`] rows.
+/// the query first, after the `@room` row when it applies. At most [`MAX_ROWS`] rows.
 pub fn users(query: &str, members: &[Member]) -> Vec<Item> {
     let needle = query.to_lowercase();
     let mut hits: Vec<(bool, Item)> = members
@@ -67,10 +82,14 @@ pub fn users(query: &str, members: &[Member]) -> Vec<Item> {
         .collect();
     // A stable sort keeps the member order inside each group.
     hits.sort_by_key(|(prefix, _)| !prefix);
-    hits.into_iter()
-        .map(|(_, item)| item)
-        .take(MAX_ROWS)
-        .collect()
+    let mut items: Vec<Item> = at_room_row(&needle).into_iter().collect();
+    let room_rows = items.len();
+    items.extend(
+        hits.into_iter()
+            .map(|(_, item)| item)
+            .take(MAX_ROWS - room_rows),
+    );
+    items
 }
 
 /// The row of a member: the display name (or the ID when there is none) is inserted and shown,

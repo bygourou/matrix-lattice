@@ -47,6 +47,34 @@ fn accepted_item_replaces_trigger() {
 }
 
 #[test]
+fn at_room_row_leads_the_list_and_inserts_at_room_text() {
+    let mut state = open();
+    type_text(&mut state, "hi @");
+    let _ = asked(&mut state);
+    state.suggest(autocomplete::Kind::User, String::new(), &[alice()], &[]);
+    let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
+    assert_eq!(state.editor.text(), "hi @room ");
+    assert!(state.pills.is_empty());
+}
+
+#[test]
+fn at_room_row_is_offered_for_a_prefix_of_room_only() {
+    let mut state = open();
+    type_text(&mut state, "hi @ro");
+    let _ = asked(&mut state);
+    state.suggest(autocomplete::Kind::User, "ro".to_owned(), &[alice()], &[]);
+    let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
+    assert_eq!(state.editor.text(), "hi @room ");
+
+    let mut state = open();
+    type_text(&mut state, "hi @zz");
+    let _ = asked(&mut state);
+    state.suggest(autocomplete::Kind::User, "zz".to_owned(), &[alice()], &[]);
+    let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
+    assert_eq!(state.editor.text(), "hi @zz");
+}
+
+#[test]
 fn mention_at_start_gets_trailing_colon_when_pref_on() {
     let mut state = open();
     state.set_prefs(DisplayPrefs {
