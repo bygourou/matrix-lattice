@@ -268,6 +268,18 @@ fn index_idle_shows_stats() {
 }
 
 #[test]
+fn idle_status_follows_the_rooms_indexed() {
+    // An index with rooms is up to date: it is never "not indexing any room".
+    assert_eq!(idle_key(4), "w11-search-index-idle");
+    assert_eq!(crate::i18n::tr(idle_key(4)), "Local index up to date");
+    assert_eq!(idle_key(0), "w11-security-search-idle");
+    assert_eq!(
+        crate::i18n::tr(idle_key(0)),
+        "Not currently indexing messages for any room."
+    );
+}
+
+#[test]
 fn crawling_shows_progress() {
     let (mut state, _, stats) = searching(true);
     let mut out = Vec::new();

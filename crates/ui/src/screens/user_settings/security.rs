@@ -155,6 +155,15 @@ fn search_view(enabled: bool, index: Option<IndexState>) -> SearchView {
     }
 }
 
+/// The status line of an idle index: up to date when it holds rooms, else not indexing anything.
+fn idle_key(rooms: u64) -> &'static str {
+    if rooms > 0 {
+        "w11-search-index-idle"
+    } else {
+        "w11-security-search-idle"
+    }
+}
+
 /// Whether message search is on, from the value of the setting in an answer or a change. Absent
 /// means on: that is the default of the setting.
 pub fn indexing_enabled(value: Option<&Value>) -> bool {
@@ -441,12 +450,12 @@ impl State {
         match view {
             SearchView::Off | SearchView::Unknown => {}
             SearchView::Idle => {
-                items.push(line(
-                    tokens,
-                    tokens.colors.text_secondary,
-                    t!("w11-security-search-idle"),
-                ));
                 if let Some(stats) = search.stats {
+                    items.push(line(
+                        tokens,
+                        tokens.colors.text_secondary,
+                        crate::i18n::tr(idle_key(stats.rooms)),
+                    ));
                     items.push(line(
                         tokens,
                         tokens.colors.text_secondary,
