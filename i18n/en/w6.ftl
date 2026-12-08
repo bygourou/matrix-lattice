@@ -107,6 +107,7 @@ w6-room-loading-invite = Loading the invite…
 w6-room-accept = Accept
 w6-room-decline = Decline
 w6-room-join = Join
+w6-room-forget = Forget room
 w6-room-requested = You requested to join this room
 w6-room-banned = You were banned from this room
 w6-room-banned-by = You were banned from { $room } by { $actor }

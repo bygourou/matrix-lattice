@@ -682,6 +682,11 @@ impl State {
         self.invite.declined()
     }
 
+    /// Whether the invite screen forgot the open room and the core answered: it is gone for good.
+    pub fn invite_forgotten(&self) -> bool {
+        self.invite.forgotten()
+    }
+
     /// The open room, `None` when no room is open.
     pub fn current(&self) -> Option<&RoomId> {
         self.room.as_ref().map(|room| &room.id)
