@@ -102,6 +102,7 @@ fn bar<'a, M: Clone + 'a>(
     // its shown text (an ellipsis where it does not fit); the container around the run takes the
     // free width and clips at its edge, so a long name stops before the buttons.
     let name = ellipsis(streamer::name(&room.name).into_owned())
+        .emoji()
         .size(tokens.font.size_body_lg)
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(colors.text_primary)
@@ -122,6 +123,7 @@ fn bar<'a, M: Clone + 'a>(
     let topic = topic_line(room.topic.as_deref().unwrap_or_default());
     if !topic.is_empty() {
         let topic = ellipsis(topic)
+            .emoji()
             .size(tokens.font.size_body_sm)
             .color(colors.text_secondary);
         heading = heading.push(topic);

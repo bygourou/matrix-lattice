@@ -51,6 +51,7 @@ pub fn view<'a, M: Clone + 'a>(
         fonts::text_font()
     };
     let name = ellipsis(streamer::name(&room.name).into_owned())
+        .emoji()
         .size(tokens.font.size_body_md)
         .font(name_font)
         .color(colors.text_primary);
@@ -76,6 +77,7 @@ pub fn view<'a, M: Clone + 'a>(
         )
     };
     let preview = ellipsis(preview)
+        .emoji()
         .size(tokens.font.size_body_sm)
         .color(preview_colour);
     let footer = row![preview, badges(room, threads_unread)]
@@ -227,6 +229,18 @@ mod tests {
         let mut sim = iced_test::simulator(view(&room, false, 0, false, ()));
         assert!(sim.find("Design review").is_ok(), "the name is shown");
         assert!(sim.find("See you at noon").is_ok(), "the preview is shown");
+    }
+
+    #[test]
+    fn room_list_row_shows_the_emoji_of_name_and_preview() {
+        let mut room = room_with_last(Some("See you 🦀 at noon"));
+        room.name = "Design 🎨 review".to_owned();
+        let mut sim = iced_test::simulator(view(&room, false, 0, false, ()));
+        assert!(sim.find("Design 🎨 review").is_ok(), "the name is shown");
+        assert!(
+            sim.find("See you 🦀 at noon").is_ok(),
+            "the preview is shown"
+        );
     }
 
     #[test]

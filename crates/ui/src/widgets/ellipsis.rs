@@ -15,7 +15,10 @@ use iced::advanced::text::{self, Paragraph as _, Renderer as _, Shaping, Wrappin
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Widget, mouse};
 use iced::alignment::Vertical;
+use iced::widget::text::Span;
 use iced::{Color, Element, Font, Length, Pixels, Rectangle, Size, Theme};
+
+use super::rich_text::emoji;
 
 type Renderer = iced::Renderer;
 type Paragraph = <Renderer as text::Renderer>::Paragraph;
@@ -30,6 +33,7 @@ pub struct Ellipsis {
     font: Option<Font>,
     color: Option<Color>,
     width: Length,
+    emoji: bool,
 }
 
 /// Builds an [`Ellipsis`] of `content`, filling the width it is given. Line breaks in `content`
@@ -41,6 +45,7 @@ pub fn ellipsis(content: impl Into<String>) -> Ellipsis {
         font: None,
         color: None,
         width: Length::Fill,
+        emoji: false,
     }
 }
 
@@ -60,6 +65,13 @@ impl Ellipsis {
     /// Colour of the text. Without one the text takes the style's colour.
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
+        self
+    }
+
+    /// Draws the emoji of the text in the emoji font (D23), as the rich text widget does. For user
+    /// content: a UI string has no emoji, so it is left as it is.
+    pub fn emoji(mut self) -> Self {
+        self.emoji = true;
         self
     }
 
@@ -108,12 +120,32 @@ pub fn truncate(text: &str, max_width: f32, measure: impl Fn(&str) -> f32) -> St
     cut(lo)
 }
 
-/// Layout of `content` as one line, unbounded in width.
-fn paragraph(content: &str, size: f32, font: Font) -> Paragraph {
-    Paragraph::with_text(text::Text {
-        content,
-        bounds: Size::new(f32::INFINITY, f32::INFINITY),
-        size: Pixels(size),
+/// Layout of `content` as one line, unbounded in width. With `emoji`, the emoji of `content` are
+/// drawn in the emoji font: the text is then one span per run, the text runs in `font`.
+fn paragraph(content: &str, size: f32, font: Font, emoji: bool) -> Paragraph {
+    let bounds = Size::new(f32::INFINITY, f32::INFINITY);
+    let size = Pixels(size);
+    if !emoji {
+        return Paragraph::with_text(text::Text {
+            content,
+            bounds,
+            size,
+            line_height: text::LineHeight::default(),
+            font,
+            align_x: text::Alignment::Default,
+            align_y: Vertical::Top,
+            shaping: Shaping::Advanced,
+            wrapping: Wrapping::None,
+        });
+    }
+    let spans: Vec<Span<'_>> = emoji::runs(content, None)
+        .into_iter()
+        .map(|(run, run_font)| Span::new(run).font_maybe(run_font))
+        .collect();
+    Paragraph::with_spans(text::Text {
+        content: spans.as_slice(),
+        bounds,
+        size,
         line_height: text::LineHeight::default(),
         font,
         align_x: text::Alignment::Default,
@@ -124,8 +156,8 @@ fn paragraph(content: &str, size: f32, font: Font) -> Paragraph {
 }
 
 /// Width of `content` as one line, in logical pixels.
-fn measure(content: &str, size: f32, font: Font) -> f32 {
-    paragraph(content, size, font).min_bounds().width
+fn measure(content: &str, size: f32, font: Font, emoji: bool) -> f32 {
+    paragraph(content, size, font, emoji).min_bounds().width
 }
 
 /// What the tree keeps between frames: the key the shown text was made for, and its paragraph.
@@ -141,11 +173,16 @@ struct Key {
     width: f32,
     size: f32,
     font: Font,
+    emoji: bool,
 }
 
 impl Key {
-    fn matches(&self, text: &str, width: f32, size: f32, font: Font) -> bool {
-        self.text == text && self.width == width && self.size == size && self.font == font
+    fn matches(&self, text: &str, width: f32, size: f32, font: Font, emoji: bool) -> bool {
+        self.text == text
+            && self.width == width
+            && self.size == size
+            && self.font == font
+            && self.emoji == emoji
     }
 }
 
@@ -178,18 +215,22 @@ impl<M> Widget<M, Theme, Renderer> for Ellipsis {
         let font = self.font.unwrap_or_else(crate::theme::fonts::text_font);
         let available = limits.max().width;
         let state = tree.state.downcast_mut::<State>();
+        let emoji = self.emoji;
         let cached = state
             .key
             .as_ref()
-            .is_some_and(|key| key.matches(&self.content, available, size, font));
+            .is_some_and(|key| key.matches(&self.content, available, size, font, emoji));
         if !cached {
-            let shown = truncate(&self.content, available, |line| measure(line, size, font));
-            state.paragraph = paragraph(&shown, size, font);
+            let shown = truncate(&self.content, available, |line| {
+                measure(line, size, font, emoji)
+            });
+            state.paragraph = paragraph(&shown, size, font, emoji);
             state.key = Some(Key {
                 text: self.content.clone(),
                 width: available,
                 size,
                 font,
+                emoji,
             });
         }
         let bounds = state.paragraph.min_bounds();

@@ -15,6 +15,7 @@ use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::button;
 use crate::widgets::icon::{Icon, icon};
+use crate::widgets::rich_text::emoji;
 
 /// Width of the slot of an answer's count, right-aligned, in logical pixels.
 const COUNT_SLOT: f32 = 32.0;
@@ -153,9 +154,7 @@ fn picked_answer<'a>(label: &str, press: Option<Message>, tokens: &Tokens) -> El
             tokens.font.size_body_md,
             colors.icon_accent_primary
         ),
-        text(label.to_owned())
-            .size(tokens.font.size_body_md)
-            .color(ink),
+        emoji::text(label).size(tokens.font.size_body_md).color(ink),
     ]
     .spacing(tokens.space.x2)
     .align_y(Alignment::Center);
@@ -207,7 +206,7 @@ pub fn view<'a>(
     let (counts, total) = shown_counts(poll, pending);
 
     let mut lines = column![
-        text(poll.question.clone())
+        emoji::text(&poll.question)
             .size(tokens.font.size_body_md)
             .color(colors.text_primary)
     ]
@@ -246,7 +245,7 @@ pub fn view<'a>(
         let option: Element<'a, Message> = if picked {
             picked_answer(&answer.text, press, tokens)
         } else {
-            button::secondary(&answer.text, press).into()
+            button::user_secondary(&answer.text, press).into()
         };
         let mut block = column![option].spacing(tokens.space.x1).width(Length::Fill);
         if counted {

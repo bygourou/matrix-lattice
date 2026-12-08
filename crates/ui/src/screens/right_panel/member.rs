@@ -22,6 +22,7 @@ use crate::widgets::button::{self, Kind, Size};
 use crate::widgets::dropdown::dropdown;
 use crate::widgets::error_text::error_text;
 use crate::widgets::icon::{self, Icon, IconButtonSize};
+use crate::widgets::rich_text::emoji;
 use crate::widgets::scroll;
 use crate::widgets::separator;
 use crate::widgets::text_field::text_field;
@@ -110,7 +111,7 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
         .mxc(member.avatar.as_ref())
         .size(AVATAR_SIZE)
         .view();
-    let display = text(name)
+    let display = emoji::text(name)
         .size(tokens.font.size_heading_sm)
         .font(fonts::weight(tokens.font.weight_semibold))
         .color(colors.text_primary);

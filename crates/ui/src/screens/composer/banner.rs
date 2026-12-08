@@ -1,6 +1,5 @@
 //! The banner over the composer while it replies to or edits a message.
 
-use crate::theme::fonts::text;
 use iced::widget::{Column, Row, column, container, row};
 use iced::{Alignment, Element, Length, Padding};
 
@@ -11,6 +10,7 @@ use crate::t;
 use crate::theme;
 use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
+use crate::widgets::rich_text::emoji;
 use crate::widgets::tooltip::Position;
 
 /// The size of the close icon.
@@ -61,7 +61,7 @@ pub fn view(mode: &Mode, can_save: bool) -> Option<Element<'_, app::Message>> {
     };
 
     let mut labels: Column<'_, app::Message> = column![
-        text(title)
+        emoji::text(&title)
             .size(tokens.font.size_root)
             .color(colors.text_primary),
     ]
@@ -69,7 +69,7 @@ pub fn view(mode: &Mode, can_save: bool) -> Option<Element<'_, app::Message>> {
     .width(Length::Fill);
     if let Some(excerpt) = excerpt.filter(|excerpt| !excerpt.is_empty()) {
         labels = labels.push(
-            text(streamer::preview(excerpt).into_owned())
+            emoji::text(&streamer::preview(excerpt))
                 .size(tokens.font.size_root)
                 .color(colors.text_secondary),
         );

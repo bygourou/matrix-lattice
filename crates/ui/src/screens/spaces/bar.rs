@@ -534,7 +534,7 @@ fn space_row<'a>(
         label = format!("{label} ({})", t!("w6-room-list-invited"));
     }
     let tile = accessible::labelled(tile, &label);
-    let tile = tooltip::tooltip(tile, &label, Position::Right);
+    let tile = tooltip::user_tooltip(tile, &label, Position::Right);
     let content = lane_row(tile, lane, badge_for(space), chevron(&row));
 
     let open = menu_for(state, Some(&space.id));

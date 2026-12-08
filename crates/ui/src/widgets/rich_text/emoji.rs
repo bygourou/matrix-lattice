@@ -8,6 +8,11 @@ use std::iter::Peekable;
 use std::ops::Range;
 use std::str::CharIndices;
 
+use iced::Font;
+use iced::widget::text::Span;
+
+use crate::theme::fonts;
+
 /// Variation selector 16: asks for the emoji look of a symbol.
 const VS16: char = '\u{FE0F}';
 
@@ -248,28 +253,34 @@ pub fn ranges(text: &str) -> Vec<Range<usize>> {
     found
 }
 
-/// Text with its emoji drawn in the emoji font, as the rich text widget draws them: one span per
-/// run of text, and one per emoji. The result takes the size, colour and wrapping of a `text`,
-/// and its font is the one set on it, for the text around the emoji.
-pub fn text<'a, Message>(content: &str) -> iced::widget::text::Rich<'a, (), Message> {
-    let mut spans = Vec::new();
+/// The runs of `content` in order, each with the font it is drawn in: an emoji in the emoji font
+/// (`fonts::EMOJI`), the text between the emoji in `text_font`. `None` leaves a run's font to the
+/// widget it is drawn in. A run is never empty.
+pub(crate) fn runs(content: &str, text_font: Option<Font>) -> Vec<(&str, Option<Font>)> {
+    let mut out = Vec::new();
     let mut at = 0;
     for range in ranges(content) {
         if at < range.start {
-            spans.push(iced::widget::text::Span::new(
-                content[at..range.start].to_owned(),
-            ));
+            out.push((&content[at..range.start], text_font));
         }
-        spans.push(
-            iced::widget::text::Span::new(content[range.clone()].to_owned())
-                .font(crate::theme::fonts::EMOJI),
-        );
+        out.push((&content[range.clone()], Some(fonts::EMOJI)));
         at = range.end;
     }
     if at < content.len() {
-        spans.push(iced::widget::text::Span::new(content[at..].to_owned()));
+        out.push((&content[at..], text_font));
     }
-    iced::widget::rich_text(spans)
+    out
+}
+
+/// Text with its emoji drawn in the emoji font, as the rich text widget draws them: one span per
+/// run of text, and one per emoji. The text runs use the text family (as `fonts::text` does) unless
+/// `.font` is set on the result. It takes the size, colour and wrapping of a `text`.
+pub fn text<'a, Message>(content: &str) -> iced::widget::text::Rich<'a, (), Message> {
+    let spans: Vec<Span<'static>> = runs(content, None)
+        .into_iter()
+        .map(|(run, font)| Span::new(run.to_owned()).font_maybe(font))
+        .collect();
+    iced::widget::rich_text(spans).font(fonts::text_font())
 }
 
 /// The byte offset just past the emoji sequence that starts at byte `at` of `text`, or `None`
@@ -353,7 +364,10 @@ fn in_ranges(ch: char, ranges: &[(u32, u32)]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{count, ranges};
+    use iced::Font;
+
+    use super::{count, ranges, runs};
+    use crate::theme::fonts::EMOJI;
 
     #[test]
     fn single_and_repeated_emoji_are_counted() {
@@ -448,5 +462,25 @@ mod tests {
         let text = "👍🏽 🦀 🇫🇷";
         assert_eq!(count(text), Some(3));
         assert_eq!(ranges(text).len(), 3);
+    }
+
+    #[test]
+    fn emoji_runs_get_the_emoji_font_and_other_runs_keep_the_given_font() {
+        let mono = Font::MONOSPACE;
+        assert_eq!(
+            runs("hi 🦀 and 👍🏽!", Some(mono)),
+            vec![
+                ("hi ", Some(mono)),
+                ("🦀", Some(EMOJI)),
+                (" and ", Some(mono)),
+                ("👍🏽", Some(EMOJI)),
+                ("!", Some(mono)),
+            ]
+        );
+        // Without a font, the text runs leave the font to the widget they are drawn in.
+        assert_eq!(runs("🦀x", None), vec![("🦀", Some(EMOJI)), ("x", None)]);
+        // Text with no emoji is one run, and an empty text has none.
+        assert_eq!(runs("room 1", Some(mono)), vec![("room 1", Some(mono))]);
+        assert!(runs("", None).is_empty());
     }
 }

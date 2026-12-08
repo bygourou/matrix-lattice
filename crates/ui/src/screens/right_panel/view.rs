@@ -1,6 +1,7 @@
 use iced::widget::column;
 
 use super::*;
+use crate::widgets::rich_text::emoji;
 
 /// The card header of the panel: a bar of 64 px with the back button (every page but the
 /// summary), the title of the page and the close button, over a 1 px rule. The buttons are
@@ -20,7 +21,7 @@ pub(super) fn card_header<'a>(title: String, back: bool) -> Element<'a, Message>
     }
     let bar = bar
         .push(
-            text(title)
+            emoji::text(&title)
                 .size(tokens.font.size_heading_sm)
                 .font(fonts::weight(tokens.font.weight_semibold))
                 .color(colors.text_primary)

@@ -16,6 +16,7 @@ use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::badge;
 use crate::widgets::button;
+use crate::widgets::rich_text::emoji;
 use crate::widgets::time::{ClockFormat, local_zone, timeline_time};
 use crate::widgets::virtual_list;
 
@@ -151,7 +152,7 @@ fn row_view<'a>(entry: &'a NotificationEntry, index: Option<usize>) -> Element<'
         colors.text_primary
     };
     let room = container(
-        text(streamer::name(&entry.room_name).into_owned())
+        emoji::text(&streamer::name(&entry.room_name))
             .size(tokens.font.size_body_md)
             .font(fonts::weight(tokens.font.weight_semibold))
             .color(room_colour)
@@ -180,7 +181,7 @@ fn row_view<'a>(entry: &'a NotificationEntry, index: Option<usize>) -> Element<'
     }
 
     let body = container(
-        text(streamer::preview(&entry.body).into_owned())
+        emoji::text(&streamer::preview(&entry.body))
             .size(tokens.font.size_body_sm)
             .color(colors.text_secondary)
             .wrapping(Wrapping::None),
@@ -189,7 +190,7 @@ fn row_view<'a>(entry: &'a NotificationEntry, index: Option<usize>) -> Element<'
     .clip(true);
     let details = column![
         heading,
-        text(streamer::name(&entry.sender_name).into_owned())
+        emoji::text(&streamer::name(&entry.sender_name))
             .size(tokens.font.size_body_sm)
             .color(colors.text_secondary),
         body,

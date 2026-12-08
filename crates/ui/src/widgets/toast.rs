@@ -17,7 +17,6 @@
 
 use std::time::{Duration, Instant};
 
-use crate::theme::fonts::text;
 use iced::widget::{Space, column, container, row, stack};
 use iced::{Background, Border, Element, Length, Subscription};
 
@@ -25,6 +24,7 @@ use super::accessible;
 use super::button;
 use super::icon::{Icon, icon, icon_button_labelled};
 use super::motion;
+use super::rich_text::emoji;
 use crate::t;
 use crate::theme::{self, Tokens};
 
@@ -259,7 +259,7 @@ fn card<'a, M: Clone + 'a>(
     let ink = colours.text_primary;
     let mut line = row![
         icon(glyph, ICON_SIZE, colour),
-        text(toast.text.clone())
+        emoji::text(&toast.text)
             .size(tokens.font.size_body_md)
             .color(ink)
             .width(Length::Fill),
@@ -298,6 +298,7 @@ fn card<'a, M: Clone + 'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::fonts::text;
 
     #[derive(Debug, Clone, PartialEq)]
     enum Msg {

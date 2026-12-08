@@ -15,6 +15,7 @@ use super::{Kind, Message, Paged, divided, is_last, paged_footer};
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::button;
+use crate::widgets::rich_text::emoji;
 use crate::widgets::time::{date_separator, local_zone, now_ms};
 use crate::widgets::virtual_list::{self, State as ListState};
 
@@ -289,7 +290,7 @@ fn row_view<'a>(poll: &'a PollSummary) -> Element<'a, Message> {
 
     let day = date_separator(poll.ts, now_ms(), &local_zone());
     let details = column![
-        text(poll.question.as_str())
+        emoji::text(poll.question.as_str())
             .size(tokens.font.size_body_md)
             .font(fonts::weight(tokens.font.weight_semibold))
             .color(colors.text_primary)
