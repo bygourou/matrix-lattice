@@ -1021,6 +1021,40 @@ fn formatted_html_keeps_emoticon_img() {
     assert_eq!(https, r#"<img src="https://example.org/a.png" alt="a">"#);
 }
 
+#[test]
+fn formatted_html_keeps_colours_and_code_language() {
+    // What Element sends for `/rainbow` and for a code block.
+    let rainbow = formatted_html(&FormattedBody::html(
+        r##"<font color="#ff0000">a</font><span data-mx-color="#00ff00" data-mx-bg-color="#102030">b</span>"##,
+    ))
+    .expect("html kept");
+    assert!(
+        rainbow.contains(r##"<font color="#ff0000">a</font>"##),
+        "{rainbow}"
+    );
+    assert!(
+        rainbow.contains(r##"data-mx-color="#00ff00""##),
+        "{rainbow}"
+    );
+    assert!(
+        rainbow.contains(r##"data-mx-bg-color="#102030""##),
+        "{rainbow}"
+    );
+
+    // What `/spoiler` sends: the spoiler is hidden until it is clicked.
+    let spoiler = formatted_html(&FormattedBody::html(
+        r#"<span data-mx-spoiler>secret</span>"#,
+    ))
+    .expect("html kept");
+    assert!(spoiler.contains("data-mx-spoiler"), "{spoiler}");
+
+    let code = formatted_html(&FormattedBody::html(
+        r#"<pre><code class="language-python">print(1)</code></pre>"#,
+    ))
+    .expect("html kept");
+    assert!(code.contains(r#"<code class="language-python">"#), "{code}");
+}
+
 /// A live location state started at `started`, shared for an hour.
 fn live_state(
     description: Option<&str>,
