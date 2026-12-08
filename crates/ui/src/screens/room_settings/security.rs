@@ -234,10 +234,11 @@ impl State {
                 tokens.colors.text_secondary,
                 t!("w6-room-settings-encryption-on"),
             ));
+            // The same permanence line as the confirm step, so the wording does not change.
             items.push(line(
                 &tokens,
                 tokens.colors.text_secondary,
-                t!("w6-room-settings-encryption-warning"),
+                t!("w6-room-settings-encryption-confirm"),
             ));
         } else if self.confirm_encryption {
             items.push(line(
@@ -838,15 +839,19 @@ mod tests {
     }
 
     #[test]
-    fn encrypted_room_says_encryption_cannot_be_turned_off() {
+    fn encrypted_room_says_encryption_cannot_be_disabled() {
         let mut settings = security(Some(JoinRuleSetting::Invite));
         settings.encrypted = true;
         let state = loaded_state(settings);
 
         let mut sim = iced_test::simulator(state.view(|_| true));
         assert!(
-            sim.find("Encryption cannot be turned off once it is on.")
+            sim.find("Once enabled, encryption cannot be disabled.")
                 .is_ok()
+        );
+        assert!(
+            sim.find("Encryption cannot be turned off once it is on.")
+                .is_err()
         );
     }
 
