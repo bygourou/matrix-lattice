@@ -472,3 +472,59 @@ fn mention_refused_inside_a_code_block_changes_nothing() {
     assert_eq!(m.display().0, "@al");
     assert!(m.pills().is_empty());
 }
+
+#[test]
+fn underline_html_and_plain_is_u_not_del() {
+    let m = formatted("word", RichModel::underline);
+    assert_eq!(m.message_html().as_deref(), Some("<u>word</u>"));
+    assert_eq!(m.plain_text().trim_end(), "word");
+    assert_eq!(m.display().0, "word");
+    assert!(m.display().1.iter().any(|s| s.kind == StyleKind::Underline));
+}
+
+/// Every rich toolbar button, applied to "word": the HTML it sends opens its own tag, no tag
+/// reaches the plain text or the composer's display as text.
+#[test]
+fn every_toolbar_button_sends_its_own_tag_not_text() {
+    type Format = fn(&mut RichModel);
+    let cases: [(&str, Format, &str); 9] = [
+        ("bold", RichModel::bold, "<strong>word</strong>"),
+        ("italic", RichModel::italic, "<em>word</em>"),
+        (
+            "strikethrough",
+            RichModel::strike_through,
+            "<del>word</del>",
+        ),
+        ("underline", RichModel::underline, "<u>word</u>"),
+        ("inline code", RichModel::inline_code, "<code>word</code>"),
+        (
+            "code block",
+            RichModel::code_block,
+            "<pre><code>word</code></pre>",
+        ),
+        ("quote", RichModel::quote, "<blockquote>word</blockquote>"),
+        (
+            "ordered list",
+            RichModel::ordered_list,
+            "<ol><li>word</li></ol>",
+        ),
+        (
+            "bulleted list",
+            RichModel::unordered_list,
+            "<ul><li>word</li></ul>",
+        ),
+    ];
+    for (button, format, expected) in cases {
+        let m = formatted("word", format);
+        assert_eq!(m.message_html().as_deref(), Some(expected), "{button}");
+        assert_eq!(
+            m.plain_text().trim_end(),
+            "word",
+            "{button}: no tag in the plain text"
+        );
+        assert!(
+            !m.display().0.contains('<'),
+            "{button}: no tag shown in the composer"
+        );
+    }
+}
