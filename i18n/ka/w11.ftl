@@ -3,6 +3,7 @@ w11-spaces-retry = ხელახლა ცდა
 w11-spaces-loading-more = იტვირთება…
 w11-spaces-remove = წაშლა
 w11-spaces-add-existing = დაამატეთ არსებული ოთახი
+w11-spaces-add-title = დაამატეთ არსებული ოთახები
 w11-spaces-add = რჩეულებში
 w11-spaces-create-name = სახელი
 w11-spaces-create-topic = აღწერა

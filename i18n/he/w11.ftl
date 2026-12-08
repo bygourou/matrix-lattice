@@ -5,6 +5,7 @@ w11-spaces-removing = מסיר…
 w11-spaces-add = הוספה
 w11-spaces-create-title = צור מרחב עבודה
 w11-spaces-create-name = שם
+w11-spaces-create-name-required = נא הגדירו שם עבור מרחב העבודה
 w11-spaces-create-topic = תאור
 w11-spaces-create-public = ציבורי
 w11-spaces-create-private = פרטי

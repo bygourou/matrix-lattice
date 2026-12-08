@@ -10,12 +10,15 @@ w11-spaces-remove = Remove
 w11-spaces-removing = Removing…
 w11-spaces-remove-failed = Could not remove this room. Try again.
 w11-spaces-add-existing = Add existing room
+w11-spaces-add-title = Add existing rooms
+w11-spaces-add-dms = Direct messages
 w11-spaces-add-filter = Filter by name
 w11-spaces-add-none = No room to add.
 w11-spaces-add = Add
 w11-spaces-add-failed = Some rooms could not be added. Try again.
 w11-spaces-create-title = Create a space
 w11-spaces-create-name = Name
+w11-spaces-create-name-required = Please enter a name for the space
 w11-spaces-create-topic = Description
 w11-spaces-create-public = Public
 w11-spaces-create-private = Private
@@ -780,6 +783,7 @@ w11-create-room-creating = Creating…
 w11-create-room-failed = Could not create the room. Try again.
 w11-create-room-hint-name = Enter a name for the room.
 w11-create-room-hint-address = Enter an address for the public room.
+w11-create-room-alias-invalid = Use only lowercase letters, numbers, and . _ - = /
 
 # Start chat dialog (F44b), from element-web's InviteDialog. Element has no en_EN string for the
 # search label, the Go button or the failure line: new keys.
