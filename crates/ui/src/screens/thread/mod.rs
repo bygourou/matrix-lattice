@@ -473,12 +473,14 @@ impl State {
     }
 
     /// Renders the thread: the header, the timeline (or the loading or failed notice while it
-    /// is empty), and `composer` at the bottom. Empty while no thread is open.
+    /// is empty), and `composer` at the bottom. `popup_open` is whether a popup of a composer is
+    /// open over the timeline panes: the rows then get no hover bar. Empty while no thread is open.
     pub fn view<'a>(
         &'a self,
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
         composer: Element<'a, app::Message>,
+        popup_open: bool,
     ) -> Element<'a, app::Message> {
         let Some(room) = self.room.as_ref() else {
             return Column::new()
@@ -493,7 +495,7 @@ impl State {
                     .center(Length::Fill)
                     .into()
             }
-            None => self.timeline_view(room, ext, ctx),
+            None => self.timeline_view(room, ext, ctx, popup_open),
         };
         let content: Element<'a, app::Message> = Column::new()
             .width(Length::Fill)
@@ -711,9 +713,12 @@ impl State {
         room: &'a RoomId,
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
+        composer_popup: bool,
     ) -> Element<'a, app::Message> {
         let extras = ctx.extras;
         let call = ctx.call;
+        // A popup over the timeline: a composer's, or the GIF picker of the room's composer.
+        let popup_open = composer_popup || extras.gif_picker_open_for(room, None);
         let tiles = &self.tiles;
         let actions = &self.actions;
         let reaction_picker = self.reaction_picker.as_ref();
@@ -732,6 +737,9 @@ impl State {
                                 app::Message::Thread(Message::ReactionPicker(message))
                             })
                         });
+                    if room::bar_covered(popup_open, picker.is_some()) {
+                        return tile;
+                    }
                     actions
                         .decorate_with_picker(room, event, tile, ext, &ctx, picker)
                         .map(remap)

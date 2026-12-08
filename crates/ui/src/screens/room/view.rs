@@ -27,13 +27,6 @@ pub(super) fn is_superseded(kind: &ErrorKind) -> bool {
     matches!(kind, ErrorKind::Other(message) if message.contains("superseded"))
 }
 
-/// Whether the hover bar of a row is left off while a popup is open over the timeline. The bar
-/// and its tooltips would draw over the popup, so the rows behind it get none; the row whose
-/// reaction picker is open keeps its bar, since the picker hangs from it.
-pub(super) fn bar_covered(popup_open: bool, picker_on_row: bool) -> bool {
-    popup_open && !picker_on_row
-}
-
 /// Whether `item` is the event the last jump landed on.
 pub(super) fn is_highlighted(item: &TimelineItem, highlighted: Option<&EventId>) -> bool {
     match (&item.kind, highlighted) {

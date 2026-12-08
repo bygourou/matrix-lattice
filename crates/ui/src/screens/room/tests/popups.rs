@@ -2,8 +2,8 @@
 
 use super::picker::{PICKER_ROOM, open_picker};
 use super::*;
+use crate::screens::room::bar_covered;
 use crate::screens::room::tiles::testing::item_with_id;
-use crate::screens::room::view::bar_covered;
 use crate::screens::{call, extras};
 use lattice_core::api::timeline::{MessageContent, MessageKind, TimelineContent};
 
