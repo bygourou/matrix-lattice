@@ -1,7 +1,7 @@
 //! Member info: the page of one member of the people list, laid out after Element's user info
 //! panel. A centred header (the avatar, the name, the user ID with a copy button, the invite
-//! note), the flat action rows (message, verify, ignore), the admin tools for moderators (the
-//! power dropdown, remove, ban) and report last. The destructive actions are red text rows. A
+//! note), the flat action rows (message, share link, ignore), a security section with verify, the
+//! admin tools for moderators (the power dropdown, remove, ban) and report last. The destructive actions are red text rows. A
 //! kick or a ban asks for a reason and a confirmation first.
 
 use std::fmt;
@@ -152,7 +152,7 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
         );
     }
 
-    // The flat rows: message and verify for a joined member, ignore for anyone but us.
+    // The flat rows: message for a joined member, the link for anyone, ignore for anyone but us.
     let mut quick = column![].width(Length::Fill);
     if joined && !actions.is_self {
         quick = quick.push(row_action(
@@ -161,13 +161,13 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
             Some(Message::StartDm(member.id.clone())),
             false,
         ));
-        quick = quick.push(row_action(
-            Icon::CheckCircle,
-            t!("w6-panel-verify"),
-            Some(Message::Verify(member.id.clone())),
-            false,
-        ));
     }
+    quick = quick.push(row_action(
+        Icon::Link,
+        t!("w6-panel-share-link"),
+        Some(Message::ShareLink(member.id.clone())),
+        false,
+    ));
     if !actions.is_self {
         let (label, message) = if actions.ignored {
             (
@@ -185,10 +185,25 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
         .spacing(tokens.space.x4)
         .width(Length::Fill);
 
+    // The security section: verify, for a joined member other than us.
+    if joined && !actions.is_self {
+        let verify = row_action(
+            Icon::CheckCircle,
+            t!("w6-panel-verify"),
+            Some(Message::Verify(member.id.clone())),
+            false,
+        );
+        page = page
+            .push(separator::horizontal())
+            .push(column![heading(t!("w6-panel-security")), verify].spacing(tokens.space.x2));
+    }
+
     // The admin tools: the power dropdown for the members below us, remove and ban for the
     // moderators. A kick or a ban in question replaces its two rows with the confirmation.
     if actions.own_power.is_some() || actions.can_moderate {
-        let mut admin = column![].spacing(tokens.space.x2).width(Length::Fill);
+        let mut admin = column![heading(t!("w6-panel-admin-tools"))]
+            .spacing(tokens.space.x2)
+            .width(Length::Fill);
         if let Some(own) = actions.own_power {
             admin = admin.push(inset(power_section(member, own)));
         }
@@ -246,6 +261,17 @@ fn inset<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
         .padding([0.0, theme::active().space.x4])
         .width(Length::Fill)
         .into()
+}
+
+/// A section heading, inset like the dropdown: small, medium weight, in the secondary colour.
+fn heading<'a>(label: String) -> Element<'a, Message> {
+    let tokens = theme::active();
+    inset(
+        text(label)
+            .size(tokens.font.size_body_sm)
+            .font(fonts::weight(tokens.font.weight_medium))
+            .color(tokens.colors.text_secondary),
+    )
 }
 
 /// The power dropdown of `member`, for our level `own`.

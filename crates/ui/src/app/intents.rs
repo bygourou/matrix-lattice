@@ -601,6 +601,10 @@ impl App {
             screens::right_panel::Intent::CopyUserId(user) => {
                 self.copy_text(user.as_str().to_owned(), t!("w11-copied"))
             }
+            screens::right_panel::Intent::CopyUserLink(user) => {
+                let link = format!("https://matrix.to/#/{}", user.as_str());
+                self.copy_text(link, t!("w11-copied"))
+            }
             screens::right_panel::Intent::Verify(user) => {
                 self.open_user_verification(user);
                 Task::none()

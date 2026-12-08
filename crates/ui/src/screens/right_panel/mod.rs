@@ -279,6 +279,8 @@ pub enum Message {
     ReportUser(UserId),
     /// Copies the user ID of a member to the clipboard.
     CopyUserId(UserId),
+    /// Copies the matrix.to link of a member to the clipboard.
+    ShareLink(UserId),
 }
 
 /// What the panel asks the app to do.
@@ -298,6 +300,8 @@ pub enum Intent {
     ReportUser(UserId),
     /// Copy the user ID of a member to the clipboard.
     CopyUserId(UserId),
+    /// Copy the matrix.to link of a member to the clipboard.
+    CopyUserLink(UserId),
     /// Start verifying the user (6.6).
     Verify(UserId),
     /// Open the settings of the room.

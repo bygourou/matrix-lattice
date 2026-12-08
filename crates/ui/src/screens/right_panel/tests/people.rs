@@ -267,6 +267,19 @@ fn start_dm_pushes_create_dm() {
     }
 }
 
+#[test]
+fn share_link_asks_the_app_to_copy_the_user_link() {
+    let mut state = panel(sample());
+    let bob = UserId::from("@bob:lattice.test");
+
+    let _ = state.update(Message::ShareLink(bob.clone()));
+
+    match state.take_intents().as_slice() {
+        [Intent::CopyUserLink(user)] => assert_eq!(user, &bob),
+        other => panic!("expected one CopyUserLink, got {other:?}"),
+    }
+}
+
 /// Sends "Send message" to bob and returns the request of the `CreateDm` it queued.
 fn send_message_to_bob(state: &mut State) -> RequestId {
     let _ = state.update(Message::StartDm(UserId::from("@bob:lattice.test")));
