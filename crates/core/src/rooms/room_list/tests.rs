@@ -11,6 +11,7 @@ use wiremock::{Mock, ResponseTemplate};
 
 use super::*;
 use crate::api::{ListStream, RoomsCmd, list_channel};
+use crate::calls::test_support::{ROOM, joined_room_of, serve_sync};
 use crate::ctx::AreaHandler;
 use crate::rooms::RoomsHandler;
 use crate::test_util;
@@ -910,6 +911,100 @@ async fn unopened_room_shows_the_server_unread_count() {
 
     assert_eq!(rows[0].unread_count, 3);
     assert_eq!(rows[0].highlight_count, 1);
+}
+
+/// Alice's account data with the server's default push rules, which highlight a mention of her.
+fn default_push_rules() -> serde_json::Value {
+    let global = serde_json::to_value(matrix_sdk::ruma::push::Ruleset::server_default(
+        matrix_sdk::ruma::user_id!("@alice:localhost"),
+    ))
+    .expect("the default rules serialize");
+    json!({"type": "m.push_rules", "content": {"global": global}})
+}
+
+/// Bob's message `event_id` to alice, with a mention of her (a pill: `m.mentions`).
+fn mention_of_alice(event_id: &str) -> serde_json::Value {
+    json!({
+        "type": "m.room.message",
+        "event_id": event_id,
+        "sender": "@bob:localhost",
+        "origin_server_ts": 2000,
+        "content": {
+            "msgtype": "m.text",
+            "body": "hello @alice",
+            "m.mentions": {"user_ids": ["@alice:localhost"]},
+        },
+    })
+}
+
+/// The `m.room.member` state event of `user` joining the room, sent at 1000 ms.
+fn join_event(event_id: &str, user: &str) -> serde_json::Value {
+    json!({
+        "type": "m.room.member",
+        "event_id": event_id,
+        "sender": user,
+        "origin_server_ts": 1000,
+        "state_key": user,
+        "content": {"membership": "join"},
+    })
+}
+
+/// A mention that the SDK counts client-side must also be the room's red badge: the badge and
+/// the Mentions filter read the same count, so a green badge never hides a counted mention.
+#[tokio::test]
+async fn counted_mention_is_the_badge_highlight() {
+    let server = MatrixMockServer::new().await;
+    let user = matrix_sdk::ruma::user_id!("@alice:localhost").to_owned();
+    let device: matrix_sdk::ruma::OwnedDeviceId = "DEVICEID".into();
+    let client = server
+        .client_builder()
+        .logged_in_with_token("1234".to_owned(), user, device)
+        .build()
+        .await;
+    // The SDK counts unread messages and mentions in its event cache, so it must be subscribed.
+    client.event_cache().subscribe().unwrap();
+    let state = vec![
+        json!({
+            "type": "m.room.create", "event_id": "$create:b.c", "sender": "@bob:localhost",
+            "origin_server_ts": 1000, "state_key": "",
+            "content": {"creator": "@bob:localhost", "room_version": "11"},
+        }),
+        json!({
+            "type": "m.room.power_levels", "event_id": "$levels:b.c",
+            "sender": "@bob:localhost", "origin_server_ts": 1000, "state_key": "",
+            "content": {"users": {"@bob:localhost": 100}},
+        }),
+        join_event("$bob-member", "@bob:localhost"),
+        join_event("$alice-member", "@alice:localhost"),
+    ];
+    let (client, room) = joined_room_of(&server, client, state).await;
+
+    // The push rules come first, in their own sync, so the mention is judged against them.
+    serve_sync(
+        &server,
+        &client,
+        json!({"next_batch": "s2", "account_data": {"events": [default_push_rules()]}}),
+    )
+    .await;
+    serve_sync(
+        &server,
+        &client,
+        json!({"next_batch": "s3", "rooms": {"join": {ROOM: {
+            "state": {"events": []},
+            "timeline": {"events": [mention_of_alice("$mention")], "limited": false, "prev_batch": "p1"},
+        }}}}),
+    )
+    .await;
+
+    // The SDK counts the mention in its event cache, which runs behind the sync: wait for it.
+    let counted = tokio::time::timeout(Duration::from_secs(5), async {
+        while room.num_unread_mentions() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(counted.is_ok(), "the SDK counts the mention");
+    assert_eq!(to_vm(&room).highlight_count, 1);
 }
 
 #[test]
