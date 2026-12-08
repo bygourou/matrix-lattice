@@ -405,6 +405,116 @@ fn leave_and_forget_forgets_the_room_once_it_is_left() {
 }
 
 #[test]
+fn leave_and_forget_closes_the_open_room() {
+    let (mut app, mut endpoint) = shell_with_core();
+    let room = RoomId::from("!design:lattice.test");
+    app.room
+        .open(room_summary("!design:lattice.test", Membership::Joined));
+    let _ = app.update(Message::RoomList(screens::room_list::Message::MenuAction(
+        room.clone(),
+        screens::room_list::RoomAction::Leave,
+    )));
+    let _ = app.update(Message::RoomList(
+        screens::room_list::Message::ToggleLeaveForget(true),
+    ));
+    let _ = app.update(Message::RoomList(screens::room_list::Message::ConfirmLeave));
+    let leave = request_where(sent(&mut endpoint), |cmd| match cmd {
+        Command::Rooms(RoomsCmd::Leave { request, .. }) => Some(*request),
+        _ => None,
+    })
+    .expect("the room was left");
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::ActionDone {
+        request: leave,
+    })));
+    let forget = request_where(sent(&mut endpoint), |cmd| match cmd {
+        Command::Rooms(RoomsCmd::Forget { request, .. }) => Some(*request),
+        _ => None,
+    })
+    .expect("the left room was forgotten");
+    assert_eq!(
+        app.room.current(),
+        None,
+        "closed once the leave is answered"
+    );
+
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::ActionDone {
+        request: forget,
+    })));
+    assert_eq!(app.room.current(), None);
+}
+
+#[test]
+fn leave_closes_the_open_room() {
+    let (mut app, mut endpoint) = shell_with_core();
+    let room = RoomId::from("!design:lattice.test");
+    app.room
+        .open(room_summary("!design:lattice.test", Membership::Joined));
+    let _ = app.update(Message::RoomList(screens::room_list::Message::MenuAction(
+        room.clone(),
+        screens::room_list::RoomAction::Leave,
+    )));
+    let _ = app.update(Message::RoomList(screens::room_list::Message::ConfirmLeave));
+    let leave = request_where(sent(&mut endpoint), |cmd| match cmd {
+        Command::Rooms(RoomsCmd::Leave { request, .. }) => Some(*request),
+        _ => None,
+    })
+    .expect("the room was left");
+    assert_eq!(
+        app.room.current(),
+        Some(&room),
+        "open until the leave is answered"
+    );
+
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::ActionDone {
+        request: leave,
+    })));
+    assert_eq!(app.room.current(), None);
+}
+
+#[test]
+fn a_leave_from_any_entry_point_closes_the_open_room() {
+    // The composer's `/part`, the report dialog and a space leave all queue their leave through
+    // `send_queued`, so the close does not depend on which one sent it.
+    let (mut app, _endpoint) = shell_with_core();
+    let room = RoomId::from("!design:lattice.test");
+    app.room
+        .open(room_summary("!design:lattice.test", Membership::Joined));
+    let request = RequestId::next();
+    app.send_queued(Command::Rooms(RoomsCmd::Leave {
+        request,
+        room: room.clone(),
+    }));
+
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::ActionDone { request })));
+    assert_eq!(app.room.current(), None);
+}
+
+#[test]
+fn a_failed_leave_keeps_the_open_room() {
+    let (mut app, mut endpoint) = shell_with_core();
+    let room = RoomId::from("!design:lattice.test");
+    app.room
+        .open(room_summary("!design:lattice.test", Membership::Joined));
+    let _ = app.update(Message::RoomList(screens::room_list::Message::MenuAction(
+        room.clone(),
+        screens::room_list::RoomAction::Leave,
+    )));
+    let _ = app.update(Message::RoomList(screens::room_list::Message::ConfirmLeave));
+    let leave = request_where(sent(&mut endpoint), |cmd| match cmd {
+        Command::Rooms(RoomsCmd::Leave { request, .. }) => Some(*request),
+        _ => None,
+    })
+    .expect("the room was left");
+
+    let _ = app.update(core_event(Event::Error {
+        area: lattice_core::api::Area::Rooms,
+        request: Some(leave),
+        kind: lattice_core::api::ErrorKind::Forbidden,
+    }));
+    assert_eq!(app.room.current(), Some(&room));
+}
+
+#[test]
 fn a_failed_leave_forgets_nothing() {
     let (mut app, mut endpoint) = shell_with_core();
     let _ = app.update(Message::RoomList(screens::room_list::Message::MenuAction(

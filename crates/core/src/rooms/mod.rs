@@ -551,3 +551,8 @@ impl AreaHandler for RoomsHandler {
 fn report(request: crate::api::RequestId, err: &RoomsError, ctx: &CoreCtx) {
     ctx.error(Area::Rooms, Some(request), err.kind());
 }
+
+/// Reports a failed slash command: a 403 or 404 with the server's message carries that message.
+fn report_command(request: crate::api::RequestId, err: &RoomsError, ctx: &CoreCtx) {
+    ctx.error(Area::Rooms, Some(request), err.command_kind());
+}

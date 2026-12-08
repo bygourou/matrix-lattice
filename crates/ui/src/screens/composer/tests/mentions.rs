@@ -58,6 +58,20 @@ fn at_room_row_leads_the_list_and_inserts_at_room_text() {
 }
 
 #[test]
+fn picked_at_room_is_chipped_in_plain_mode() {
+    let mut state = open();
+    type_text(&mut state, "q6-9 ping @");
+    let _ = asked(&mut state);
+    state.suggest(autocomplete::Kind::User, String::new(), &[alice()], &[]);
+    let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
+    assert_eq!(state.editor.text(), "q6-9 ping @room ");
+    let chips = state.editor.decorations(PILLS);
+    assert_eq!(chips.len(), 1, "{:?}", state.editor.text());
+    assert_eq!(chips[0].range, 10..15);
+    assert!(state.pills.is_empty());
+}
+
+#[test]
 fn at_room_row_is_offered_for_a_prefix_of_room_only() {
     let mut state = open();
     type_text(&mut state, "hi @ro");

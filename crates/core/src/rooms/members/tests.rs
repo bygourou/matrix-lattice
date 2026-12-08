@@ -1074,7 +1074,7 @@ async fn invite_with_blank_reason_sends_no_reason() {
 }
 
 #[tokio::test]
-async fn invite_with_reason_forbidden_is_forbidden() {
+async fn invite_with_reason_forbidden_carries_the_server_message() {
     let mut h = harness(joined_rooms(&members_state())).await;
     Mock::given(method("POST"))
         .and(path_regex(r"^/_matrix/client/v3/rooms/.*/invite$"))
@@ -1106,7 +1106,7 @@ async fn invite_with_reason_forbidden_is_forbidden() {
         Some(Event::Error {
             area: Area::Rooms,
             request: Some(request),
-            kind: ErrorKind::Forbidden,
+            kind: ErrorKind::Other("You are not allowed to invite".to_owned()),
         })
     );
     h.server.server().verify().await;

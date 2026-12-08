@@ -17,7 +17,7 @@ use crate::api::rooms::RoomsEvt;
 use crate::api::{Event, RequestId, UserId};
 use crate::ctx::CoreCtx;
 
-use super::{RoomsError, report};
+use super::{RoomsError, report, report_command};
 
 /// Serialises the read-modify-write of the ignored list, so two commands cannot overwrite each
 /// other's change.
@@ -40,7 +40,7 @@ pub(super) async fn ignore(request: RequestId, user: UserId, ctx: &CoreCtx) {
         Ok(()) => ctx.emit(Event::Rooms(RoomsEvt::ActionDone { request })),
         Err(err) => {
             tracing::warn!(error = %err, "ignore user failed");
-            report(request, &err, ctx);
+            report_command(request, &err, ctx);
         }
     }
 }
@@ -51,7 +51,7 @@ pub(super) async fn unignore(request: RequestId, user: UserId, ctx: &CoreCtx) {
         Ok(()) => ctx.emit(Event::Rooms(RoomsEvt::ActionDone { request })),
         Err(err) => {
             tracing::warn!(error = %err, "unignore user failed");
-            report(request, &err, ctx);
+            report_command(request, &err, ctx);
         }
     }
 }

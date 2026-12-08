@@ -49,6 +49,19 @@ fn at_room_row_in_rich_mode_is_a_pill_that_sends_mentions_room() {
 }
 
 #[test]
+fn rich_at_room_pick_inserts_a_pill() {
+    let mut state = rich();
+    type_text(&mut state, "q6-9 ping @");
+    let _ = asked(&mut state);
+    state.suggest(autocomplete::Kind::User, String::new(), &[alice()], &[]);
+    let _ = state.update(Message::Autocomplete(autocomplete::Message::Pick(0)));
+    assert_eq!(state.editor.text(), "q6-9 ping @room ");
+    let pills = state.editor.decorations(RICH_PILLS);
+    assert_eq!(pills.len(), 1, "{:?}", state.editor.text());
+    assert_eq!(pills[0].range, 10..15);
+}
+
+#[test]
 fn at_room_pill_sends_m_mentions_room() {
     let mut state = open();
     state.editor.set_rich_html("<p>@room hello</p>").unwrap();

@@ -23,7 +23,7 @@ use matrix_sdk::sync::{RoomUpdate, State};
 use matrix_sdk::{Client, Room, RoomMemberships};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
-use super::{RoomsError, report};
+use super::{RoomsError, report, report_command};
 use crate::api::rooms::{Member, MemberState, RoomsEvt, UserHit};
 use crate::api::{
     Area, Event, ListKey, ListSink, ListSubscription, MxcUri, RequestId, RoomId, SinkState, UserId,
@@ -548,7 +548,7 @@ fn answer(request: RequestId, outcome: Result<(), RoomsError>, ctx: &CoreCtx) {
         Ok(()) => ctx.emit(Event::Rooms(RoomsEvt::ActionDone { request })),
         Err(err) => {
             tracing::warn!(error = %err, "member action failed");
-            report(request, &err, ctx);
+            report_command(request, &err, ctx);
         }
     }
 }
