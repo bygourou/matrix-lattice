@@ -6,11 +6,13 @@
 //! channel nothing answers. Fixtures are plain `lattice_core::api` data; no network.
 
 use iced::Element;
+use lattice_core::api::calls::CallIntent;
 use lattice_core::api::rooms::Membership;
 use lattice_core::api::{CoreEndpoint, CoreHandle, CryptoEvt, Event, ListDiff, RequestId, RoomId};
 use lattice_core::api::{ExtrasEvt, RoomsEvt, SessionEvt};
 use ui::app::accounts::AccountKey;
 use ui::app::{App, Message, Screen};
+use ui::screens::call::CallMessage;
 use ui::screens::room_list::Message as RoomListMessage;
 use ui::screens::shell::Message as ShellMessage;
 
@@ -24,8 +26,9 @@ use crate::registry::{Page, PageMsg, PageView};
 const OWN_NAME: &str = "Alice Martin";
 
 /// The page, with fixtures `default` (the shell: spaces, room list, the joined room open with its
-/// timeline and composer), `right_panel` (the same, with the right panel open on room info) and
-/// `settings` (the same, with the user settings dialog open). The fixtures `glass`, `oled` and
+/// timeline and composer), `right_panel` (the same, with the right panel open on room info),
+/// `settings` (the same, with the user settings dialog open) and `call_lobby` (the same, with the
+/// pre-join call lobby of the open room, as the app's room pane draws it). The fixtures `glass`, `oled` and
 /// `tokyo-night` are the same shell with that bundled theme applied through the Themes mod, as
 /// the app applies it (its tokens stacked over the appearance, with its backdrop behind the shell).
 pub fn page() -> Page {
@@ -35,6 +38,7 @@ pub fn page() -> Page {
             "default",
             "right_panel",
             "settings",
+            "call_lobby",
             "glass",
             "oled",
             "tokyo-night",
@@ -140,6 +144,12 @@ fn build_in(fixture: &str, window: iced::Size) -> Box<dyn PageView> {
         }
         "settings" => {
             let _ = app.update(Message::Shell(ShellMessage::OpenSettings));
+        }
+        "call_lobby" => {
+            let _ = app.update(Message::CallView(
+                RoomId::from(room::ROOM_ID),
+                CallMessage::OpenLobby(CallIntent::Audio),
+            ));
         }
         _ => {}
     }

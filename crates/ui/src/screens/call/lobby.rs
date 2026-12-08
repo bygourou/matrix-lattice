@@ -8,7 +8,7 @@ use std::fmt;
 use crate::theme::fonts::text;
 use iced::alignment::Vertical;
 use iced::widget::image::Handle;
-use iced::widget::{Space, column, container, image, row};
+use iced::widget::{Space, column, container, image, responsive, row};
 use iced::{ContentFit, Element, Length};
 use lattice_core::api::calls::{AudioDeviceVm, AudioSettings, CallIntent, CallsCmd};
 use lattice_core::api::{Command, RequestId};
@@ -20,8 +20,24 @@ use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::{button, dropdown, scroll};
 
-/// Height of the camera preview, in px.
-const PREVIEW_HEIGHT: f32 = 240.0;
+/// Height of the camera preview, in px: its most.
+pub(super) const PREVIEW_HEIGHT: f32 = 240.0;
+
+/// The shortest camera preview, in px. Below the height that leaves it this much, the lobby
+/// scrolls rather than shrink the preview further.
+pub(super) const PREVIEW_MIN_HEIGHT: f32 = 96.0;
+
+/// Height of the lobby's parts other than the preview, in px: the padding, the title, the toggles,
+/// the devices and the actions, with their gaps. Measured at the default tokens (the app's lobby
+/// in the 1280x800 gallery render).
+pub(super) const LOBBY_CHROME: f32 = 240.0;
+
+/// The camera preview's height in a lobby `available` px tall: what the other parts leave, within
+/// [`PREVIEW_MIN_HEIGHT`] and [`PREVIEW_HEIGHT`]. The controls keep their place before the preview
+/// gives up its height.
+pub(super) fn preview_height(available: f32) -> f32 {
+    (available - LOBBY_CHROME).clamp(PREVIEW_MIN_HEIGHT, PREVIEW_HEIGHT)
+}
 
 /// The lobby of a call this device is not in: the media it joins with, and the devices of the
 /// audio settings.
@@ -356,6 +372,18 @@ pub(super) fn view<'a>(
     lobby: &'a Lobby,
     tokens: &Tokens,
 ) -> Element<'a, CallMessage> {
+    // The lobby takes the height the call pane gives it, which the preview gives way to.
+    let tokens = tokens.clone();
+    responsive(move |size| body(state, lobby, &tokens, size.height)).into()
+}
+
+/// The lobby in `available` px of height (see [`preview_height`]).
+fn body<'a>(
+    state: &'a CallScreen,
+    lobby: &'a Lobby,
+    tokens: &Tokens,
+    available: f32,
+) -> Element<'a, CallMessage> {
     let colors = &tokens.colors;
     let title = text(t!("w8-call-lobby-title"))
         .size(tokens.font.size_heading_sm)
@@ -408,11 +436,11 @@ pub(super) fn view<'a>(
         .spacing(tokens.space.x2)
         .align_y(Vertical::Center);
 
-    // The lobby scrolls: on a short window its rows keep their height and Join stays reachable.
+    // The lobby scrolls only when the controls do not fit even with the shortest preview.
     let canvas = colors.bg_canvas_default;
-    let body = column![
+    let content = column![
         column![title, encryption].spacing(tokens.space.x1),
-        preview(state, lobby, tokens),
+        preview(state, lobby, tokens, preview_height(available)),
         toggles,
         devices,
         actions
@@ -420,8 +448,12 @@ pub(super) fn view<'a>(
     .spacing(tokens.space.x3)
     .width(Length::Fill);
     container(
-        scroll::vertical(container(body).padding(tokens.space.x4).width(Length::Fill))
-            .height(Length::Fill),
+        scroll::vertical(
+            container(content)
+                .padding(tokens.space.x4)
+                .width(Length::Fill),
+        )
+        .height(Length::Fill),
     )
     .width(Length::Fill)
     .height(Length::Fill)
@@ -434,7 +466,12 @@ pub(super) fn view<'a>(
 
 /// The camera preview: this device's frame while the camera is on and a frame is there, else a
 /// placeholder that says the camera is off.
-fn preview<'a>(state: &'a CallScreen, lobby: &Lobby, tokens: &Tokens) -> Element<'a, CallMessage> {
+fn preview<'a>(
+    state: &'a CallScreen,
+    lobby: &Lobby,
+    tokens: &Tokens,
+    height: f32,
+) -> Element<'a, CallMessage> {
     let frame: Option<&'a Handle> = if lobby.camera_on {
         local_frame(state)
     } else {
@@ -463,7 +500,7 @@ fn preview<'a>(state: &'a CallScreen, lobby: &Lobby, tokens: &Tokens) -> Element
     let radius = tokens.radius.md;
     container(body)
         .width(Length::Fill)
-        .height(Length::Fixed(PREVIEW_HEIGHT))
+        .height(Length::Fixed(height))
         .clip(true)
         .style(move |_| container::Style {
             background: Some(fill.into()),
