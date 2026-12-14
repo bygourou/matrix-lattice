@@ -490,6 +490,55 @@ fn a_leave_from_any_entry_point_closes_the_open_room() {
 }
 
 #[test]
+fn leave_closes_the_open_room_when_the_row_leaves_the_list_first() {
+    // Live, the sync drops the row of the left room before the leave is answered: the open room
+    // must still close once the answer comes.
+    let (mut app, mut endpoint) = shell_with_core();
+    let room = RoomId::from("!design:lattice.test");
+    app.room
+        .open(room_summary("!design:lattice.test", Membership::Joined));
+    let _ = app.update(Message::RoomList(screens::room_list::Message::MenuAction(
+        room.clone(),
+        screens::room_list::RoomAction::Leave,
+    )));
+    let _ = app.update(Message::RoomList(screens::room_list::Message::ConfirmLeave));
+    let leave = request_where(sent(&mut endpoint), |cmd| match cmd {
+        Command::Rooms(RoomsCmd::Leave { request, .. }) => Some(*request),
+        _ => None,
+    })
+    .expect("the room was left");
+
+    let _ = app.update(room_list_diff(ListDiff::Reset(Vec::new())));
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::ActionDone {
+        request: leave,
+    })));
+    assert_eq!(app.room.current(), None);
+}
+
+#[test]
+fn leave_closes_the_open_room_when_its_row_leaves_before_any_answer() {
+    // The row can leave the list before the leave is answered (or without any answer reaching the
+    // view): the open room closes on the removal, the leave being pending.
+    let (mut app, mut endpoint) = shell_with_core();
+    let room = RoomId::from("!design:lattice.test");
+    app.room
+        .open(room_summary("!design:lattice.test", Membership::Joined));
+    let _ = app.update(Message::RoomList(screens::room_list::Message::MenuAction(
+        room.clone(),
+        screens::room_list::RoomAction::Leave,
+    )));
+    let _ = app.update(Message::RoomList(screens::room_list::Message::ConfirmLeave));
+    let _ = request_where(sent(&mut endpoint), |cmd| match cmd {
+        Command::Rooms(RoomsCmd::Leave { request, .. }) => Some(*request),
+        _ => None,
+    })
+    .expect("the room was left");
+
+    let _ = app.update(room_list_diff(ListDiff::Reset(Vec::new())));
+    assert_eq!(app.room.current(), None);
+}
+
+#[test]
 fn a_failed_leave_keeps_the_open_room() {
     let (mut app, mut endpoint) = shell_with_core();
     let room = RoomId::from("!design:lattice.test");
