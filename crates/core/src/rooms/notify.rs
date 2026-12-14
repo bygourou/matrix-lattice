@@ -459,4 +459,88 @@ mod tests {
 
         assert_eq!(body_of(&out).as_deref(), Some(ENCRYPTED_BODY));
     }
+
+    /// A new message in a classic `/sync` response, driven through the rooms
+    /// handler lifecycle (a mock server without the sliding sync feature, so
+    /// detection picks the classic backend and its loop syncs), produces a
+    /// `RoomsEvt::Notification` from the handler the lifecycle registers.
+    #[tokio::test]
+    async fn classic_sync_message_produces_a_notification() {
+        use std::time::Duration;
+
+        use crate::api::rooms::SyncStatus;
+        use crate::ctx::AreaHandler;
+        use crate::rooms::RoomsHandler;
+        use crate::test_util::{self, classic_sync::ClassicSync};
+
+        let alice_member = json!({
+            "type": "m.room.member",
+            "event_id": "$alice-member:localhost",
+            "sender": ALICE,
+            "origin_server_ts": 1,
+            "state_key": ALICE,
+            "content": {"membership": "join", "displayname": "Alice"},
+        });
+        let room_name = json!({
+            "type": "m.room.name",
+            "event_id": "$room-name:localhost",
+            "sender": ALICE,
+            "origin_server_ts": 1,
+            "state_key": "",
+            "content": {"name": "Chat"},
+        });
+        // Stage 0 joins the room with no message; stage 1 is set just before
+        // the advance, so its message is stamped after the watcher registered.
+        let joined = json!({
+            "rooms": {"join": {ROOM: {
+                "state": {"events": [own_membership(), alice_member, room_name]},
+                "timeline": {"events": [], "limited": false, "prev_batch": "p0"},
+            }}},
+        });
+        let sync = ClassicSync::new(vec![joined, json!({})]).await;
+        let client = sync
+            .server()
+            .client_builder_for_crypto_end_to_end(user_id!("@me:localhost"), device_id!("DEVICE"))
+            .build()
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (events, mut events_rx) = tokio::sync::broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        let handler = RoomsHandler::default();
+        // Starts the sync watcher and the notification watcher.
+        AreaHandler::start(&handler, &ctx);
+        ctx.set_client(Some(client));
+
+        let running = test_util::await_event(&mut events_rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::SyncState(SyncStatus::Running)))
+        })
+        .await;
+        assert!(running.is_some(), "the classic sync never ran");
+
+        let message = text("$classic:localhost", ALICE, now_ms(), "hello from classic");
+        sync.set_body(
+            1,
+            json!({"rooms": {"join": {ROOM: {
+                "state": {"events": []},
+                "timeline": {"events": [message], "limited": false, "prev_batch": "p1"},
+            }}}}),
+        );
+        sync.advance(1);
+
+        let got = test_util::await_event(&mut events_rx, Duration::from_secs(5), |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::Notification(_)))
+        })
+        .await;
+        let Some(Event::Rooms(RoomsEvt::Notification(item))) = got else {
+            panic!("no notification for the classic message");
+        };
+        assert_eq!(item.room.as_str(), ROOM);
+        assert_eq!(item.room_name, "Chat");
+        assert_eq!(item.event.as_str(), "$classic:localhost");
+        assert_eq!(item.body, "hello from classic");
+        assert_eq!(item.sender_name, "Alice");
+        assert!(!item.is_dm);
+        assert!(!item.is_highlight);
+    }
 }
