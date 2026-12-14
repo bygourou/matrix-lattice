@@ -4,13 +4,20 @@
 # Usage:
 #   tools/drive build                          build the app with the drive feature (once)
 #   tools/drive start <name> [--user alice|bob|<new>] [--size WxH] [--no-login] [--fresh] [--hs <url>]
+#                              [--password-login] [--password <pw>]
 #                                              start testing/ if needed (seeds it once if
 #                                              #general:localhost is missing), launch an instance;
 #                                              with --user, sign in as that user (see below), unless
 #                                              the instance already restored its session (then nothing).
 #                                              --fresh wipes the instance first (no saved session);
 #                                              --hs <url> types that server at sign-in (e.g. the faultproxy,
-#                                              http://localhost:8018) instead of http://localhost:8008
+#                                              http://localhost:8018) instead of http://localhost:8008;
+#                                              --password-login types the user/password into the app's
+#                                              password form instead of the OIDC browser flow (for a
+#                                              server without MAS, e.g. the legacy homeserver:
+#                                              --hs http://localhost:8018 --user legacy-alice), and
+#                                              the up/seed checks then use that server (8018 brings
+#                                              up testing/setup-legacy.sh + seed-legacy.sh).
 #   tools/drive restart <name> [start options] stop, then start again with the data kept (and the
 #                                              LATTICE_DRIVE_POSITION[_FILE] the instance was started with)
 #   tools/drive stop <name>|--all [--fresh]    stop instances (--fresh also wipes their data)
@@ -41,11 +48,16 @@
 #   resize W H                  resize the window
 #   sleep MS                    let the app run for MS milliseconds (at most 30000)
 #   login [user [password]]     play the browser of the OIDC sign-in (after Continue)
+#   login-password [user [pw]]  type user/password into the password sign-in form, Sign in
 #   quit                        stop the instance from inside (or use `stop`)
 #
 # Every reply also lists the toasts that appeared since the previous reply (`toast: "..."`).
 # Sign-in with --user: Edit, focus the field and replace it with http://localhost:8008, Continue,
 # Continue, login, wait "Welcome". The accounts are alice and bob (password <user>-password).
+# With --password-login: Edit, the --hs URL (default http://localhost:8008), Continue, then
+# login-password (username/password fields, Sign in, wait "Welcome"). The password defaults to
+# <user>-password, with a legacy- prefix stripped (legacy-alice -> alice-password); --password
+# <pw> overrides it (and implies --password-login).
 # An instance lives in target/drive/<name>/ (log, shots/, sock, data, the pid). Its data (data/, cache/,
 # secrets.enc) and shots/ persist per name: a start or restart restores the session and the same device
 # (history stays decryptable); --fresh or stop --fresh deletes them.
@@ -56,6 +68,9 @@ base=$root/target/drive
 bin=${LATTICE_DRIVE_BIN:-$root/target/debug/lattice}   # LATTICE_DRIVE_BIN: another build (e.g. target/release/lattice, README numbers)
 hs=http://localhost:8008
 hs_typed=   # --hs <url>: what the sign-in types as the server (default: $hs); checks still use $hs
+password_login=0   # --password-login / --password <pw>: password form instead of the OIDC browser
+password_pw=
+pw_auth=
 [ -n "${HTTP_PROXY:-}" ] && export NO_PROXY= no_proxy=
 
 die() { echo "ERR $*" >&2; exit 1; }
@@ -99,7 +114,7 @@ case "${1:-}" in
     exec "$root/tools/drive" start "$name" "$@"
     ;;
   start)
-    [ $# -ge 2 ] || die "usage: tools/drive start <name> [--user alice|bob|<new>] [--size WxH] [--no-login] [--fresh] [--hs <url>]"
+    [ $# -ge 2 ] || die "usage: tools/drive start <name> [--user alice|bob|<new>] [--size WxH] [--no-login] [--fresh] [--hs <url>] [--password-login] [--password <pw>]"
     name=$2; shift 2
     user=; size=1280x800; no_login=0; fresh=0
     while [ $# -gt 0 ]; do
@@ -109,6 +124,8 @@ case "${1:-}" in
         --no-login) no_login=1; shift ;;
         --fresh) fresh=1; shift ;;
         --hs) hs_typed=${2:-}; [ -n "$hs_typed" ] || die "--hs needs a url"; shift 2 ;;
+        --password-login) password_login=1; shift ;;
+        --password) password_pw=${2:-}; [ -n "$password_pw" ] || die "--password needs a password"; password_login=1; shift 2 ;;
         *) die "unknown option $1" ;;
       esac
     done
@@ -128,26 +145,49 @@ case "${1:-}" in
     fi
     [ -d "$d" ] && find "$d" -mindepth 1 -maxdepth 1 ! -name data ! -name cache ! -name 'secrets.enc*' \
       ! -name shots ! -name user ! -name 'log*' ! -name 'position*' -exec rm -rf {} +
-    if ! curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1; then
-      (cd testing && ./setup.sh >/dev/null 2>&1 && docker compose up -d >/dev/null 2>&1)
-      for _ in $(seq 1 90); do curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1 && break; sleep 1; done
-      curl -fsS "$hs/_matrix/client/versions" >/dev/null 2>&1 || die "homeserver not up at $hs"
+    # The checks run against $hs, except with --password-login: then they run against the
+    # typed server (the legacy homeserver by default) and the main stack is never started.
+    check_hs=$hs
+    [ "$password_login" = 1 ] && check_hs=${hs_typed:-$hs}
+    if ! curl -fsS "$check_hs/_matrix/client/versions" >/dev/null 2>&1; then
+      if [ "$password_login" = 1 ] && [ "$check_hs" = http://localhost:8018 ]; then
+        (cd testing && ./setup-legacy.sh >/dev/null 2>&1)
+      elif [ "$password_login" = 0 ]; then
+        (cd testing && ./setup.sh >/dev/null 2>&1 && docker compose up -d >/dev/null 2>&1)
+      fi  # a custom --hs password server that is down: the wait below dies with its url
+      for _ in $(seq 1 90); do curl -fsS "$check_hs/_matrix/client/versions" >/dev/null 2>&1 && break; sleep 1; done
+      curl -fsS "$check_hs/_matrix/client/versions" >/dev/null 2>&1 || die "homeserver not up at $check_hs"
     fi
     # The seed (alice, bob, #general shared by both, "Random", an encrypted DM) runs once: when the
-    # room is missing. Its alias lookup needs no login.
-    if ! curl -fsS "$hs/_matrix/client/v3/directory/room/%23general%3Alocalhost" >/dev/null 2>&1; then
+    # room is missing. Its alias lookup needs no login. With --password-login on the legacy
+    # homeserver the legacy seed runs instead (once #general:legacy.localhost is missing).
+    if [ "$password_login" = 1 ]; then
+      if [ "$check_hs" = http://localhost:8018 ] && ! curl -fsS "$check_hs/_matrix/client/v3/directory/room/%23general%3Alegacy.localhost" >/dev/null 2>&1; then
+        (cd testing && ./setup-legacy.sh >/dev/null 2>&1 && ./seed-legacy.sh) >/dev/null 2>&1 || die "seeding the legacy homeserver failed (testing/seed-legacy.sh)"
+      fi
+    elif ! curl -fsS "$hs/_matrix/client/v3/directory/room/%23general%3Alocalhost" >/dev/null 2>&1; then
       (cd testing && ./seed.sh) >/dev/null 2>&1 || die "seeding the test homeserver failed (testing/seed.sh)"
     fi
     if [ -n "$user" ]; then
-      # Make sure the account exists and is known to Synapse (a login through MAS's
-      # compatibility layer provisions it); the app signs in through the UI.
-      (cd testing && docker compose exec -T mas mas-cli manage register-user --yes \
-        --ignore-password-complexity --password "$user-password" "$user" >/dev/null 2>&1 || true)
+      if [ "$password_login" = 1 ]; then
+        # No MAS on a password server: the account must already exist there (setup-legacy.sh
+        # registers legacy-alice/legacy-bob). A legacy- prefix is not part of the password.
+        case "$user" in
+          legacy-*) pw_auth=${password_pw:-${user#legacy-}-password} ;;
+          *) pw_auth=${password_pw:-$user-password} ;;
+        esac
+      else
+        pw_auth=$user-password
+        # Make sure the account exists and is known to Synapse (a login through MAS's
+        # compatibility layer provisions it); the app signs in through the UI.
+        (cd testing && docker compose exec -T mas mas-cli manage register-user --yes \
+          --ignore-password-complexity --password "$pw_auth" "$user" >/dev/null 2>&1 || true)
+      fi
       # A password login creates a device on the server: only for a new instance, not a restart.
       if [ "$restoring" = 0 ]; then
-        curl -fsS -X POST "$hs/_matrix/client/v3/login" -H 'Content-Type: application/json' \
-          -d "{\"type\":\"m.login.password\",\"identifier\":{\"type\":\"m.id.user\",\"user\":\"$user\"},\"password\":\"$user-password\"}" >/dev/null 2>&1 \
-          || echo "warning: $user cannot log in with $user-password" >&2
+        curl -fsS -X POST "$check_hs/_matrix/client/v3/login" -H 'Content-Type: application/json' \
+          -d "{\"type\":\"m.login.password\",\"identifier\":{\"type\":\"m.id.user\",\"user\":\"$user\"},\"password\":\"$pw_auth\"}" >/dev/null 2>&1 \
+          || echo "warning: $user cannot log in with $pw_auth" >&2
       fi
     fi
     mkdir -p "$d"
@@ -188,7 +228,7 @@ case "${1:-}" in
       sleep 0.2
     done
     [ -S "$d/sock" ] || die "no socket after 30 s (see $d/log)"
-    echo "started $name${user:+ (user $user: password ${user}-password)} dir $d"
+    echo "started $name${user:+ (user $user: password $pw_auth)} dir $d"
     if [ -n "$user" ] && [ "$no_login" = 0 ]; then
       # A restored session opens on the room list; a new instance on the sign-in screen. Wait for
       # one of the two (the restore takes a few seconds: "Checking the server" shows meanwhile).
@@ -196,6 +236,7 @@ case "${1:-}" in
         screen=$(python3 -I tools/drive_client.py "$d/sock" tree 400 2>/dev/null)
         case "$screen" in
           *'"Show all filters"'*) echo "already signed in as $user (session restored, no sign-in)"; exit 0 ;;
+          *'"Edit"'*) [ "$password_login" = 1 ] && break ;;  # password sign-in starts from Edit too
           *'"Create account"'*) break ;;
         esac
         sleep 0.4
@@ -209,16 +250,27 @@ case "${1:-}" in
           die "sign-in of $user failed at: $* (instance $name still runs)"
         }
       }
-      step wait "Create account" 30
-      step click "Edit"
-      step click "#input"
-      step key a ctrl
-      step type "${hs_typed:-$hs}"
-      step click "Continue"
-      step wait "Homeserver" 30
-      step click "Continue"
-      step login "$user"
-      step wait "Welcome" 60
+      if [ "$password_login" = 1 ]; then
+        step wait "Edit" 30
+        step click "Edit"
+        step click "#input"
+        step key a ctrl
+        step type "${hs_typed:-$hs}"
+        step click "Continue"
+        step login-password "$user" "$pw_auth"
+        step wait "Welcome" 60
+      else
+        step wait "Create account" 30
+        step click "Edit"
+        step click "#input"
+        step key a ctrl
+        step type "${hs_typed:-$hs}"
+        step click "Continue"
+        step wait "Homeserver" 30
+        step click "Continue"
+        step login "$user"
+        step wait "Welcome" 60
+      fi
       echo "signed in as $user"
     fi
     exit 0 ;;

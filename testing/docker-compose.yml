@@ -105,6 +105,29 @@ services:
     volumes:
       - ./element-web/config.classic.json:/app/config.json:ro
 
+  # Legacy homeserver (classic /sync, no simplified sliding sync, no MAS): Synapse 1.88
+  # on SQLite with password login and shared-secret registration, next to the main stack.
+  # Only started on request: `./setup-legacy.sh` (see docs/testing.md). Config is generated
+  # into data/legacy by setup-legacy.sh, like the main Synapse in setup.sh.
+  synapse-legacy:
+    image: matrixdotorg/synapse:v1.88.0
+    profiles: ["legacy"]
+    environment:
+      SYNAPSE_CONFIG_PATH: /data/homeserver.yaml
+      # Files in data/legacy stay owned by you (setup-legacy.sh exports these).
+      UID: "${LATTICE_UID:-1000}"
+      GID: "${LATTICE_GID:-1000}"
+    volumes:
+      - ./data/legacy:/data
+    ports:
+      # Host port 8018: the faultproxy default — don't run both at once.
+      - "8018:8008"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8008/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 60
+
   proxy:
     image: nginx:1.27-alpine
     volumes:
