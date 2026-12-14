@@ -8,11 +8,14 @@ use matrix_sdk::config::RequestConfig;
 use matrix_sdk::ruma::api::MatrixVersion;
 use matrix_sdk::ruma::api::client::session::get_login_types::v3::LoginType;
 
+use matrix_sdk::ruma::api::SupportedVersions;
+
 use crate::api::session::{LoginFlow, ServerInfo, SsoProvider};
 use crate::api::{Area, Event, RequestId, SessionEvt};
 use crate::ctx::CoreCtx;
 
 use super::SessionError;
+use super::capabilities;
 use super::store::with_proxy;
 
 /// Version reported for `MatrixVersion::V1_0`, which the SDK does not name.
@@ -26,14 +29,17 @@ pub(super) async fn fetch(server: &str, proxy: Option<&str>) -> Result<ServerInf
         .request_config(RequestConfig::new().disable_retry())
         .build()
         .await?;
-    let versions = versions_to_vm(&client.server_versions().await?);
+    let supported = client.supported_versions().await?;
+    let versions = versions_to_vm(&supported.versions);
     let login = client.matrix_auth().get_login_types().await?;
-    let oidc_issuer = oidc_issuer(&client).await;
+    let (oidc_issuer, device_authorization_grant) = oauth_probe(&client).await;
     Ok(to_vm(
         client.homeserver().to_string(),
+        &supported,
         versions,
         &login.flows,
         oidc_issuer,
+        device_authorization_grant,
     ))
 }
 
@@ -48,27 +54,41 @@ fn versions_to_vm(versions: &BTreeSet<MatrixVersion>) -> Vec<String> {
         .collect()
 }
 
-/// Reads the issuer of the OIDC provider (MAS) the server delegates auth to.
-/// Any failure, including a server without OAuth support, means no issuer: detection
+/// Reads the issuer of the OIDC provider (MAS) the server delegates auth to, and whether
+/// the provider offers the device authorization grant QR login needs (MSC4108).
+/// Any failure, including a server without OAuth support, means neither: detection
 /// never fails the fetch.
-async fn oidc_issuer(client: &Client) -> Option<String> {
+async fn oauth_probe(client: &Client) -> (Option<String>, bool) {
     match client.oauth().server_metadata().await {
-        Ok(metadata) => Some(metadata.issuer.to_string()),
+        Ok(metadata) => (
+            Some(metadata.issuer.to_string()),
+            metadata.device_authorization_endpoint.is_some(),
+        ),
         Err(err) => {
             tracing::debug!(error = %err, "no OIDC issuer advertised");
-            None
+            (None, false)
         }
     }
 }
 
-/// Builds the view-model of a server info.
+/// Builds the view-model of a server info. The capabilities are read off the same probe;
+/// the LiveKit focus is not probed before login (`None`: unknown, counts as supported).
 fn to_vm(
     homeserver_url: String,
+    supported: &SupportedVersions,
     versions: Vec<String>,
     flows: &[LoginType],
     oidc_issuer: Option<String>,
+    device_authorization_grant: bool,
 ) -> ServerInfo {
     ServerInfo {
+        capabilities: capabilities::from_parts(
+            &supported.versions,
+            &supported.features,
+            oidc_issuer.is_some(),
+            device_authorization_grant,
+            None,
+        ),
         homeserver_url,
         versions,
         login_flows: flows.iter().map(flow_to_vm).collect(),
@@ -110,6 +130,7 @@ pub(super) async fn handle(request: RequestId, server: String, ctx: &CoreCtx) {
 mod tests {
     use std::time::Duration;
 
+    use matrix_sdk::ruma::api::FeatureFlag;
     use matrix_sdk::ruma::api::client::session::get_login_types::v3::{
         IdentityProvider, PasswordLoginType, SsoLoginType, TokenLoginType,
     };
@@ -228,17 +249,29 @@ mod tests {
         );
     }
 
+    /// No versions and no features, for the `registration()` tests below.
+    fn no_supported() -> SupportedVersions {
+        SupportedVersions {
+            versions: BTreeSet::new(),
+            features: BTreeSet::new(),
+        }
+    }
+
     #[test]
     fn registration_is_oidc_when_the_server_delegates_auth() {
         let flows = [LoginType::Password(PasswordLoginType::new())];
 
         let info = to_vm(
             String::new(),
+            &no_supported(),
             vec![],
             &flows,
             Some("https://auth".to_owned()),
+            false,
         );
         assert_eq!(info.registration(), Registration::Oidc);
+        assert!(info.capabilities.oidc);
+        assert!(!info.capabilities.qr_login);
     }
 
     #[test]
@@ -248,7 +281,7 @@ mod tests {
             LoginType::Password(PasswordLoginType::new()),
         ];
 
-        let info = to_vm(String::new(), vec![], &flows, None);
+        let info = to_vm(String::new(), &no_supported(), vec![], &flows, None, false);
         assert_eq!(info.registration(), Registration::Password);
     }
 
@@ -256,10 +289,31 @@ mod tests {
     fn registration_is_disabled_without_password_or_delegation() {
         let flows = [LoginType::Token(TokenLoginType::new())];
 
-        let info = to_vm(String::new(), vec![], &flows, None);
+        let info = to_vm(String::new(), &no_supported(), vec![], &flows, None, false);
         assert_eq!(info.registration(), Registration::Disabled);
-        let info = to_vm(String::new(), vec![], &[], None);
+        let info = to_vm(String::new(), &no_supported(), vec![], &[], None, false);
         assert_eq!(info.registration(), Registration::Disabled);
+    }
+
+    #[test]
+    fn capabilities_come_from_the_versions_probe() {
+        let supported = SupportedVersions {
+            versions: BTreeSet::from([MatrixVersion::V1_11]),
+            features: BTreeSet::from([
+                FeatureFlag::from("org.matrix.simplified_msc3575"),
+                FeatureFlag::from("org.matrix.msc4140"),
+            ]),
+        };
+
+        let info = to_vm(String::new(), &supported, vec![], &[], None, true);
+
+        assert!(info.capabilities.sliding_sync);
+        assert!(info.capabilities.delayed_events);
+        assert!(!info.capabilities.thread_subscriptions);
+        assert!(info.capabilities.authenticated_media);
+        assert!(info.capabilities.livekit_focus);
+        assert!(info.capabilities.qr_login);
+        assert!(!info.capabilities.oidc);
     }
 
     #[test]
@@ -334,6 +388,27 @@ mod tests {
                 kind: ErrorKind::Network,
             })
         );
+    }
+
+    #[tokio::test]
+    async fn fetch_reports_feature_capabilities() {
+        let server = MatrixMockServer::new().await;
+        server
+            .mock_versions()
+            .with_versions(vec!["v1.5"])
+            .with_simplified_sliding_sync()
+            .ok()
+            .mount()
+            .await;
+        mock_login_flows(&server).await;
+
+        let info = fetch(&server.uri(), None).await.unwrap();
+
+        assert!(info.capabilities.sliding_sync);
+        assert!(!info.capabilities.delayed_events);
+        assert!(!info.capabilities.authenticated_media);
+        assert!(!info.capabilities.qr_login);
+        assert!(!info.capabilities.oidc);
     }
 
     #[tokio::test]

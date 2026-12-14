@@ -92,6 +92,7 @@ async fn restore_session(ctx: &CoreCtx, lock: &SessionLock) -> Result<Answer, Se
     }
 
     ctx.set_client(Some(client.clone()));
+    super::capabilities::announce(ctx, &client);
     ctx.set_claim(Some(claim));
     persist_tokens(ctx, &client).await;
     watch(ctx, client, changes, lock.clone());
@@ -190,6 +191,7 @@ async fn reauth_session(
         return Err(err);
     }
     ctx.set_client(Some(client.clone()));
+    super::capabilities::announce(ctx, &client);
     ctx.set_claim(Some(claim));
     watch(ctx, client, changes, lock.clone());
     Ok(account_of(&renewed))

@@ -341,6 +341,7 @@ async fn reinstall_on_store(
     // keyring keeps the old token, so the new session would be unreachable.
     store::update_session(ctx, &renewed).await?;
     ctx.set_client(Some(client.clone()));
+    super::capabilities::announce(ctx, &client);
     ctx.set_claim(Some(claim));
     restore::watch(ctx, client, changes, lock.clone());
     Ok(login::account_of(&renewed))

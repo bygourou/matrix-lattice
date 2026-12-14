@@ -84,6 +84,7 @@ pub(super) async fn install_login(
         Ok((client, account)) => {
             let changes = client.subscribe_to_session_changes();
             ctx.set_client(Some(client.clone()));
+            super::capabilities::announce(ctx, &client);
             super::restore::watch(ctx, client, changes, lock.clone());
             Ok(account)
         }
