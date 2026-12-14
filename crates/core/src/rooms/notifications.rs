@@ -76,7 +76,16 @@ async fn write_mode(room: &RoomId, mode: NotifyMode, ctx: &CoreCtx) -> Result<()
                 .await
         }
     };
-    outcome.map_err(|err| RoomsError::Sdk(err.to_string()))
+    outcome.map_err(|err| RoomsError::Sdk(err.to_string()))?;
+    // The server echoes the change back only on a later sync, and that echo fills the
+    // room cache without a notable update: set the cached mode and broadcast one now,
+    // so the badge follows at once (see `rooms::notification_mode`). The mode is
+    // re-read from this `settings`, which applied the change locally on success; a
+    // fresh one (as `room.user_defined_notification_mode` builds) starts from the sync
+    // store, which does not hold the change yet.
+    let mode = settings.get_user_defined_room_notification_mode(id).await;
+    crate::rooms::notification_mode::set_cached_notification_mode(&room, mode).await;
+    Ok(())
 }
 
 /// Maps the SDK mode to the contract's. A user-defined mode is never `Default`.
@@ -126,7 +135,8 @@ mod tests {
                     "join": {
                         ROOM: {
                             "state": { "events": [] },
-                            "timeline": { "events": [], "limited": false, "prev_batch": "p" }
+                            "timeline": { "events": [], "limited": false, "prev_batch": "p" },
+                            "unread_notifications": { "notification_count": 3, "highlight_count": 1 }
                         }
                     }
                 },
@@ -352,6 +362,87 @@ mod tests {
         .await;
         assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
         h.server.server().verify().await;
+    }
+
+    /// Waits for a room-info notable update of `ROOM` on `updates`, within `TIMEOUT`.
+    async fn notable_for_room(
+        updates: &mut broadcast::Receiver<matrix_sdk_base::RoomInfoNotableUpdate>,
+    ) -> bool {
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                match updates.recv().await {
+                    Ok(update) if update.room_id.as_str() == ROOM => return true,
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => return false,
+                }
+            }
+        })
+        .await
+        .is_ok()
+    }
+
+    /// Waits for the `ActionDone` answer to `request`.
+    async fn action_done(rx: &mut broadcast::Receiver<Event>, request: RequestId) {
+        let got = await_event(rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+    }
+
+    /// Setting the mode through this path zeroes the badge of a muted room at once, with
+    /// no further sync, and setting it back to the default brings the badge back. Both
+    /// changes fill (or clear) the cached mode the badge reads and emit the room-info
+    /// notable update the room list feed re-reads the room on: the mock server only
+    /// answers the push-rules writes, it sends no sync echo.
+    #[tokio::test]
+    async fn set_mode_badge_refreshes_without_sync() {
+        let mut h = harness(Vec::new()).await;
+        for (verb, kind) in [
+            ("PUT", "override"),
+            ("DELETE", "override"),
+            ("DELETE", "room"),
+        ] {
+            Mock::given(method(verb))
+                .and(path_regex(format!(
+                    r"^/_matrix/client/v3/pushrules/global/{kind}/.*$"
+                )))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+                .mount(h.server.server())
+                .await;
+        }
+        let client = h.ctx.client().unwrap();
+        let room = find_room(&RoomId::from(ROOM), &h.ctx).unwrap();
+        assert_eq!(crate::rooms::unread_messages(&room), 3);
+        assert_eq!(crate::rooms::unread_mentions(&room), 1);
+        let mut updates = client.room_info_notable_update_receiver();
+
+        let request = RequestId::next();
+        set(request, RoomId::from(ROOM), NotifyMode::Mute, &h.ctx).await;
+        action_done(&mut h.rx, request).await;
+
+        assert_eq!(
+            room.cached_user_defined_notification_mode(),
+            Some(RoomNotificationMode::Mute)
+        );
+        assert_eq!(crate::rooms::unread_messages(&room), 0);
+        assert_eq!(crate::rooms::unread_mentions(&room), 0);
+        assert!(
+            notable_for_room(&mut updates).await,
+            "no notable update on mute"
+        );
+
+        let request = RequestId::next();
+        set(request, RoomId::from(ROOM), NotifyMode::Default, &h.ctx).await;
+        action_done(&mut h.rx, request).await;
+
+        assert_eq!(room.cached_user_defined_notification_mode(), None);
+        assert_eq!(crate::rooms::unread_messages(&room), 3);
+        assert_eq!(crate::rooms::unread_mentions(&room), 1);
+        assert!(
+            notable_for_room(&mut updates).await,
+            "no notable update on unmute"
+        );
     }
 
     #[tokio::test]
