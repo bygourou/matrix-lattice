@@ -11,6 +11,10 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
 - [x] Stable `m.poll.start` polls not shown; some senders shown as @user:server — `ws/rel-ux-c` (3df9190d)
 - [x] Memory reduction without UX loss — `ws/rel-mem` (01068be8)
 - [x] Keyboard-only flows and large font scale — `ws/rel-a11y` (8892add7)
+- [ ] Preload rooms on hover (Em 2026-12-14, mods panel `FeatureId::PreloadOnHover`, off by default like every mod):
+      resting ~150 ms on a room row (or the Ctrl+K highlighted room) opens its timeline in the background
+      (own 2 slots, 60 s, never evicts the 3 warm rooms, one at a time, previous cancelled), so the click is
+      instant — lane `ws/ls-p1`
 - [ ] Final regression wave on the exact release build (all areas) — after the above merge
   - Not run 2026-12-04: the wave ran on drive builds 564537da to 10667083 and the RW release binary 564537da. HEAD a13c21b4 (ws/qa2-10) and a release build at a13c21b4 are not run. Stays open.
 - [ ] Em: manual pass on the real window (GPU, Wayland/X11, HiDPI, tray, notifications, sound)
