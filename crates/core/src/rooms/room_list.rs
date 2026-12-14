@@ -36,6 +36,10 @@ use crate::ctx::CoreCtx;
 /// Rooms shown per page (initial window, then one page per `LoadMoreRooms`).
 const PAGE_SIZE: usize = 50;
 
+// The shared room list pipeline (R2a); the producer is wired to it by R2b.
+#[allow(dead_code)]
+pub(crate) mod feed;
+
 /// Serves `ListKey::RoomList`: spawns the producer through `ctx.lists().spawn`.
 pub(super) fn subscribe(sub: ListSubscription, state: &RoomsState, ctx: &CoreCtx) {
     let sink = match sub.into_sink::<RoomSummary>() {
