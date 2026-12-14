@@ -8,7 +8,14 @@ decision to W9 (or ask Em).
   testable headless.
 - **D2** Matrix = `matrix-sdk` + `matrix-sdk-ui` (Element X engine), pinned in the workspace.
   W9 owns bumps, one at a time — E2EE and sync must not be rewritten by us.
-- **D3** Simplified sliding sync only (Synapse ≥ 1.114, matrix.org). No legacy `/sync`.
+- **D3** Simplified sliding sync preferred, with a classic `/sync` fallback behind the
+  `SyncBackend` seam: the mode is chosen at every start from `/versions`
+  (`org.matrix.simplified_msc3575`) and saved as `lattice.sync_mode` (a switch to classic
+  starts without a token; unreadable `/versions` falls back to the cached copy, then the
+  saved mode, then sliding; `LATTICE_SYNC_MODE=sliding|classic` overrides). Both backends
+  feed the one shared `RoomFeed` room list. The mode is never shown in the UI: unsupported
+  features are hidden instead (capability flags, lane C4, in progress) (Em, 2026-12-14;
+  replaces "sliding sync only, no legacy `/sync`").
 - **D4** No web view: widgets, integration managers, Jitsi, stickers sending, PostHog are
   out of scope (documented non-parity).
 - **D5** Contract: `core::api` view-models are plain data (`Clone, Debug, serde`), IDs are
