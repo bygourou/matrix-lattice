@@ -131,6 +131,49 @@ async fn text_message_keeps_body_and_sanitised_html() {
 }
 
 #[tokio::test]
+async fn room_mention_is_kept_for_remote_and_own_messages() {
+    let (_server, client, timeline) = timeline_with(vec![
+        message(
+            "$remote:localhost",
+            "@alice:localhost",
+            json!({
+                "msgtype": "m.text",
+                "body": "@room look",
+                "m.mentions": { "room": true }
+            }),
+        ),
+        message(
+            "$own:localhost",
+            "{ME}",
+            json!({
+                "msgtype": "m.text",
+                "body": "@room me",
+                "m.mentions": { "room": true }
+            }),
+        ),
+        message(
+            "$plain:localhost",
+            "@alice:localhost",
+            json!({ "msgtype": "m.text", "body": "@room typed" }),
+        ),
+    ])
+    .await;
+    let own = client.user_id().expect("logged in").to_owned();
+
+    let events = event_items(&timeline, &own).await;
+
+    assert!(!events[0].is_own && events[1].is_own);
+    let mentions: Vec<bool> = events
+        .iter()
+        .map(|event| match &event.content {
+            TimelineContent::Message(message) => message.mentions_room,
+            other => panic!("expected a message, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(mentions, [true, true, false]);
+}
+
+#[tokio::test]
 async fn location_keeps_its_geo_uri_and_description() {
     let (_server, client, timeline) = timeline_with(vec![
         message(

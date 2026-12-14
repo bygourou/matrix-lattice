@@ -298,6 +298,7 @@ fn message(index: usize, sender: &str, name: &str, body: &str) -> TimelineItem {
             timestamp_ms: TIMESTAMP_MS,
             is_own: own,
             content: TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: body.to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Text,

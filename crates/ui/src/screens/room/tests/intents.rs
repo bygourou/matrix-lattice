@@ -22,6 +22,7 @@ pub(super) fn message_item(id: &str) -> TimelineItem {
             timestamp_ms: 0,
             is_own: false,
             content: TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: "Hello".to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Text,
@@ -268,6 +269,7 @@ fn voice_toggle_becomes_intent_with_source() {
     let mut voice = message_item("$voice");
     if let TimelineItemKind::Event(event) = &mut voice.kind {
         event.content = TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "voice".to_owned(),
             formatted_html: None,
             kind: MessageKind::Voice(VoiceInfo {
@@ -324,6 +326,7 @@ fn download_click_queues_save_media_intent() {
     let mut file = message_item("$file");
     if let TimelineItemKind::Event(event) = &mut file.kind {
         event.content = TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "notes".to_owned(),
             formatted_html: None,
             kind: MessageKind::File(FileInfo {
@@ -362,6 +365,7 @@ fn image_click_queues_open_image_intent_with_the_full_file() {
     let mut picture = message_item("$photo");
     if let TimelineItemKind::Event(event) = &mut picture.kind {
         event.content = TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "photo.png".to_owned(),
             formatted_html: None,
             kind: MessageKind::Image(ImageInfo {
@@ -415,6 +419,7 @@ fn video_tile_click_becomes_open_video_intent() {
     let mut clip = message_item("$clip");
     if let TimelineItemKind::Event(event) = &mut clip.kind {
         event.content = TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "clip.webm".to_owned(),
             formatted_html: None,
             kind: MessageKind::Video(VideoInfo {

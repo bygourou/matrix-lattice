@@ -173,6 +173,7 @@ fn text_row(id: &str, body: &str) -> TimelineItem {
         "@alice:x",
         None,
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: body.to_owned(),
             formatted_html: None,
             kind: MessageKind::Text,
@@ -261,6 +262,7 @@ fn image(id: &str) -> TimelineItem {
         "@alice:x",
         Some("Alice"),
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "photo.png".to_owned(),
             formatted_html: None,
             kind: MessageKind::Image(ImageInfo {
@@ -421,6 +423,7 @@ fn notice_text_dispatches_the_non_message_contents() {
         "@a:x",
         None,
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "hi".to_owned(),
             formatted_html: None,
             kind: MessageKind::Text,
@@ -619,6 +622,7 @@ fn run_of_messages_shows_the_sender_on_its_first_row_only() {
             "@alice:x",
             Some("Alice"),
             TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: "one".to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Text,
@@ -629,6 +633,7 @@ fn run_of_messages_shows_the_sender_on_its_first_row_only() {
             "@alice:x",
             Some("Alice"),
             TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: "two".to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Text,
@@ -710,6 +715,7 @@ fn file(id: &str, filename: Option<&str>) -> TimelineItem {
         "@alice:x",
         Some("Alice"),
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "notes".to_owned(),
             formatted_html: None,
             kind: MessageKind::File(FileInfo {
@@ -729,6 +735,7 @@ fn audio(id: &str, filename: Option<&str>) -> TimelineItem {
         "@alice:x",
         Some("Alice"),
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "interview".to_owned(),
             formatted_html: None,
             kind: MessageKind::Audio(FileInfo {
@@ -890,6 +897,7 @@ fn text_is_never_blurred_but_stickers_are() {
         "@alice:x",
         Some("Alice"),
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "hello".to_owned(),
             formatted_html: None,
             kind: MessageKind::Text,
@@ -1174,6 +1182,7 @@ fn live_row(id: &str, info: LiveLocationInfo) -> TimelineItem {
         "@a:x",
         None,
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "Live location".into(),
             formatted_html: None,
             kind: MessageKind::LiveLocation(info),
@@ -1238,6 +1247,7 @@ fn mixed_rows() -> Vec<TimelineItem> {
             sender,
             None,
             TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: body.to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Text,

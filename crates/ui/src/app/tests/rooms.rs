@@ -37,6 +37,7 @@ pub(super) fn message_item(id: &str) -> TimelineItem {
             timestamp_ms: 0,
             is_own: false,
             content: TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: "Hello".to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Text,

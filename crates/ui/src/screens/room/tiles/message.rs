@@ -492,6 +492,7 @@ mod tests {
             sender,
             None,
             TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: "hi".to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Text,
@@ -581,6 +582,7 @@ mod tests {
             "@alice:x",
             Some("Alice"),
             TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: "waves".to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Emote,
@@ -668,6 +670,7 @@ mod tests {
             "@alice:x",
             Some("Alice"),
             TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: "Hello".to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Text,

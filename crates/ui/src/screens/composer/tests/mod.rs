@@ -45,6 +45,7 @@ fn event(id: &str, sender: &str, body: &str, own: bool) -> EventItem {
         timestamp_ms: 0,
         is_own: own,
         content: TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: body.to_owned(),
             formatted_html: None,
             kind: MessageKind::Text,

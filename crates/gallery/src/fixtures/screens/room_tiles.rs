@@ -361,6 +361,7 @@ fn message_kind(
         sender,
         name,
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: body.to_owned(),
             formatted_html: None,
             kind,
@@ -375,6 +376,7 @@ fn formatted(id: &str, sender: &str, name: Option<&str>, body: &str, html: &str)
         sender,
         name,
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: body.to_owned(),
             formatted_html: Some(html.to_owned()),
             kind: MessageKind::Text,
@@ -1047,6 +1049,7 @@ fn message(id: &str, sender: &str, name: Option<&str>, body: &str) -> TimelineIt
         sender,
         name,
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: body.to_owned(),
             formatted_html: None,
             kind: MessageKind::Text,

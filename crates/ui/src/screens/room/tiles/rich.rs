@@ -325,6 +325,7 @@ mod tests {
             "@alice:x",
             None,
             TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: "plain".to_owned(),
                 formatted_html: Some(html.to_owned()),
                 kind: MessageKind::Text,
@@ -338,6 +339,7 @@ mod tests {
             "@alice:x",
             Some("Alice"),
             TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: body.to_owned(),
                 formatted_html: html.map(str::to_owned),
                 kind,
@@ -494,6 +496,7 @@ mod tests {
             "@bob:x",
             Some("Bob https://b.org"),
             TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: "waves https://x.org".to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Emote,

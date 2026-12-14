@@ -109,6 +109,7 @@ fn message(
             timestamp_ms: 1_800_000_000_000,
             is_own: false,
             content: TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: body.to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Text,

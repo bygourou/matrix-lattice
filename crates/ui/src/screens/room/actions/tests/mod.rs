@@ -61,6 +61,7 @@ fn remote(id: &str, content: TimelineContent, own: bool) -> EventItem {
 
 fn text_content(body: &str) -> TimelineContent {
     TimelineContent::Message(MessageContent {
+        mentions_room: false,
         body: body.to_owned(),
         formatted_html: None,
         kind: MessageKind::Text,
@@ -690,6 +691,7 @@ fn forward_offered_for_media_sticker_poll() {
     let image = remote(
         "$image",
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "photo.png".to_owned(),
             formatted_html: None,
             kind: MessageKind::Image(ImageInfo {
