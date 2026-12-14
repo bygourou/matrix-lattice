@@ -1,7 +1,8 @@
 //! Fixtures for the auth page (W6): plain `lattice_core::api` data, no network.
 
 use lattice_core::api::session::{
-    Account, LoginFlow, QR_LOGIN_UNSUPPORTED, ServerInfo, SsoProvider, TermsPolicy,
+    Account, LoginFlow, QR_LOGIN_UNSUPPORTED, ServerCapabilities, ServerInfo, SsoProvider,
+    TermsPolicy,
 };
 use lattice_core::api::{DeviceId, ErrorKind, UserId};
 
@@ -13,8 +14,9 @@ pub const QR_USER_CODE: &str = "KQ7P-XM4T";
 
 /// What the homeserver offers, in the named fixture: `login` has password and SSO with two
 /// providers, `login_long` a long URL and five providers, `login_oidc` and the QR fixtures an
-/// OIDC issuer only, `login_empty` no flow at all, `login_sso` SSO without providers. Every
-/// other fixture gets the `login` server.
+/// OIDC issuer only, `login_oidc_no_qr` the same with QR login disabled (`qr_login` is
+/// false), `login_empty` no flow at all, `login_sso` SSO without providers. Every other
+/// fixture gets the `login` server.
 pub fn info(fixture: &str) -> ServerInfo {
     let (homeserver_url, oidc_issuer, login_flows) = match fixture {
         "login_long" => (
@@ -35,7 +37,7 @@ pub fn info(fixture: &str) -> ServerInfo {
             ],
         ),
         "login_oidc" | "connecting" | "qr_waiting" | "qr_code" | "qr_check_code"
-        | "qr_approval" | "qr_unsupported" => (
+        | "qr_approval" | "qr_unsupported" | "login_oidc_no_qr" => (
             HOMESERVER.to_owned(),
             Some("https://account.matrix.org".to_owned()),
             vec![LoginFlow::Password],
@@ -59,11 +61,16 @@ pub fn info(fixture: &str) -> ServerInfo {
             ],
         ),
     };
+    let mut capabilities = ServerCapabilities::default();
+    if fixture == "login_oidc_no_qr" {
+        capabilities.qr_login = false;
+    }
     ServerInfo {
         homeserver_url,
         versions: vec!["v1.10".to_owned(), "v1.11".to_owned()],
         login_flows,
         oidc_issuer,
+        capabilities,
     }
 }
 

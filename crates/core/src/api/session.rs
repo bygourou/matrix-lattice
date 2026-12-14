@@ -438,6 +438,15 @@ pub enum SessionEvt {
         /// What the homeserver supports.
         info: ServerInfo,
     },
+    /// What the homeserver of the logged-in session supports, probed at login and restore.
+    /// Sent without a request, right after [`SessionEvt::LoggedIn`] / [`SessionEvt::Restored`]
+    /// (the probe runs in the background, so either order is possible); absent while the
+    /// probe could not read the server, in which case the UI assumes every feature is
+    /// supported and hides nothing.
+    Capabilities {
+        /// What the homeserver supports.
+        capabilities: ServerCapabilities,
+    },
     /// A login succeeded; the session is stored and the core now has a client.
     LoggedIn {
         /// The login request being answered.
@@ -697,6 +706,47 @@ pub struct ServerInfo {
     pub login_flows: Vec<LoginFlow>,
     /// Issuer URL of the OIDC provider (MAS) when the server delegates auth to one.
     pub oidc_issuer: Option<String>,
+    /// The features this client probes on the server. Read before login,
+    /// [`ServerCapabilities::livekit_focus`] is not probed then and stays `true` (unknown).
+    pub capabilities: ServerCapabilities,
+}
+
+/// What the homeserver supports, feature by feature. The UI hides the entries a server
+/// cannot serve instead of showing dead buttons; a feature nobody could read counts as
+/// supported, so nothing is hidden on a transient failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerCapabilities {
+    /// Simplified sliding sync is offered (`org.matrix.simplified_msc3575`).
+    pub sliding_sync: bool,
+    /// Thread subscriptions are offered (MSC4306, `org.matrix.msc4306`).
+    pub thread_subscriptions: bool,
+    /// The server holds delayed events (MSC4140, `org.matrix.msc4140`).
+    pub delayed_events: bool,
+    /// Authenticated media (MSC3916) is served: the server supports spec v1.11 or newer.
+    pub authenticated_media: bool,
+    /// The server advertises a LiveKit focus for MatrixRTC group calls (the `m.rtc_foci`
+    /// well-known or the MSC4143 transports endpoint). Legacy 1:1 calls need no focus.
+    pub livekit_focus: bool,
+    /// QR login / device linking works (MSC4108): the authorization server offers the
+    /// device authorization grant.
+    pub qr_login: bool,
+    /// The server delegates auth to an OIDC provider (MAS).
+    pub oidc: bool,
+}
+
+impl Default for ServerCapabilities {
+    /// The unknown server: everything assumed supported, so the UI hides nothing.
+    fn default() -> Self {
+        Self {
+            sliding_sync: true,
+            thread_subscriptions: true,
+            delayed_events: true,
+            authenticated_media: true,
+            livekit_focus: true,
+            qr_login: true,
+            oidc: true,
+        }
+    }
 }
 
 impl ServerInfo {

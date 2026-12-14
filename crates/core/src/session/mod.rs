@@ -2,6 +2,7 @@
 
 mod account;
 mod browser_login;
+mod capabilities;
 mod devices;
 mod error;
 mod links;

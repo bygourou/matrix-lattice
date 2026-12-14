@@ -44,10 +44,18 @@ pub fn shows_calls(room: &RoomSummary) -> bool {
     room.membership == Membership::Joined
 }
 
+/// Whether `room` is a direct message of two joined members: its call is the legacy 1:1
+/// call, which needs no LiveKit focus.
+fn is_pair(room: &RoomSummary) -> bool {
+    room.is_dm && room.member_count == 2
+}
+
 /// Whether the header of `room`, `width` pixels wide, shows the call buttons: the room must be
 /// joined ([`shows_calls`]) and the header wide enough to keep the room name ([`CALLS_MIN_WIDTH`]).
-pub fn shows_call_buttons(room: &RoomSummary, width: f32) -> bool {
-    shows_calls(room) && width >= CALLS_MIN_WIDTH
+/// Without a LiveKit focus (`group_calls` false) only the legacy call of a pair direct
+/// message is offered; the group call buttons hide.
+pub fn shows_call_buttons(room: &RoomSummary, width: f32, group_calls: bool) -> bool {
+    shows_calls(room) && width >= CALLS_MIN_WIDTH && (group_calls || is_pair(room))
 }
 
 /// Renders the header of `room`: the name, and the topic under it when there is one.
@@ -55,8 +63,10 @@ pub fn shows_call_buttons(room: &RoomSummary, width: f32) -> bool {
 /// `on_search` by the search button, `on_info` by the room info button. The call buttons depend
 /// on the width the header is given ([`shows_call_buttons`]), so the view is built from the size
 /// ([`responsive`]).
+#[allow(clippy::too_many_arguments)]
 pub fn view<'a, M: Clone + 'a>(
     room: &'a RoomSummary,
+    group_calls: bool,
     on_voice: M,
     on_video: M,
     on_notifications: M,
@@ -69,6 +79,7 @@ pub fn view<'a, M: Clone + 'a>(
         bar(
             room,
             size.width,
+            group_calls,
             on_voice.clone(),
             on_video.clone(),
             on_notifications.clone(),
@@ -82,9 +93,11 @@ pub fn view<'a, M: Clone + 'a>(
 }
 
 /// The header bar and its rule, `width` pixels wide.
+#[allow(clippy::too_many_arguments)]
 fn bar<'a, M: Clone + 'a>(
     room: &'a RoomSummary,
     width: f32,
+    group_calls: bool,
     on_voice: M,
     on_video: M,
     on_notifications: M,
@@ -175,7 +188,7 @@ fn bar<'a, M: Clone + 'a>(
     // audio call of the room, the video button a video call. The voice call uses the microphone
     // glyph until the set has a voice call icon. In a header narrower than CALLS_MIN_WIDTH they
     // hide.
-    if shows_call_buttons(room, width) {
+    if shows_call_buttons(room, width, group_calls) {
         actions = actions.push(voice).push(video);
     }
     let actions = actions.push(notifications).push(search).push(info);
@@ -264,12 +277,32 @@ mod tests {
         // 1024x700 with the right panel open: the room column is 308 px wide, and the name
         // shrank to "D…" beside the five buttons.
         let joined = room(Membership::Joined);
-        assert!(!shows_call_buttons(&joined, 308.0));
-        assert!(!shows_call_buttons(&joined, CALLS_MIN_WIDTH - 1.0));
-        assert!(shows_call_buttons(&joined, CALLS_MIN_WIDTH));
-        assert!(shows_call_buttons(&joined, 1024.0));
+        assert!(!shows_call_buttons(&joined, 308.0, true));
+        assert!(!shows_call_buttons(&joined, CALLS_MIN_WIDTH - 1.0, true));
+        assert!(shows_call_buttons(&joined, CALLS_MIN_WIDTH, true));
+        assert!(shows_call_buttons(&joined, 1024.0, true));
         // Not joined: no call button at any width.
-        assert!(!shows_call_buttons(&room(Membership::Invited), 1024.0));
+        assert!(!shows_call_buttons(
+            &room(Membership::Invited),
+            1024.0,
+            true
+        ));
+    }
+
+    #[test]
+    fn call_buttons_hide_group_calls_without_a_livekit_focus() {
+        // A group room without a LiveKit focus: no call button at any width.
+        let mut group = room(Membership::Joined);
+        group.member_count = 3;
+        assert!(!shows_call_buttons(&group, 1024.0, false));
+        // A pair direct message keeps its buttons: it places the legacy 1:1 call.
+        let mut pair = room(Membership::Joined);
+        pair.is_dm = true;
+        pair.member_count = 2;
+        assert!(shows_call_buttons(&pair, 1024.0, false));
+        // A direct message of more than two is a group call again.
+        pair.member_count = 3;
+        assert!(!shows_call_buttons(&pair, 1024.0, false));
     }
 
     #[test]

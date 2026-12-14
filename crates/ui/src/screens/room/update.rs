@@ -257,6 +257,7 @@ impl State {
         };
         let header = header::view(
             room,
+            self.group_calls,
             Message::StartCall(CallIntent::Audio),
             Message::StartCall(CallIntent::Video),
             Message::OpenNotifications,

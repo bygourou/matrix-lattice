@@ -86,6 +86,10 @@ pub struct CallScreen {
     own_user: Option<UserId>,
     /// Whether the room is end-to-end encrypted, as the app set it from the room's summary.
     encrypted: bool,
+    /// Whether the homeserver advertises a LiveKit focus for group calls, as the app set
+    /// it from the announced capabilities. `true` while unknown. Without a focus the
+    /// banner offers no join: joining would fail at the focus discovery.
+    livekit_focus: bool,
     /// The LiveKit identity of this device (`@user:server:DEVICE`), once the app set it: the key of
     /// its camera frames and its name among the speakers.
     own_identity: Option<String>,
@@ -185,6 +189,7 @@ impl CallScreen {
             room,
             own_user: None,
             encrypted: false,
+            livekit_focus: true,
             own_identity: None,
             call: None,
             call_known: false,
@@ -226,6 +231,16 @@ impl CallScreen {
     /// Sets whether the room is end-to-end encrypted (the call's media keys follow it).
     pub fn set_encrypted(&mut self, encrypted: bool) {
         self.encrypted = encrypted;
+    }
+
+    /// Sets whether the homeserver offers group calls (a LiveKit focus).
+    pub fn set_livekit_focus(&mut self, livekit_focus: bool) {
+        self.livekit_focus = livekit_focus;
+    }
+
+    /// Whether a group call can be joined on this homeserver.
+    pub fn livekit_focus(&self) -> bool {
+        self.livekit_focus
     }
 
     /// Whether this device is in the call. A 1:1 call that is placed or connected counts as a call.

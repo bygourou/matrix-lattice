@@ -26,6 +26,7 @@ use std::path::PathBuf;
 
 use iced::{Color, Element, Length, Padding, Task};
 use lattice_core::api::crypto::CryptoStatus;
+use lattice_core::api::session::ServerCapabilities;
 use lattice_core::api::{Command, Event, RoomId, SessionCmd, SessionEvt, UserId};
 
 use crate::app;
@@ -63,6 +64,9 @@ pub struct State {
     /// Desktop notifications turned off by the Notifications tab's "for this session" switch. Kept
     /// across the dialog's openings: the switch lasts as long as the app runs.
     desktop_off: bool,
+    /// What the account's homeserver supports, as the core announced it. `None` while
+    /// unknown: every entry shows. Kept across the dialog's openings.
+    capabilities: Option<ServerCapabilities>,
 }
 
 /// What is open: the user, the tab shown, and the state of each tab.
@@ -273,6 +277,10 @@ impl State {
             desktop: desktop::State::new(),
             voice: voice::State::new(),
         };
+        // The Sessions tab hides its QR link when the server cannot do QR linking.
+        session
+            .sessions
+            .set_link_hidden(self.capabilities.is_some_and(|caps| !caps.qr_login));
         session.account.load(&mut self.outbox);
         session.notifications.load(&mut self.outbox);
         session.appearance.load(&mut self.outbox);
@@ -301,8 +309,15 @@ impl State {
             ) => {
                 self.homeserver = Some(account.homeserver_url.clone());
             }
+            Event::Session(SessionEvt::Capabilities { capabilities }) => {
+                self.capabilities = Some(*capabilities);
+                if let Some(session) = self.session.as_mut() {
+                    session.sessions.set_link_hidden(!capabilities.qr_login);
+                }
+            }
             Event::Session(SessionEvt::LoggedOut { .. }) => {
                 self.homeserver = None;
+                self.capabilities = None;
                 // An open link does not outlive the session it was made from.
                 if let Some(session) = self.session.as_mut() {
                     session.sessions.leave(&mut self.outbox);
@@ -321,6 +336,15 @@ impl State {
             session.labs.on_event(event);
             session.desktop.on_event(event);
             session.voice.on_event(event);
+        }
+    }
+
+    /// Forgets the announced capabilities: the shown account changed, so they describe
+    /// another homeserver. The next announcement fills them again.
+    pub fn forget_capabilities(&mut self) {
+        self.capabilities = None;
+        if let Some(session) = self.session.as_mut() {
+            session.sessions.set_link_hidden(false);
         }
     }
 

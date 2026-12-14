@@ -312,6 +312,9 @@ pub struct App {
     call_screens: BTreeMap<RoomId, CallScreen>,
     /// The joined room the call screens follow, as the last flush set it.
     call_room: Option<RoomId>,
+    /// What the active homeserver supports, as the core announced it. `None` while
+    /// unknown: every feature shows. Cleared at logout.
+    capabilities: Option<lattice_core::api::session::ServerCapabilities>,
     /// The incoming calls shown as toasts, by the notification that started each.
     incoming: BTreeMap<EventId, IncomingRing>,
     /// The 1:1 call that rings, if one does (its toast and ringtone).

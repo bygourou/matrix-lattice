@@ -84,6 +84,7 @@ pub(super) async fn install_login(
         Ok((client, account)) => {
             let changes = client.subscribe_to_session_changes();
             ctx.set_client(Some(client.clone()));
+            super::capabilities::announce(ctx, &client);
             super::restore::watch(ctx, client, changes, lock.clone());
             Ok(account)
         }
@@ -213,6 +214,7 @@ async fn logout_client(client: Client, ctx: &CoreCtx, backoff: &[Duration]) {
 pub(super) fn detach(ctx: &CoreCtx) {
     ctx.lists().reset();
     super::restore::stop_watch(ctx);
+    super::capabilities::cancel(ctx);
     ctx.set_client(None);
 }
 

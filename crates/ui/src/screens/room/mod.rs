@@ -214,6 +214,10 @@ pub struct State {
     chat_effect: Option<effects::Trigger>,
     /// How many chat effects started in this session: each one gets a new id, so it restarts.
     effects_started: u64,
+    /// Whether the homeserver advertises a LiveKit focus for group calls, as the app set it
+    /// from the announced capabilities. `true` while unknown: the header then drops its
+    /// group call buttons only for a confirmed absence of focus.
+    group_calls: bool,
 }
 
 impl Default for State {
@@ -262,6 +266,7 @@ impl Default for State {
             pins_requested: None,
             chat_effect: None,
             effects_started: 0,
+            group_calls: true,
         }
     }
 }
@@ -1056,6 +1061,12 @@ impl State {
         let own = self.on_own_event(event);
         let picker = self.on_picker_emoji(event);
         Task::batch([tiles, own, picker])
+    }
+
+    /// Sets whether the homeserver offers group calls (a LiveKit focus). The app calls it
+    /// from the announced capabilities, and with `true` after the logout.
+    pub fn set_group_calls(&mut self, group_calls: bool) {
+        self.group_calls = group_calls;
     }
 
     /// Sets the session the home page greets. The app calls it when its own user or display name

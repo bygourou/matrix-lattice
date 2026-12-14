@@ -47,6 +47,9 @@ pub struct State {
     rename_request: Option<RequestId>,
     /// The Link new device flow, while it is open.
     link: Option<Grant>,
+    /// Whether the server cannot do QR linking (MSC4108): the entry hides then, unless a
+    /// link is already open. Set by the user settings from the announced capabilities.
+    link_hidden: bool,
 }
 
 /// The state of the read of the devices.
@@ -279,7 +282,9 @@ impl State {
                 t!("w11-sessions-explain"),
             ),
         ];
-        items.push(self.link_view(&tokens));
+        if !self.link_hidden || self.link.is_some() {
+            items.push(self.link_view(&tokens));
+        }
         match &self.status {
             Status::Idle | Status::Loading(_) => items.push(line(
                 &tokens,
@@ -774,9 +779,21 @@ impl State {
         outbox.push(Command::Session(SessionCmd::OpenUrl { url }));
     }
 
-    /// Starts linking a new device: the core makes the QR code. One link at a time.
+    /// Sets whether the Link new device entry is hidden (the server has no QR linking).
+    pub(super) fn set_link_hidden(&mut self, hidden: bool) {
+        self.link_hidden = hidden;
+    }
+
+    /// Whether the Link new device entry is hidden.
+    #[cfg(test)]
+    pub(super) fn link_hidden(&self) -> bool {
+        self.link_hidden
+    }
+
+    /// Starts linking a new device: the core makes the QR code. One link at a time, and
+    /// never while the entry is hidden (the button is gone; this keeps the message inert).
     fn start_link(&mut self, outbox: &mut Vec<Command>) {
-        if self.link.is_some() {
+        if self.link.is_some() || self.link_hidden {
             return;
         }
         let request = RequestId::next();

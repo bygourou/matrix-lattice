@@ -37,7 +37,7 @@ use iced_test::Simulator;
 use iced_test::runtime::user_interface::{Cache, UserInterface};
 use iced_test::selector::{Candidate, Selector, Target};
 use lattice_core::api::rooms::{Membership, RoomSummary};
-use lattice_core::api::session::{Account, LoginFlow, ServerInfo};
+use lattice_core::api::session::{Account, LoginFlow, ServerCapabilities, ServerInfo};
 use lattice_core::api::timeline::{
     EventItem, EventKey, MessageContent, MessageKind, TimelineContent, TimelineItem,
     TimelineItemId, TimelineItemKind,
@@ -202,6 +202,7 @@ fn server_info() -> ServerInfo {
         versions: vec!["v1.11".to_owned()],
         login_flows: vec![LoginFlow::Password],
         oidc_issuer: None,
+        capabilities: ServerCapabilities::default(),
     }
 }
 

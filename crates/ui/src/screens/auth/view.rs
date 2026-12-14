@@ -366,15 +366,19 @@ fn methods_view<'a>(
             .into();
             buttons.push(create);
         }
-        buttons.push(
-            button::wide(
-                button::Kind::Secondary,
-                &t!("w11-auth-sign-in-qr"),
-                (!busy).then_some(Message::QrLogin),
-                button::Size::Medium,
-            )
-            .into(),
-        );
+        // QR sign-in needs the device authorization grant (MSC4108): a provider without
+        // it cannot complete the flow, so the button hides instead of failing.
+        if info.capabilities.qr_login {
+            buttons.push(
+                button::wide(
+                    button::Kind::Secondary,
+                    &t!("w11-auth-sign-in-qr"),
+                    (!busy).then_some(Message::QrLogin),
+                    button::Size::Medium,
+                )
+                .into(),
+            );
+        }
         return buttons;
     }
     let mut items: Vec<Element<'a, Message>> = Vec::new();

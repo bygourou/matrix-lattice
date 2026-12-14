@@ -94,6 +94,39 @@ fn help_advanced_hidden_after_logout() {
 }
 
 #[test]
+fn capabilities_hide_the_sessions_link_and_logout_forgets_them() {
+    let mut state = State::default();
+    state.on_event(&Event::Session(SessionEvt::Capabilities {
+        capabilities: ServerCapabilities {
+            qr_login: false,
+            ..ServerCapabilities::default()
+        },
+    }));
+    state.open(Some(alice()));
+    assert!(
+        state.session.as_ref().unwrap().sessions.link_hidden(),
+        "a server without QR linking hides the entry, even when announced before opening"
+    );
+
+    state.on_event(&Event::Session(SessionEvt::Capabilities {
+        capabilities: ServerCapabilities::default(),
+    }));
+    assert!(
+        !state.session.as_ref().unwrap().sessions.link_hidden(),
+        "a server with QR linking shows it again"
+    );
+
+    state.on_event(&Event::Session(SessionEvt::Capabilities {
+        capabilities: ServerCapabilities {
+            qr_login: false,
+            ..ServerCapabilities::default()
+        },
+    }));
+    state.on_event(&Event::Session(SessionEvt::LoggedOut { request: None }));
+    assert_eq!(state.capabilities, None);
+}
+
+#[test]
 fn select_preferences_reads_account_settings() {
     let mut state = State::default();
     state.open(Some(alice()));

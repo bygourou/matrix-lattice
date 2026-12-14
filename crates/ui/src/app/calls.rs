@@ -236,6 +236,13 @@ impl App {
                 .any(|summary| &summary.id == room && summary.is_encrypted);
             screen.set_encrypted(encrypted);
         }
+        // Without a LiveKit focus the header keeps only the legacy pair call, and the
+        // banner offers no group join (see `ServerCapabilities::livekit_focus`).
+        let group_calls = self.capabilities.is_none_or(|caps| caps.livekit_focus);
+        self.room.set_group_calls(group_calls);
+        for screen in self.call_screens.values_mut() {
+            screen.set_livekit_focus(group_calls);
+        }
         // The open room's tiles show a group call start as ended once nobody is in the call.
         let live = self
             .call_room
@@ -274,6 +281,12 @@ impl App {
                 room,
                 video,
             }));
+            return Task::none();
+        }
+        // A group call cannot be joined without a LiveKit focus: the buttons hide then,
+        // and this keeps a stray click (a pair message with a group call running) inert
+        // instead of opening a lobby whose join must fail.
+        if self.capabilities.is_some_and(|caps| !caps.livekit_focus) {
             return Task::none();
         }
         self.call_view_message(room, CallMessage::OpenLobby(intent))
@@ -534,15 +547,22 @@ impl App {
         } else {
             self.open_room(&room)
         };
-        let lobby = match self.call_screens.get(&room).map(CallScreen::holds_call) {
-            Some(true) => Task::none(),
-            Some(false) => {
-                self.call_view_message(room.clone(), CallMessage::OpenLobby(call.intent))
-            }
-            None => {
-                // The screen comes with the open room, at the end of the update: the lobby waits.
-                self.pending_lobby = Some((room, call.intent));
-                Task::none()
+        // Without a LiveKit focus the join cannot succeed: open the room, offer no lobby.
+        // (A screen already in the call is untouched: `holds_call` keeps its view.)
+        let no_focus = self.capabilities.is_some_and(|caps| !caps.livekit_focus);
+        let lobby = if no_focus {
+            Task::none()
+        } else {
+            match self.call_screens.get(&room).map(CallScreen::holds_call) {
+                Some(true) => Task::none(),
+                Some(false) => {
+                    self.call_view_message(room.clone(), CallMessage::OpenLobby(call.intent))
+                }
+                None => {
+                    // The screen comes with the open room, at the end of the update: the lobby waits.
+                    self.pending_lobby = Some((room, call.intent));
+                    Task::none()
+                }
             }
         };
         Task::batch([open, lobby])
