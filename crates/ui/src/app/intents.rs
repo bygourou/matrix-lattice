@@ -364,6 +364,17 @@ impl App {
         self.thread.set_quote_links(on);
     }
 
+    /// Tells the room list and the quick switcher whether resting on a room preloads it
+    /// (the PreloadOnHover mod), and which room is open, so the open room is never preloaded.
+    pub(super) fn sync_preload_on_hover(&mut self) {
+        let on = self.extras.preload_on_hover_on();
+        let open = self.room.current().cloned();
+        self.room_list.set_preload_on_hover(on);
+        self.room_list.set_open_room(open.clone());
+        self.dialogs.quick_switcher.set_preload_on_hover(on);
+        self.dialogs.quick_switcher.set_open_room(open);
+    }
+
     /// Tells the avatars and the screens whether the streamer mode hides the names, the avatars
     /// and the previews: they read the flag when they are drawn. It is on while the StreamerMode
     /// feature is on, and while the features are not known yet (see `streamer_hides`).

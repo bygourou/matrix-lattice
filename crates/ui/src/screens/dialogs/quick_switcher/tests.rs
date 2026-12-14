@@ -580,3 +580,81 @@ fn space_is_not_suggested_as_a_public_room() {
 
     assert_eq!(choices(&state), [Choice::Room(RoomId::from("!rv:x"))]);
 }
+
+/// A switcher open on Alpha and Beta, with the PreloadOnHover mod on.
+fn preload_open() -> State {
+    let rooms = [room("!alpha:x", "Alpha"), room("!beta:x", "Beta")];
+    let mut state = State::default();
+    state.set_preload_on_hover(true);
+    state.open(&rooms, &[]);
+    state
+}
+
+#[test]
+fn highlighted_room_is_preloaded_after_the_dwell() {
+    let mut state = preload_open();
+    let since = state.dwell.as_ref().expect("a dwell runs").since;
+    assert_eq!(
+        state.dwell.as_ref().expect("a dwell").room.as_str(),
+        "!alpha:x"
+    );
+
+    let _ = state.update(Message::DwellTick(since + Duration::from_millis(100)));
+    assert!(state.take_outbox().is_empty(), "preloads before the dwell");
+
+    let _ = state.update(Message::DwellTick(since + PRELOAD_DWELL));
+    assert_eq!(
+        state.take_outbox(),
+        [Command::Timeline(TimelineCmd::Preload {
+            room: RoomId::from("!alpha:x")
+        })]
+    );
+    let _ = state.update(Message::DwellTick(since + Duration::from_secs(1)));
+    assert!(state.take_outbox().is_empty(), "a second preload goes out");
+}
+
+#[test]
+fn moving_the_highlight_restarts_the_dwell_on_the_new_room() {
+    let mut state = preload_open();
+    let _ = state.update(Message::MoveDown);
+    let dwell = state.dwell.as_ref().expect("a dwell runs").clone();
+    assert_eq!(dwell.room.as_str(), "!beta:x");
+
+    let _ = state.update(Message::DwellTick(dwell.since + PRELOAD_DWELL));
+    assert_eq!(
+        state.take_outbox(),
+        [Command::Timeline(TimelineCmd::Preload {
+            room: RoomId::from("!beta:x")
+        })]
+    );
+}
+
+#[test]
+fn highlighted_room_is_not_preloaded_while_the_mod_is_off() {
+    let mut state = State::default();
+    state.open(&[room("!alpha:x", "Alpha")], &[]);
+    assert!(state.dwell.is_none(), "a dwell runs with the mod off");
+    let _ = state.update(Message::DwellTick(Instant::now() + Duration::from_secs(1)));
+    assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn the_open_room_is_not_preloaded_by_the_switcher() {
+    let mut state = State::default();
+    state.set_preload_on_hover(true);
+    state.set_open_room(Some(RoomId::from("!alpha:x")));
+    state.open(&[room("!alpha:x", "Alpha")], &[]);
+    assert!(state.dwell.is_none(), "a dwell runs for the open room");
+    let _ = state.update(Message::DwellTick(Instant::now() + Duration::from_secs(1)));
+    assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn closing_the_switcher_cancels_the_dwell() {
+    let mut state = preload_open();
+    let since = state.dwell.as_ref().expect("a dwell runs").since;
+    state.close();
+    assert!(state.dwell.is_none());
+    let _ = state.update(Message::DwellTick(since + Duration::from_secs(1)));
+    assert!(state.take_outbox().is_empty());
+}

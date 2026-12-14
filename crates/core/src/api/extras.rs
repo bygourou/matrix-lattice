@@ -51,11 +51,13 @@ pub enum FeatureId {
     TextReplace,
     /// Show the quoted message under a message that links to an event of a joined room.
     MessageLinkPreviews,
+    /// Open a room in the background when the pointer rests on its row, so it opens instantly.
+    PreloadOnHover,
 }
 
 impl FeatureId {
     /// Every feature, in the order the UI lists them.
-    pub const ALL: [FeatureId; 19] = [
+    pub const ALL: [FeatureId; 20] = [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::RoomListSections,
@@ -75,6 +77,7 @@ impl FeatureId {
         FeatureId::TimedMute,
         FeatureId::TextReplace,
         FeatureId::MessageLinkPreviews,
+        FeatureId::PreloadOnHover,
     ];
 
     /// The stable key of the feature, as stored on disk.
@@ -99,6 +102,7 @@ impl FeatureId {
             Self::TimedMute => "timed-mute",
             Self::TextReplace => "text-replace",
             Self::MessageLinkPreviews => "message-link-previews",
+            Self::PreloadOnHover => "preload-on-hover",
         }
     }
 

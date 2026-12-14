@@ -501,6 +501,11 @@ pub fn blur_media_on() -> BTreeSet<FeatureId> {
     [FeatureId::BlurMedia].into_iter().collect()
 }
 
+/// The PreloadOnHover feature on, and nothing else.
+pub fn preload_on_hover_on() -> BTreeSet<FeatureId> {
+    [FeatureId::PreloadOnHover].into_iter().collect()
+}
+
 /// A user theme of the account, as the core stores it: its text is the JSON of the theme.
 fn user_theme(id: &str, name: &str, enabled: bool, json: &str) -> StoredTheme {
     StoredTheme {

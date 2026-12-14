@@ -97,6 +97,7 @@ impl App {
         tasks.extend(self.sync_autocorrect());
         self.sync_blur_media();
         self.sync_quote_links();
+        self.sync_preload_on_hover();
         self.sync_streamer_mode();
         self.sync_ghost_mode();
         for intent in self.extras.take_intents() {

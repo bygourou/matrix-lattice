@@ -408,6 +408,8 @@ w10-composer-rules-left-nothing = Your replacement rules left nothing to send
 
 w10-feature-message-link-previews = Message link previews
 w10-feature-message-link-previews-description = Shows the message that a link to an event of a room you have joined points to, under the message that holds the link. Click it to open the event.
+w10-feature-preload-on-hover = Preload rooms on hover
+w10-feature-preload-on-hover-description = Opens a room in the background when the pointer rests on it, so it opens instantly. Uses a few extra requests.
 w10-quote-loading = Loading the linked message…
 w10-quote-unavailable = Unable to load the linked message
 w10-quote-room = In { $room }

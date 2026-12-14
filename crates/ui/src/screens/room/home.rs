@@ -143,9 +143,11 @@ fn action<'a, M: Clone + 'a>(icon_kind: Icon, label: &str, on_press: M) -> Eleme
             .size(tokens.font.size_body_md)
             .font(fonts::weight(tokens.font.weight_semibold))
             .color(text_color)
+            .width(Length::Fill)
             .align_x(Horizontal::Center),
     ]
     .spacing(tokens.space.x3)
+    .width(Length::Fill)
     .align_x(Horizontal::Center);
 
     // At least BUTTON_HEIGHT high, but it grows with its text at a large font scale: the stack
@@ -156,6 +158,7 @@ fn action<'a, M: Clone + 'a>(icon_kind: Icon, label: &str, on_press: M) -> Eleme
     let body = container(content)
         .width(Length::Fill)
         .height(Length::Fill)
+        .align_x(Horizontal::Center)
         .align_y(Vertical::Center);
     let tile = iced::widget::button(stack![sizing, body])
         .width(Length::Fixed(BUTTON_WIDTH))
@@ -218,5 +221,74 @@ mod tests {
         assert_eq!(greeting(Some(&alice(None))), "Welcome alice");
         assert_eq!(greeting(Some(&alice(Some("   ")))), "Welcome alice");
         assert_eq!(greeting(None), "Welcome to Lattice");
+    }
+
+    /// Selector of the tile button, by its fixed width.
+    struct TileBounds;
+
+    impl iced_test::Selector for TileBounds {
+        type Output = iced::Rectangle;
+
+        fn select(
+            &mut self,
+            candidate: iced_test::selector::Candidate<'_>,
+        ) -> Option<Self::Output> {
+            let bounds = candidate.bounds();
+            (bounds.width == BUTTON_WIDTH && bounds.height >= BUTTON_HEIGHT).then_some(bounds)
+        }
+
+        fn description(&self) -> String {
+            "the tile button".to_owned()
+        }
+    }
+
+    /// Selector of the label's own text (not the tile's accessible name, which spans the
+    /// tile): the text candidate with this content narrower than the tile. The icon is an
+    /// SVG widget, which reports no candidate to select; it shares the label's column, so
+    /// centering the column centers both (see the test below).
+    struct LabelBounds(String);
+
+    impl iced_test::Selector for LabelBounds {
+        type Output = iced::Rectangle;
+
+        fn select(
+            &mut self,
+            candidate: iced_test::selector::Candidate<'_>,
+        ) -> Option<Self::Output> {
+            match candidate {
+                iced_test::selector::Candidate::Text {
+                    content, bounds, ..
+                } if content == self.0.as_str() && bounds.width < BUTTON_WIDTH => Some(bounds),
+                _ => None,
+            }
+        }
+
+        fn description(&self) -> String {
+            format!("the label text {:?}", self.0)
+        }
+    }
+
+    #[test]
+    fn home_action_label_is_centered_in_the_tile() {
+        // The three home actions, plus a label long enough to wrap in the tile (as at a
+        // large font scale): the icon and the label stay centered in the tile.
+        let actions = [
+            (Icon::Chat, "Send a Direct Message"),
+            (Icon::Explore, "Explore Public Rooms"),
+            (Icon::Room, "Create a Group Chat"),
+            (Icon::Chat, "A very long label that wraps inside the tile"),
+        ];
+        for (icon_kind, label) in actions {
+            let mut sim = iced_test::simulator(action::<()>(icon_kind, label, ()));
+            let tile = sim.find(TileBounds).expect("the tile is shown");
+            let text = sim
+                .find(LabelBounds(label.to_owned()))
+                .expect("the label is shown");
+            let drift = (text.center().x - tile.center().x).abs();
+            assert!(
+                drift <= 1.0,
+                "{label}: the label is {drift}px off the tile center"
+            );
+        }
     }
 }

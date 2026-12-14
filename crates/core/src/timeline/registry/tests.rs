@@ -2601,3 +2601,259 @@ async fn ignore_hides_the_user_and_unignore_restores_history() {
     })
     .await;
 }
+
+/// Serves `events` on the `/messages` endpoint of every room, for preloads.
+async fn mount_messages(server: &MatrixMockServer, events: Vec<Raw<AnyTimelineEvent>>) {
+    server
+        .mock_room_messages()
+        .ok(matrix_sdk::test_utils::mocks::RoomMessagesResponseTemplate::default().events(events))
+        .mount()
+        .await;
+}
+
+/// One timeline event as the server returns it.
+fn raw_event(id: &str, body: &str) -> Raw<AnyTimelineEvent> {
+    serde_json::from_value(text(id, body)).expect("event parses")
+}
+
+/// A logged-in client that has joined every room in `ids`.
+async fn joined_rooms(ids: &[&str]) -> (MatrixMockServer, Client) {
+    let server = MatrixMockServer::new().await;
+    let client = server.client_builder().build().await;
+    for id in ids {
+        let room = matrix_sdk::ruma::OwnedRoomId::try_from(*id).expect("valid room id");
+        server.sync_joined_room(&client, &room).await;
+    }
+    (server, client)
+}
+
+#[tokio::test]
+async fn preload_then_open_reuses_the_preloaded_timeline() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    // One `/messages` request in total: the preload's first page. The open reuses it.
+    server
+        .mock_room_messages()
+        .ok(
+            matrix_sdk::test_utils::mocks::RoomMessagesResponseTemplate::default()
+                .events(vec![raw_event("$preloaded:localhost", "preloaded")]),
+        )
+        .expect(1)
+        .mount()
+        .await;
+
+    preload(&reg, &ctx, &room).await;
+    let warmed = reg
+        .preloaded_timeline(&room)
+        .expect("the room is preloaded");
+
+    let opened = open(&reg, &ctx, &room).await.expect("open");
+    assert!(Arc::ptr_eq(&warmed, &opened), "a second Timeline was built");
+    assert!(
+        reg.preloaded_timeline(&room).is_none(),
+        "the preload was not promoted out of its slot"
+    );
+    assert!(reg.cached(&room).is_some(), "the room is not warm");
+    // The open answers from the preloaded timeline: its first page is in it.
+    let items = opened.items().await;
+    assert!(
+        items
+            .iter()
+            .filter_map(|item| item.as_event())
+            .any(|event| event
+                .event_id()
+                .is_some_and(|id| id.as_str() == "$preloaded:localhost")),
+        "the preloaded first page is missing"
+    );
+}
+
+#[tokio::test]
+async fn preload_never_evicts_warm_rooms_and_caps_slots_at_two() {
+    let (server, client) = joined_rooms(&[
+        "!a:localhost",
+        "!b:localhost",
+        "!c:localhost",
+        "!d:localhost",
+        "!e:localhost",
+        "!f:localhost",
+    ])
+    .await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    let mut warm = Vec::new();
+    for id in ["!a:localhost", "!b:localhost", "!c:localhost"] {
+        warm.push(open(&reg, &ctx, &RoomId::from(id)).await.expect("open"));
+    }
+    mount_messages(&server, vec![raw_event("$msg:localhost", "hi")]).await;
+
+    for id in ["!d:localhost", "!e:localhost", "!f:localhost"] {
+        preload(&reg, &ctx, &RoomId::from(id)).await;
+    }
+
+    // The three warm rooms are untouched by the preloads.
+    for (id, timeline) in ["!a:localhost", "!b:localhost", "!c:localhost"]
+        .into_iter()
+        .zip(warm.iter())
+    {
+        let cached = reg.cached(&RoomId::from(id)).expect("still warm");
+        assert!(
+            Arc::ptr_eq(timeline, &cached),
+            "{id} was evicted or rebuilt"
+        );
+    }
+    // At most two preloads are kept, the most recent ones.
+    assert_eq!(
+        reg.preloaded_rooms(),
+        vec![RoomId::from("!f:localhost"), RoomId::from("!e:localhost")]
+    );
+}
+
+#[tokio::test]
+async fn preload_of_an_open_room_does_nothing() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    let opened = open(&reg, &ctx, &room).await.expect("open");
+    server
+        .mock_room_messages()
+        .ok(
+            matrix_sdk::test_utils::mocks::RoomMessagesResponseTemplate::default()
+                .events(vec![raw_event("$msg:localhost", "hi")]),
+        )
+        .expect(0)
+        .mount()
+        .await;
+
+    preload(&reg, &ctx, &room).await;
+
+    assert!(reg.preloaded_timeline(&room).is_none(), "a slot was taken");
+    let cached = reg.cached(&room).expect("still open");
+    assert!(Arc::ptr_eq(&opened, &cached), "the open timeline changed");
+}
+
+#[tokio::test]
+async fn preload_of_a_preloaded_room_does_nothing() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    server
+        .mock_room_messages()
+        .ok(
+            matrix_sdk::test_utils::mocks::RoomMessagesResponseTemplate::default()
+                .events(vec![raw_event("$msg:localhost", "hi")]),
+        )
+        .expect(1)
+        .mount()
+        .await;
+
+    preload(&reg, &ctx, &room).await;
+    let warmed = reg
+        .preloaded_timeline(&room)
+        .expect("the room is preloaded");
+    preload(&reg, &ctx, &room).await;
+
+    assert!(Arc::ptr_eq(
+        &warmed,
+        &reg.preloaded_timeline(&room).expect("still preloaded")
+    ));
+}
+
+#[tokio::test]
+async fn preloaded_timeline_expires_after_its_ttl() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    lock(&reg.state).preload_ttl = Duration::from_millis(30);
+    let room = RoomId::from(ROOM);
+    mount_messages(&server, vec![raw_event("$msg:localhost", "hi")]).await;
+    preload(&reg, &ctx, &room).await;
+    let warmed = reg
+        .preloaded_timeline(&room)
+        .expect("the room is preloaded");
+
+    tokio::time::timeout(TIMEOUT, async {
+        while reg.preloaded_timeline(&room).is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the preload expires");
+
+    // Opening now builds cold rather than promoting the expired preload.
+    let opened = open(&reg, &ctx, &room).await.expect("open");
+    assert!(
+        !Arc::ptr_eq(&warmed, &opened),
+        "the expired preload was opened"
+    );
+}
+
+#[tokio::test]
+async fn second_preload_abandons_the_first_in_flight_one() {
+    let (server, client) = joined_rooms(&["!a:localhost", "!b:localhost"]).await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    let room_a = RoomId::from("!a:localhost");
+    let room_b = RoomId::from("!b:localhost");
+    // Every first page is slow, so a preload stays in flight while the next is asked.
+    server
+        .mock_room_messages()
+        .ok(
+            matrix_sdk::test_utils::mocks::RoomMessagesResponseTemplate::default()
+                .events(vec![raw_event("$msg:localhost", "hi")])
+                .with_delay(Duration::from_millis(300)),
+        )
+        .mount()
+        .await;
+    let building = {
+        let (reg, ctx, room_a) = (reg.clone(), ctx.clone(), room_a.clone());
+        tokio::spawn(async move { preload(&reg, &ctx, &room_a).await })
+    };
+    // Wait until the first preload has claimed its flight.
+    tokio::time::timeout(TIMEOUT, async {
+        while lock(&reg.state).preload_flight.is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the first preload starts");
+
+    preload(&reg, &ctx, &room_b).await;
+    tokio::time::timeout(TIMEOUT, building)
+        .await
+        .expect("the first preload ends")
+        .expect("the first preload task");
+
+    assert!(
+        reg.preloaded_timeline(&room_a).is_none(),
+        "the abandoned preload was stored"
+    );
+    assert!(
+        reg.preloaded_timeline(&room_b).is_some(),
+        "the second preload is missing"
+    );
+}
+
+#[tokio::test]
+async fn logout_drops_preloaded_timelines() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    mount_messages(&server, vec![raw_event("$msg:localhost", "hi")]).await;
+    preload(&reg, &ctx, &room).await;
+    assert!(reg.preloaded_timeline(&room).is_some());
+
+    ctx.set_client(None);
+
+    tokio::time::timeout(TIMEOUT, async {
+        while reg.preloaded_timeline(&room).is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("logout drops the preload");
+}

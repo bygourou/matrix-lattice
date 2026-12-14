@@ -916,6 +916,12 @@ impl State {
         self.is_enabled(FeatureId::CleanUrls)
     }
 
+    /// Whether the PreloadOnHover feature is on: resting the pointer on a room opens its
+    /// timeline in the background, so clicking it feels instant.
+    pub fn preload_on_hover_on(&self) -> bool {
+        self.is_enabled(FeatureId::PreloadOnHover)
+    }
+
     /// The text replacement rules the composers apply to the text they send, compiled. Empty while
     /// the TextReplace feature is off.
     pub fn text_rules(&self) -> &[text_mods::CompiledRule] {
