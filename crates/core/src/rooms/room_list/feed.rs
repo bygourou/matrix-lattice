@@ -55,7 +55,11 @@ pub struct RoomFeed {
     limit_tx: watch::Sender<usize>,
     /// How many rooms pass the current filter, as last reported by the task.
     /// `add_one_page` grows the limit only while it is below this count, the
-    /// local counterpart of the SDK's server room count.
+    /// local counterpart of the SDK's server room count. `usize::MAX` while the
+    /// count for the latest filter is not known yet (before the first pipeline
+    /// runs, and between `set_filter` and the restarted pipeline reporting): a
+    /// page asked for in that window grows the limit instead of being judged
+    /// against the previous filter's count and lost.
     total: Arc<AtomicUsize>,
 }
 
@@ -73,7 +77,7 @@ impl RoomFeed {
     ) {
         let (filter_tx, filter_rx) = mpsc::unbounded_channel::<BoxedFilterFn>();
         let (limit_tx, _) = watch::channel(PAGE_SIZE);
-        let total = Arc::new(AtomicUsize::new(0));
+        let total = Arc::new(AtomicUsize::new(usize::MAX));
         let (out_tx, out_rx) = mpsc::unbounded_channel::<Vec<VectorDiff<RoomListItem>>>();
         let controller = Self {
             filter_tx: filter_tx.clone(),
@@ -95,12 +99,16 @@ impl RoomFeed {
     ///
     /// Returns `false` when the associated stream has been dropped.
     pub fn set_filter(&self, filter: BoxedFilterFn) -> bool {
+        // The count of the previous filter no longer describes the list being
+        // built; mark it unknown until the restarted pipeline reports.
+        self.total.store(usize::MAX, Ordering::SeqCst);
         self.filter_tx.send(filter).is_ok()
     }
 
     /// Shows one page (`PAGE_SIZE`) more rooms, counted on the local rooms: the
     /// limit grows by one page while it is below the number of rooms passing
-    /// the current filter.
+    /// the current filter (or while that number is not known yet, see the
+    /// `total` field).
     pub fn add_one_page(&self) {
         let limit = *self.limit_tx.borrow();
         if limit < self.total.load(Ordering::SeqCst) {

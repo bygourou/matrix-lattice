@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::pin::Pin;
 use std::time::Duration;
 
@@ -305,6 +306,38 @@ async fn paging_past_one_page_then_reset_shows_the_first_page() {
         "resetting the pages truncates the list"
     );
     assert_eq!(feed.ids(), first_page);
+}
+
+/// A page asked for between `set_filter` and the restarted pipeline reporting its
+/// count must grow the limit, not be judged against the previous filter's count
+/// (here exactly one page) and lost.
+#[tokio::test]
+async fn page_asked_for_during_a_filter_restart_is_not_lost() {
+    let mut feed = Feed::new().await;
+    let total = PAGE_SIZE + 10;
+    let mut join = serde_json::Map::new();
+    let mut all = Vec::new();
+    for index in 0..total {
+        let id = format!("!r{index:02}:b.c");
+        join.insert(
+            id.clone(),
+            joined(&id, Some(&format!("Room {index:02}")), vec![]),
+        );
+        all.push(id);
+    }
+    feed.sync(sync_body("s1", Value::Object(join), json!({}), json!({})))
+        .await;
+    // The first filter keeps exactly one page of rooms.
+    let first_page: HashSet<String> = all[..PAGE_SIZE].iter().cloned().collect();
+    let first_filter: BoxedFilterFn =
+        Box::new(move |room: &RoomListItem| first_page.contains(room.room_id().as_str()));
+    assert!(feed.controller.set_filter(first_filter));
+    feed.until(|list| list.len() == PAGE_SIZE).await;
+
+    assert!(feed.controller.set_filter(pass_all()));
+    // No await since `set_filter`: the restarted pipeline has not reported yet.
+    feed.controller.add_one_page();
+    feed.until(|list| list.len() == total).await;
 }
 
 /// Invites and left rooms are in the list like in `RoomListService`'s: the

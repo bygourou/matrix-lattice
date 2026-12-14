@@ -1088,6 +1088,106 @@ async fn burst_with_a_mention_is_a_red_badge() {
     assert_eq!(row.highlight_count, 1);
 }
 
+/// `RoomListLoaded` comes from the sync lifecycle's `synced` flag: it fires once
+/// the first sync response of the client lands.
+#[tokio::test]
+async fn room_list_loaded_fires_from_the_synced_flag() {
+    const GENERAL: &str = "!general:b.c";
+    let server = MatrixMockServer::new().await;
+    server
+        .mock_versions()
+        .with_simplified_sliding_sync()
+        .ok()
+        .mount()
+        .await;
+    let response = sync_response(&[(GENERAL, "General")]);
+    Mock::given(method("POST"))
+        .and(path(
+            "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&response))
+        .mount(server.server())
+        .await;
+    let client = server.client_builder().build().await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (events, mut events_rx) = broadcast::channel(64);
+    let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+    ctx.set_client(Some(client));
+
+    let handler = RoomsHandler::default();
+    let (sink, mut stream) = list_channel::<RoomSummary>(16);
+    handler
+        .subscribe_list(ListSubscription::new(ListKey::RoomList, sink), &ctx)
+        .await;
+
+    let mut list = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut stream, &mut list, |list| list.len() == 1).await;
+        loop {
+            let event = events_rx
+                .recv()
+                .await
+                .expect("the event channel stays open");
+            if matches!(event, Event::Rooms(RoomsEvt::RoomListLoaded)) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the room list loads within 5s");
+}
+
+/// The producer waits for a client when subscribed before login, lists its rooms
+/// once it is set, and ends when the client goes away (the client-change rule
+/// that replaces the old backend-replacement one).
+#[tokio::test]
+async fn producer_waits_for_the_client_and_ends_when_it_goes() {
+    const GENERAL: &str = "!general:b.c";
+    let server = MatrixMockServer::new().await;
+    server
+        .mock_versions()
+        .with_simplified_sliding_sync()
+        .ok()
+        .mount()
+        .await;
+    let response = sync_response(&[(GENERAL, "General")]);
+    Mock::given(method("POST"))
+        .and(path(
+            "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&response))
+        .mount(server.server())
+        .await;
+    let client = server.client_builder().build().await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (events, _rx) = broadcast::channel(64);
+    let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+    // No client yet: the producer must wait for one instead of ending.
+    let handler = RoomsHandler::default();
+    let (sink, mut stream) = list_channel::<RoomSummary>(16);
+    handler
+        .subscribe_list(ListSubscription::new(ListKey::RoomList, sink), &ctx)
+        .await;
+    ctx.set_client(Some(client));
+
+    let mut list = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut stream, &mut list, |list| list.len() == 1).await;
+    })
+    .await
+    .expect("the room arrives once the client is set");
+
+    ctx.set_client(None);
+    // Diffs already queued may still arrive; the stream must then end.
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        while stream.next().await.is_some() {}
+    })
+    .await;
+    assert!(ended.is_ok(), "the stream ends when the client goes");
+}
+
 #[test]
 fn membership_maps_all_states() {
     assert_eq!(membership_of(RoomState::Joined), Membership::Joined);
