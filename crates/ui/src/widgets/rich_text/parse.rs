@@ -35,7 +35,7 @@ mod urls;
 
 pub(super) use urls::matrix_to_target;
 use urls::*;
-pub(crate) use urls::{find_urls, may_hold_url};
+pub(crate) use urls::{find_urls, has_room_mention, may_hold_url};
 
 /// Most bytes of HTML read (256 KiB). A longer body is cut at a char boundary.
 const MAX_INPUT: usize = 256 * 1024;
@@ -63,12 +63,18 @@ const LINK_SCHEMES: [&str; 4] = ["http", "https", "mailto", "matrix"];
 /// syntaxes, which takes a noticeable time (see [`prewarm`](super::prewarm)). So a caller parses
 /// off the UI thread, and caches the `Doc` per event: the view draws a `Doc` without parsing.
 pub fn parse(html: &str) -> Doc {
+    parse_mentions(html, false)
+}
+
+/// Parses like [`parse`]. When `room_mention` is set, the message mentions the room: its whole
+/// `@room` words in the text are pills (see [`room_mentions`]), as a link to a room is.
+pub fn parse_mentions(html: &str, room_mention: bool) -> Doc {
     let nodes = build(html);
     Walk {
         nodes: &nodes,
         spoilers: Cell::new(0),
     }
-    .document()
+    .document(room_mention)
 }
 
 /// The arena of the parsed tree of `html`, at most [`MAX_NODES`] long.
@@ -163,6 +169,8 @@ struct Ctx {
     link: Option<String>,
     spoiler: Option<u32>,
     verbatim: bool,
+    /// The message mentions the room: `@room` in the text is a pill.
+    room_mention: bool,
 }
 
 /// A copy of `ctx` with the style changed by `change`.
@@ -233,7 +241,7 @@ impl Flow {
         }
         for (run, href) in split_links(&out) {
             let Some(href) = href else {
-                self.push_text(run.to_owned(), ctx);
+                self.push_plain(run, ctx);
                 continue;
             };
             // A permalink in plain text is a pill, as an `a` to it is (not under a spoiler).
@@ -251,6 +259,22 @@ impl Flow {
                         ..ctx.clone()
                     },
                 ),
+            }
+        }
+    }
+
+    /// Appends plain text, which is no link. With a room mention, each `@room` in it is a pill,
+    /// unless it is under a spoiler.
+    fn push_plain(&mut self, text: &str, ctx: &Ctx) {
+        if !ctx.room_mention || ctx.spoiler.is_some() {
+            self.push_text(text.to_owned(), ctx);
+            return;
+        }
+        for (run, mention) in room_mentions(text) {
+            if mention {
+                self.pill(PillKind::RoomMention, run.to_owned(), String::new());
+            } else {
+                self.push_text(run.to_owned(), ctx);
             }
         }
     }
@@ -324,9 +348,13 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    fn document(&self) -> Doc {
+    fn document(&self, room_mention: bool) -> Doc {
         let mut flow = Flow::default();
-        self.children(DOCUMENT, 0, &Ctx::default(), &mut flow);
+        let ctx = Ctx {
+            room_mention,
+            ..Ctx::default()
+        };
+        self.children(DOCUMENT, 0, &ctx, &mut flow);
         Doc::new(flow.finish(), self.spoilers.get())
     }
 

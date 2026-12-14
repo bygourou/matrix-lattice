@@ -7,7 +7,7 @@
 //! [`flatten`] is pure: the same doc and spoiler state give the same flow, and a flow hashes the
 //! same, which is how the widget knows that its layout is still valid.
 
-use super::model::{Block, Doc, HIDDEN, Inline, Segment, Style, Token};
+use super::model::{Block, Doc, HIDDEN, Inline, PillKind, Segment, Style, Token};
 use super::parse::matrix_to_target;
 use super::select::Line;
 
@@ -347,8 +347,9 @@ impl Flatten<'_> {
                     token: Token::Plain,
                     role: self.role(link.as_deref(), *spoiler),
                 }),
-                Inline::Pill { label, href, .. } => {
-                    if self.pill_avatar {
+                Inline::Pill { kind, label, href } => {
+                    // A room mention has no target, so no avatar of its own.
+                    if self.pill_avatar && *kind != PillKind::RoomMention {
                         let id = matrix_to_target(href).map_or_else(|| label.clone(), |(_, id)| id);
                         runs.push(Run {
                             text: EMOJI_PLACEHOLDER.to_owned(),

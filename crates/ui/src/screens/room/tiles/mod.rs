@@ -328,10 +328,10 @@ pub enum Message {
     /// A click on the play button or on the waveform of a voice message, or on the play button or
     /// the seek bar of an audio file: the room view sends it to the app.
     Voice(EventKey, VoiceAction),
-    /// A formatted body was parsed. Kept only if the message still has this body.
+    /// A body was parsed. Kept only if the message still has this source.
     Parsed {
         id: TimelineItemId,
-        html: String,
+        source: rich::Source<'static>,
         doc: Arc<Doc>,
     },
     /// The user revealed spoiler `.1` of message `.0`.

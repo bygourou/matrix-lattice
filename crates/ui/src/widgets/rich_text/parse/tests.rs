@@ -1175,3 +1175,68 @@ fn find_urls_lists_the_hrefs_of_the_plain_text_links() {
         vec!["https://www.x.org/p", "HTTPS://y.org/q"]
     );
 }
+
+/// The room-mention pills of the first paragraph, as their labels.
+fn room_pills(doc: &Doc) -> Vec<String> {
+    first_runs(doc)
+        .iter()
+        .filter_map(|inline| match inline {
+            Inline::Pill {
+                kind: PillKind::RoomMention,
+                label,
+                ..
+            } => Some(label.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn room_mention_is_a_pill_only_when_flagged() {
+    let flagged = parse_mentions("<p>hi @room!</p>", true);
+    assert_eq!(room_pills(&flagged), vec!["@room".to_owned()]);
+    assert!(
+        first_runs(&flagged)
+            .iter()
+            .any(|inline| matches!(inline, Inline::Text { text, .. } if text == "hi ")),
+        "the text before the mention is kept"
+    );
+    // A body that does not mention the room is drawn as text, as before.
+    let unflagged = parse_mentions("<p>hi @room!</p>", false);
+    assert!(room_pills(&unflagged).is_empty());
+    assert!(room_pills(&parse("<p>hi @room!</p>")).is_empty());
+}
+
+#[test]
+fn room_mention_needs_a_whole_word() {
+    for html in [
+        "<p>@roomie</p>",
+        "<p>x@room</p>",
+        "<p>@room:example.org</p>",
+        "<p>@room_1</p>",
+    ] {
+        assert!(room_pills(&parse_mentions(html, true)).is_empty(), "{html}");
+    }
+}
+
+#[test]
+fn room_mention_in_formatted_and_plain_text_is_a_pill() {
+    assert_eq!(
+        room_pills(&parse_mentions("<p><b>@room</b></p>", true)).len(),
+        1
+    );
+    assert_eq!(
+        room_pills(&parse_mentions("<p>@room, @room.</p>", true)).len(),
+        2
+    );
+}
+
+#[test]
+fn room_mention_is_not_a_pill_in_a_link_a_code_or_a_spoiler() {
+    let link = parse_mentions(r#"<p><a href="https://x.org">@room</a></p>"#, true);
+    assert!(room_pills(&link).is_empty());
+    let code = parse_mentions("<p><code>@room</code></p>", true);
+    assert!(room_pills(&code).is_empty());
+    let spoiler = parse_mentions(r#"<p><span data-mx-spoiler>@room</span></p>"#, true);
+    assert!(room_pills(&spoiler).is_empty());
+}
