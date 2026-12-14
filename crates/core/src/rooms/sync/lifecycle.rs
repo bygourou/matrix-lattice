@@ -116,8 +116,8 @@ pub(in crate::rooms) async fn stop(state: &RoomsState, ctx: &CoreCtx) {
     publish(ctx, SyncStatus::Idle);
 }
 
-/// Clears `synced` and bumps its generation, in that order: a watcher tap loading the
-/// generation inside the `synced` lock then either sets the flag before this reset
+/// Bumps the generation of `synced`, then clears it, in that order: a watcher tap loading
+/// the generation inside the `synced` lock then either sets the flag before this reset
 /// (and is overwritten) or sees the new generation and leaves it clear. No stale
 /// watcher can resurrect the previous client's answer.
 fn reset_synced(state: &RoomsState) {
