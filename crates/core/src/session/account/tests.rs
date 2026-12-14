@@ -58,6 +58,12 @@ pub(in crate::session) async fn login(
     account
 }
 
+/// Whether `evt` is the unsolicited capabilities announcement of a login: it lands
+/// whenever its probe finishes, so it is not part of a command's answers.
+fn is_capabilities(evt: &Event) -> bool {
+    matches!(evt, Event::Session(SessionEvt::Capabilities { .. }))
+}
+
 /// Runs `cmd` through the handler and returns its answer: the one event it emits. The handler
 /// finishes the command before it returns, so the answer is the next event.
 pub(in crate::session) async fn answer_to(
@@ -67,9 +73,11 @@ pub(in crate::session) async fn answer_to(
 ) -> Option<Event> {
     while rx.try_recv().is_ok() {}
     SessionHandler::default().handle(cmd, ctx).await;
-    let answer = await_event(rx, TIMEOUT, |_| true).await;
+    let answer = await_event(rx, TIMEOUT, |evt| !is_capabilities(evt)).await;
     // The command answers once: nothing else may be left after its answer.
-    let extra: Vec<Event> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    let extra: Vec<Event> = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter(|evt| !is_capabilities(evt))
+        .collect();
     assert!(extra.is_empty(), "second answer: {extra:?}");
     answer
 }

@@ -636,8 +636,10 @@ async fn degraded_sync_with_server_error_keeps_the_session() {
 
     ctx.emit(Event::Rooms(RoomsEvt::SyncState(SyncStatus::Offline)));
 
+    // No soft logout on a degraded sync. Other session events (the capabilities
+    // announcement of the restore) may well land here and do not count.
     let got = await_event(&mut rx, Duration::from_millis(500), |evt| {
-        matches!(evt, Event::Session(_))
+        matches!(evt, Event::Session(SessionEvt::SoftLogout { .. }))
     })
     .await;
     assert!(got.is_none(), "{got:?}");
