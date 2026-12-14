@@ -2,6 +2,8 @@
 """Sends one command to a drive socket and prints the reply (stdlib only).
 
 Usage: drive_client.py <socket> <cmd> [args...]
+       drive_client.py <socket> login [user [password]]          (OIDC browser flow)
+       drive_client.py <socket> login-password [user [password]] (password form)
 Every argument is quoted for the server (double quotes, `\\` and `\\"` escaped, newlines as `\\n`).
 """
 import os
@@ -93,13 +95,8 @@ def browser_login(path: str, args: list) -> int:
     return 1
 
 
-def main() -> int:
-    if len(sys.argv) >= 3 and sys.argv[2] == "login":
-        return browser_login(sys.argv[1], sys.argv[3:])
-    if len(sys.argv) < 3:
-        print("usage: drive_client.py <socket> <cmd> [args...]", file=sys.stderr)
-        return 2
-    path, args = sys.argv[1], sys.argv[2:]
+def send_command(path: str, args: list) -> str:
+    """Sends one command to the app and returns its reply (raises OSError)."""
     line = " ".join(quote(a) for a in args) + "\n"
     # `wait`/`gone` can take their own timeout, `sleep` its milliseconds: give the socket that
     # plus the settle time.
@@ -113,19 +110,67 @@ def main() -> int:
         pass
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(patience)
+        sock.connect(path)
+        sock.sendall(line.encode())
+        chunks = []
+        while True:
+            data = sock.recv(65536)
+            if not data:
+                break
+            chunks.append(data)
+    return b"".join(chunks).decode(errors="replace")
+
+
+def password_login(path: str, args: list) -> int:
+    """Types the user and password into the app's password sign-in form (a server without
+    OIDC, e.g. the legacy homeserver on :8018) and clicks Sign in. Assumes the form is (or,
+    after the server picker, becomes) the current screen."""
+    directory = os.path.dirname(path)
+    user = args[0] if args else open(os.path.join(directory, "user")).read().strip()
+    if len(args) > 1:
+        password = args[1]
+    elif user.startswith("legacy-"):  # legacy-alice / alice-password (testing/setup-legacy.sh)
+        password = f"{user[len('legacy-'):]}-password"
+    else:
+        password = f"{user}-password"
+    # The heading is also "Sign in": the button is the second one, the inputs are #input 1 and 2.
+    steps = [
+        ["wait", "Username", "30"],
+        ["click", "#input", "1"],
+        ["type", user],
+        ["click", "#input", "2"],
+        ["type", password],
+        ["click", "Sign in", "2"],
+        ["wait", "Welcome", "60"],
+    ]
+    for step in steps:
         try:
-            sock.connect(path)
-            sock.sendall(line.encode())
-            chunks = []
-            while True:
-                data = sock.recv(65536)
-                if not data:
-                    break
-                chunks.append(data)
+            reply = send_command(path, step)
         except (OSError, socket.timeout) as err:
             print(f"ERR cannot talk to {path}: {err}", file=sys.stderr)
             return 1
-    reply = b"".join(chunks).decode(errors="replace")
+        if reply.startswith("ERR"):
+            sys.stdout.write(reply)
+            print(f"ERR password sign-in of {user} failed at: {' '.join(step)}")
+            return 1
+    print(f"OK password sign-in done for {user}")
+    return 0
+
+
+def main() -> int:
+    if len(sys.argv) >= 3 and sys.argv[2] == "login":
+        return browser_login(sys.argv[1], sys.argv[3:])
+    if len(sys.argv) >= 3 and sys.argv[2] == "login-password":
+        return password_login(sys.argv[1], sys.argv[3:])
+    if len(sys.argv) < 3:
+        print("usage: drive_client.py <socket> <cmd> [args...]", file=sys.stderr)
+        return 2
+    path, args = sys.argv[1], sys.argv[2:]
+    try:
+        reply = send_command(path, args)
+    except (OSError, socket.timeout) as err:
+        print(f"ERR cannot talk to {path}: {err}", file=sys.stderr)
+        return 1
     sys.stdout.write(reply)
     return 1 if reply.startswith("ERR") else 0
 
