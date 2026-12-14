@@ -63,6 +63,31 @@ cd testing && docker compose --profile classic up -d element-web-classic   # sta
 docker compose --profile classic stop element-web-classic                  # stop (rm -f to remove)
 ```
 
+## Legacy homeserver (classic `/sync`)
+
+An old Synapse 1.88 (SQLite, password login + shared-secret registration, **no MAS and no
+simplified sliding sync**) next to the main stack, for the classic `/sync` fallback
+(`plan/legacy-sync.md` lane C3). It is also a compose profile, so the default stack is
+unchanged:
+
+```bash
+cd testing && ./setup-legacy.sh   # up on http://localhost:8018 (server name legacy.localhost),
+                                  # fails if org.matrix.simplified_msc3575 is advertised,
+                                  # registers legacy-alice/alice-password, legacy-bob/bob-password
+./seed-legacy.sh                  # public room (60 messages), encrypted DM, space + child,
+                                  # encrypted room, pending invite for bob, 55 paging rooms;
+                                  # safe to run twice
+docker compose --profile legacy stop synapse-legacy   # stop only the legacy service
+```
+
+Drive the app against it with the password sign-in (no OIDC/browser):
+
+```bash
+tools/drive start <name> --user legacy-alice --fresh --hs http://localhost:8018 --password-login
+```
+
+Host port 8018 is also `tools/faultproxy`'s default: don't run both at once.
+
 ## Lessons from live QA waves
 
 - Each git worktree has its own `target/`, so the first build in a fresh worktree is a cold compile (5 to 17 min for
