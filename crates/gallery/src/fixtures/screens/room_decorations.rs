@@ -120,6 +120,7 @@ fn continued_reply() -> Vec<TimelineItem> {
     first.sender_name = Some(me.1.to_owned());
     first.is_own = true;
     first.content = TimelineContent::Message(MessageContent {
+        mentions_room: false,
         body: "Hello, see you there".to_owned(),
         formatted_html: None,
         kind: MessageKind::Text,
@@ -129,6 +130,7 @@ fn continued_reply() -> Vec<TimelineItem> {
     reply.sender_name = Some(me.1.to_owned());
     reply.is_own = true;
     reply.content = TimelineContent::Message(MessageContent {
+        mentions_room: false,
         body: "Sounds good".to_owned(),
         formatted_html: None,
         kind: MessageKind::Text,
@@ -168,6 +170,7 @@ fn base(name: &str) -> EventItem {
         timestamp_ms: 1_800_000_000_000,
         is_own: false,
         content: TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "Hello, see you there".to_owned(),
             formatted_html: None,
             kind: MessageKind::Text,

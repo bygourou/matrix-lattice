@@ -161,3 +161,46 @@ pub(super) fn percent_decode(text: &str) -> Option<String> {
     }
     String::from_utf8(out).ok()
 }
+
+/// Splits `text` at each `@room` that is a word of its own: `(run, true)` for a mention, and
+/// `(run, false)` for the text around it. An `@room` inside a word is text (`x@room`, `@roomie`,
+/// `@room_1`, `@room:server`).
+pub(super) fn room_mentions(text: &str) -> Vec<(&str, bool)> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (at, _) in text.match_indices(ROOM_MENTION) {
+        let end = at + ROOM_MENTION.len();
+        if !is_room_mention_at(text, at) {
+            continue;
+        }
+        if at > start {
+            out.push((&text[start..at], false));
+        }
+        out.push((&text[at..end], true));
+        start = end;
+    }
+    if start < text.len() {
+        out.push((&text[start..], false));
+    }
+    out
+}
+
+/// Whether `text` holds an `@room` of its own (see [`room_mentions`]). The timeline asks this of
+/// every flagged row on each diff, so it scans without building the split.
+pub(crate) fn has_room_mention(text: &str) -> bool {
+    text.match_indices(ROOM_MENTION)
+        .any(|(at, _)| is_room_mention_at(text, at))
+}
+
+/// The `@room` a message mentions the room with.
+const ROOM_MENTION: &str = "@room";
+
+/// Whether the `@room` at `at` in `text` is a word of its own: the char before it and the char
+/// after it join no word. So `@room!` and `(@room)` count, while `x@room`, `@roomie` and
+/// `@room:server` do not.
+fn is_room_mention_at(text: &str, at: usize) -> bool {
+    let word = |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | ':' | '@' | '/' | '-');
+    let before = text[..at].chars().next_back();
+    let after = text[at + ROOM_MENTION.len()..].chars().next();
+    !before.is_some_and(word) && !after.is_some_and(word)
+}

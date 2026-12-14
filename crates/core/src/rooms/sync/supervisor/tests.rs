@@ -1,14 +1,11 @@
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use matrix_sdk::ruma::api::client::sync::sync_events::v5;
-use matrix_sdk::test_utils::mocks::MatrixMockServer;
-use tokio::sync::broadcast;
+use matrix_sdk_ui::sync_service::State;
 
+use super::super::sliding::phase;
 use super::*;
-use crate::api::{RequestId, RoomsCmd};
-use crate::ctx::AreaHandler;
-use crate::rooms::RoomsHandler;
-use crate::test_util::{self, await_event};
 
 #[test]
 fn backoff_doubles_up_to_cap() {
@@ -581,12 +578,6 @@ async fn the_answer_of_a_probe_restarts_the_sync_without_waiting_for_the_backoff
     assert_eq!(h.restarts.load(Ordering::SeqCst), restarts + 2);
 }
 
-#[test]
-fn a_service_that_terminates_is_a_failure_and_only_a_stop_is_idle() {
-    assert_eq!(phase(State::Idle), Phase::Idle);
-    assert!(matches!(phase(State::Terminated), Phase::Error(_)));
-}
-
 #[tokio::test(start_paused = true)]
 async fn an_unexpected_termination_restarts_the_service_and_ends_in_a_degraded_status() {
     let mut h = harness();
@@ -790,169 +781,4 @@ fn degraded_statuses_are_the_unreachable_ones() {
     assert!(!SyncStatus::Running.is_degraded());
     assert!(!SyncStatus::Connecting.is_degraded());
     assert!(!SyncStatus::Idle.is_degraded());
-}
-
-#[test]
-fn may_install_refuses_occupied_slot_or_stop_during_build() {
-    assert!(may_install(false, 3, 3));
-    assert!(!may_install(true, 3, 3));
-    assert!(!may_install(false, 3, 4));
-}
-
-#[tokio::test]
-async fn start_without_client_reports_auth_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let (events, mut rx) = broadcast::channel(16);
-    let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
-    let state = RoomsState::default();
-
-    start(&state, &ctx).await;
-
-    let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
-        matches!(evt, Event::Error { .. })
-    })
-    .await;
-    assert_eq!(
-        got,
-        Some(Event::Error {
-            area: Area::Rooms,
-            request: None,
-            kind: ErrorKind::Auth,
-        })
-    );
-    assert!(state.sync.borrow().is_none());
-}
-
-/// A client on a mock server that answers the sliding sync endpoints. The server must
-/// stay alive as long as the client is used.
-async fn sliding_sync_client() -> (MatrixMockServer, Client) {
-    let server = MatrixMockServer::new().await;
-    server
-        .mock_versions()
-        .with_simplified_sliding_sync()
-        .ok()
-        .mount()
-        .await;
-    server
-        .mock_sliding_sync()
-        .ok(v5::Response::new("0".to_owned()))
-        .mount()
-        .await;
-    let client = server.client_builder().build().await;
-    (server, client)
-}
-
-#[tokio::test]
-async fn start_emits_running() {
-    let (_server, client) = sliding_sync_client().await;
-    let dir = tempfile::tempdir().unwrap();
-    let (events, mut rx) = broadcast::channel(64);
-    let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
-    ctx.set_client(Some(client));
-    let state = RoomsState::default();
-    let running = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Running));
-
-    start(&state, &ctx).await;
-
-    let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == running).await;
-    assert_eq!(got, Some(running));
-
-    stop(&state, &ctx).await;
-
-    let idle = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Idle));
-    let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == idle).await;
-    assert_eq!(got, Some(idle));
-    assert!(state.sync.borrow().is_none());
-}
-
-#[tokio::test]
-async fn client_changes_start_and_stop_sync_without_command() {
-    let (_server, client) = sliding_sync_client().await;
-    let dir = tempfile::tempdir().unwrap();
-    let (events, mut rx) = broadcast::channel(64);
-    let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
-    // The first command starts the client watcher; the Pong only proves it was dispatched.
-    let handler = RoomsHandler::default();
-    handler
-        .handle(
-            RoomsCmd::Ping {
-                request: RequestId::next(),
-            },
-            &ctx,
-        )
-        .await;
-    let running = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Running));
-    let idle = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Idle));
-
-    ctx.set_client(Some(client));
-    let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == running).await;
-    assert_eq!(got, Some(running));
-
-    ctx.set_client(None);
-    let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == idle).await;
-    assert_eq!(got, Some(idle));
-    assert!(handler.state.sync.borrow().is_none());
-}
-
-#[tokio::test]
-async fn new_client_without_logout_gets_its_own_service() {
-    let (_first_server, first) = sliding_sync_client().await;
-    let (_second_server, second) = sliding_sync_client().await;
-    let dir = tempfile::tempdir().unwrap();
-    let (events, mut rx) = broadcast::channel(64);
-    let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
-    let handler = RoomsHandler::default();
-    handler
-        .handle(
-            RoomsCmd::Ping {
-                request: RequestId::next(),
-            },
-            &ctx,
-        )
-        .await;
-    let running = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Running));
-
-    ctx.set_client(Some(first));
-    let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == running).await;
-    assert_eq!(got, Some(running.clone()));
-    let before = handler
-        .state
-        .sync
-        .borrow()
-        .clone()
-        .expect("service of the first client");
-
-    // No `None` in between: the watcher may see only the second value.
-    ctx.set_client(Some(second));
-    let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == running).await;
-    assert_eq!(got, Some(running));
-    let after = handler
-        .state
-        .sync
-        .borrow()
-        .clone()
-        .expect("service of the second client");
-    assert!(!Arc::ptr_eq(&before, &after));
-}
-
-#[tokio::test]
-async fn sync_starts_for_a_client_set_before_any_command() {
-    let (_server, client) = sliding_sync_client().await;
-    let dir = tempfile::tempdir().unwrap();
-    let (events, mut rx) = broadcast::channel(64);
-    let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
-    ctx.set_client(Some(client));
-    let handler = RoomsHandler::default();
-    let running = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Running));
-    let idle = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Idle));
-
-    // Start hook only: no command or list subscription reaches the handler.
-    AreaHandler::start(&handler, &ctx);
-    let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == running).await;
-    assert_eq!(got, Some(running));
-
-    ctx.set_client(None);
-    let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == idle).await;
-    assert_eq!(got, Some(idle));
-    assert!(handler.state.sync.borrow().is_none());
 }

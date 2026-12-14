@@ -37,9 +37,9 @@ impl State {
                     self.expanded.extend(run.ids.iter().cloned());
                 }
             }
-            Message::Parsed { id, html, doc } => {
+            Message::Parsed { id, source, doc } => {
                 self.outbox.extend(self.emoji.want(doc.emoji_mxc_uris()));
-                self.rich.parsed(id, html, doc);
+                self.rich.parsed(id, source, doc);
             }
             Message::RevealSpoiler(id, spoiler) => self.rich.reveal(id, spoiler),
             Message::ToggleCode(id, code) => self.rich.toggle_code(id, code),

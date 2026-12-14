@@ -285,6 +285,12 @@ impl App {
             return;
         };
         let Some(summary) = self.room_list.rooms().iter().find(|room| room.id == open) else {
+            // The open room left the list while its leave is pending: the view closes now, it does
+            // not wait for the answer (see `answer_leave_sent`).
+            if self.leave_sends.iter().any(|(_, room)| room == &open) {
+                self.room.close();
+                return;
+            }
             self.room.on_missing_from_list();
             self.settle_open_invite();
             return;

@@ -11,6 +11,10 @@ pub struct MessageContent {
     pub formatted_html: Option<String>,
     /// The `msgtype` and its data.
     pub kind: MessageKind,
+    /// Whether the message mentions the whole room (`m.mentions.room`): its `@room` is then drawn
+    /// as a pill. False when the message has no `m.mentions`.
+    #[serde(default)]
+    pub mentions_room: bool,
 }
 
 /// The `msgtype` of a message.

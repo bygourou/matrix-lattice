@@ -89,7 +89,7 @@ pub fn parse(text: &str, room: &RoomId, default_format: TextFormat) -> Option<Sl
         ),
         "spoiler" => spoiler(args),
         "join" => join(args),
-        "part" => Slash::Run(Command::Rooms(RoomsCmd::Leave {
+        "part" | "leave" => Slash::Run(Command::Rooms(RoomsCmd::Leave {
             request: RequestId::next(),
             room: room.clone(),
         })),
@@ -504,6 +504,10 @@ mod tests {
         ));
         assert!(matches!(
             run("/part"),
+            Command::Rooms(RoomsCmd::Leave { room, .. }) if room == self::room()
+        ));
+        assert!(matches!(
+            run("/leave"),
             Command::Rooms(RoomsCmd::Leave { room, .. }) if room == self::room()
         ));
         assert_eq!(

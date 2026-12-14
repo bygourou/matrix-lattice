@@ -68,6 +68,7 @@ fn message(key: EventKey, sender: &str, name: &str, body: &str, own: bool) -> Ev
         timestamp_ms: 1_700_000_000_000,
         is_own: own,
         content: TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: body.to_owned(),
             formatted_html: None,
             kind: MessageKind::Text,

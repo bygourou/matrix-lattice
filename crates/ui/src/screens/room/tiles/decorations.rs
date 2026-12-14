@@ -703,6 +703,7 @@ mod tests {
             "@alice:x",
             Some("Alice"),
             TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: "Hello".to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Text,
@@ -986,6 +987,7 @@ mod tests {
         event_with(|event| {
             event.send_state = Some(SendState::Sending);
             event.content = TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: "photo.png".to_owned(),
                 formatted_html: None,
                 kind,

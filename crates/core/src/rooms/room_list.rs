@@ -17,7 +17,6 @@ use matrix_sdk_base::latest_event::LatestEventValue;
 use matrix_sdk_ui::room_list_service::{
     RoomListDynamicEntriesController, RoomListItem, RoomListLoadingState,
 };
-use matrix_sdk_ui::sync_service::SyncService;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::{Notify, watch};
 
@@ -25,6 +24,7 @@ use super::RoomsState;
 use super::error::RoomsError;
 use super::filters::{ScopeFilter, build_filter};
 use super::spaces::{scope_filter, space_children, space_children_keeping};
+use super::sync::SyncBackend;
 use crate::api::rooms::{
     Membership, RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsEvt, SpaceScope,
 };
@@ -60,28 +60,35 @@ pub(super) fn subscribe(sub: ListSubscription, state: &RoomsState, ctx: &CoreCtx
     ctx.lists().spawn(ListKey::RoomList, producer);
 }
 
-/// The room list producer: waits for the sync service, then pushes the all-rooms list
-/// into `sink` until the sink closes, the sync service is cleared, or the query stream ends.
+/// The room list producer: waits for the sync backend, then pushes the all-rooms list
+/// into `sink` until the sink closes, the sync backend is cleared, or the query stream ends.
 async fn produce(
     mut sink: ListSink<RoomSummary>,
-    mut sync_rx: watch::Receiver<Option<Arc<SyncService>>>,
+    mut sync_rx: watch::Receiver<Option<Arc<SyncBackend>>>,
     mut query_rx: watch::Receiver<RoomListQuery>,
     mut scope_rx: watch::Receiver<SpaceScope>,
     more_rooms: Arc<Notify>,
     ctx: CoreCtx,
 ) {
-    // Holding the service keeps the sync running for as long as the list lives.
-    let service = loop {
+    // Holding the backend keeps the sync running for as long as the list lives.
+    let backend = loop {
         let current = sync_rx.borrow_and_update().clone();
-        if let Some(service) = current {
-            break service;
+        if let Some(backend) = current {
+            break backend;
         }
         if sync_rx.changed().await.is_err() {
             return;
         }
     };
 
-    let room_list = match service.room_list_service().all_rooms().await {
+    // TEMPORARY, for R2b: the producer still reads the SDK room list through the
+    // backend's accessor (see `SyncBackend::room_list_service`); R2b's `RoomFeed`
+    // producer needs no backend at all.
+    let Some(room_list_service) = backend.room_list_service() else {
+        tracing::error!("room list: the sync backend has no room list service");
+        return;
+    };
+    let room_list = match room_list_service.all_rooms().await {
         Ok(room_list) => room_list,
         Err(err) => {
             tracing::error!(%err, "room list: all_rooms failed");
@@ -95,7 +102,7 @@ async fn produce(
     let mut entries = pin!(entries);
 
     // Subscribed before priming, so no update of a room gets lost in between.
-    let client = service.room_list_service().client().clone();
+    let client = room_list_service.client().clone();
     let mut notable = client.room_info_notable_update_receiver();
     // Subscribed before reading the space children, so no space update gets lost either.
     let mut room_updates = client.subscribe_to_all_room_updates();
@@ -239,12 +246,12 @@ async fn produce(
             }
             _ = more_rooms.notified() => controller.add_one_page(),
             changed = sync_rx.changed() => {
-                // Stop+Start can coalesce into one change: only the service in use keeps
+                // Stop+Start can coalesce into one change: only the backend in use keeps
                 // this list alive, a new one needs a new producer.
                 let same = sync_rx
                     .borrow_and_update()
                     .as_ref()
-                    .is_some_and(|current| Arc::ptr_eq(current, &service));
+                    .is_some_and(|current| Arc::ptr_eq(current, &backend));
                 if changed.is_err() || !same {
                     return;
                 }

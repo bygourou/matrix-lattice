@@ -154,9 +154,10 @@ fn poll_of(name: &str) -> Poll {
     poll
 }
 
-/// The message kinds: plain and formatted text, plain text with a link, an emote, an emote with
-/// a link, a notice, a picture with a blurhash and no bytes yet, a file, a video, and a run of
-/// three messages of one sender before a message of another one.
+/// The message kinds: plain and formatted text, plain text with a link, a plain `@room` mention
+/// (its `@room` drawn as a pill) and a typed `@room` with no mention flag (drawn as text), an
+/// emote, an emote with a link, a notice, a picture with a blurhash and no bytes yet, a file, a
+/// video, and a run of three messages of one sender before a message of another one.
 fn messages() -> Vec<TimelineItem> {
     vec![
         day("day-1"),
@@ -178,6 +179,18 @@ fn messages() -> Vec<TimelineItem> {
             "@alice:example.org",
             Some("Alice"),
             "Docs at https://example.org/docs, or www.example.org.",
+        ),
+        room_mention(message(
+            "mention-room",
+            "@alice:example.org",
+            Some("Alice"),
+            "Look @room, this one mentions the room",
+        )),
+        message(
+            "mention-typed",
+            "@alice:example.org",
+            Some("Alice"),
+            "A typed @room, with no mention flag",
         ),
         message("run-1", "@bob:example.org", Some("Bob"), "First of a run"),
         message(
@@ -361,6 +374,7 @@ fn message_kind(
         sender,
         name,
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: body.to_owned(),
             formatted_html: None,
             kind,
@@ -375,6 +389,7 @@ fn formatted(id: &str, sender: &str, name: Option<&str>, body: &str, html: &str)
         sender,
         name,
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: body.to_owned(),
             formatted_html: Some(html.to_owned()),
             kind: MessageKind::Text,
@@ -1047,11 +1062,22 @@ fn message(id: &str, sender: &str, name: Option<&str>, body: &str) -> TimelineIt
         sender,
         name,
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: body.to_owned(),
             formatted_html: None,
             kind: MessageKind::Text,
         }),
     )
+}
+
+/// The row as a message that mentions the room (`m.mentions.room` set on it).
+fn room_mention(mut item: TimelineItem) -> TimelineItem {
+    if let TimelineItemKind::Event(event) = &mut item.kind
+        && let TimelineContent::Message(message) = &mut event.content
+    {
+        message.mentions_room = true;
+    }
+    item
 }
 
 fn event(

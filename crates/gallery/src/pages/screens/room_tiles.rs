@@ -20,7 +20,7 @@ use ui::screens::room;
 use ui::screens::room::tiles;
 use ui::screens::room::tiles::location::{MAP_TILE_ZOOM, parse_geo_uri, tile_of};
 use ui::widgets::avatar::set_streamer_mode;
-use ui::widgets::rich_text::parse;
+use ui::widgets::rich_text::parse_mentions;
 
 use crate::fixtures::screens::room_tiles as fixtures;
 use crate::fixtures::widgets::rich_text::emoji_picture;
@@ -205,14 +205,14 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
         let _ = state.take_outbox();
     }
     for item in &items {
-        let Some(html) = tiles::rich_source(item) else {
+        let Some(source) = tiles::rich_source(item) else {
             continue;
         };
-        let doc = Arc::new(parse(&html));
+        let doc = Arc::new(parse_mentions(&source.html, source.room_mention));
         let id = item.id.clone();
         let _ = state.update(tiles::Message::Parsed {
             id,
-            html: html.into_owned(),
+            source: source.into_owned(),
             doc,
         });
     }

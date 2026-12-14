@@ -121,6 +121,7 @@ fn image_item(id: &str) -> TimelineItem {
         "@alice:x",
         Some("Alice"),
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "loop.gif".to_owned(),
             formatted_html: None,
             kind: MessageKind::Image(ImageInfo {
@@ -336,6 +337,7 @@ fn video_item(id: &str) -> TimelineItem {
         "@alice:x",
         Some("Alice"),
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "clip.mp4".to_owned(),
             formatted_html: None,
             kind: MessageKind::Video(VideoInfo {

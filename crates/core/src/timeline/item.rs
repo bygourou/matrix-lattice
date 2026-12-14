@@ -471,6 +471,7 @@ fn message_to_vm(message: &Message) -> TimelineContent {
     let msgtype = message.msgtype();
     match message_parts(msgtype) {
         Some((body, formatted, kind)) => TimelineContent::Message(MessageContent {
+            mentions_room: message.mentions().is_some_and(|mentions| mentions.room),
             body,
             formatted_html: formatted.and_then(formatted_html),
             kind,
@@ -495,6 +496,7 @@ fn live_location_to_vm(state: &LiveLocationState) -> TimelineContent {
         None => "Live location".to_owned(),
     };
     TimelineContent::Message(MessageContent {
+        mentions_room: false,
         body,
         formatted_html: None,
         kind: MessageKind::LiveLocation(info),

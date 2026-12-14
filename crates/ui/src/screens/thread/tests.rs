@@ -25,6 +25,7 @@ fn reply(id: &str) -> TimelineItem {
             timestamp_ms: 0,
             is_own: false,
             content: TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: "Hello".to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Text,
@@ -217,6 +218,7 @@ fn file_reply(id: &str, filename: &str) -> TimelineItem {
     let mut row = reply(id);
     if let TimelineItemKind::Event(event) = &mut row.kind {
         event.content = TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: filename.to_owned(),
             formatted_html: None,
             kind: MessageKind::File(FileInfo {
@@ -238,6 +240,7 @@ fn image_reply(id: &str) -> TimelineItem {
     let mut row = reply(id);
     if let TimelineItemKind::Event(event) = &mut row.kind {
         event.content = TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "photo.png".to_owned(),
             formatted_html: None,
             kind: MessageKind::Image(lattice_core::api::timeline::ImageInfo {

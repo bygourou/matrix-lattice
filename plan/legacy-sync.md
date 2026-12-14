@@ -103,3 +103,10 @@ Parallel sets: in phase 1, R1 and R2a, with C2 and C3 alongside. In phase 2, C1 
 | Phase 2 | C1 1.5 days (opus), C3 0.5–1 day, C4 0.5 day, C5 0.5 day, C2 and C6 0.5 day, C7 0.5–1 day | about 3 days |
 
 About 5 days wall-clock, about 7 dev-days in total.
+
+## Em's decisions (2026-12-14)
+1. eyeball-im-util added to core (done, 310ed7b2, version pinned =0.11.0 as in the lock).
+2. `/versions` unreadable and no saved mode: SSS, re-check at the next start.
+3. Test override `LATTICE_SYNC_MODE` (sliding|classic) read in core.
+4. NOTHING shown about the mode: fully transparent. Instead, features the server can't provide are hidden (not greyed, not erroring). C4 becomes "capability flags": core::api exposes what the server supports (e.g. sliding sync, thread subscriptions, delayed events/MatrixRTC focus, QR login, OIDC) and the ui hides the matching entries. No About line, no sign-in note.
+5. Lanes run on `opencode-go/muse-ember-1.1-free:max` (implementers and orchestrators); Opus only plans and reviews.
