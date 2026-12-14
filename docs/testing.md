@@ -80,6 +80,11 @@ cd testing && ./setup-legacy.sh   # up on http://localhost:8018 (server name leg
 docker compose --profile legacy stop synapse-legacy   # stop only the legacy service
 ```
 
+Always name the service when stopping: `docker compose --profile legacy stop`
+(with no service) stops the whole `lattice-testing` project, main stack on
+`http://localhost:8008` included. To remove the legacy container instead of
+stopping it, the same rule applies: `docker compose --profile legacy rm -f synapse-legacy`.
+
 Drive the app against it with the password sign-in (no OIDC/browser):
 
 ```bash
