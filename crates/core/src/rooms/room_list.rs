@@ -8,6 +8,7 @@ use std::sync::Arc;
 use eyeball_im::VectorDiff;
 use futures_util::StreamExt;
 use matrix_sdk::event_handler::EventHandlerHandle;
+use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::ruma::events::room::message::Relation;
 use matrix_sdk::ruma::events::{
     AnyGlobalAccountDataEvent, AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
@@ -560,25 +561,40 @@ pub(super) fn to_vm(room: &Room) -> RoomSummary {
     }
 }
 
-/// Unread messages of `room`, for the badge and the Unread filter. The client-side count is
-/// zero until the SDK has cached the events of the room, so a room never opened would show no
-/// unread; the server's notification count stands in then, as Element's badge does.
+/// Whether `room` is muted by a user-defined push rule. Sliding sync caches that mode on the
+/// room from the push rules; classic `/sync` does not fill it.
+fn is_muted(room: &Room) -> bool {
+    room.cached_user_defined_notification_mode() == Some(RoomNotificationMode::Mute)
+}
+
+/// Unread messages of `room`, for the badge and the Unread filter: the larger of the SDK's
+/// client-side count and the server's notification count. The client-side count only covers
+/// the events the event cache has loaded, so on the first sync, whose timeline is a limited
+/// slice (one event in sliding sync, a page in classic `/sync`), it misses the unread
+/// messages before the slice, where the server count knows the read receipt. The other way
+/// round the server count can be the smaller one (a room that does not notify for every
+/// message), so neither source wins outright and the larger one is never below either. A
+/// muted room shows no count, as Element's badge does.
 pub(crate) fn unread_messages(room: &Room) -> u64 {
-    match room.num_unread_messages() {
-        0 => room.unread_notification_counts().notification_count,
-        counted => counted,
+    if is_muted(room) {
+        return 0;
     }
+    room.num_unread_messages()
+        .max(room.unread_notification_counts().notification_count)
 }
 
 /// Unread mentions of `room`, for the red badge and the Mentions filter, so both agree: the
-/// client-side count, else the server's highlight count (the mentions Element's badge counts), as
-/// `unread_messages` does for messages. The server's count may be wrong for an encrypted room (see
-/// plan/sdk-notes/notifications.md), so the client count comes first.
-pub(super) fn unread_mentions(room: &Room) -> u64 {
-    match room.num_unread_mentions() {
-        0 => room.unread_notification_counts().highlight_count,
-        counted => counted,
+/// larger of the SDK's client-side count and the server's highlight count, as
+/// `unread_messages` does for messages. In an encrypted room the server cannot see the
+/// mentions, so its highlight count stays at zero and the client-side count, computed on the
+/// decrypted events, wins there; on the first sync it is the server count that knows the
+/// mentions before the loaded slice.
+pub(crate) fn unread_mentions(room: &Room) -> u64 {
+    if is_muted(room) {
+        return 0;
     }
+    room.num_unread_mentions()
+        .max(room.unread_notification_counts().highlight_count)
 }
 
 /// Preview of the last event: the plain body of a remote message or the question of a
