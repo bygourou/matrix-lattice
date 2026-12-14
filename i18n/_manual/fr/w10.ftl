@@ -330,6 +330,8 @@ w10-composer-rules-left-nothing = Vos règles de remplacement ne laissent rien �
 
 w10-feature-message-link-previews = Aperçus des liens vers des messages
 w10-feature-message-link-previews-description = Affiche le message vers lequel pointe un lien vers un événement d’un salon que vous avez rejoint, sous le message qui contient le lien. Un clic ouvre l’événement.
+w10-feature-preload-on-hover = Précharger les salons au survol
+w10-feature-preload-on-hover-description = Ouvre un salon en arrière-plan quand le pointeur reste dessus, pour l’ouvrir instantanément. Utilise quelques requêtes supplémentaires.
 w10-quote-loading = Chargement du message lié…
 w10-quote-unavailable = Impossible de charger le message lié
 w10-quote-room = Dans { $room }

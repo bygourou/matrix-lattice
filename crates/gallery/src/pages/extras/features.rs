@@ -14,11 +14,18 @@ use ui::screens::extras::{Message, State};
 use crate::fixtures::extras as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
-/// The page, with fixtures `default` (all off), `loading`, `some_enabled` and `error`.
+/// The page, with fixtures `default` (all off), `loading`, `some_enabled`, `error` and
+/// `preload_on_hover` (the PreloadOnHover mod on, so its toggle shows on).
 pub fn page() -> Page {
     Page {
         name: "extras_features",
-        fixtures: &["default", "loading", "some_enabled", "error"],
+        fixtures: &[
+            "default",
+            "loading",
+            "some_enabled",
+            "error",
+            "preload_on_hover",
+        ],
         build,
     }
 }
@@ -38,6 +45,10 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         }
         "some_enabled" => {
             page.stored = fixtures::some_enabled();
+            page.answer_outbox();
+        }
+        "preload_on_hover" => {
+            page.stored = fixtures::preload_on_hover_on();
             page.answer_outbox();
         }
         "error" => {
@@ -149,9 +160,9 @@ mod tests {
     }
 
     /// The descriptions under the switches. The dump prints no toggle labels, so the names
-    /// are checked by the screen's own tests; the descriptions show the eighteen listed features.
+    /// are checked by the screen's own tests; the descriptions show the nineteen listed features.
     /// User status is not listed for 1.0 (see `listed_features`), so it has no description here.
-    const DESCRIPTIONS: [&str; 18] = [
+    const DESCRIPTIONS: [&str; 19] = [
         "Right-click a room and choose",
         "Pin rooms from the room menu",
         "Show or hide each room list section",
@@ -170,10 +181,11 @@ mod tests {
         "Adds Mute for 1 hour",
         "Replaces the words or patterns you choose",
         "Shows the message that a link to an event",
+        "Opens a room in the background when the pointer rests on it",
     ];
 
     #[test]
-    fn default_lists_the_eighteen_features() {
+    fn default_lists_the_nineteen_features() {
         let out = dump("default");
         for description in DESCRIPTIONS {
             assert!(
@@ -197,6 +209,16 @@ mod tests {
             out.contains("Could not save the change. Try again."),
             "{out}"
         );
+    }
+
+    #[test]
+    fn preload_on_hover_fixture_shows_the_toggle_on() {
+        let out = dump("preload_on_hover");
+        assert!(
+            out.contains("Opens a room in the background when the pointer rests on it"),
+            "{out}"
+        );
+        assert!(!out.contains("Loading…"), "{out}");
     }
 
     #[test]
