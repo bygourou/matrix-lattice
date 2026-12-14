@@ -232,11 +232,19 @@ case "${1:-}" in
     if [ -n "$user" ] && [ "$no_login" = 0 ]; then
       # A restored session opens on the room list; a new instance on the sign-in screen. Wait for
       # one of the two (the restore takes a few seconds: "Checking the server" shows meanwhile).
+      # "Edit" alone is not enough: it is already on screen (disabled) while the app checks the
+      # default server, so the password path must also wait for that check to finish.
       for _ in $(seq 1 75); do
         screen=$(python3 -I tools/drive_client.py "$d/sock" tree 400 2>/dev/null)
         case "$screen" in
           *'"Show all filters"'*) echo "already signed in as $user (session restored, no sign-in)"; exit 0 ;;
-          *'"Edit"'*) [ "$password_login" = 1 ] && break ;;  # password sign-in starts from Edit too
+          *'"Edit"'*)
+            if [ "$password_login" = 1 ]; then
+              case "$screen" in
+                *'"Checking the server"'*) ;;
+                *) break ;;
+              esac
+            fi ;;
           *'"Create account"'*) break ;;
         esac
         sleep 0.4
@@ -250,9 +258,27 @@ case "${1:-}" in
           die "sign-in of $user failed at: $* (instance $name still runs)"
         }
       }
+      # After Edit, wait for the server picker's input before clicking it: a click on Edit
+      # while the default-server check still runs ("Checking the server…", button disabled)
+      # opens nothing and the driver does not flag it, so the next click "#input" used to
+      # fail. Poll the tree for an input (30 s), re-clicking Edit while it has not opened.
+      wait_for_picker_input() {
+        local i=0 polled
+        while [ $i -lt 150 ]; do
+          polled=$(python3 -I tools/drive_client.py "$d/sock" tree 400 2>/dev/null)
+          printf '%s\n' "$polled" | grep -q '^input ' && return 0
+          case "$polled" in
+            *'"Checking the server"'*) ;;
+            *'"Edit"'*) step click "Edit" ;;
+          esac
+          i=$((i + 1)); sleep 0.2
+        done
+        return 1
+      }
       if [ "$password_login" = 1 ]; then
         step wait "Edit" 30
         step click "Edit"
+        wait_for_picker_input || die "sign-in of $user failed at: click \"#input\" (no input 30 s after Edit; instance $name still runs)"
         step click "#input"
         step key a ctrl
         step type "${hs_typed:-$hs}"
@@ -262,6 +288,7 @@ case "${1:-}" in
       else
         step wait "Create account" 30
         step click "Edit"
+        wait_for_picker_input || die "sign-in of $user failed at: click \"#input\" (no input 30 s after Edit; instance $name still runs)"
         step click "#input"
         step key a ctrl
         step type "${hs_typed:-$hs}"

@@ -4,7 +4,8 @@
 # name legacy.localhost), generates the config into data/legacy once (git-ignored), and
 # registers legacy-alice / legacy-bob through the shared-secret admin endpoint.
 # Safe to rerun: an existing config and user are kept. Then ./seed-legacy.sh.
-# Stop: docker compose --profile legacy stop synapse-legacy
+# Stop: docker compose --profile legacy stop synapse-legacy (name the service: a bare
+# `--profile legacy stop` stops the whole testing project, main stack included).
 set -euo pipefail
 cd "$(dirname "$0")"
 HS=http://localhost:8018

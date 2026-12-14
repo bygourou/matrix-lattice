@@ -3,7 +3,12 @@
 # encrypted DM with bob, a space with one child room, an encrypted room, a pending
 # invite for bob, and 55 small rooms for paging. Idempotent: rooms are found by alias
 # (or m.direct for the DM), bob's joins/invite are re-asserted, and the 60 messages are
-# only sent when fewer than 60 are already there. Safe to run twice.
+# only sent when fewer than 60 are already there. Safe to run twice. A space's type
+# lives in its m.room.create content (creation_content at createRoom time; a top-level
+# "type" in the createRoom body is ignored) and cannot be changed afterwards, so an
+# existing "Legacy Space" without type m.space (seeded by an older version of this
+# script) is left alone and a correctly typed space is created under the next free
+# alias (#legacy-space-2, -3, ...).
 set -euo pipefail
 cd "$(dirname "$0")"
 HS=http://localhost:8018
@@ -36,6 +41,13 @@ room_by_alias() { # alias -> room_id, or empty when the alias does not exist yet
   encoded=$(printf '%s' "$1" | jq -sRr @uri)
   curl -fsS "$HS/_matrix/client/v3/directory/room/$encoded" 2>/dev/null \
     | jq -r '.room_id // empty' || true
+}
+room_create_type() { # room_id -> the type in its m.room.create content, or empty
+  # (the state API returns the event content bare; .content covers a wrapped shape)
+  local type
+  type=$(api_get "$alice" "/rooms/$1/state/m.room.create/" 2>/dev/null \
+    | jq -r '.type // .content.type // empty') || true
+  printf '%s' "$type"
 }
 # room_by_alias_or_create alias json-create-body -> room_id
 room_by_alias_or_create() {
@@ -94,16 +106,33 @@ api PUT "$alice" "/user/$ALICE/account_data/m.direct" "{\"$BOB\":[\"$dm\"]}" >/d
 api PUT "$bob" "/user/$BOB/account_data/m.direct" "{\"$ALICE\":[\"$dm\"]}" >/dev/null
 echo "encrypted DM: $dm"
 
-# Space with one child room.
-space=$(room_by_alias_or_create "#legacy-space:$SERVER_NAME" \
-  "{\"name\":\"Legacy Space\",\"room_alias_name\":\"legacy-space\",\"preset\":\"private_chat\",\"type\":\"m.space\"}")
+# Space with one child room. creation_content carries the type (see the header): a
+# room found by alias is reused only when its m.room.create actually says m.space.
+space=; space_alias=
+for suffix in "" -2 -3 -4 -5 -6 -7 -8 -9; do
+  alias="legacy-space$suffix"
+  candidate=$(room_by_alias "#$alias:$SERVER_NAME")
+  if [ -n "$candidate" ]; then
+    [ "$(room_create_type "$candidate")" = "m.space" ] || continue
+    space=$candidate; space_alias=$alias; break
+  fi
+  space=$(api POST "$alice" /createRoom \
+    "{\"name\":\"Legacy Space\",\"room_alias_name\":\"$alias\",\"preset\":\"private_chat\",\"creation_content\":{\"type\":\"m.space\"}}" \
+    | jq -er .room_id)
+  space_alias=$alias; break
+done
+[ -n "$space" ] || { echo "seed-legacy.sh: no free legacy-space alias (#legacy-space..9)" >&2; exit 1; }
+if [ "$space_alias" != "legacy-space" ]; then
+  echo "note: #legacy-space:$SERVER_NAME exists but is not a space (its m.room.create" \
+       "content has no type m.space and cannot be changed); using #$space_alias:$SERVER_NAME"
+fi
 child=$(room_by_alias_or_create "#legacy-space-child:$SERVER_NAME" \
   "{\"name\":\"Space Child (legacy)\",\"room_alias_name\":\"legacy-space-child\",\"preset\":\"private_chat\"}")
 api PUT "$alice" "/rooms/$space/state/m.space.child/$child" \
   "{\"via\":[\"$SERVER_NAME\"]}" >/dev/null
 api PUT "$alice" "/rooms/$child/state/m.space.parent/$space" \
   "{\"via\":[\"$SERVER_NAME\"],\"canonical\":true}" >/dev/null
-echo "space: $space (#legacy-space:$SERVER_NAME) with child $child"
+echo "space: $space (#$space_alias:$SERVER_NAME) with child $child"
 
 # Encrypted (non-DM) room.
 encrypted=$(room_by_alias_or_create "#legacy-encrypted:$SERVER_NAME" \
