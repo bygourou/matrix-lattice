@@ -133,6 +133,20 @@ def password_login(path: str, args: list) -> int:
         password = f"{user[len('legacy-'):]}-password"
     else:
         password = f"{user}-password"
+    # Wait for the password form itself, polling the tree for its two inputs (30 s) instead
+    # of assuming the step before (Continue in the server picker) landed there: after
+    # Continue the app still checks the server ("Checking the server…", the picker's one
+    # input still on screen) and the password form appears only when that check answers.
+    # On timeout the steps below (wait "Username") produce the error reply.
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        try:
+            tree = send_command(path, ["tree", "400"])
+        except (OSError, socket.timeout):
+            break
+        if sum(1 for line in tree.splitlines() if line.startswith("input ")) >= 2:
+            break
+        time.sleep(0.2)
     # The heading is also "Sign in": the button is the second one, the inputs are #input 1 and 2.
     steps = [
         ["wait", "Username", "30"],
