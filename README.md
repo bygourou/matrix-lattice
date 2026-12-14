@@ -71,8 +71,9 @@ Backgrounds: NASA, ESA, CSA, STScI (public domain); adrian / [@aows](https://uns
 - **Customisation:** themes, layouts, fonts, mods, Element-compatible settings that sync with your account.
 - **Desktop:** notifications, tray icon, badge, autostart, spell checking, English and French.
 
-Lattice signs in to any homeserver with simplified sliding sync (Synapse 1.114 or newer, matrix.org),
-with a password or OIDC (MAS). The full list is in [CHANGELOG.md](CHANGELOG.md). Not in v1, by design:
+Lattice signs in to any homeserver, with or without simplified sliding sync, with a password
+or OIDC (MAS) where the server offers it. The full list is in [CHANGELOG.md](CHANGELOG.md).
+Not in v1, by design:
 widgets and integration managers, Jitsi, stickers, analytics. No screen reader support yet.
 
 ## Install

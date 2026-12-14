@@ -86,6 +86,12 @@ Drive the app against it with the password sign-in (no OIDC/browser):
 tools/drive start <name> --user legacy-alice --fresh --hs http://localhost:8018 --password-login
 ```
 
+Detection is automatic at every start, so no override is needed there. To force a mode
+anyway — e.g. classic `/sync` against the main (sliding-sync) stack, or sliding against a
+server that advertises it — set `LATTICE_SYNC_MODE=classic` or `LATTICE_SYNC_MODE=sliding`
+in the app's environment before `tools/drive start` (core reads it at every start and it
+wins over `/versions`).
+
 Host port 8018 is also `tools/faultproxy`'s default: don't run both at once.
 
 ## Lessons from live QA waves

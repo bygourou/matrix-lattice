@@ -1,13 +1,13 @@
 # matrix-sdk 0.19.1 / matrix-sdk-ui 0.19.1 — used by W2
 
 **Contents** (line ranges in this file):
-- 12-27 intro  ·  28-42 Sync (matrix-sdk-ui `src/sync_service.rs`)
-- 44-62 Room list (matrix-sdk-ui `src/room_list_service/`)  ·  64-90 Room list filters (re-exports in `room_list_service/filters/mod.rs`, lines 87-104)
-- 92-120 Room info (matrix-sdk `src/room/`, matrix-sdk-base `src/room/`)  ·  122-135 Members and power levels (matrix-sdk `src/room/`)
-- 137-154 Room settings, pins, reports (matrix-sdk `src/room/`)  ·  156-162 Notification modes, two calls only (2.13; full coverage in `notifications.md`)
-- 164-176 Create, join, directory (matrix-sdk `src/client/mod.rs`)  ·  178-200 Spaces (matrix-sdk-ui `src/spaces/`)
-- 202-211 Special care: how the room list streams work  ·  213-225 Pitfalls
-- 227-243 Test support (matrix-sdk `src/test_utils/mocks/mod.rs`, signatures only)
+- 3-28 intro  ·  30-44 Sync (matrix-sdk-ui `src/sync_service.rs`)  ·  46-98 What Lattice uses now (`RoomFeed`, classic `sync_once`)
+- 100-118 Room list (matrix-sdk-ui `src/room_list_service/`)  ·  120-146 Room list filters (re-exports in `room_list_service/filters/mod.rs`, lines 87-104)
+- 148-176 Room info (matrix-sdk `src/room/`, matrix-sdk-base `src/room/`)  ·  178-191 Members and power levels (matrix-sdk `src/room/`)
+- 193-210 Room settings, pins, reports (matrix-sdk `src/room/`)  ·  212-218 Notification modes, two calls only (2.13; full coverage in `notifications.md`)
+- 220-232 Create, join, directory (matrix-sdk `src/client/mod.rs`)  ·  234-256 Spaces (matrix-sdk-ui `src/spaces/`)
+- 258-270 Special care: how the room list streams work  ·  272-284 Pitfalls
+- 286-302 Test support (matrix-sdk `src/test_utils/mocks/mod.rs`, signatures only)
 
 Scope: sync, room list, room actions, create/join/directory, members, room settings, pins, reports, spaces. Room notification modes (2.13) are covered here only by the two `NotificationSettings` calls; account rules (2.17) are in `notifications.md`.
 
@@ -16,7 +16,9 @@ Conventions:
 - Each code line is the signature as in source (multi-line signatures joined on one line), followed by `// task - file:line - gotcha`.
 - "check source at <path:line>" means the item was not fully read: do not guess, open that line.
 
-Features: `matrix-sdk-ui` sync service needs sliding sync (MSC4186). `matrix-sdk-base` feature `experimental-encrypted-state-events` changes `EncryptionState::is_encrypted` (encryption.rs:52-64). Other feature flags: check `crates/core/Cargo.toml`.
+Features: `matrix-sdk-ui` sync service needs sliding sync (MSC4186) — Lattice runs it only
+on servers that advertise it, classic `/sync` otherwise (see "What Lattice uses now" below).
+`matrix-sdk-base` feature `experimental-encrypted-state-events` changes `EncryptionState::is_encrypted` (encryption.rs:52-64). Other feature flags: check `crates/core/Cargo.toml`.
 
 Imports (verify re-exports in `matrix-sdk-0.19.1/src/lib.rs` before importing other names):
 - `matrix_sdk::Client`, `matrix_sdk::Room`, `matrix_sdk::RoomPreview`
@@ -35,11 +37,65 @@ pub fn with_offline_mode(mut self) -> Self                               // 2.1 
 pub async fn start(&self)                                                // 2.1 - sync_service.rs:629 - no Result; errors only visible via state(); idempotent
 pub async fn stop(&self)                                                 // 2.1 - sync_service.rs:657 - call when the app goes to background
 pub fn state(&self) -> Subscriber<State>                                 // 2.1 - sync_service.rs:617 - observe Idle/Running/Offline/Terminated/Error
-pub fn room_list_service(&self) -> Arc<RoomListService>                  // 2.2 - sync_service.rs:612 - the room list comes from here
+pub fn room_list_service(&self) -> Arc<RoomListService>                  // 2.2 - sync_service.rs:612 - SDK room list; Lattice uses RoomFeed (below)
 pub enum State { Idle, Running, Terminated, Error(Arc<Error>), Offline } // 2.1 - sync_service.rs:64 (Offline at :97) - Error is Arc-wrapped (clone-friendly)
 ```
 
 No retry or backoff setting appears in the listed API. Implement backoff in core around `start()`, and check `sync_service.rs:629` for what `start` does on failure before relying on it.
+
+## What Lattice uses now (2026-12-14)
+
+Two backends behind the `SyncBackend` seam (`crates/core/src/rooms/sync/`): `SyncService` when
+`/versions` advertises MSC4186, else a `Client::sync_once` loop (D3). One room list pipeline
+feeds both, so the room list below is SDK reference, not the Lattice path.
+
+### Room list: shared `RoomFeed` (`rooms/room_list/feed.rs`, producer `rooms/room_list.rs`)
+
+`RoomFeed::new(client)` reproduces `entries_with_dynamic_adapters` without `RoomListService`:
+1. `client.rooms_stream()` (snapshot + diffs), each `Room` mapped with `RoomListItem: From<Room>`.
+2. Merged with `client.room_info_notable_update_receiver()`: a notable update (except a
+   recency-stamp-only one) becomes a `VectorDiff::Set`, the item rebuilt with
+   `RoomListItem::from(inner)` — the SDK's in-place refresh is not public.
+3. The public filters and sorters (`room_list_service::{filters,sorters}`): filter, then
+   `new_sorter_lexicographic([new_sorter_latest_event, new_sorter_recency, new_sorter_name])`.
+4. The `eyeball-im-util` adapters (`VectorObserverExt`: `filter`, `sort_by`,
+   `dynamic_head_with_initial_value`) supply the page limit head (`PAGE_SIZE` = 50).
+Controller mirrors the SDK's: `set_filter` restarts the pipeline with a `VectorDiff::Reset`
+first, `add_one_page`, `reset_to_one_page`. Two differences, forced by local-only data:
+- Paging is counted on the local (filtered) rooms — the task reports the filtered count and
+  `add_one_page` grows the limit only while it is below it (unknown count: grow). No server
+  room count is involved.
+- No `loading_state`: the producer emits `RoomListLoaded` from the sync supervisor's `synced`
+  flag, set on the backend's first response for the current client.
+
+`RoomListService` is only inside the sliding backend (`rooms/sync/sliding.rs`): its `state()`
+supplies the response beats and `set_room_subscriptions` takes the focus rooms. Do not build
+a room list on it: its paging needs the server's room count and its `loading_state` stays
+`NotLoaded` when its sliding sync never runs.
+
+### Classic sync: `Client::sync_once` (`rooms/sync/classic.rs`)
+
+```rust
+pub async fn sync_once(&self, sync_settings: crate::config::SyncSettings) -> Result<SyncResponse>  // matrix-sdk-0.19.1/src/client/mod.rs:3182
+SyncSettings::new().token(...).timeout(...).filter(...)  // config/sync.rs:58ff builders; token takes SyncToken
+```
+
+- Token: `SyncToken::ReusePrevious` (the default) reuses the token saved in the state store;
+  the response's `next_batch` is saved and sent as the next request's `since`.
+  `SyncToken::NoToken` sends no `since` — the classic backend uses it only until the first
+  answered request after a switch to classic (that token belongs to an older classic period
+  and may have expired; sliding sync never updates it).
+- E2EE: every pass sends the outgoing crypto requests before the request and again after the
+  response is processed, and processing handles to-device events, device lists and one-time
+  key counts — so the verification wake-up in `crypto/wake.rs` works unchanged here.
+- It also feeds the event cache, room-info updates and `LatestEvent`s — the event cache only
+  once `event_cache().subscribe()` has run, which the lifecycle does before any backend starts.
+- HTTP timeout = the client's base timeout plus the `SyncSettings` timeout (`sync_once` adds
+  them, `client/mod.rs:3214`): the classic loop's 300 s first (no-token) request and
+  30 s incremental requests are both long-poll timeouts, with the base added on top for HTTP.
+- The loop ends on the first failed request (`Phase::Error`); the shared supervisor backs off
+  and calls `start` again. Filter sent inline: lazy-load members, timeline limit 20,
+  per-thread unread counts on, presence ignored.
 
 ## Room list (matrix-sdk-ui `src/room_list_service/`)
 
@@ -201,18 +257,21 @@ Space order (F13a, MSC3230): the order is room account data `org.matrix.msc3230.
 
 ## Special care: how the room list streams work
 
+SDK list (`RoomListService`) below; Lattice's `RoomFeed` mirrors the same stream and
+controller shape (see "What Lattice uses now"), with local paging and no `loading_state`.
+
 - `entries_with_dynamic_adapters(page_size)` returns the stream and the controller together (room_list.rs:139-142). The stream yields nothing until `set_filter` is called once (room_list.rs:134-135). Call `set_filter` right after creating it.
 - Each `set_filter` makes the stream yield a `VectorDiff::Reset` followed by updates until the next reset (room_list.rs:136-138). Changing the filter is a new `set_filter` call, not a new stream.
 - Items of the stream are `Vec<VectorDiff<RoomListItem>>`: a batch of diffs. Apply every diff in the batch, in order.
 - `VectorDiff` in `eyeball-im` 0.9.1 (version pinned in `Cargo.lock`, `eyeball-im-0.9.1/src/vector.rs`) has the variants Append, Clear, PushFront, PushBack, PopFront, PopBack, Insert, Set, Remove, Truncate, Reset. Our `ListDiff` (`crates/core/src/api/list.rs`) has the same 11 variants, so the mapping is 1:1: `Reset{values}` maps to `ListDiff::Reset(Vec<T>)`. Map each `RoomListItem` to `RoomSummary` in core before it crosses the API.
 - The stream borrows the `RoomList` (`+ '_`, room_list.rs:139-142). Keep the `RoomList` alive for as long as the stream is used.
-- Paging: `page_size` is the initial window. `add_one_page()` shows `page_size` more entries (room_list.rs:354-356). `reset_to_one_page()` goes back to the first page (room_list.rs:373-375). Show an empty state only after `loading_state()` reports `Loaded` (room_list.rs:119; states at :282).
+- Paging (SDK list): `page_size` is the initial window. `add_one_page()` shows `page_size` more entries — but does nothing without the server's room count (room_list.rs:354-356). `reset_to_one_page()` goes back to the first page (room_list.rs:373-375). Show an empty state only after `loading_state()` reports `Loaded` (room_list.rs:119; states at :282). `RoomFeed` instead counts pages on the local filtered rooms and has no loading state (see "What Lattice uses now").
 - If the stream was dropped, `set_filter` returns `false` and has no effect (room_list.rs:340-341).
 - Filter type: `set_filter` takes `BoxedFilterFn`, so wrap each filter with `Box::new(...)` before combining them in `new_filter_all` / `new_filter_any` (filters/mod.rs:36-50).
 
 ## Pitfalls
 
-- The sync service needs a homeserver with MSC4186 (sliding sync). Without it, it fails with 404 `M_UNRECOGNIZED` (sync_service.rs:539-540). Report to the orchestrator if the test server or target server lacks it.
+- The sync service (sliding backend only) needs a homeserver with MSC4186 (sliding sync); without it, it fails with 404 `M_UNRECOGNIZED` (sync_service.rs:539-540). Lattice detects the mode at every start and runs classic `/sync` on such servers instead — only force sliding there via `LATTICE_SYNC_MODE=sliding` in tests.
 - Two different `State` enums: `matrix_sdk_ui::sync_service::State` (Idle, Running, Terminated, Error, Offline) and `room_list_service::State` (state.rs:29). Qualify both in code.
 - Stream items are batches of `VectorDiff`, not single diffs. Dropping or reordering a diff in a batch corrupts the list. Test with a multi-diff batch.
 - `SyncService::start()` returns nothing. Errors arrive only through `state()`, so watch for `State::Error`.

@@ -49,9 +49,12 @@ protocol; this is the vocabulary and the traps.
 - Typing: `m.typing` ephemeral, send with a timeout, stop on send.
 
 ## Sync
-- Simplified sliding sync (MSC4186): `SyncService` + `RoomListService` from
-  matrix-sdk-ui. The room list arrives as `VectorDiff`s: map them 1:1 to `ListDiff`.
-- Never call legacy `/sync` (D3).
+- Two backends behind core's `SyncBackend` seam, chosen at every start from `/versions`
+  (D3): simplified sliding sync (MSC4186, `SyncService`) when advertised, otherwise the
+  classic `/sync` loop (`Client::sync_once`). The mode is never shown in the UI.
+- Room list: the shared `RoomFeed` over `client.rooms_stream()` plus room-info notable
+  updates (not `RoomListService`, which lives only inside the sliding backend). Its
+  `VectorDiff`s map 1:1 to `ListDiff`.
 
 ## Encryption (E2EE)
 - Megolm sessions encrypt room messages; Olm (to-device) shares those keys per device.

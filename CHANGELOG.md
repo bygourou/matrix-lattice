@@ -85,6 +85,11 @@ Electron and no web view.
 
 ### Notes for v1
 
+- Servers without simplified sliding sync use classic `/sync` instead, chosen automatically
+  and never shown in the UI. Limits there: rooms without a latest event (often invites) sort
+  by name after the active rooms, the first sync is slower on large accounts, and there is no
+  thread-subscription catch-up. OIDC/MAS/QR sign-in, delayed events, authenticated media and
+  MatrixRTC group calls also depend on the server (classic 1:1 calls still work).
 - Not included, by design: widgets and integration managers, Jitsi, the sticker picker and analytics.
 - Automatic updates for the AppImage build (see Platform). The `.deb` and pacman builds are updated by their package manager.
 - Screen readers do not read the interface yet; the toolkit has no accessibility support.

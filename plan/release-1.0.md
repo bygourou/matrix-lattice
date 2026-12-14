@@ -54,6 +54,17 @@ Every known user-facing bug is listed here with its fate. Nothing stays only in 
     screen share tile: ok; camera self-ending: unverified (not in the QA section).
 - [ ] Then: full QA wave on the release build, all areas
 
+## Classic mode limits (for the release notes)
+On a server without simplified sliding sync, Lattice uses classic `/sync` instead, chosen
+automatically at every start and never shown in the UI (D3, amended 2026-12-14). For 1.0:
+- Rooms without a latest event, often invites, sort by name after the active rooms; there is
+  no server recency stamp.
+- The first sync is slower and uses more bandwidth on large accounts.
+- No thread-subscription catch-up.
+- Server-dependent, not Lattice: OIDC, MAS and QR login; delayed events (so no automatic
+  call leave on a crash, already tolerated); authenticated media (the SDK falls back where
+  it can); MatrixRTC calls when the server has no LiveKit focus (classic 1:1 calls still work).
+
 ## Later
 - 1.1.0: update-available notice (GitHub releases), Em's daily use on a real account, public announcement.
 - 1.0.1: enable the Windows and macOS CI build trigger. Everything else for them (code, packaging, signing,
