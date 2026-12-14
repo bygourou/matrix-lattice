@@ -766,4 +766,48 @@ mod tests {
         client.sync_once(SyncSettings::default()).await.unwrap();
         assert_eq!(next_work_order(&mut stream).await, Some("z".to_owned()));
     }
+
+    /// The same joined space fed by the classic `/sync` backend through the
+    /// rooms handler lifecycle (a mock server without the sliding sync
+    /// feature, so detection picks classic): the spaces list producer reads
+    /// the space and its `m.space.child` child from the classic sync.
+    #[tokio::test]
+    async fn classic_sync_spaces_list_holds_the_joined_space_with_its_child() {
+        use crate::ctx::AreaHandler;
+        use crate::rooms::RoomsHandler;
+        use crate::test_util::classic_sync::ClassicSync;
+
+        let sync = ClassicSync::new(vec![work_and_chat()]).await;
+        let client = sync.client().await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (events, _rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client));
+        let handler = RoomsHandler::default();
+        let (sink, mut stream) = list_channel::<SpaceSummary>(16);
+        handler
+            .subscribe_list(ListSubscription::new(ListKey::Spaces, sink), &ctx)
+            .await;
+
+        let work = tokio::time::timeout(TIMEOUT, async {
+            loop {
+                match stream.next().await {
+                    Some(ListDiff::Reset(spaces)) => {
+                        if let Some(work) =
+                            spaces.into_iter().find(|space| space.id.as_str() == WORK)
+                        {
+                            return work;
+                        }
+                    }
+                    Some(_) => {}
+                    None => panic!("the spaces list ended before WORK arrived"),
+                }
+            }
+        })
+        .await
+        .expect("the classic spaces list arrives within 5s");
+
+        assert_eq!(work, summary(WORK, "Work", &[], 1, (1, 1)));
+    }
 }
