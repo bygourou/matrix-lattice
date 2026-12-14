@@ -1,4 +1,5 @@
-//! 2.2 Room list: the `ListKey::RoomList` producer over the SDK's "all rooms" list.
+//! 2.2 Room list: the `ListKey::RoomList` producer over the shared [`feed::RoomFeed`]
+//! pipeline, which both sync backends feed (see `plan/legacy-sync.md`).
 
 use std::collections::{BTreeSet, HashSet};
 use std::pin::pin;
@@ -14,30 +15,20 @@ use matrix_sdk::ruma::events::{
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::{Client, Room, RoomDisplayName, RoomState};
 use matrix_sdk_base::latest_event::LatestEventValue;
-use matrix_sdk_ui::room_list_service::{
-    RoomListDynamicEntriesController, RoomListItem, RoomListLoadingState,
-};
+use matrix_sdk_ui::room_list_service::RoomListItem;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::{Notify, watch};
 
 use super::RoomsState;
-use super::error::RoomsError;
 use super::filters::{ScopeFilter, build_filter};
 use super::spaces::{scope_filter, space_children, space_children_keeping};
-use super::sync::SyncBackend;
 use crate::api::rooms::{
     Membership, RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsEvt, SpaceScope,
 };
-use crate::api::{
-    Area, Event, ListDiff, ListKey, ListSink, ListSubscription, MxcUri, RoomId, SinkState,
-};
+use crate::api::{Event, ListDiff, ListKey, ListSink, ListSubscription, MxcUri, RoomId, SinkState};
 use crate::ctx::CoreCtx;
+use feed::RoomFeed;
 
-/// Rooms shown per page (initial window, then one page per `LoadMoreRooms`).
-const PAGE_SIZE: usize = 50;
-
-// The shared room list pipeline (R2a); the producer is wired to it by R2b.
-#[allow(dead_code)]
 pub(crate) mod feed;
 
 /// Serves `ListKey::RoomList`: spawns the producer through `ctx.lists().spawn`.
@@ -51,7 +42,8 @@ pub(super) fn subscribe(sub: ListSubscription, state: &RoomsState, ctx: &CoreCtx
     };
     let producer = produce(
         sink,
-        state.sync.subscribe(),
+        ctx.client_changes(),
+        state.synced.subscribe(),
         state.query.subscribe(),
         state.scope.subscribe(),
         Arc::clone(&state.more_rooms),
@@ -60,49 +52,37 @@ pub(super) fn subscribe(sub: ListSubscription, state: &RoomsState, ctx: &CoreCtx
     ctx.lists().spawn(ListKey::RoomList, producer);
 }
 
-/// The room list producer: waits for the sync backend, then pushes the all-rooms list
-/// into `sink` until the sink closes, the sync backend is cleared, or the query stream ends.
+/// The room list producer: waits for a logged-in client, then pushes the room list
+/// built by [`RoomFeed`] over that client into `sink`, until the sink closes, the
+/// client changes (logout, login, restore: a new subscription then spawns a new
+/// producer, as the old backend replacement did) or a query stream ends. Which sync
+/// backend feeds the client, and when its first response lands (`synced`, source of
+/// `RoomListLoaded`), is the lifecycle's business, not the producer's.
 async fn produce(
     mut sink: ListSink<RoomSummary>,
-    mut sync_rx: watch::Receiver<Option<Arc<SyncBackend>>>,
+    mut clients_rx: watch::Receiver<Option<Client>>,
+    mut synced_rx: watch::Receiver<bool>,
     mut query_rx: watch::Receiver<RoomListQuery>,
     mut scope_rx: watch::Receiver<SpaceScope>,
     more_rooms: Arc<Notify>,
     ctx: CoreCtx,
 ) {
-    // Holding the backend keeps the sync running for as long as the list lives.
-    let backend = loop {
-        let current = sync_rx.borrow_and_update().clone();
-        if let Some(backend) = current {
-            break backend;
+    // Holding the client keeps its room-info update sender alive for as long as the
+    // list lives.
+    let client = loop {
+        let current = clients_rx.borrow_and_update().clone();
+        if let Some(client) = current {
+            break client;
         }
-        if sync_rx.changed().await.is_err() {
+        if clients_rx.changed().await.is_err() {
             return;
         }
     };
 
-    // TEMPORARY, for R2b: the producer still reads the SDK room list through the
-    // backend's accessor (see `SyncBackend::room_list_service`); R2b's `RoomFeed`
-    // producer needs no backend at all.
-    let Some(room_list_service) = backend.room_list_service() else {
-        tracing::error!("room list: the sync backend has no room list service");
-        return;
-    };
-    let room_list = match room_list_service.all_rooms().await {
-        Ok(room_list) => room_list,
-        Err(err) => {
-            tracing::error!(%err, "room list: all_rooms failed");
-            ctx.error(Area::Rooms, None, RoomsError::Sdk(err.to_string()).kind());
-            return;
-        }
-    };
-
-    let mut loading = room_list.loading_state();
-    let (entries, controller) = room_list.entries_with_dynamic_adapters(PAGE_SIZE);
+    let (controller, entries) = RoomFeed::new(&client);
     let mut entries = pin!(entries);
 
     // Subscribed before priming, so no update of a room gets lost in between.
-    let client = room_list_service.client().clone();
     let mut notable = client.room_info_notable_update_receiver();
     // Subscribed before reading the space children, so no space update gets lost either.
     let mut room_updates = client.subscribe_to_all_room_updates();
@@ -134,7 +114,12 @@ async fn produce(
     // In name order, the rows the sink holds. Only kept while the sort is `Name`.
     let mut sent: Vec<RoomSummary> = Vec::new();
     let mut sort = query_rx.borrow().sort;
-    let mut loaded_done = false;
+    // Already answered by the time priming finished: loaded without waiting for a
+    // change that may never come. A later reset of the flag re-arms the event below.
+    let mut loaded_done = *synced_rx.borrow_and_update();
+    if loaded_done {
+        ctx.emit(Event::Rooms(RoomsEvt::RoomListLoaded));
+    }
     loop {
         tokio::select! {
             batch = entries.next() => {
@@ -245,22 +230,21 @@ async fn produce(
                 applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden);
             }
             _ = more_rooms.notified() => controller.add_one_page(),
-            changed = sync_rx.changed() => {
-                // Stop+Start can coalesce into one change: only the backend in use keeps
-                // this list alive, a new one needs a new producer.
-                let same = sync_rx
-                    .borrow_and_update()
-                    .as_ref()
-                    .is_some_and(|current| Arc::ptr_eq(current, &backend));
-                if changed.is_err() || !same {
+            // Any client change ends this producer: it is bound to the client it
+            // started with (logout clears it, login or restore replaces it, and a
+            // same-client re-set replaces the backend too), and the subscription the
+            // UI makes for the new client spawns a fresh producer.
+            _ = clients_rx.changed() => return,
+            changed = synced_rx.changed() => {
+                if changed.is_err() {
                     return;
                 }
-            }
-            state = loading.next(), if !loaded_done => {
-                // A stream end counts as loaded too, so the UI is never left waiting.
-                if !matches!(state, Some(RoomListLoadingState::NotLoaded)) {
+                let answered = *synced_rx.borrow_and_update();
+                if answered && !loaded_done {
                     loaded_done = true;
                     ctx.emit(Event::Rooms(RoomsEvt::RoomListLoaded));
+                } else if !answered {
+                    loaded_done = false;
                 }
             }
             () = sink.closed() => return,
@@ -394,7 +378,7 @@ fn filter_key(query: &RoomListQuery) -> FilterKey {
 /// Sets the SDK filter from the query, the scope and the hidden rooms. Returns the filter key
 /// it applied.
 fn set_filter(
-    controller: &RoomListDynamicEntriesController,
+    controller: &RoomFeed,
     query: &RoomListQuery,
     scope_rule: &ScopeFilter,
     hidden: &Arc<BTreeSet<RoomId>>,

@@ -17,8 +17,8 @@ use crate::api::RoomId;
 use crate::ctx::CoreCtx;
 
 /// The sliding-sync backend: the SDK's `SyncService`, plus the `RoomListService` it
-/// hands out (cached here, the same `Arc` the service returns, so the temporary
-/// accessor can lend a reference to it).
+/// hands out (cached here, the same `Arc` the service returns; the room list service
+/// state is the source of the sync-response beats, and it takes the focus rooms).
 pub(in crate::rooms) struct SlidingBackend {
     service: Arc<SyncService>,
     room_list: Arc<RoomListService>,
@@ -74,11 +74,6 @@ impl SlidingBackend {
             .collect();
         let refs: Vec<&SdkRoomId> = wanted.iter().map(AsRef::as_ref).collect();
         self.room_list.set_room_subscriptions(&refs).await;
-    }
-
-    /// The SDK room list service. TEMPORARY, for R2b (see `SyncBackend::room_list_service`).
-    pub(super) fn room_list_service(&self) -> &RoomListService {
-        &self.room_list
     }
 }
 

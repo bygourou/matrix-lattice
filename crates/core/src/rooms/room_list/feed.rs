@@ -109,6 +109,10 @@ impl RoomFeed {
     }
 
     /// Forgets the extra pages and shows only the first page again.
+    // Part of the controller surface mirroring the SDK's, covered by the feed
+    // tests; the producer has no reset-to-one-page path (a filter change keeps
+    // the current limit, like the SDK).
+    #[allow(dead_code)]
     pub fn reset_to_one_page(&self) {
         self.limit_tx.send_replace(PAGE_SIZE);
     }
