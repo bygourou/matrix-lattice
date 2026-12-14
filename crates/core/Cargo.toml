@@ -37,6 +37,7 @@ getrandom = { workspace = true, optional = true }
 zip.workspace = true
 matrix-sdk-search = { workspace = true, optional = true }
 eyeball-im.workspace = true
+eyeball-im-util.workspace = true
 tokio.workspace = true
 futures-util.workspace = true
 thiserror.workspace = true

@@ -1585,6 +1585,7 @@ dependencies = [
  "blurhash",
  "brand",
  "eyeball-im",
+ "eyeball-im-util",
  "futures-util",
  "getrandom 0.3.4",
  "hack",

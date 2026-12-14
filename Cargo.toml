@@ -27,6 +27,7 @@ matrix-sdk-ui = "=0.19.1"
 matrix-sdk-base = "=0.19.1"
 matrix-sdk-search = "=0.19.1"
 eyeball-im = "0.9.1"
+eyeball-im-util = "=0.11.0"
 
 # Async / errors / logs / data
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "macros", "time", "fs", "net", "io-util"] }
