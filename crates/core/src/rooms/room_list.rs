@@ -561,8 +561,9 @@ pub(super) fn to_vm(room: &Room) -> RoomSummary {
     }
 }
 
-/// Whether `room` is muted by a user-defined push rule. Sliding sync caches that mode on the
-/// room from the push rules; classic `/sync` does not fill it.
+/// Whether `room` is muted by a user-defined push rule. Both sync backends cache that mode on
+/// the room from the push rules, and a notification-mode change made in Lattice refreshes the
+/// cache (and the room list) at once; see `rooms::notification_mode`.
 fn is_muted(room: &Room) -> bool {
     room.cached_user_defined_notification_mode() == Some(RoomNotificationMode::Mute)
 }

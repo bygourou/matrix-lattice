@@ -18,6 +18,7 @@ mod members;
 mod moderation;
 pub(crate) mod name;
 mod notif_list;
+pub(crate) mod notification_mode;
 mod notifications;
 mod notify;
 mod pins;

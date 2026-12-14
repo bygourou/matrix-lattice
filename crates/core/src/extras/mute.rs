@@ -413,7 +413,16 @@ async fn set_mode(room: &RoomId, mode: NotifyMode, client: &Client) -> Result<()
                 .await
         }
     };
-    outcome.map_err(|err| ExtrasError::NotificationSettings(err.to_string()))
+    outcome.map_err(|err| ExtrasError::NotificationSettings(err.to_string()))?;
+    // The server echoes the change back only on a later sync, and that echo fills the
+    // room cache without a notable update: set the cached mode and broadcast one now,
+    // so the badge follows at once (see `rooms::notification_mode`). The mode is
+    // re-read from this `settings`, which applied the change locally on success; a
+    // fresh one (as `room.user_defined_notification_mode` builds) starts from the sync
+    // store, which does not hold the change yet.
+    let mode = settings.get_user_defined_room_notification_mode(id).await;
+    crate::rooms::notification_mode::set_cached_notification_mode(&room, mode).await;
+    Ok(())
 }
 
 /// Maps the SDK mode to the contract's. A user-defined mode is never `Default`.
@@ -458,11 +467,12 @@ mod tests {
         _dir: tempfile::TempDir,
     }
 
-    /// A joined room with no events.
+    /// A joined room with no events, carrying server unread counts so the badge reads 3.
     fn joined_room() -> Value {
         json!({
             "state": { "events": [] },
-            "timeline": { "events": [], "limited": false, "prev_batch": "p" }
+            "timeline": { "events": [], "limited": false, "prev_batch": "p" },
+            "unread_notifications": { "notification_count": 3, "highlight_count": 1 }
         })
     }
 
@@ -668,6 +678,90 @@ mod tests {
         let stored = store_of(&h).await.timed_mute(&RoomId::from(ROOM)).unwrap();
         assert_eq!(stored.map(|row| row.previous), Some("default".to_owned()));
         assert!(push_rule_requests(&h, "PUT", "override").await >= 1);
+    }
+
+    /// Waits for a room-info notable update of `ROOM` on `updates`, within `TIMEOUT`.
+    async fn notable_for_room(
+        updates: &mut broadcast::Receiver<matrix_sdk_base::RoomInfoNotableUpdate>,
+    ) -> bool {
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                match updates.recv().await {
+                    Ok(update) if update.room_id.as_str() == ROOM => return true,
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => return false,
+                }
+            }
+        })
+        .await
+        .is_ok()
+    }
+
+    /// Muting through the timed-mute path zeroes the badge at once, with no further sync:
+    /// the change fills the cached mode the badge reads and emits the room-info notable
+    /// update the room list feed re-reads the room on. The mock server only answers the
+    /// push-rules write, it sends no sync echo.
+    #[tokio::test]
+    async fn timed_mute_badge_refreshes_without_sync() {
+        let mut h = harness(Vec::new()).await;
+        enable(&h).await;
+        mount_push_rules(&h, "PUT", "override").await;
+        let client = h.ctx.client().unwrap();
+        let room_id = RoomId::from(ROOM);
+        let room = find_room(&room_id, &client).unwrap();
+        assert_eq!(crate::rooms::unread_messages(&room), 3);
+        assert_eq!(crate::rooms::unread_mentions(&room), 1);
+        let mut updates = client.room_info_notable_update_receiver();
+
+        let request = RequestId::next();
+        mute(&h.state, request, room_id, MuteDuration::OneHour, &h.ctx).await;
+        answer_to(&mut h.rx, request).await;
+
+        assert_eq!(
+            room.cached_user_defined_notification_mode(),
+            Some(RoomNotificationMode::Mute)
+        );
+        assert_eq!(crate::rooms::unread_messages(&room), 0);
+        assert_eq!(crate::rooms::unread_mentions(&room), 0);
+        assert!(
+            notable_for_room(&mut updates).await,
+            "no notable update on mute"
+        );
+    }
+
+    /// Unmuting a timed mute brings the badge back at once, with no further sync: the
+    /// restore clears the cached mode the badge reads and emits the room-info notable
+    /// update the room list feed re-reads the room on. The account data holds the mute
+    /// override, as the existing unmute tests set it up, and the cached mode is preset
+    /// to `Mute`, as sliding sync fills it on sync.
+    #[tokio::test]
+    async fn timed_unmute_badge_refreshes_without_sync() {
+        let mut h = harness(vec![mute_rule()]).await;
+        let room_id = RoomId::from(ROOM);
+        store_of(&h)
+            .await
+            .start_timed_mute(&room_id, "default", None)
+            .unwrap();
+        mount_push_rules(&h, "DELETE", "override").await;
+        mount_push_rules(&h, "DELETE", "room").await;
+        let client = h.ctx.client().unwrap();
+        let room = find_room(&room_id, &client).unwrap();
+        room.update_cached_user_defined_notification_mode(RoomNotificationMode::Mute);
+        assert_eq!(crate::rooms::unread_messages(&room), 0);
+        assert_eq!(crate::rooms::unread_mentions(&room), 0);
+        let mut updates = client.room_info_notable_update_receiver();
+
+        let unmuted = RequestId::next();
+        unmute(&h.state, unmuted, room_id, &h.ctx).await;
+        answer_to(&mut h.rx, unmuted).await;
+
+        assert_eq!(room.cached_user_defined_notification_mode(), None);
+        assert_eq!(crate::rooms::unread_messages(&room), 3);
+        assert_eq!(crate::rooms::unread_mentions(&room), 1);
+        assert!(
+            notable_for_room(&mut updates).await,
+            "no notable update on unmute"
+        );
     }
 
     #[tokio::test]

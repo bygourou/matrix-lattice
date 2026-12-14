@@ -25,20 +25,19 @@ use std::time::Duration;
 
 use futures_util::Stream;
 use futures_util::stream::{self, StreamExt};
+use matrix_sdk::Client;
 use matrix_sdk::config::{SyncSettings, SyncToken};
-use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk::ruma::UInt;
 use matrix_sdk::ruma::api::client::filter::{Filter, FilterDefinition};
 use matrix_sdk::ruma::events::GlobalAccountDataEventType;
 use matrix_sdk::sync::SyncResponse;
-use matrix_sdk::{Client, Room};
-use matrix_sdk_base::RoomInfoNotableUpdateReasons;
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
 use super::backend::Phase;
 use crate::api::RoomId;
+use crate::rooms::notification_mode::set_cached_notification_mode;
 
 /// Long-poll timeout of an incremental request, as with the SDK default.
 const SYNC_TIMEOUT: Duration = Duration::from_secs(30);
@@ -239,30 +238,6 @@ async fn update_cached_notification_modes(
             set_cached_notification_mode(&room, Some(mode)).await;
         }
     }
-}
-
-/// Sets (or clears, for `None`) the cached user-defined notification mode of
-/// `room`, and emits a room-info notable update when it changed.
-///
-/// `update_cached_user_defined_notification_mode` and
-/// `clear_user_defined_notification_mode` only update the room's observable
-/// `RoomInfo` (matrix-sdk-base `Room::info.update_if`): eyeball subscribers
-/// are notified, but no `RoomInfoNotableUpdate` is broadcast. The room list
-/// feed re-reads a room only on such an update (`merged_stream` in
-/// `rooms/room_list/feed.rs`), so the badge would stay stale. Rewriting the
-/// unchanged info through `update_room_info` broadcasts one, with the `NONE`
-/// reason the SDK uses for changes it has no dedicated flag for; the feed
-/// drops only recency-stamp-only updates, so this one re-renders the room.
-async fn set_cached_notification_mode(room: &Room, mode: Option<RoomNotificationMode>) {
-    if room.cached_user_defined_notification_mode() == mode {
-        return;
-    }
-    match mode {
-        Some(mode) => room.update_cached_user_defined_notification_mode(mode),
-        None => room.clear_user_defined_notification_mode(),
-    }
-    room.update_room_info(|info| (info, RoomInfoNotableUpdateReasons::NONE))
-        .await;
 }
 
 /// The inline filter sent with every request: lazy-load members (redundant
