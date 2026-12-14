@@ -1281,3 +1281,504 @@ fn preview_text_reads_the_new_content_of_an_edit() {
     let raw: Raw<AnySyncTimelineEvent> = Raw::new(&edit).expect("raw").cast_unchecked();
     assert_eq!(preview_text(&raw), Some("hello again".to_owned()));
 }
+
+// Classic `/sync` backend (lane C5 of `plan/legacy-sync.md`): the same producer
+// over a mock server without the simplified sliding sync feature, so sync
+// detection picks the classic loop. Bodies are classic sync JSON; the staged
+// answers come from `test_util::classic_sync::ClassicSync`.
+
+/// An `m.room.name` state event of `room`, unique per room.
+fn classic_name(room: &str, name: &str) -> serde_json::Value {
+    let stem = room.trim_start_matches('!').replace([':', '.'], "_");
+    json!({
+        "type": "m.room.name",
+        "event_id": format!("$name_{stem}:b.c"),
+        "sender": "@alice:b.c",
+        "origin_server_ts": 1,
+        "state_key": "",
+        "content": {"name": name},
+    })
+}
+
+/// A state event of `kind` with `content` in `room`, unique per room and kind.
+fn classic_state(room: &str, kind: &str, content: serde_json::Value) -> serde_json::Value {
+    let stem = room.trim_start_matches('!').replace([':', '.'], "_");
+    json!({
+        "type": kind,
+        "event_id": format!("${kind}_{stem}:b.c"),
+        "sender": "@alice:b.c",
+        "origin_server_ts": 1,
+        "state_key": "",
+        "content": content,
+    })
+}
+
+/// A room account data event tagging the room (e.g. `m.favourite`).
+fn classic_tag(tag: &str) -> serde_json::Value {
+    json!({"type": "m.tag", "content": {"tags": {tag: {"order": 0.5}}}})
+}
+
+/// A joined-room fragment of a classic sync response.
+fn classic_joined(
+    state: Vec<serde_json::Value>,
+    account: Vec<serde_json::Value>,
+) -> serde_json::Value {
+    json!({
+        "state": {"events": state},
+        "timeline": {"events": [], "limited": false, "prev_batch": "p"},
+        "account_data": {"events": account},
+        "ephemeral": {"events": []},
+    })
+}
+
+/// A classic sync body from its join, invite and leave sections and the global
+/// account data events.
+fn classic_body(
+    join: serde_json::Value,
+    invite: serde_json::Value,
+    leave: serde_json::Value,
+    account: Vec<serde_json::Value>,
+) -> serde_json::Value {
+    json!({
+        "rooms": {"join": join, "invite": invite, "leave": leave},
+        "account_data": {"events": account},
+    })
+}
+
+/// A subscribed room list fed by the classic backend through the real sync
+/// lifecycle: subscribing starts the handler watcher, detection picks classic
+/// (no sliding sync feature on the mock), and the producer reads the feed.
+struct ClassicList {
+    sync: test_util::classic_sync::ClassicSync,
+    handler: RoomsHandler,
+    ctx: CoreCtx,
+    events_rx: broadcast::Receiver<Event>,
+    stream: ListStream<RoomSummary>,
+    _dir: tempfile::TempDir,
+}
+
+impl ClassicList {
+    async fn with_bodies(bodies: Vec<serde_json::Value>) -> Self {
+        let sync = test_util::classic_sync::ClassicSync::new(bodies).await;
+        let client = sync.client().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (events, events_rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client));
+        let handler = RoomsHandler::default();
+        let (sink, stream) = list_channel::<RoomSummary>(16);
+        handler
+            .subscribe_list(ListSubscription::new(ListKey::RoomList, sink), &ctx)
+            .await;
+        Self {
+            sync,
+            handler,
+            ctx,
+            events_rx,
+            stream,
+            _dir: dir,
+        }
+    }
+
+    async fn with_body(body: serde_json::Value) -> Self {
+        Self::with_bodies(vec![body]).await
+    }
+
+    /// Answers the classic syncs from the `stage`-th body on.
+    fn advance(&self, stage: usize) {
+        self.sync.advance(stage);
+    }
+
+    /// Sets the category filter of the list.
+    async fn set_filter(&self, filter: RoomListFilter) {
+        self.handler
+            .handle(
+                RoomsCmd::SetRoomListQuery(RoomListQuery {
+                    filter,
+                    ..Default::default()
+                }),
+                &self.ctx,
+            )
+            .await;
+    }
+
+    /// Sets the space scope of the list.
+    async fn set_scope(&self, scope: SpaceScope) {
+        self.handler
+            .handle(RoomsCmd::SetSpaceScope { scope }, &self.ctx)
+            .await;
+    }
+
+    /// Asks for one more page of the list.
+    async fn load_more(&self) {
+        self.handler
+            .handle(RoomsCmd::LoadMoreRooms, &self.ctx)
+            .await;
+    }
+
+    /// Waits for `RoomListLoaded` on the event channel.
+    async fn await_room_list_loaded(&mut self) {
+        loop {
+            match self.events_rx.recv().await {
+                Ok(event) => {
+                    if matches!(event, Event::Rooms(RoomsEvt::RoomListLoaded)) {
+                        return;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => {
+                    panic!("the event channel closed before RoomListLoaded")
+                }
+            }
+        }
+    }
+}
+
+/// The row of `id` in `rows`.
+fn row<'a>(rows: &'a [RoomSummary], id: &str) -> &'a RoomSummary {
+    rows.iter()
+        .find(|room| room.id == RoomId::from(id))
+        .unwrap_or_else(|| panic!("room {id} is listed"))
+}
+
+/// Joined rooms of a classic sync response appear in the room list.
+#[tokio::test]
+async fn classic_joined_rooms_appear_in_room_list() {
+    const ALPHA: &str = "!alpha:b.c";
+    const BETA: &str = "!beta:b.c";
+    let body = classic_body(
+        json!({
+            ALPHA: classic_joined(vec![classic_name(ALPHA, "Alpha Team")], vec![]),
+            BETA: classic_joined(vec![classic_name(BETA, "Beta Team")], vec![]),
+        }),
+        json!({}),
+        json!({}),
+        vec![],
+    );
+    let mut list = ClassicList::with_body(body).await;
+    let mut rows = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 2).await;
+    })
+    .await
+    .expect("the joined classic rooms arrive within 5s");
+
+    assert_eq!(row(&rows, ALPHA).name, "Alpha Team");
+    assert_eq!(row(&rows, ALPHA).membership, Membership::Joined);
+    assert_eq!(row(&rows, BETA).name, "Beta Team");
+    assert_eq!(row(&rows, BETA).membership, Membership::Joined);
+}
+
+/// A pending invite of a classic sync response appears in the room list.
+#[tokio::test]
+async fn classic_invite_appears_in_room_list() {
+    const GROUP: &str = "!group:b.c";
+    const INVITE: &str = "!invite:b.c";
+    let body = classic_body(
+        json!({GROUP: classic_joined(vec![classic_name(GROUP, "Group")], vec![])}),
+        json!({INVITE: {"invite_state": {"events": [classic_name(INVITE, "Invited Room")]}}}),
+        json!({}),
+        vec![],
+    );
+    let mut list = ClassicList::with_body(body).await;
+    let mut rows = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 2).await;
+    })
+    .await
+    .expect("the classic invite arrives within 5s");
+
+    let invite = row(&rows, INVITE);
+    assert_eq!(invite.name, "Invited Room");
+    assert_eq!(invite.membership, Membership::Invited);
+}
+
+/// The People filter of a classic-fed list keeps only the `m.direct` room.
+#[tokio::test]
+async fn classic_people_filter_keeps_direct_rooms_only() {
+    const BOB: &str = "!bob:b.c";
+    const GROUP: &str = "!group:b.c";
+    let body = classic_body(
+        json!({
+            BOB: classic_joined(vec![classic_name(BOB, "Bob")], vec![]),
+            GROUP: classic_joined(vec![classic_name(GROUP, "Group")], vec![]),
+        }),
+        json!({}),
+        json!({}),
+        vec![json!({"type": "m.direct", "content": {"@bob:b.c": [BOB]}})],
+    );
+    let mut list = ClassicList::with_body(body).await;
+    let mut rows = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 2).await;
+        // The DM flag is read from the account data the classic sync delivered.
+        fold_until(&mut list.stream, &mut rows, |rows| row(rows, BOB).is_dm).await;
+        list.set_filter(RoomListFilter::People).await;
+        fold_until(&mut list.stream, &mut rows, |rows| {
+            ids(rows) == room_ids(&[BOB])
+        })
+        .await;
+    })
+    .await
+    .expect("the DM filter applies within 5s");
+
+    assert!(rows[0].is_dm);
+}
+
+/// The Favourites filter of a classic-fed list keeps only the `m.favourite` room.
+#[tokio::test]
+async fn classic_favourites_filter_keeps_favourite_rooms_only() {
+    const STAR: &str = "!star:b.c";
+    const PLAIN: &str = "!plain:b.c";
+    let body = classic_body(
+        json!({
+            STAR: classic_joined(
+                vec![classic_name(STAR, "Star")],
+                vec![classic_tag("m.favourite")],
+            ),
+            PLAIN: classic_joined(vec![classic_name(PLAIN, "Plain")], vec![]),
+        }),
+        json!({}),
+        json!({}),
+        vec![],
+    );
+    let mut list = ClassicList::with_body(body).await;
+    let mut rows = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 2).await;
+        fold_until(&mut list.stream, &mut rows, |rows| {
+            row(rows, STAR).is_favourite
+        })
+        .await;
+        list.set_filter(RoomListFilter::Favourites).await;
+        fold_until(&mut list.stream, &mut rows, |rows| {
+            ids(rows) == room_ids(&[STAR])
+        })
+        .await;
+    })
+    .await
+    .expect("the favourites filter applies within 5s");
+
+    assert!(rows[0].is_favourite);
+}
+
+/// The Low priority filter of a classic-fed list keeps only the `m.lowpriority` room.
+#[tokio::test]
+async fn classic_low_priority_filter_keeps_low_priority_rooms_only() {
+    const QUIET: &str = "!quiet:b.c";
+    const PLAIN: &str = "!plain:b.c";
+    let body = classic_body(
+        json!({
+            QUIET: classic_joined(
+                vec![classic_name(QUIET, "Quiet")],
+                vec![classic_tag("m.lowpriority")],
+            ),
+            PLAIN: classic_joined(vec![classic_name(PLAIN, "Plain")], vec![]),
+        }),
+        json!({}),
+        json!({}),
+        vec![],
+    );
+    let mut list = ClassicList::with_body(body).await;
+    let mut rows = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 2).await;
+        fold_until(&mut list.stream, &mut rows, |rows| {
+            row(rows, QUIET).is_low_priority
+        })
+        .await;
+        list.set_filter(RoomListFilter::LowPriority).await;
+        fold_until(&mut list.stream, &mut rows, |rows| {
+            ids(rows) == room_ids(&[QUIET])
+        })
+        .await;
+    })
+    .await
+    .expect("the low priority filter applies within 5s");
+
+    assert!(rows[0].is_low_priority);
+}
+
+/// The server unread counts of a classic sync response reach the room summary
+/// of a room the account never opened.
+#[tokio::test]
+async fn classic_server_unread_counts_reach_room_summary() {
+    const GENERAL: &str = "!general:b.c";
+    let mut general = classic_joined(vec![classic_name(GENERAL, "General")], vec![]);
+    general["unread_notifications"] = json!({"notification_count": 3, "highlight_count": 1});
+    let body = classic_body(json!({GENERAL: general}), json!({}), json!({}), vec![]);
+    let mut list = ClassicList::with_body(body).await;
+    let mut rows = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut list.stream, &mut rows, |rows| {
+            rows.len() == 1 && rows[0].unread_count == 3 && rows[0].highlight_count == 1
+        })
+        .await;
+    })
+    .await
+    .expect("the classic unread counts arrive within 5s");
+
+    assert_eq!(rows[0].unread_count, 3);
+    assert_eq!(rows[0].highlight_count, 1);
+}
+
+/// More than one page of classic rooms: only the first page shows until
+/// `LoadMoreRooms` asks for the next one.
+#[tokio::test]
+async fn classic_more_than_50_rooms_pages_with_load_more_rooms() {
+    const TOTAL: usize = 55;
+    let mut join = serde_json::Map::new();
+    for index in 0..TOTAL {
+        let id = format!("!room{index:02}:b.c");
+        let name = format!("Room {index:02}");
+        join.insert(
+            id.clone(),
+            classic_joined(vec![classic_name(&id, &name)], vec![]),
+        );
+    }
+    let body = classic_body(
+        serde_json::Value::Object(join),
+        json!({}),
+        json!({}),
+        vec![],
+    );
+    let mut list = ClassicList::with_body(body).await;
+    let mut rows = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 50).await;
+    })
+    .await
+    .expect("the first classic page arrives within 5s");
+
+    // Nothing more arrives on its own: the rest waits for LoadMoreRooms.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    while let Some(diff) = list.stream.try_next() {
+        diff.apply(&mut rows).expect("diff applies to the list");
+    }
+    assert_eq!(
+        rows.len(),
+        50,
+        "rooms beyond the first page are not shown yet"
+    );
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        list.load_more().await;
+        fold_until(&mut list.stream, &mut rows, |rows| rows.len() == TOTAL).await;
+    })
+    .await
+    .expect("the second classic page arrives within 5s");
+}
+
+/// `RoomListLoaded` fires after the first classic sync response.
+#[tokio::test]
+async fn classic_room_list_loaded_after_first_classic_response() {
+    const GENERAL: &str = "!general:b.c";
+    let body = classic_body(
+        json!({GENERAL: classic_joined(vec![classic_name(GENERAL, "General")], vec![])}),
+        json!({}),
+        json!({}),
+        vec![],
+    );
+    let mut list = ClassicList::with_body(body).await;
+    let mut rows = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 1).await;
+        list.await_room_list_loaded().await;
+    })
+    .await
+    .expect("RoomListLoaded fires after the first classic response");
+}
+
+/// A room that leaves moves to the leave section of the next classic sync and
+/// disappears from the room list.
+#[tokio::test]
+async fn classic_room_leaving_disappears_from_room_list() {
+    const STAY: &str = "!stay:b.c";
+    const GONE: &str = "!gone:b.c";
+    let joined_both = classic_body(
+        json!({
+            STAY: classic_joined(vec![classic_name(STAY, "Stay")], vec![]),
+            GONE: classic_joined(vec![classic_name(GONE, "Gone")], vec![]),
+        }),
+        json!({}),
+        json!({}),
+        vec![],
+    );
+    // The mock client's own user is `@example:localhost` (the SDK test default).
+    let own_leave = json!({
+        "type": "m.room.member",
+        "event_id": "$own-leave:b.c",
+        "sender": "@example:localhost",
+        "origin_server_ts": 10,
+        "state_key": "@example:localhost",
+        "content": {"membership": "leave"},
+    });
+    let gone_left = classic_body(
+        json!({STAY: classic_joined(vec![classic_name(STAY, "Stay")], vec![])}),
+        json!({}),
+        json!({GONE: {
+            "state": {"events": [classic_name(GONE, "Gone")]},
+            "timeline": {"events": [own_leave], "limited": false, "prev_batch": "p"},
+        }}),
+        vec![],
+    );
+    let mut list = ClassicList::with_bodies(vec![joined_both, gone_left]).await;
+    let mut rows = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 2).await;
+        list.advance(1);
+        fold_until(&mut list.stream, &mut rows, |rows| {
+            ids(rows) == room_ids(&[STAY])
+        })
+        .await;
+    })
+    .await
+    .expect("the left classic room disappears within 5s");
+}
+
+/// Home hides the children of the joined space and a space scope lists only
+/// its children, from the `m.space.child` state a classic sync delivers.
+#[tokio::test]
+async fn classic_space_scope_lists_the_space_children_only() {
+    const WORK: &str = "!work:b.c";
+    const CHAT: &str = "!chat:b.c";
+    const LOOSE: &str = "!loose:b.c";
+    let child = json!({
+        "type": "m.space.child",
+        "event_id": "$child:b.c",
+        "sender": "@alice:b.c",
+        "origin_server_ts": 1,
+        "state_key": CHAT,
+        "content": {"via": ["b.c"]},
+    });
+    let body = classic_body(
+        json!({
+            WORK: classic_joined(vec![
+                classic_state(WORK, "m.room.create", json!({"type": "m.space", "creator": "@alice:b.c"})),
+                classic_name(WORK, "Work"),
+                child,
+            ], vec![]),
+            CHAT: classic_joined(vec![classic_name(CHAT, "Chat")], vec![]),
+            LOOSE: classic_joined(vec![classic_name(LOOSE, "Loose")], vec![]),
+        }),
+        json!({}),
+        json!({}),
+        vec![],
+    );
+    let mut list = ClassicList::with_body(body).await;
+    let mut rows = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        // Home: the space itself and its child are hidden, the loose room is shown.
+        fold_until(&mut list.stream, &mut rows, |rows| {
+            ids(rows) == room_ids(&[LOOSE])
+        })
+        .await;
+        list.set_scope(SpaceScope::Space(RoomId::from(WORK))).await;
+        fold_until(&mut list.stream, &mut rows, |rows| {
+            ids(rows) == room_ids(&[CHAT])
+        })
+        .await;
+    })
+    .await
+    .expect("the classic space scope lists its child within 5s");
+}
