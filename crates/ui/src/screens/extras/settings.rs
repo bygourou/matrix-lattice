@@ -158,6 +158,7 @@ fn feature_name(feature: FeatureId) -> String {
         FeatureId::TimedMute => t!("w10-feature-timed-mute"),
         FeatureId::TextReplace => t!("w10-feature-text-replace"),
         FeatureId::MessageLinkPreviews => t!("w10-feature-message-link-previews"),
+        FeatureId::PreloadOnHover => t!("w10-feature-preload-on-hover"),
     }
 }
 
@@ -183,6 +184,7 @@ fn feature_description(feature: FeatureId) -> String {
         FeatureId::TimedMute => t!("w10-feature-timed-mute-description"),
         FeatureId::TextReplace => t!("w10-feature-text-replace-description"),
         FeatureId::MessageLinkPreviews => t!("w10-feature-message-link-previews-description"),
+        FeatureId::PreloadOnHover => t!("w10-feature-preload-on-hover-description"),
     }
 }
 

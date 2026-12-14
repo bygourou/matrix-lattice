@@ -1195,6 +1195,88 @@ fn stale_notification_mode_answer_is_ignored() {
     assert_eq!(state.menu_notify.as_ref().and_then(|menu| menu.mode), None);
 }
 
+/// A state with rooms `!a:x` and `!b:x` and the PreloadOnHover mod on.
+fn preload_state() -> State {
+    let mut state = with_rooms(&["!a:x", "!b:x"]);
+    state.set_preload_on_hover(true);
+    state
+}
+
+/// The dwell clock tick at which the hover resting since `since` comes due.
+fn due(since: Instant) -> Instant {
+    since + PRELOAD_DWELL
+}
+
+#[test]
+fn dwell_on_a_row_queues_one_preload() {
+    let mut state = preload_state();
+    let _task = state.update(Message::HoverEnter(RoomId::from("!a:x")));
+    let since = state.hover.as_ref().expect("a dwell runs").since;
+    assert!(state.take_outbox().is_empty(), "preloads before the dwell");
+
+    let _task = state.update(Message::DwellTick(since + Duration::from_millis(100)));
+    assert!(state.take_outbox().is_empty(), "preloads before the dwell");
+
+    let _task = state.update(Message::DwellTick(due(since)));
+    assert_eq!(
+        state.take_outbox(),
+        [Command::Timeline(TimelineCmd::Preload {
+            room: RoomId::from("!a:x")
+        })]
+    );
+    // Still resting on the row: no second preload goes out.
+    let _task = state.update(Message::DwellTick(due(since) + Duration::from_secs(1)));
+    assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn leaving_a_row_before_the_dwell_queues_no_preload() {
+    let mut state = preload_state();
+    let _task = state.update(Message::HoverEnter(RoomId::from("!a:x")));
+    let since = state.hover.as_ref().expect("a dwell runs").since;
+    let _task = state.update(Message::HoverExit(RoomId::from("!a:x")));
+    assert!(state.hover.is_none());
+    let _task = state.update(Message::DwellTick(due(since) + Duration::from_secs(1)));
+    assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn preload_dwell_is_cancelled_when_the_mod_is_off() {
+    // Off from the start: no dwell starts.
+    let mut state = with_rooms(&["!a:x"]);
+    let _task = state.update(Message::HoverEnter(RoomId::from("!a:x")));
+    assert!(state.hover.is_none());
+    let _task = state.update(Message::DwellTick(Instant::now() + Duration::from_secs(1)));
+    assert!(state.take_outbox().is_empty());
+
+    // Turned off while dwelling: the dwell is cancelled.
+    let mut state = preload_state();
+    let _task = state.update(Message::HoverEnter(RoomId::from("!a:x")));
+    let since = state.hover.as_ref().expect("a dwell runs").since;
+    state.set_preload_on_hover(false);
+    let _task = state.update(Message::DwellTick(due(since)));
+    assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn the_open_room_is_never_preloaded() {
+    // The room open in the room pane.
+    let mut state = preload_state();
+    state.set_open_room(Some(RoomId::from("!a:x")));
+    let _task = state.update(Message::HoverEnter(RoomId::from("!a:x")));
+    assert!(state.hover.is_none());
+    let _task = state.update(Message::DwellTick(Instant::now() + Duration::from_secs(1)));
+    assert!(state.take_outbox().is_empty());
+
+    // The selected room (about to be opened by a click) as well.
+    let mut state = preload_state();
+    let _task = state.update(Message::Open(RoomId::from("!a:x")));
+    let _task = state.update(Message::HoverEnter(RoomId::from("!a:x")));
+    assert!(state.hover.is_none());
+    let _task = state.update(Message::DwellTick(Instant::now() + Duration::from_secs(1)));
+    assert!(state.take_outbox().is_empty());
+}
+
 #[test]
 fn notification_entry_queues_set_room_notification_mode() {
     let mut state = with_rooms(&["!a:x"]);

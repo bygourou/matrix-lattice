@@ -7,7 +7,7 @@
 //! answers to the latest search count.
 
 use std::collections::HashSet;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::theme::fonts::text;
 use iced::alignment::Vertical;
@@ -19,7 +19,7 @@ use iced::{Element, Length, Subscription, Task, widget};
 use lattice_core::api::rooms::{
     DirectoryRoom, Membership, RoomSummary, RoomsCmd, RoomsEvt, SpaceSummary, UserHit,
 };
-use lattice_core::api::{Command, Event, MxcUri, RequestId, RoomId, UserId};
+use lattice_core::api::{Command, Event, MxcUri, RequestId, RoomId, TimelineCmd, UserId};
 
 use crate::screens::extras::streamer;
 use crate::t;
@@ -48,6 +48,20 @@ const MIN_SEARCH_CHARS: usize = 2;
 
 /// Side of the spinner shown on the row being opened, in logical pixels.
 const SPINNER_SIZE: f32 = 16.0;
+
+/// How long a result must stay highlighted before its room is preloaded (the
+/// PreloadOnHover mod).
+const PRELOAD_DWELL: Duration = Duration::from_millis(150);
+
+/// How often the dwell clock ticks while a highlighted room waits.
+const PRELOAD_TICK: Duration = Duration::from_millis(50);
+
+/// The highlighted room waiting out its preload dwell, and since when.
+#[derive(Debug, Clone)]
+struct Dwell {
+    room: RoomId,
+    since: Instant,
+}
 
 /// Stable ID of the search field, so the app can focus it (see [`State::focus_task`]).
 const FIELD_ID: &str = "w6-quick-switcher-field";
@@ -85,6 +99,12 @@ pub struct State {
     outbox: Vec<Command>,
     /// How the dialog ended, until the app takes it.
     outcome: Option<Outcome>,
+    /// Whether the PreloadOnHover mod is on (set by the app from the extras).
+    preload_on_hover: bool,
+    /// The room open behind the dialog, set by the app: it is never preloaded.
+    open_room: Option<RoomId>,
+    /// The highlighted room waiting out its preload dwell, if any.
+    dwell: Option<Dwell>,
 }
 
 /// The state of one search: which request is the latest, and whether its answer came.
@@ -160,6 +180,8 @@ pub enum Message {
     Escape,
     /// A frame of the spinner, while a room opens.
     Tick(Instant),
+    /// A tick of the preload dwell clock while a room stays highlighted.
+    DwellTick(Instant),
 }
 
 /// How the dialog ended; the app closes it on any outcome.
@@ -339,6 +361,7 @@ impl State {
                     pending.now = now;
                 }
             }
+            Message::DwellTick(now) => self.dwell_tick(now),
         }
         Task::none()
     }
@@ -420,11 +443,14 @@ impl State {
             return Subscription::none();
         }
         let keys = iced::event::listen_with(key_message);
+        let mut subs = vec![keys];
         if self.pending.is_some() {
-            Subscription::batch([keys, spinner::ticks().map(Message::Tick)])
-        } else {
-            keys
+            subs.push(spinner::ticks().map(Message::Tick));
         }
+        if self.dwell.is_some() {
+            subs.push(iced::time::every(PRELOAD_TICK).map(Message::DwellTick));
+        }
+        Subscription::batch(subs)
     }
 
     /// Clears everything the dialog holds for the current query and opening.
@@ -441,6 +467,72 @@ impl State {
         self.sections.clear();
         self.pending = None;
         self.failed = false;
+        self.dwell = None;
+    }
+
+    /// Sets whether the PreloadOnHover mod is on. Turning it off cancels a running dwell.
+    pub fn set_preload_on_hover(&mut self, on: bool) {
+        self.preload_on_hover = on;
+        if !on {
+            self.dwell = None;
+        }
+    }
+
+    /// Sets the room open behind the dialog: it is never preloaded.
+    pub fn set_open_room(&mut self, room: Option<RoomId>) {
+        self.open_room = room;
+        if self
+            .dwell
+            .as_ref()
+            .is_some_and(|dwell| Some(&dwell.room) == self.open_room.as_ref())
+        {
+            self.dwell = None;
+        }
+    }
+
+    /// The highlighted room to preload, if any: the mod is on, the highlighted result is
+    /// a joined room we have, and it is not the open room.
+    fn preloadable_room(&self) -> Option<RoomId> {
+        if !self.preload_on_hover || !self.open {
+            return None;
+        }
+        let Choice::Room(room) = self.highlighted()? else {
+            return None;
+        };
+        if self.open_room.as_ref() == Some(room) {
+            return None;
+        }
+        self.rooms
+            .iter()
+            .find(|candidate| &candidate.id == room)
+            .filter(|candidate| candidate.membership == Membership::Joined)
+            .map(|candidate| candidate.id.clone())
+    }
+
+    /// (Re)starts the preload dwell for the room highlighted now, if any.
+    fn arm_dwell(&mut self) {
+        self.dwell = self.preloadable_room().map(|room| Dwell {
+            room,
+            since: Instant::now(),
+        });
+    }
+
+    /// Advances the preload dwell to `now`: once the dwell has passed on the same
+    /// highlighted room, the preload is asked for once. Eligibility is checked again, so
+    /// a highlight or result change meanwhile is not preloaded by mistake.
+    fn dwell_tick(&mut self, now: Instant) {
+        let Some(dwell) = &self.dwell else {
+            return;
+        };
+        if now.saturating_duration_since(dwell.since) < PRELOAD_DWELL {
+            return;
+        }
+        let room = dwell.room.clone();
+        self.dwell = None;
+        if self.preloadable_room().as_ref() == Some(&room) {
+            self.outbox
+                .push(Command::Timeline(TimelineCmd::Preload { room }));
+        }
     }
 
     /// Ends the dialog with `outcome`, which the app takes with [`State::take_outcome`].
@@ -506,9 +598,11 @@ impl State {
         self.refresh();
     }
 
-    /// Recomputes the result groups from the room list, the query and the last answers.
+    /// Recomputes the result groups from the room list, the query and the last answers,
+    /// and restarts the preload dwell for the room highlighted in them.
     fn refresh(&mut self) {
         self.sections = self.compute_sections();
+        self.arm_dwell();
     }
 
     /// Moves the highlight one result down (`forward`) or up, wrapping around the ends.
@@ -525,6 +619,7 @@ impl State {
         };
         let chosen = self.rows().nth(next).map(|row| row.choice.clone());
         self.highlight = chosen;
+        self.arm_dwell();
     }
 
     /// Chooses a result. A room is opened at once; a person or a public room is opened when

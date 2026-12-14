@@ -9,7 +9,7 @@ use crate::theme::fonts::text;
 use chrono::TimeZone;
 use iced::alignment::Vertical;
 use iced::widget::button::{self, Status};
-use iced::widget::{button as button_widget, column, container, row};
+use iced::widget::{button as button_widget, column, container, mouse_area, row};
 use iced::{Background, Border, Element, Length};
 use lattice_core::api::rooms::{Membership, RoomSummary};
 
@@ -31,13 +31,16 @@ const ROW_HEIGHT: f32 = 44.0;
 
 /// Renders the row of `room`. `selected` gives it the selection background; `now_ms` is the
 /// clock the time is shown against; `threads_unread` says the room has unread threads (its dot).
-/// The whole row is a button that sends `on_press`.
+/// The whole row is a button that sends `on_press`. `on_enter` and `on_exit`, when both are
+/// given, report the pointer resting on the row (the PreloadOnHover dwell).
 pub fn view<'a, M: Clone + 'a>(
     room: &'a RoomSummary,
     selected: bool,
     now_ms: u64,
     threads_unread: bool,
     on_press: M,
+    on_enter: Option<M>,
+    on_exit: Option<M>,
 ) -> Element<'a, M> {
     let tokens = theme::active();
     let colors = &tokens.colors;
@@ -144,10 +147,14 @@ pub fn view<'a, M: Clone + 'a>(
         });
     let rest = selected_background.unwrap_or(colors.transparent);
     let boxed = motion::hover_bg(boxed, rest, hovered_background, radius);
-    container(boxed)
+    let row: Element<'a, M> = container(boxed)
         .padding([tokens.space.x1, tokens.space.x3])
         .width(Length::Fill)
-        .into()
+        .into();
+    match (on_enter, on_exit) {
+        (Some(enter), Some(exit)) => mouse_area(row).on_enter(enter).on_exit(exit).into(),
+        _ => row,
+    }
 }
 
 /// The time shown on a row whose last activity is at `timestamp`, seen at `now_ms`, in `zone`.
@@ -216,7 +223,7 @@ mod tests {
         let room = room_with_last(Some("See you at noon"));
         set_streamer_mode(true);
         {
-            let mut sim = iced_test::simulator(view(&room, false, 0, false, ()));
+            let mut sim = iced_test::simulator(view(&room, false, 0, false, (), None, None));
             assert!(sim.find("Design review").is_err(), "the name is hidden");
             assert!(
                 sim.find("See you at noon").is_err(),
@@ -226,7 +233,7 @@ mod tests {
             assert!(sim.find("Hidden").is_ok(), "the preview is masked");
         }
         set_streamer_mode(false);
-        let mut sim = iced_test::simulator(view(&room, false, 0, false, ()));
+        let mut sim = iced_test::simulator(view(&room, false, 0, false, (), None, None));
         assert!(sim.find("Design review").is_ok(), "the name is shown");
         assert!(sim.find("See you at noon").is_ok(), "the preview is shown");
     }
@@ -235,7 +242,7 @@ mod tests {
     fn room_list_row_shows_the_emoji_of_name_and_preview() {
         let mut room = room_with_last(Some("See you 🦀 at noon"));
         room.name = "Design 🎨 review".to_owned();
-        let mut sim = iced_test::simulator(view(&room, false, 0, false, ()));
+        let mut sim = iced_test::simulator(view(&room, false, 0, false, (), None, None));
         assert!(sim.find("Design 🎨 review").is_ok(), "the name is shown");
         assert!(
             sim.find("See you 🦀 at noon").is_ok(),

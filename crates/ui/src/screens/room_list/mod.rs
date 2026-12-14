@@ -17,16 +17,20 @@ mod header;
 mod row;
 mod space_picker;
 
+use std::time::{Duration, Instant};
+
 use crate::theme::fonts::text;
 use iced::alignment::{Horizontal, Vertical};
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{Row, column, container};
 use iced::{Element, Length, Point, Subscription, Task};
 use lattice_core::api::rooms::{
-    NotifyMode, RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd, SyncStatus,
-    UnreadThreadRoom,
+    Membership, NotifyMode, RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd,
+    SyncStatus, UnreadThreadRoom,
 };
-use lattice_core::api::{Area, Command, Event, ListDiff, RequestId, RoomId, RoomsEvt, SessionEvt};
+use lattice_core::api::{
+    Area, Command, Event, ListDiff, RequestId, RoomId, RoomsEvt, SessionEvt, TimelineCmd,
+};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, MenuItem, RoomListTarget, RoomTarget};
@@ -46,6 +50,20 @@ pub use header::chip;
 
 /// How many rows before the end of the list the viewport may be when more rooms are asked.
 const LOAD_MORE_MARGIN: usize = 20;
+
+/// How long the pointer must rest on a room row before the room is preloaded (the
+/// PreloadOnHover mod). Leaving the row earlier cancels.
+const PRELOAD_DWELL: Duration = Duration::from_millis(150);
+
+/// How often the dwell clock ticks while a row is hovered.
+const PRELOAD_TICK: Duration = Duration::from_millis(50);
+
+/// A row the pointer rests on, for the preload dwell: the room, and since when.
+#[derive(Debug, Clone)]
+struct Hover {
+    room: RoomId,
+    since: Instant,
+}
 
 /// The notification mode of the room whose context menu is open, asked when the menu opens.
 #[derive(Debug)]
@@ -97,6 +115,12 @@ pub struct State {
     unread_threads: Vec<UnreadThreadRoom>,
     /// The sync is running but the server has not answered yet: an empty list says "Syncing…".
     syncing: bool,
+    /// Whether the PreloadOnHover mod is on (set by the app from the extras).
+    preload_on_hover: bool,
+    /// The room open in the room pane, set by the app: it is never preloaded.
+    open_room: Option<RoomId>,
+    /// The row the pointer rests on, while its preload dwell runs.
+    hover: Option<Hover>,
 }
 
 impl Default for State {
@@ -122,6 +146,9 @@ impl Default for State {
             space_picker: None,
             unread_threads: Vec::new(),
             syncing: false,
+            preload_on_hover: false,
+            open_room: None,
+            hover: None,
         }
     }
 }
@@ -133,6 +160,12 @@ pub enum Message {
     List(virtual_list::Message),
     /// A row was clicked: selects its room.
     Open(RoomId),
+    /// The pointer entered a room row: its preload dwell starts.
+    HoverEnter(RoomId),
+    /// The pointer left a room row: its preload dwell is cancelled.
+    HoverExit(RoomId),
+    /// A tick of the dwell clock while a row is hovered.
+    DwellTick(Instant),
     /// Selects the row above the selected one (the first row when nothing is selected).
     SelectPrevious,
     /// Selects the row below the selected one (the first row when nothing is selected).
@@ -208,6 +241,27 @@ impl State {
         self.developer_mode = on;
     }
 
+    /// Sets whether the PreloadOnHover mod is on. Turning it off cancels a running dwell.
+    pub fn set_preload_on_hover(&mut self, on: bool) {
+        self.preload_on_hover = on;
+        if !on {
+            self.hover = None;
+        }
+    }
+
+    /// Sets the room open in the room pane: it is never preloaded, and a dwell resting on
+    /// it ends.
+    pub fn set_open_room(&mut self, room: Option<RoomId>) {
+        self.open_room = room;
+        if self
+            .hover
+            .as_ref()
+            .is_some_and(|hover| Some(&hover.room) == self.open_room.as_ref())
+        {
+            self.hover = None;
+        }
+    }
+
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
@@ -218,6 +272,20 @@ impl State {
             }
             Message::Open(room) => {
                 self.selected = Some(room);
+                Task::none()
+            }
+            Message::HoverEnter(room) => {
+                self.hover_enter(room);
+                Task::none()
+            }
+            Message::HoverExit(room) => {
+                if self.hover.as_ref().is_some_and(|hover| hover.room == room) {
+                    self.hover = None;
+                }
+                Task::none()
+            }
+            Message::DwellTick(now) => {
+                self.dwell_tick(now);
                 Task::none()
             }
             Message::SelectPrevious => self.move_selection(false),
@@ -349,6 +417,7 @@ impl State {
     /// [`init`]: State::init
     fn query_changed(&mut self) {
         self.selected = None;
+        self.hover = None;
         self.load_more_len = None;
         self.close_context_menu();
         self.outbox.push(Command::Rooms(RoomsCmd::SetRoomListQuery(
@@ -452,9 +521,56 @@ impl State {
         }
     }
 
-    /// Keyboard shortcuts of the list. The app subscribes to it while the shell is shown.
+    /// Starts the preload dwell of `room` when it may be preloaded: the mod is on, the room
+    /// is not the open (or selected, about to be open) one, and it is a joined room still in
+    /// the list. Otherwise no dwell runs.
+    fn hover_enter(&mut self, room: RoomId) {
+        self.hover = self.preloadable(&room).then(|| Hover {
+            room,
+            since: Instant::now(),
+        });
+    }
+
+    /// Whether `room` may be preloaded now (see [`State::hover_enter`]).
+    fn preloadable(&self, room: &RoomId) -> bool {
+        self.preload_on_hover
+            && self.open_room.as_ref() != Some(room)
+            && self.selected.as_ref() != Some(room)
+            && self.list.items().iter().any(|candidate| {
+                &candidate.id == room && candidate.membership == Membership::Joined
+            })
+    }
+
+    /// Advances the preload dwell to `now`: once the dwell has passed on the same row, the
+    /// preload is asked for once. Eligibility is checked again, so a room opened (or the
+    /// mod turned off) meanwhile is not preloaded.
+    fn dwell_tick(&mut self, now: Instant) {
+        let Some(hover) = &self.hover else {
+            return;
+        };
+        if now.saturating_duration_since(hover.since) < PRELOAD_DWELL {
+            return;
+        }
+        let room = hover.room.clone();
+        self.hover = None;
+        if self.preloadable(&room) {
+            self.outbox
+                .push(Command::Timeline(TimelineCmd::Preload { room }));
+        }
+    }
+
+    /// Keyboard shortcuts of the list, and the dwell clock while a row is hovered. The app
+    /// subscribes to it while the shell is shown.
     pub fn subscription(&self) -> Subscription<Message> {
-        iced::event::listen_with(shortcut)
+        let keys = iced::event::listen_with(shortcut);
+        if self.hover.is_some() {
+            Subscription::batch([
+                keys,
+                iced::time::every(PRELOAD_TICK).map(Message::DwellTick),
+            ])
+        } else {
+            keys
+        }
     }
 
     /// Applies one diff of the room list stream. A reset or a clear starts the list again, so
@@ -463,6 +579,7 @@ impl State {
     pub fn on_diff(&mut self, diff: ListDiff<RoomSummary>) -> Task<Message> {
         if matches!(diff, ListDiff::Reset(_) | ListDiff::Clear) {
             self.load_more_len = None;
+            self.hover = None;
             self.close_context_menu();
         }
         self.list.apply_diff_task(diff).map(Message::List)
@@ -633,6 +750,8 @@ impl State {
                     now,
                     threads_unread,
                     on_press,
+                    Some(Message::HoverEnter(room.id.clone())),
+                    Some(Message::HoverExit(room.id.clone())),
                 )
                 .map(app::Message::RoomList);
                 if !context_menu::offers_menu(room) {
