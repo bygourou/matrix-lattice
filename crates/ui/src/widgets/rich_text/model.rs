@@ -84,6 +84,8 @@ pub enum PillKind {
     User,
     Room,
     Event,
+    /// `@room` in the text of a message that mentions the room. It points at no target.
+    RoomMention,
 }
 
 /// The character style of a run. Nested tags add their style to the run inside them.

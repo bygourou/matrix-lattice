@@ -14,6 +14,7 @@ fn text_row() -> TimelineItem {
         "@alice:lattice.test",
         None,
         TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "Hello there".to_owned(),
             formatted_html: None,
             kind: MessageKind::Text,

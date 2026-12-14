@@ -625,6 +625,7 @@ mod tests {
             "@alice:x",
             None,
             TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: body.to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Text,

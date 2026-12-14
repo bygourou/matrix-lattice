@@ -27,6 +27,7 @@ use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::avatar::Avatar;
 use crate::widgets::button;
+use crate::widgets::ellipsis::ellipsis;
 
 /// Most users a membership summary shows an avatar of.
 const AVATARS: usize = 5;
@@ -549,9 +550,12 @@ pub fn header<'a>(
                 .align_y(Vertical::Center),
         );
     }
+    // One line, cut with an ellipsis when long: the Expand button is laid out first and keeps its
+    // place at the end of the row, whatever the names hold.
     line = line
         .push(
-            crate::theme::fonts::text(text(run, names))
+            ellipsis(text(run, names))
+                .font(crate::theme::fonts::text_font())
                 .size(tokens.font.size_body_sm)
                 .color(tokens.colors.text_secondary),
         )
@@ -950,6 +954,38 @@ mod tests {
         assert_eq!(
             summary_of(&items),
             format!("2 membership changes: {cut} and @c:x joined")
+        );
+    }
+
+    /// A 200-character name is cut to 40 characters, but the summary line must still be one line
+    /// and the Expand button must keep its place inside the 400 px column.
+    #[test]
+    fn a_long_summary_keeps_expand_visible_on_one_line() {
+        let long = "x".repeat(200);
+        let items = vec![named_join("@b:x", &long), joined("@c:x")];
+        let groups = Groups::new(&items);
+        let run = groups.runs().first().expect("the two joins are a run");
+        let tokens = Tokens::light();
+        let names = HashMap::new();
+        let tile: Element<'_, app::Message> = container(header(run, false, &names, &tokens))
+            .width(iced::Length::Fixed(400.0))
+            .into();
+        let mut sim = iced_test::simulator(tile);
+        let summary = summary_of(&items);
+        let line = sim
+            .find(summary.as_str())
+            .expect("the summary is shown")
+            .bounds();
+        let expand = sim.find("Expand").expect("the toggle is shown").bounds();
+        assert!(
+            expand.x + expand.width <= 400.5,
+            "Expand runs to {} px, past the 400 px column",
+            expand.x + expand.width
+        );
+        assert!(
+            line.height < tokens.font.size_body_sm * 2.0,
+            "the summary wraps: {} px tall",
+            line.height
         );
     }
 }

@@ -22,17 +22,42 @@ use super::message;
 use super::state;
 use crate::theme::Tokens;
 use crate::widgets::rich_text::emoji;
-use crate::widgets::rich_text::{Doc, Look, Target, may_hold_url, parse, rich_text_with_look};
+use crate::widgets::rich_text::{
+    Doc, Look, Target, has_room_mention, may_hold_url, parse_mentions, rich_text_with_look,
+};
+
+/// What a message is parsed from: its HTML, and whether its `@room` is a mention. Two sources with
+/// the same HTML are two documents when only the mention differs (an edit can change it alone).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source<'a> {
+    pub html: Cow<'a, str>,
+    pub room_mention: bool,
+}
+
+impl Source<'_> {
+    /// The same source with its own copy of the HTML, as the cache keeps it.
+    pub fn into_owned(self) -> Source<'static> {
+        Source {
+            html: Cow::Owned(self.html.into_owned()),
+            room_mention: self.room_mention,
+        }
+    }
+}
+
+/// Whether `seen`, a source kept by the cache, is the current `source` of a message.
+fn is_current(seen: &Source<'_>, source: Option<&Source<'_>>) -> bool {
+    source.is_some_and(|source| source == seen)
+}
 
 /// The parsed documents of the messages, the spoilers the user revealed, and the parses in
 /// progress.
 #[derive(Debug, Default)]
 pub struct Cache {
     /// The source each document was parsed from, and the document.
-    docs: HashMap<TimelineItemId, (String, Arc<Doc>)>,
+    docs: HashMap<TimelineItemId, (Source<'static>, Arc<Doc>)>,
     /// The source each parse in progress is for. An answer is kept only when it still matches
     /// the source the message has.
-    pending: HashMap<TimelineItemId, String>,
+    pending: HashMap<TimelineItemId, Source<'static>>,
     /// Spoilers the user revealed, by message and spoiler id.
     revealed: HashMap<TimelineItemId, HashSet<u32>>,
     /// Code blocks the user toggled away from their starting state, by message and block id.
@@ -78,11 +103,11 @@ impl Cache {
                 && self
                     .docs
                     .get(&item.id)
-                    .is_some_and(|(seen, _)| source.as_deref() != Some(seen.as_str()));
+                    .is_some_and(|(seen, _)| !is_current(seen, source.as_ref()));
             if stale {
                 self.docs.remove(&item.id);
             }
-            let Some(html) = source else {
+            let Some(source) = source else {
                 if !self.pending.is_empty() {
                     self.pending.remove(&item.id);
                 }
@@ -95,36 +120,36 @@ impl Cache {
             if self
                 .pending
                 .get(&item.id)
-                .is_some_and(|seen| seen.as_str() == &*html)
+                .is_some_and(|seen| is_current(seen, Some(&source)))
             {
                 continue;
             }
-            let html = html.into_owned();
-            self.pending.insert(item.id.clone(), html.clone());
+            let answer = source.clone().into_owned();
+            self.pending.insert(item.id.clone(), answer.clone());
             let id = item.id.clone();
-            let answer = html.clone();
-            tasks.push(
-                Task::future(parse_off_thread(html)).then(move |doc| match doc {
+            let (html, room_mention) = (source.html.into_owned(), source.room_mention);
+            tasks.push(Task::future(parse_off_thread(html, room_mention)).then(
+                move |doc| match doc {
                     Some(doc) => Task::done(Message::Parsed {
                         id: id.clone(),
-                        html: answer.clone(),
+                        source: answer.clone(),
                         doc,
                     }),
                     // The parse failed or was cancelled: the answer is dropped.
                     None => Task::none(),
-                }),
-            );
+                },
+            ));
         }
         Task::batch(tasks)
     }
 
-    /// Stores the parse of `html` for message `id`, unless the message has another source now.
-    pub fn parsed(&mut self, id: TimelineItemId, html: String, doc: Arc<Doc>) {
-        if self.pending.get(&id) != Some(&html) {
+    /// Stores the parse of `source` for message `id`, unless the message has another source now.
+    pub fn parsed(&mut self, id: TimelineItemId, source: Source<'static>, doc: Arc<Doc>) {
+        if self.pending.get(&id) != Some(&source) {
             return;
         }
         self.pending.remove(&id);
-        self.docs.insert(id, (html, doc));
+        self.docs.insert(id, (source, doc));
     }
 
     /// The document of message `id`. It is the parse of the message's current source: `sync`
@@ -159,44 +184,48 @@ impl Cache {
     }
 }
 
-/// Parses `source` on a blocking thread. `None` when the thread did not finish.
-async fn parse_off_thread(source: String) -> Option<Arc<Doc>> {
-    tokio::task::spawn_blocking(move || Arc::new(parse(&source)))
+/// Parses `html` on a blocking thread. `None` when the thread did not finish.
+async fn parse_off_thread(html: String, room_mention: bool) -> Option<Arc<Doc>> {
+    tokio::task::spawn_blocking(move || Arc::new(parse_mentions(&html, room_mention)))
         .await
         .ok()
 }
 
 /// The HTML a row is parsed from, and keyed by: the formatted body of a text, notice or emote,
-/// or its escaped plain body when that holds a URL. An emote is `* name ` and its body. `None`
-/// for the other rows, and for a plain body without a URL: it is drawn as it is.
-pub fn source(item: &TimelineItem) -> Option<Cow<'_, str>> {
+/// or its escaped plain body when that holds a URL or a whole-word `@room` mention. An emote is
+/// `* name ` and its body. `None` for the other rows, and for a plain body with neither: it is
+/// drawn as it is.
+pub fn source(item: &TimelineItem) -> Option<Source<'_>> {
     let TimelineItemKind::Event(event) = &item.kind else {
         return None;
     };
     let TimelineContent::Message(message) = &event.content else {
         return None;
     };
-    match &message.kind {
+    let room_mention = message.mentions_room;
+    let html = match &message.kind {
         MessageKind::Text | MessageKind::Notice => match &message.formatted_html {
-            Some(html) => Some(Cow::Borrowed(html.as_str())),
-            None => plain_html(&message.body).map(Cow::Owned),
+            Some(html) => Cow::Borrowed(html.as_str()),
+            None => Cow::Owned(plain_html(&message.body, room_mention)?),
         },
         MessageKind::Emote => {
             let body = match &message.formatted_html {
                 Some(html) => html.clone(),
-                None => plain_html(&message.body)?,
+                None => plain_html(&message.body, room_mention)?,
             };
             let name = escape(&state::name(event, &event.sender));
-            Some(Cow::Owned(format!("* {name} {body}")))
+            Cow::Owned(format!("* {name} {body}"))
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(Source { html, room_mention })
 }
 
-/// The escaped plain body, with its line breaks as `br` and its spaces kept, when it holds a URL.
-/// `None` otherwise.
-fn plain_html(body: &str) -> Option<String> {
-    has_url(body).then(|| {
+/// The escaped plain body, with its line breaks as `br` and its spaces kept, when it holds a URL
+/// or, for a message that mentions the room, a whole-word `@room`. `None` otherwise.
+fn plain_html(body: &str, room_mention: bool) -> Option<String> {
+    let mention = room_mention && has_room_mention(body);
+    (mention || has_url(body)).then(|| {
         body.split('\n')
             .map(plain_line)
             .collect::<Vec<_>>()
@@ -318,6 +347,20 @@ mod tests {
 
     use super::super::testing::item_with_id;
     use super::*;
+    use crate::widgets::rich_text::parse;
+
+    /// The HTML a row is parsed from, for the tests that check its text.
+    fn source_html(item: &TimelineItem) -> Option<String> {
+        source(item).map(|source| source.html.into_owned())
+    }
+
+    /// The source of a formatted body with no mention, as the cache keeps it.
+    fn html_source(html: &str) -> Source<'static> {
+        Source {
+            html: Cow::Owned(html.to_owned()),
+            room_mention: false,
+        }
+    }
 
     fn html_item(id: &str, html: &str) -> TimelineItem {
         item_with_id(
@@ -325,6 +368,7 @@ mod tests {
             "@alice:x",
             None,
             TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: "plain".to_owned(),
                 formatted_html: Some(html.to_owned()),
                 kind: MessageKind::Text,
@@ -338,6 +382,7 @@ mod tests {
             "@alice:x",
             Some("Alice"),
             TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: body.to_owned(),
                 formatted_html: html.map(str::to_owned),
                 kind,
@@ -354,14 +399,14 @@ mod tests {
         // The message was edited while the parse ran: the old answer is not kept.
         cache.parsed(
             id.clone(),
-            "<b>old</b>".to_owned(),
+            html_source("<b>old</b>"),
             Arc::new(parse("<b>old</b>")),
         );
         assert!(cache.doc(&id).is_none());
         // The answer of the current body is kept.
         cache.parsed(
             id.clone(),
-            "<b>new</b>".to_owned(),
+            html_source("<b>new</b>"),
             Arc::new(parse("<b>new</b>")),
         );
         assert!(cache.doc(&id).is_some());
@@ -395,7 +440,7 @@ mod tests {
         let _ = cache.sync(&[html_item("m", "<b>old</b>")]);
         cache.parsed(
             id.clone(),
-            "<b>old</b>".to_owned(),
+            html_source("<b>old</b>"),
             Arc::new(parse("<b>old</b>")),
         );
         assert!(cache.doc(&id).is_some());
@@ -403,7 +448,7 @@ mod tests {
         let _ = cache.sync(&[html_item("m", "<b>new</b>")]);
         assert!(cache.doc(&id).is_none());
         assert_eq!(
-            cache.pending.get(&id).map(String::as_str),
+            cache.pending.get(&id).map(|seen| seen.html.as_ref()),
             Some("<b>new</b>")
         );
     }
@@ -415,7 +460,7 @@ mod tests {
         let _ = cache.sync(&[html_item("m", "<b>old</b>")]);
         cache.parsed(
             id.clone(),
-            "<b>old</b>".to_owned(),
+            html_source("<b>old</b>"),
             Arc::new(parse("<b>old</b>")),
         );
         // The body changed: the old doc is dropped and a parse of the new body is started.
@@ -424,7 +469,7 @@ mod tests {
         // and the old body is parsed again since its doc was dropped.
         let _ = cache.sync(&[html_item("m", "<b>old</b>")]);
         assert_eq!(
-            cache.pending.get(&id).map(String::as_str),
+            cache.pending.get(&id).map(|seen| seen.html.as_ref()),
             Some("<b>old</b>")
         );
         assert!(cache.doc(&id).is_none());
@@ -458,10 +503,59 @@ mod tests {
     #[test]
     fn plain_body_with_url_is_parsed() {
         let item = message_item("m", MessageKind::Text, "see https://x.org", None);
-        assert_eq!(source(&item).as_deref(), Some("see https://x.org"));
+        assert_eq!(source_html(&item).as_deref(), Some("see https://x.org"));
         let mut cache = Cache::default();
         let _ = cache.sync(&[item]);
         assert!(cache.pending.contains_key(&TimelineItemId("m".to_owned())));
+    }
+
+    fn mention_item(id: &str, body: &str, html: Option<&str>, room: bool) -> TimelineItem {
+        item_with_id(
+            id,
+            "@alice:x",
+            Some("Alice"),
+            TimelineContent::Message(MessageContent {
+                mentions_room: room,
+                body: body.to_owned(),
+                formatted_html: html.map(str::to_owned),
+                kind: MessageKind::Text,
+            }),
+        )
+    }
+
+    #[test]
+    fn a_room_mention_is_parsed_even_without_a_url() {
+        let mentioned = mention_item("m", "hi @room", None, true);
+        assert!(source(&mentioned).is_some_and(|source| source.room_mention));
+        let plain = mention_item("n", "hi @room", None, false);
+        assert!(source(&plain).is_none());
+        // An `@room` inside a word is no mention: the flag alone does not parse the body.
+        for body in ["hi @roomie", "mail x@room"] {
+            let inside_a_word = mention_item("o", body, None, true);
+            assert!(source(&inside_a_word).is_none(), "{body}");
+        }
+    }
+
+    #[test]
+    fn an_edit_that_only_changes_the_mention_reparses() {
+        let mut cache = Cache::default();
+        let id = TimelineItemId("m".to_owned());
+        let plain = mention_item("m", "hi @room", Some("<p>hi @room</p>"), false);
+        let _ = cache.sync(std::slice::from_ref(&plain));
+        let answer = source(&plain).map(Source::into_owned);
+        if let Some(answer) = answer {
+            cache.parsed(
+                id.clone(),
+                answer,
+                Arc::new(parse_mentions("<p>hi @room</p>", false)),
+            );
+        }
+        assert!(cache.doc(&id).is_some());
+        // Same HTML, now a mention: the doc without the pill is dropped and parsed again.
+        let mention = mention_item("m", "hi @room", Some("<p>hi @room</p>"), true);
+        let _ = cache.sync(std::slice::from_ref(&mention));
+        assert!(cache.doc(&id).is_none());
+        assert!(cache.pending.get(&id).is_some_and(|seen| seen.room_mention));
     }
 
     #[test]
@@ -477,11 +571,14 @@ mod tests {
     fn emote_source_has_sender_prefix() {
         let plain = message_item("e", MessageKind::Emote, "waves https://x.org", None);
         assert_eq!(
-            source(&plain).as_deref(),
+            source_html(&plain).as_deref(),
             Some("* Alice waves https://x.org")
         );
         let formatted = message_item("f", MessageKind::Emote, "waves", Some("<b>waves</b>"));
-        assert_eq!(source(&formatted).as_deref(), Some("* Alice <b>waves</b>"));
+        assert_eq!(
+            source_html(&formatted).as_deref(),
+            Some("* Alice <b>waves</b>")
+        );
         let no_link = message_item("n", MessageKind::Emote, "waves", None);
         assert_eq!(source(&no_link), None);
     }
@@ -494,13 +591,14 @@ mod tests {
             "@bob:x",
             Some("Bob https://b.org"),
             TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: "waves https://x.org".to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Emote,
             }),
         );
         assert_eq!(
-            source(&item).as_deref(),
+            source_html(&item).as_deref(),
             Some("* Bob https://b.org waves https://x.org")
         );
     }
@@ -510,7 +608,7 @@ mod tests {
     fn plain_body_keeps_spaces() {
         let item = message_item("m", MessageKind::Text, "a  b\n   c https://x", None);
         assert_eq!(
-            source(&item).as_deref(),
+            source_html(&item).as_deref(),
             Some("a &nbsp;b<br>&nbsp;&nbsp;&nbsp;c https://x")
         );
     }
@@ -524,7 +622,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            source(&item).as_deref(),
+            source_html(&item).as_deref(),
             Some("&lt;b&gt;x&lt;/b&gt; &amp; &quot;y&quot; &#39;z&#39;<br>https://a.org")
         );
     }

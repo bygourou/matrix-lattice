@@ -142,6 +142,7 @@ fn image_item(id: &str) -> TimelineItem {
         // Own, as the live picture is: its menu then has Edit and Remove too, and runs longer.
         event.is_own = true;
         event.content = TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: "photo.png".to_owned(),
             formatted_html: None,
             kind: MessageKind::Image(ImageInfo {

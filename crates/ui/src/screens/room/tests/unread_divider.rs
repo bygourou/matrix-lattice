@@ -14,6 +14,7 @@ fn body_item(id: &str, body: &str, own: bool) -> TimelineItem {
     let mut item = message_item(id);
     if let TimelineItemKind::Event(event) = &mut item.kind {
         event.content = TimelineContent::Message(MessageContent {
+            mentions_room: false,
             body: body.to_owned(),
             formatted_html: None,
             kind: MessageKind::Text,

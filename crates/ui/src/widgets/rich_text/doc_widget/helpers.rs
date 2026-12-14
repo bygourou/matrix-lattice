@@ -218,7 +218,8 @@ pub(super) fn attr_of(t: &Tokens, row: &Row, run: &Run) -> Attr {
             background: Some(t.colors.bg_accent_subtle),
             underline: false,
             strike: false,
-            target: Some(Target::Href(href.clone())),
+            // A room mention has no link to open.
+            target: (!href.is_empty()).then(|| Target::Href(href.clone())),
         },
         Role::Toggle { id, .. } => Attr {
             font: font_of(t, &Style::default(), false),

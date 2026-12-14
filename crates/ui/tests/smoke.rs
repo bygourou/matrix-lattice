@@ -146,6 +146,7 @@ fn message_item(id: &str, body: &str) -> TimelineItem {
             timestamp_ms: 0,
             is_own: false,
             content: TimelineContent::Message(MessageContent {
+                mentions_room: false,
                 body: body.to_owned(),
                 formatted_html: None,
                 kind: MessageKind::Text,

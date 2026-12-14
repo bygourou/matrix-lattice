@@ -289,6 +289,26 @@ fn a_pill_has_no_avatar_when_the_switch_is_off() {
     );
 }
 
+#[test]
+fn a_room_mention_pill_has_no_avatar_and_no_href() {
+    // A room mention points at no target: even with the avatar switch on it is one run, copying
+    // its label, carrying an empty href the doc widget draws without a click target.
+    let block = Block::Paragraph(vec![Inline::Pill {
+        kind: super::super::model::PillKind::RoomMention,
+        label: "@room".to_owned(),
+        href: String::new(),
+    }]);
+    let flow = flatten(&doc(vec![block]), &hide_all);
+    assert_eq!(flow.rows[0].runs.len(), 1);
+    assert_eq!(flow.rows[0].runs[0].text, " @room ");
+    assert!(
+        matches!(&flow.rows[0].runs[0].role, Role::Pill(href) if href.is_empty()),
+        "{:?}",
+        flow.rows[0].runs[0].role
+    );
+    assert_eq!(copy_text(&flow.lines[0]), "@room");
+}
+
 /// A code block of `lines` lines, after a paragraph.
 fn long_block(lines: usize) -> Doc {
     let text = (1..=lines)

@@ -138,6 +138,37 @@ fn pill_pieces(look: Look) -> Vec<Piece> {
 }
 
 #[test]
+fn a_room_mention_pill_is_drawn_as_a_chip_without_a_target() {
+    // The `@room` of a message that mentions the room: the accent-subtle chip of every pill,
+    // and no link under it to open.
+    let pill = Block::Paragraph(vec![Inline::Pill {
+        kind: super::super::model::PillKind::RoomMention,
+        label: "@room".to_owned(),
+        href: String::new(),
+    }]);
+    let flow = flatten_look(
+        &Doc::new(vec![pill], 0),
+        &|_| false,
+        &|_| false,
+        &|_| false,
+        Look::default(),
+    );
+    let (_, pieces) = spans_of(
+        &Tokens::default(),
+        &flow.rows[0],
+        &[],
+        14.0,
+        &BTreeMap::new(),
+    );
+    assert_eq!(pieces.len(), 1, "no avatar placeholder before the chip");
+    assert!(pieces[0].target.is_none(), "{:?}", pieces[0].target);
+    assert_eq!(
+        pieces[0].background,
+        Some(Tokens::default().colors.bg_accent_subtle)
+    );
+}
+
+#[test]
 fn a_pill_avatar_is_a_badge_over_its_placeholder_when_the_switch_is_on() {
     let pieces = pill_pieces(Look::default());
     let badge = pieces[0].badge.as_ref().expect("the avatar of the pill");

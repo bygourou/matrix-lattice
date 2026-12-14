@@ -100,6 +100,7 @@ fn base(key: EventKey, sender: &str, content: TimelineContent, own: bool) -> Eve
 
 fn text(body: &str) -> TimelineContent {
     TimelineContent::Message(MessageContent {
+        mentions_room: false,
         body: body.to_owned(),
         formatted_html: None,
         kind: MessageKind::Text,
