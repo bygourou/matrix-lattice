@@ -106,6 +106,96 @@ pub fn test_config(dir: &Path) -> CoreConfig {
     }
 }
 
+/// A staged classic `/sync` server for tests: `/versions` without the
+/// simplified sliding sync feature, so sync detection picks the classic
+/// backend, and `/sync` answering `bodies[stage]` (the last body repeats)
+/// with a fresh `next_batch` per hit. A small response delay keeps the
+/// classic sync loop from spinning hot against the mock.
+#[cfg(test)]
+pub(crate) mod classic_sync {
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use matrix_sdk::Client;
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use serde_json::Value;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    /// The staged server; see the module doc.
+    pub(crate) struct ClassicSync {
+        server: MatrixMockServer,
+        stage: Arc<AtomicUsize>,
+        bodies: Arc<Mutex<Vec<Value>>>,
+    }
+
+    impl ClassicSync {
+        /// A server answering `bodies[0]` first; `bodies` must not be empty.
+        pub(crate) async fn new(bodies: Vec<Value>) -> Self {
+            let server = MatrixMockServer::new().await;
+            // No `with_simplified_sliding_sync`: detection must pick classic.
+            server.mock_versions().ok().mount().await;
+            let stage = Arc::new(AtomicUsize::new(0));
+            let hits = Arc::new(AtomicU64::new(0));
+            let bodies = Arc::new(Mutex::new(bodies));
+            let answer_stage = Arc::clone(&stage);
+            let answer_hits = Arc::clone(&hits);
+            let answer_bodies = Arc::clone(&bodies);
+            Mock::given(method("GET"))
+                .and(path("/_matrix/client/v3/sync"))
+                .respond_with(move |_: &wiremock::Request| {
+                    let index = answer_stage.load(Ordering::SeqCst);
+                    let mut body = {
+                        let bodies = answer_bodies.lock().unwrap();
+                        bodies
+                            .get(index)
+                            .or_else(|| bodies.last())
+                            .cloned()
+                            .unwrap_or_else(|| serde_json::json!({}))
+                    };
+                    let next = answer_hits.fetch_add(1, Ordering::SeqCst) + 1;
+                    body["next_batch"] = Value::String(format!("tok-{next}"));
+                    ResponseTemplate::new(200)
+                        .set_delay(Duration::from_millis(20))
+                        .set_body_json(body)
+                })
+                .mount(server.server())
+                .await;
+            Self {
+                server,
+                stage,
+                bodies,
+            }
+        }
+
+        /// The mock server, for building a custom client on it.
+        pub(crate) fn server(&self) -> &MatrixMockServer {
+            &self.server
+        }
+
+        /// A logged-in client of the mock server.
+        pub(crate) async fn client(&self) -> Client {
+            self.server.client_builder().build().await
+        }
+
+        /// Answers the syncs from the `stage`-th body on.
+        pub(crate) fn advance(&self, stage: usize) {
+            self.stage.store(stage, Ordering::SeqCst);
+        }
+
+        /// Replaces the body answered at `stage`, e.g. to stamp a message
+        /// with the current time just before advancing to that stage.
+        pub(crate) fn set_body(&self, stage: usize, body: Value) {
+            let mut bodies = self.bodies.lock().unwrap();
+            if stage >= bodies.len() {
+                bodies.resize_with(stage + 1, || Value::Null);
+            }
+            bodies[stage] = body;
+        }
+    }
+}
+
 /// Waits for the first event matching `pred` and skips the others, for at most `timeout`.
 /// `None` on timeout or once the broadcast is closed. Use this instead of sleeps.
 pub async fn await_event(
