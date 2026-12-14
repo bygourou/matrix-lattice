@@ -285,3 +285,125 @@ async fn synced_resets_on_client_change_without_logout() {
     assert!(!Arc::ptr_eq(&before, &after));
     assert!(*handler.state.synced.borrow());
 }
+
+/// The query pairs of every recorded classic `/sync` request, in arrival order.
+type RecordedQueries = Arc<std::sync::Mutex<Vec<Vec<(String, String)>>>>;
+
+/// Records the query of every classic `/sync` request and answers with an empty
+/// sync after `delay`.
+struct ClassicSyncAnswer {
+    queries: RecordedQueries,
+    next_batch: Arc<std::sync::atomic::AtomicU64>,
+    delay: Duration,
+}
+
+impl wiremock::Respond for ClassicSyncAnswer {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        self.queries.lock().unwrap().push(
+            request
+                .url
+                .query_pairs()
+                .map(|(key, value)| (key.into_owned(), value.into_owned()))
+                .collect(),
+        );
+        let next = self
+            .next_batch
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let mut template = ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "next_batch": format!("tok-{next}"),
+        }));
+        if !self.delay.is_zero() {
+            template = template.set_delay(self.delay);
+        }
+        template
+    }
+}
+
+/// A client on a mock server without sliding sync: `/versions` answers plainly
+/// and `/sync` is answered by the recorder. The server must stay alive as long
+/// as the client is used. Returns the recorded queries alongside.
+async fn classic_sync_client(delay: Duration) -> (MatrixMockServer, Client, RecordedQueries) {
+    let server = MatrixMockServer::new().await;
+    server.mock_versions().ok().mount().await;
+    let queries = Arc::new(std::sync::Mutex::new(Vec::new()));
+    Mock::given(method("GET"))
+        .and(path_regex(r"/_matrix/client/v3/sync$"))
+        .respond_with(ClassicSyncAnswer {
+            queries: Arc::clone(&queries),
+            next_batch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            delay,
+        })
+        .mount(server.server())
+        .await;
+    let client = server.client_builder().build().await;
+    (server, client, queries)
+}
+
+#[tokio::test]
+async fn classic_client_publishes_connecting_then_running() {
+    let (_server, client, _queries) = classic_sync_client(Duration::from_secs(1)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (events, mut rx) = broadcast::channel(64);
+    let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+    ctx.set_client(Some(client));
+    let state = RoomsState::default();
+    let connecting = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Connecting));
+    let running = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Running));
+    let idle = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Idle));
+
+    start(&state, &ctx).await;
+
+    let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == connecting).await;
+    assert_eq!(got, Some(connecting));
+    let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == running).await;
+    assert_eq!(got, Some(running));
+
+    let backend = state.sync.borrow().clone().expect("installed backend");
+    assert_eq!(backend.mode(), SyncMode::Classic);
+    assert!(*state.synced.borrow());
+
+    stop(&state, &ctx).await;
+
+    let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == idle).await;
+    assert_eq!(got, Some(idle));
+    assert!(state.sync.borrow().is_none());
+}
+
+#[tokio::test]
+async fn switch_to_classic_first_request_carries_no_since() {
+    let (_server, client, queries) = classic_sync_client(Duration::ZERO).await;
+    client
+        .state_store()
+        .set_custom_value(b"lattice.sync_mode", b"sliding".to_vec())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (events, mut rx) = broadcast::channel(64);
+    let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+    ctx.set_client(Some(client));
+    let state = RoomsState::default();
+    let running = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Running));
+    let idle = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Idle));
+
+    start(&state, &ctx).await;
+
+    let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == running).await;
+    assert_eq!(got, Some(running));
+
+    stop(&state, &ctx).await;
+    let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == idle).await;
+    assert_eq!(got, Some(idle));
+
+    let queries = queries.lock().unwrap().clone();
+    let first = queries.first().expect("a classic /sync request");
+    assert!(
+        first.iter().all(|(key, _)| key != "since"),
+        "first hit must carry no since: {first:?}"
+    );
+    let timeout = first
+        .iter()
+        .find(|(key, _)| key == "timeout")
+        .map(|(_, value)| value.as_str());
+    assert_eq!(timeout, Some("300000"));
+}
