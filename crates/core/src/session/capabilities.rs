@@ -5,7 +5,10 @@
 //! The compatibility mode itself stays invisible: the UI hides the entries of the
 //! features a server cannot provide (QR linking without MSC4108, group calls without a
 //! LiveKit focus) instead of showing dead buttons. A feature that could not be read
-//! counts as supported, so a transient failure hides nothing.
+//! counts as supported, so a transient failure hides nothing — with one exception: the
+//! authorization server metadata. Its absence is definitive (`oidc` and `qr_login`
+//! false), exactly as `ServerInfo::oidc_issuer` already read it: a server without OAuth
+//! discovery offers neither, and a QR flow that still fails says so in place.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -25,8 +28,8 @@ const SLIDING_SYNC_FEATURE: &str = "org.matrix.simplified_msc3575";
 const THREAD_SUBSCRIPTIONS_FEATURE: &str = "org.matrix.msc4306";
 /// The unstable feature that says delayed events are offered (MSC4140).
 const DELAYED_EVENTS_FEATURE: &str = "org.matrix.msc4140";
-/// Ceiling of the RTC transport discovery, as in `calls::focus`.
-const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(8);
+/// Ceiling of each probe request (versions, metadata, RTC discovery), as in `calls::focus`.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 /// Key of the probe task in [`CoreCtx::replace_task`].
 const TASK_KEY: &str = "session.capabilities";
 
@@ -56,29 +59,36 @@ pub(super) fn from_parts(
 
 /// Probes `client`'s server. `None` when even `/versions` could not be read: the UI then
 /// keeps assuming support instead of being told a guess. The other probes never fail the
-/// probe: a metadata or discovery failure reads as "not offered" (OIDC, QR) or "unknown"
-/// (the LiveKit focus, which the well-known may still grow later).
+/// probe: a metadata failure reads as "not offered" (OIDC, QR — see the module doc), a
+/// discovery failure or timeout as "unknown" (the LiveKit focus).
 pub(super) async fn probe(client: &Client) -> Option<ServerCapabilities> {
-    let supported = match client.supported_versions().await {
-        Ok(supported) => supported,
-        Err(err) => {
+    let supported = match tokio::time::timeout(PROBE_TIMEOUT, client.supported_versions()).await {
+        Ok(Ok(supported)) => supported,
+        Ok(Err(err)) => {
             tracing::debug!(error = %err, "server capabilities: /versions unreadable");
             return None;
         }
+        Err(_) => {
+            tracing::debug!("server capabilities: /versions timed out");
+            return None;
+        }
     };
-    let (oidc, device_authorization_grant) = match client.oauth().server_metadata().await {
-        Ok(metadata) => (true, metadata.device_authorization_endpoint.is_some()),
-        Err(_) => (false, false),
-    };
+    let (oidc, device_authorization_grant) =
+        match tokio::time::timeout(PROBE_TIMEOUT, client.oauth().server_metadata()).await {
+            Ok(Ok(metadata)) => (true, metadata.device_authorization_endpoint.is_some()),
+            Ok(Err(_)) | Err(_) => (false, false),
+        };
+    // `discover_rtc_transports` answers `None` when neither source could answer (the
+    // well-known fetch failed, swallowed by the SDK): unknown, not "no focus". Only a
+    // present list without a LiveKit transport is a definitive absence.
     let livekit_focus =
-        match tokio::time::timeout(DISCOVERY_TIMEOUT, client.discover_rtc_transports()).await {
-            Ok(Ok(transports)) => Some(
+        match tokio::time::timeout(PROBE_TIMEOUT, client.discover_rtc_transports()).await {
+            Ok(Ok(Some(transports))) => Some(
                 transports
-                    .as_deref()
-                    .unwrap_or(&[])
                     .iter()
                     .any(|transport| matches!(transport, RtcTransport::LiveKit(_))),
             ),
+            Ok(Ok(None)) => None,
             Ok(Err(err)) => {
                 tracing::debug!(error = %err, "server capabilities: RTC discovery failed");
                 None
@@ -104,6 +114,7 @@ pub(super) async fn probe(client: &Client) -> Option<ServerCapabilities> {
 pub(super) fn announce(ctx: &CoreCtx, client: &Client) {
     let user = client.user_id().map(|user| user.to_string());
     let device = client.device_id().map(|device| device.to_string());
+    let homeserver = client.homeserver().to_string();
     let (spawn_ctx, spawn_client) = (ctx.clone(), client.clone());
     let task = tokio::spawn(async move {
         let Some(capabilities) = probe(&spawn_client).await else {
@@ -113,12 +124,19 @@ pub(super) fn announce(ctx: &CoreCtx, client: &Client) {
         let same_session = current.as_ref().is_some_and(|current| {
             current.user_id().map(|user| user.to_string()) == user
                 && current.device_id().map(|device| device.to_string()) == device
+                && current.homeserver().to_string() == homeserver
         });
         if same_session {
             spawn_ctx.emit(Event::Session(SessionEvt::Capabilities { capabilities }));
         }
     });
     ctx.replace_task(TASK_KEY, task.abort_handle());
+}
+
+/// Aborts a probe still running: logout calls it, so no authenticated request outlives
+/// the session it described (the same-session guard would drop its answer anyway).
+pub(super) fn cancel(ctx: &CoreCtx) {
+    ctx.abort_task(TASK_KEY);
 }
 
 #[cfg(test)]
@@ -286,5 +304,46 @@ mod tests {
         };
         assert!(capabilities.sliding_sync);
         assert!(!capabilities.delayed_events);
+    }
+
+    #[tokio::test]
+    async fn probe_is_none_when_versions_cannot_be_read() {
+        let server = MatrixMockServer::new().await;
+        // No `/versions` mock: the server answers 404.
+        let client = server.client_builder().no_server_versions().build().await;
+
+        assert!(probe(&client).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn announce_drops_the_answer_when_the_session_changed() {
+        let server = MatrixMockServer::new().await;
+        // A slow `/versions`: the probe is still running when the session goes away.
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/_matrix/client/versions"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({ "versions": ["v1.5"] }))
+                    .set_delay(Duration::from_millis(400)),
+            )
+            .mount(server.server())
+            .await;
+        let client = server.client_builder().no_server_versions().build().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (events, mut rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client.clone()));
+
+        announce(&ctx, &client);
+        // The session ends while the probe runs: its answer must not be announced.
+        ctx.set_client(None);
+
+        // Absence has no event to await: wait bounded past the slow answer (400 ms
+        // delay, the rest of the probe is local 404s), then require silence.
+        let got = await_event(&mut rx, Duration::from_secs(2), |evt| {
+            matches!(evt, Event::Session(SessionEvt::Capabilities { .. }))
+        })
+        .await;
+        assert!(got.is_none(), "{got:?}");
     }
 }

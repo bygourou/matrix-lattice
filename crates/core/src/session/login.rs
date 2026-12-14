@@ -214,6 +214,7 @@ async fn logout_client(client: Client, ctx: &CoreCtx, backoff: &[Duration]) {
 pub(super) fn detach(ctx: &CoreCtx) {
     ctx.lists().reset();
     super::restore::stop_watch(ctx);
+    super::capabilities::cancel(ctx);
     ctx.set_client(None);
 }
 

@@ -439,9 +439,10 @@ pub enum SessionEvt {
         info: ServerInfo,
     },
     /// What the homeserver of the logged-in session supports, probed at login and restore.
-    /// Sent without a request, possibly just before or after [`SessionEvt::LoggedIn`] /
-    /// [`SessionEvt::Restored`]; absent while the probe could not read the server, in which
-    /// case the UI assumes every feature is supported and hides nothing.
+    /// Sent without a request, right after [`SessionEvt::LoggedIn`] / [`SessionEvt::Restored`]
+    /// (the probe runs in the background, so either order is possible); absent while the
+    /// probe could not read the server, in which case the UI assumes every feature is
+    /// supported and hides nothing.
     Capabilities {
         /// What the homeserver supports.
         capabilities: ServerCapabilities,

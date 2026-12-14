@@ -53,6 +53,9 @@ pub(super) async fn restore(request: RequestId, ctx: &CoreCtx, lock: &SessionLoc
 /// Opens the saved account, checks its token with the server and installs the client.
 async fn restore_session(ctx: &CoreCtx, lock: &SessionLock) -> Result<Answer, SessionError> {
     if let Some(client) = ctx.client() {
+        // Already running (a background account shown again): its announcement fired
+        // while backgrounded and was dropped, so probe again for the UI now showing it.
+        super::capabilities::announce(ctx, &client);
         return Ok(Answer::Restored(account_of(&store::saved_from_client(
             &client,
         )?)));
@@ -302,6 +305,7 @@ async fn on_unknown_token(ctx: &CoreCtx, client: Client, soft: bool) {
         "the server rejected the running session"
     );
     ctx.lists().reset();
+    super::capabilities::cancel(ctx);
     ctx.set_client(None);
     let saved = store::saved_from_client(&client);
     // An OAuth account is always soft, as in `reject`.
