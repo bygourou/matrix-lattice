@@ -35,6 +35,7 @@ mod state;
 mod state_writes;
 mod sync;
 mod thread_unread;
+mod unread_backfill;
 mod upgrade;
 
 pub use error::RoomsError;
