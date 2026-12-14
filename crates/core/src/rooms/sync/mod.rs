@@ -1,11 +1,12 @@
 //! 2.1 Sync: the backend seam. `lifecycle` installs and stops the one running backend,
-//! `supervisor` turns its phases and responses into the published `SyncStatus`, and
-//! `backend` / `sliding` are the transports themselves (phase 1: sliding sync only;
-//! the classic `/sync` backend joins as a second `SyncBackend` variant in phase 2,
-//! see `plan/legacy-sync.md`).
+//! `supervisor` turns its phases and responses into the published `SyncStatus`,
+//! `backend` / `sliding` / `classic` are the transports themselves, and `mode` picks
+//! the transport at every start (`plan/legacy-sync.md`).
 
 mod backend;
+mod classic;
 mod lifecycle;
+mod mode;
 mod sliding;
 mod supervisor;
 
