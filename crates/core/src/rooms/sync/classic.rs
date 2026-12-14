@@ -17,6 +17,7 @@
 //! which the sliding backend does not enable, so a failure is always an error
 //! the supervisor backs off and restarts from.
 
+use std::collections::BTreeSet;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,10 +25,15 @@ use std::time::Duration;
 
 use futures_util::Stream;
 use futures_util::stream::{self, StreamExt};
-use matrix_sdk::Client;
 use matrix_sdk::config::{SyncSettings, SyncToken};
+use matrix_sdk::notification_settings::RoomNotificationMode;
+use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk::ruma::UInt;
 use matrix_sdk::ruma::api::client::filter::{Filter, FilterDefinition};
+use matrix_sdk::ruma::events::GlobalAccountDataEventType;
+use matrix_sdk::sync::SyncResponse;
+use matrix_sdk::{Client, Room};
+use matrix_sdk_base::RoomInfoNotableUpdateReasons;
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
@@ -142,8 +148,18 @@ async fn run(client: Client, state: Arc<ClassicState>) {
                 SYNC_TIMEOUT
             })
             .filter(filter().into());
+        // The joined rooms before this call, as sliding sync snapshots them:
+        // the cache update below only treats rooms joined by this response
+        // as newly joined when no push rules changed.
+        let previously_joined_rooms: BTreeSet<OwnedRoomId> = client
+            .joined_rooms()
+            .iter()
+            .map(|room| room.room_id().to_owned())
+            .collect();
         match client.sync_once(settings).await {
-            Ok(_) => {
+            Ok(response) => {
+                update_cached_notification_modes(&client, &previously_joined_rooms, &response)
+                    .await;
                 state.fresh.store(false, Ordering::SeqCst);
                 state
                     .beats
@@ -156,6 +172,97 @@ async fn run(client: Client, state: Arc<ClassicState>) {
             }
         }
     }
+}
+
+/// Refreshes the cached user-defined notification mode of the rooms, from a
+/// successful classic sync response. This mirrors `update_in_memory_caches`
+/// in the SDK's sliding sync (`matrix_sdk::sliding_sync::client`,
+/// matrix-sdk 0.19.1), which classic `/sync` never runs: if the response
+/// carries an `m.push_rules` account-data event, update or clear the cache
+/// of every joined room; otherwise set it only for the rooms joined by this
+/// response. The modes come from the public
+/// `NotificationSettings::get_user_defined_room_notification_mode`, the
+/// per-room counterpart of the `Rules` lookup the SDK does internally; the
+/// settings already hold the new rules, since `sync_once` awaits the global
+/// account-data handlers (among them the SDK's push-rules one) before it
+/// returns.
+///
+/// One addition over the SDK function: when a room's cached mode actually
+/// changes, a `RoomInfoNotableUpdate` is emitted for it (see
+/// [`set_cached_notification_mode`]). Without it a push-rules-only response
+/// would leave the room list showing the old badge until some later sync
+/// touched the room.
+async fn update_cached_notification_modes(
+    client: &Client,
+    previously_joined_rooms: &BTreeSet<OwnedRoomId>,
+    response: &SyncResponse,
+) {
+    let push_rules_changed = response.account_data.iter().any(|event| {
+        event
+            .get_field::<GlobalAccountDataEventType>("type")
+            .ok()
+            .flatten()
+            .is_some_and(|event_type| event_type == GlobalAccountDataEventType::PushRules)
+    });
+    if push_rules_changed {
+        let settings = client.notification_settings().await;
+        for room in client.joined_rooms() {
+            let mode = settings
+                .get_user_defined_room_notification_mode(room.room_id())
+                .await;
+            set_cached_notification_mode(&room, mode).await;
+        }
+        return;
+    }
+    // Otherwise, only the newly joined rooms get an initial cached mode.
+    // The settings are built lazily, and only once, if needs be.
+    let mut settings = None;
+    for room_id in response
+        .rooms
+        .joined
+        .keys()
+        .filter(|room_id| !previously_joined_rooms.contains(*room_id))
+    {
+        let Some(room) = client.get_room(room_id) else {
+            tracing::warn!(room_id = %room_id, "classic sync: joined room has no Room object for its notification mode");
+            continue;
+        };
+        let settings = if let Some(settings) = &mut settings {
+            settings
+        } else {
+            settings.insert(client.notification_settings().await)
+        };
+        if let Some(mode) = settings
+            .get_user_defined_room_notification_mode(room.room_id())
+            .await
+        {
+            set_cached_notification_mode(&room, Some(mode)).await;
+        }
+    }
+}
+
+/// Sets (or clears, for `None`) the cached user-defined notification mode of
+/// `room`, and emits a room-info notable update when it changed.
+///
+/// `update_cached_user_defined_notification_mode` and
+/// `clear_user_defined_notification_mode` only update the room's observable
+/// `RoomInfo` (matrix-sdk-base `Room::info.update_if`): eyeball subscribers
+/// are notified, but no `RoomInfoNotableUpdate` is broadcast. The room list
+/// feed re-reads a room only on such an update (`merged_stream` in
+/// `rooms/room_list/feed.rs`), so the badge would stay stale. Rewriting the
+/// unchanged info through `update_room_info` broadcasts one, with the `NONE`
+/// reason the SDK uses for changes it has no dedicated flag for; the feed
+/// drops only recency-stamp-only updates, so this one re-renders the room.
+async fn set_cached_notification_mode(room: &Room, mode: Option<RoomNotificationMode>) {
+    if room.cached_user_defined_notification_mode() == mode {
+        return;
+    }
+    match mode {
+        Some(mode) => room.update_cached_user_defined_notification_mode(mode),
+        None => room.clear_user_defined_notification_mode(),
+    }
+    room.update_room_info(|info| (info, RoomInfoNotableUpdateReasons::NONE))
+        .await;
 }
 
 /// The inline filter sent with every request: lazy-load members (redundant

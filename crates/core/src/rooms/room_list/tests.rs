@@ -1818,6 +1818,88 @@ async fn classic_server_unread_counts_reach_room_summary() {
     assert_eq!(rows[0].highlight_count, 1);
 }
 
+/// A `m.push_rules` event muting `room`: an enabled override rule matching
+/// the room with no notify action, which the SDK maps to `Mute`.
+fn classic_push_rules_mute(room: &str) -> serde_json::Value {
+    json!({
+        "type": "m.push_rules",
+        "content": {"global": {
+            "override": [{
+                "rule_id": room,
+                "default": false,
+                "enabled": true,
+                "conditions": [{"kind": "event_match", "key": "room_id", "pattern": room}],
+                "actions": [],
+            }],
+            "content": [],
+            "sender": [],
+            "underride": [],
+            "room": [],
+        }},
+    })
+}
+
+/// A `m.push_rules` event with no rules at all: the mute of
+/// `classic_push_rules_mute` is gone.
+fn classic_push_rules_empty() -> serde_json::Value {
+    json!({
+        "type": "m.push_rules",
+        "content": {"global": {
+            "override": [],
+            "content": [],
+            "sender": [],
+            "underride": [],
+            "room": [],
+        }},
+    })
+}
+
+/// A push rules change in classic mode zeroes the badge of the muted room
+/// and unmuting brings the server counts back, even though the room itself
+/// is not part of those sync responses.
+#[tokio::test]
+async fn classic_muted_room_badge_clears_on_push_rules_and_returns_on_unmute() {
+    const GENERAL: &str = "!general:b.c";
+    let mut general = classic_joined(vec![classic_name(GENERAL, "General")], vec![]);
+    general["unread_notifications"] = json!({"notification_count": 3, "highlight_count": 1});
+    let joined = classic_body(json!({GENERAL: general}), json!({}), json!({}), vec![]);
+    let muted = classic_body(
+        json!({}),
+        json!({}),
+        json!({}),
+        vec![classic_push_rules_mute(GENERAL)],
+    );
+    let unmuted = classic_body(
+        json!({}),
+        json!({}),
+        json!({}),
+        vec![classic_push_rules_empty()],
+    );
+    let mut list = ClassicList::with_bodies(vec![joined, muted, unmuted]).await;
+    let mut rows = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut list.stream, &mut rows, |rows| {
+            rows.len() == 1 && rows[0].unread_count == 3 && rows[0].highlight_count == 1
+        })
+        .await;
+        list.advance(1);
+        fold_until(&mut list.stream, &mut rows, |rows| {
+            rows.len() == 1 && rows[0].unread_count == 0 && rows[0].highlight_count == 0
+        })
+        .await;
+        list.advance(2);
+        fold_until(&mut list.stream, &mut rows, |rows| {
+            rows.len() == 1 && rows[0].unread_count == 3 && rows[0].highlight_count == 1
+        })
+        .await;
+    })
+    .await
+    .expect("the classic muted badge clears and returns within 5s");
+
+    assert_eq!(rows[0].unread_count, 3);
+    assert_eq!(rows[0].highlight_count, 1);
+}
+
 /// More than one page of classic rooms: only the first page shows until
 /// `LoadMoreRooms` asks for the next one.
 #[tokio::test]
