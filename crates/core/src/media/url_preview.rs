@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use matrix_sdk::ruma::OwnedMxcUri;
-use matrix_sdk::ruma::api::client::authenticated_media::get_media_preview::v1::Request;
 use matrix_sdk::ruma::events::room::MediaSource;
 
 use crate::api::media::{MediaRef, UrlPreview};
@@ -79,13 +78,13 @@ fn is_http(url: &str) -> bool {
 }
 
 /// Asks the homeserver for the preview data of `url`. `None` when it has no data.
+///
+/// The SDK picks the endpoint from the server's advertised versions: the authenticated
+/// `/_matrix/client/v1/media/preview_url` when supported, else the legacy
+/// `/_matrix/media/v3/preview_url`.
 async fn fetch(url: &str, ctx: &CoreCtx) -> Result<Option<serde_json::Value>, MediaError> {
     let client = ctx.client().ok_or(MediaError::NotLoggedIn)?;
-    let response = client
-        .send(Request::new(url.to_owned()))
-        .await
-        .map_err(|err| MediaError::Sdk(err.into()))?;
-    let Some(raw) = response.data else {
+    let Some(raw) = client.media().get_media_preview(url, None).await? else {
         return Ok(None);
     };
     match serde_json::from_str(raw.get()) {
@@ -145,6 +144,7 @@ fn plain_ref(uri: &str) -> Option<MediaRef> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::time::Duration;
 
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
@@ -159,6 +159,26 @@ mod tests {
 
     const PREVIEW_PATH: &str = "/_matrix/client/v1/media/preview_url";
     const PAGE: &str = "https://example.org/article";
+
+    /// A context whose client has no cached versions and learns `versions` from the mocked
+    /// `/_matrix/client/versions`, as a real homeserver would advertise them.
+    async fn ctx_with_versions(
+        server: &MatrixMockServer,
+        dir: &Path,
+        versions: Vec<&'static str>,
+    ) -> (CoreCtx, broadcast::Receiver<Event>) {
+        server
+            .mock_versions()
+            .with_versions(versions)
+            .ok()
+            .mount()
+            .await;
+        let (tx, rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir), tx);
+        let client = server.client_builder().no_server_versions().build().await;
+        ctx.set_client(Some(client));
+        (ctx, rx)
+    }
 
     /// Runs `handle` on `cache` and returns the answer to `request`: a preview event, or an
     /// error for it. None on timeout.
@@ -273,7 +293,7 @@ mod tests {
             .mount()
             .await;
         let dir = tempfile::tempdir().unwrap();
-        let (ctx, mut rx) = ctx_with_client(&server, dir.path()).await;
+        let (ctx, mut rx) = ctx_with_versions(&server, dir.path(), vec!["v1.11"]).await;
 
         let (_, got) = answer_of(&PreviewCache::default(), &ctx, &mut rx, PAGE).await;
 
@@ -283,6 +303,35 @@ mod tests {
         assert_eq!(
             (preview.image_width, preview.image_height),
             (Some(48), Some(48))
+        );
+    }
+
+    #[tokio::test]
+    async fn url_preview_falls_back_to_media_v3_below_v1_11() {
+        let server = MatrixMockServer::new().await;
+        server.mock_media_preview().ok().expect(1).mount().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = ctx_with_versions(&server, dir.path(), vec!["v1.10"]).await;
+
+        let (_, got) = answer_of(&PreviewCache::default(), &ctx, &mut rx, PAGE).await;
+
+        // The legacy mock serves the same data as the authenticated one, so the preview
+        // parses exactly as in `url_preview_parses_open_graph_from_server`.
+        let preview = preview_of(got).expect("a preview");
+        assert_eq!(preview.url, PAGE);
+        assert_eq!(preview.title.as_deref(), Some("Matrix Blog Post"));
+        assert_eq!(
+            preview.description.as_deref(),
+            Some("This is a really cool blog post from matrix.org")
+        );
+        assert_eq!(
+            (preview.image_width, preview.image_height),
+            (Some(48), Some(48))
+        );
+        let image = preview.image.expect("an image");
+        assert_eq!(
+            image.uri,
+            MxcUri::from("mxc://example.com/ascERGshawAWawugaAcauga")
         );
     }
 
