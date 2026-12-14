@@ -32,8 +32,8 @@ glue, the native UI and the desktop platform layer. element-web
 | Updates | `self_update` / `cargo-packager-updater` |
 | Packaging | `cargo-packager`: .msi/.exe (NSIS), .dmg/.app, .deb/.rpm/.AppImage (+ Flatpak manifest) |
 
-Server requirement: simplified sliding sync (Synapse ≥ 1.114, matrix.org OK). Legacy
-`/sync` fallback is out of scope.
+Server requirement: none beyond a Matrix server. Simplified sliding sync (Synapse ≥ 1.114,
+matrix.org OK) is preferred; servers without it use the classic `/sync` fallback (D3).
 
 ## Repository layout (created by W0)
 
@@ -104,4 +104,4 @@ subagent hits the limit, the orchestrator splits the task, never raises the budg
 - `matrix-sdk` API churns: versions pinned in workspace; one bump at a time, owned by W9.
 - Calls (W8) are the largest unknown; they are isolated so the rest ships without them.
 - Widgets/integration managers/Jitsi need a web view: **out of scope** (documented
-  non-parity), as are analytics (PostHog) and legacy `/sync`.
+  non-parity), as are analytics (PostHog).

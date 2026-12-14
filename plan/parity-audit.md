@@ -222,7 +222,6 @@ From `docs/decisions.md`:
 
 - D4: widgets, integration managers, Jitsi, stickers sending, PostHog (analytics). Element's analytics toggle likely falls under PostHog (unverified).
 - D21: encrypted search uses `matrix-sdk-search`, not seshat. Element's event-index panel has no equivalent.
-- D3: legacy `/sync` is not supported. Only simplified sliding sync.
 - D24 and D27: keyboard focus and screen readers are limited by iced 0.14 (no accesskit). Accepted for M1.
 
 Not decided in `decisions.md` (open in `open-points.md` or unchecked): Mjolnir ban lists (`?`), scheduled send, chat export scope.
