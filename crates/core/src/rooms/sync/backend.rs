@@ -1,8 +1,7 @@
 //! The sync backend seam: one closed enum behind which every sync transport hides.
 //!
-//! Phase 1 (this seam) ships only the sliding-sync backend, with the behaviour of the
-//! pre-seam code unchanged. The classic `/sync` backend joins as a second variant in
-//! phase 2 (see `plan/legacy-sync.md`); the method set below is already the one it fits:
+//! The sliding-sync backend ships with the seam; the classic `/sync` backend is its
+//! second variant (see `plan/legacy-sync.md`). The method set below is the one both fit:
 //! `set_focus_rooms` is a no-op there (every room syncs), its `responses()` beats come
 //! from its `sync_once` loop, and its phases come from that loop's outcome.
 //!
@@ -13,15 +12,17 @@ use std::pin::Pin;
 
 use futures_util::Stream;
 
+use super::classic::ClassicBackend;
 use super::sliding::SlidingBackend;
 use crate::api::RoomId;
 
-/// Which sync transport a backend runs. Phase 2 adds `Classic` here plus the new
-/// backend module, and changes the one construction site in the lifecycle.
+/// Which sync transport a backend runs, chosen at every start by `mode::detect`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SyncMode {
     /// Simplified sliding sync (`SyncService`, MSC4186).
     Sliding,
+    /// Classic `/sync` (`Client::sync_once` loop), for servers without MSC4186.
+    Classic,
 }
 
 /// What a backend reports, reduced to what the status supervisor needs. Backend-neutral:
@@ -44,6 +45,8 @@ pub(super) enum Phase {
 pub(in crate::rooms) enum SyncBackend {
     /// Simplified sliding sync over `SyncService`.
     Sliding(SlidingBackend),
+    /// Classic `/sync` over a `sync_once` loop.
+    Classic(ClassicBackend),
 }
 
 impl SyncBackend {
@@ -51,6 +54,7 @@ impl SyncBackend {
     pub(super) fn mode(&self) -> SyncMode {
         match self {
             Self::Sliding(_) => SyncMode::Sliding,
+            Self::Classic(_) => SyncMode::Classic,
         }
     }
 
@@ -58,6 +62,7 @@ impl SyncBackend {
     pub(super) async fn start(&self) {
         match self {
             Self::Sliding(backend) => backend.start().await,
+            Self::Classic(backend) => backend.start().await,
         }
     }
 
@@ -65,6 +70,7 @@ impl SyncBackend {
     pub(super) async fn stop(&self) {
         match self {
             Self::Sliding(backend) => backend.stop().await,
+            Self::Classic(backend) => backend.stop().await,
         }
     }
 
@@ -72,6 +78,7 @@ impl SyncBackend {
     pub(super) fn phases(&self) -> Pin<Box<dyn Stream<Item = Phase> + Send>> {
         match self {
             Self::Sliding(backend) => backend.phases(),
+            Self::Classic(backend) => backend.phases(),
         }
     }
 
@@ -80,6 +87,7 @@ impl SyncBackend {
     pub(super) fn responses(&self) -> Pin<Box<dyn Stream<Item = ()> + Send>> {
         match self {
             Self::Sliding(backend) => backend.responses(),
+            Self::Classic(backend) => backend.responses(),
         }
     }
 
@@ -88,6 +96,7 @@ impl SyncBackend {
     pub(super) async fn set_focus_rooms(&self, rooms: &[RoomId]) {
         match self {
             Self::Sliding(backend) => backend.set_focus_rooms(rooms).await,
+            Self::Classic(backend) => backend.set_focus_rooms(rooms).await,
         }
     }
 }

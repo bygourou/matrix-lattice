@@ -11,7 +11,9 @@ use matrix_sdk::Client;
 use tokio::sync::watch;
 
 use super::super::{RoomsError, RoomsState};
-use super::backend::{Phase, SyncBackend};
+use super::backend::{Phase, SyncBackend, SyncMode};
+use super::classic::ClassicBackend;
+use super::mode;
 use super::sliding::SlidingBackend;
 use super::supervisor::{self, Report};
 use crate::api::rooms::SyncStatus;
@@ -43,13 +45,22 @@ async fn start_with(state: &RoomsState, ctx: &CoreCtx, client: Client) {
         ctx.error(Area::Rooms, None, RoomsError::Sdk(err.to_string()).kind());
         return;
     }
-    let backend = match SlidingBackend::new(client.clone()).await {
-        Ok(sliding) => Arc::new(SyncBackend::Sliding(sliding)),
-        Err(err) => {
-            reset_synced(state);
-            ctx.error(Area::Rooms, None, RoomsError::Sdk(err.to_string()).kind());
-            return;
-        }
+    // The transport is chosen at every start (see `mode::detect`): sliding sync
+    // when the server advertises it, classic `/sync` on older servers.
+    let detected = mode::detect(&client).await;
+    let backend = match detected.mode {
+        SyncMode::Sliding => match SlidingBackend::new(client.clone()).await {
+            Ok(sliding) => Arc::new(SyncBackend::Sliding(sliding)),
+            Err(err) => {
+                reset_synced(state);
+                ctx.error(Area::Rooms, None, RoomsError::Sdk(err.to_string()).kind());
+                return;
+            }
+        },
+        SyncMode::Classic => Arc::new(SyncBackend::Classic(ClassicBackend::new(
+            client.clone(),
+            detected.start_without_token,
+        ))),
     };
     tracing::info!(mode = ?backend.mode(), "sync: starting backend");
     // Another StartSync may have installed a backend during the build, and a StopSync may

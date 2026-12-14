@@ -1,12 +1,15 @@
 //! Flushes the crypto outgoing queue after a verification state change.
 //!
-//! In-room verification events (a user verified in a DM) reach us on the room-list sliding
-//! sync connection. The messages the SDK answers them with on its own (the SAS `key`, `mac`
-//! and `done` events) are queued in the `OlmMachine`, and only the *encryption* connection
-//! sends that queue: `SlidingSync::sync_once` (matrix-sdk 0.19.1, `sliding_sync/mod.rs`)
-//! flushes it when a request starts, and only a connection with the e2ee extension does.
-//! The encryption connection long-polls for 30 s, so each queued message waited up to 30 s
-//! (about 1 try in 4 passed the 60 s SAS event timeout and was cancelled).
+//! In-room verification events (a user verified in a DM) reach us on the room-list sync
+//! connection. The messages the SDK answers them with on its own (the SAS `key`, `mac`
+//! and `done` events) are queued in the `OlmMachine`, and only a sync pass sends that
+//! queue: on sliding sync the *encryption* connection does, in `SlidingSync::sync_once`
+//! (matrix-sdk 0.19.1, `sliding_sync/mod.rs`), when a request starts and only with the
+//! e2ee extension; on classic sync `Client::sync_once` sends the outgoing crypto
+//! requests before and after every request (`client/mod.rs`), so this file works
+//! unchanged under both backends. Either connection long-polls for 30 s, so without a
+//! wake-up each queued message waited up to 30 s (about 1 try in 4 passed the 60 s SAS
+//! event timeout and was cancelled).
 //!
 //! The SDK has no public flush. The server ends the long poll as soon as a to-device event
 //! arrives, so the tracker sends one to our own device: an event type nobody handles, with an
