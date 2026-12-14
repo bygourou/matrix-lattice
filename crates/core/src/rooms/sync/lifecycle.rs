@@ -94,7 +94,7 @@ async fn start_with(state: &RoomsState, ctx: &CoreCtx, client: Client) {
     let beats = backend.responses();
     let task = tokio::spawn(watch_states(
         Arc::clone(&backend),
-        client,
+        client.clone(),
         phases,
         beats,
         synced,
@@ -102,11 +102,29 @@ async fn start_with(state: &RoomsState, ctx: &CoreCtx, client: Client) {
         ctx.clone(),
     ));
     ctx.replace_task(SYNC_STATE_TASK, task.abort_handle());
+    // The quiet unread backfill for this client (see `rooms::unread_backfill`):
+    // it waits for `synced` itself, ends when this backend is replaced, and
+    // `stop` aborts it outright. Registered before `start()` awaits, like the
+    // watcher above.
+    let backfill_current = state.sync.subscribe();
+    let backfill_backend = Arc::clone(&backend);
+    let backfill = tokio::spawn(super::super::unread_backfill::run(
+        client,
+        state.synced.subscribe(),
+        async move {
+            let mut current = backfill_current;
+            replaced(&mut current, &backfill_backend).await;
+        },
+    ));
+    ctx.replace_task(UNREAD_BACKFILL_TASK, backfill.abort_handle());
     backend.start().await;
 }
 
 /// Key of the task that publishes the sync state, in the core's task registry.
 const SYNC_STATE_TASK: &str = "rooms.sync_state";
+
+/// Key of the task that backfills unread counts, in the core's task registry.
+const UNREAD_BACKFILL_TASK: &str = "rooms.unread_backfill";
 
 /// Whether a backend built since the stop counter read `stops_before` may be installed:
 /// the slot is empty and no `StopSync` arrived since.
@@ -122,6 +140,7 @@ pub(in crate::rooms) async fn stop(state: &RoomsState, ctx: &CoreCtx) {
     reset_synced(state);
     if let Some(backend) = backend {
         ctx.abort_task(SYNC_STATE_TASK);
+        ctx.abort_task(UNREAD_BACKFILL_TASK);
         backend.stop().await;
     }
     publish(ctx, SyncStatus::Idle);

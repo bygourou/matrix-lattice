@@ -280,6 +280,37 @@ pub fn unread_notification_counts(&self) -> UnreadNotificationsCount
 ```
 `matrix-sdk-base-0.19.1/src/room/mod.rs:181` (on `matrix_sdk::Room`). Server counts, which the doc comment (`:175-180`) says can be wrong in encrypted rooms: use `num_unread_messages()` / `num_unread_notifications()` / `num_unread_mentions()` (same file) there.
 
+### Sliding sync sends zero server counts; the client count only covers loaded events
+
+Synapse's simplified sliding sync hardcodes `notification_count`/`highlight_count` to 0, so in
+sliding sync the badge is the SDK's client-side count (`RoomInfo.read_receipts`, exposed by
+`Room::read_receipts()` in `matrix-sdk-base-0.19.1/src/room/mod.rs:211`). That count is computed
+in `matrix-sdk-0.19.1/src/event_cache/caches/read_receipts.rs` (`compute_unread_counts`)
+over the events in memory: events after the best receipt found in the linked chunk, or every
+loaded event when no receipt matches. After a first sync only the timeline slice is loaded
+(one event in sliding sync), so the count under-reports until history is paginated.
+
+- Receipt known but not loaded: `ReadReceipts.pending` holds unmatched receipt targets, and
+  `latest_active` may name an event that is not in the chunk (a dormant receipt reloaded from
+  the state store by `try_find_stored_receipts`). `ReadReceipts` is in
+  `matrix-sdk-base-0.19.1/src/read_receipts.rs:40`.
+- Back-paginating from the network (`RoomEventCache::pagination().run_backwards_once`,
+  `matrix-sdk-0.19.1/src/event_cache/caches/room/pagination.rs:140`) ends in
+  `post_process_upserted_events`, which recomputes the counts and, when they change, saves the
+  room info with a `READ_RECEIPT` notable update — that update is what re-renders the room
+  list row. Loading a previous chunk **from disk** (`conclude_backwards_pagination_from_disk`)
+  does not recompute: the counts catch up at the next sync-driven recomputation.
+- The SDK has its own automatic version (a `BackPaginationQueue` fed from
+  `compute_unread_counts`, batch 30, up to 20 batches), but it only exists when the client is
+  built with `ClientBuilder::with_enable_automatic_back_pagination(true)` (off by default,
+  not set by Lattice) and its queue API is `pub(crate)`.
+
+Lattice instead back-paginates manually after the first sync (`crates/core/src/rooms/
+unread_backfill.rs`, started by the sync lifecycle): joined rooms whose pending/active receipt
+target (or a receipt reloaded from the state store) is not among the loaded events,
+`run_backwards_once` in batches of 10 up to 50 events per room, 3 rooms at a time, stopping as
+soon as a batch contains a target — once per (room, target) per session.
+
 ## Pitfalls
 
 - A notify action does not give a readable body: use section 3.
