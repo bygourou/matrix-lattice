@@ -1,5 +1,6 @@
 use lattice_core::api::session::{
     QR_LOGIN_INVALID_CODE, QR_LOGIN_UNSUPPORTED, QR_LOGIN_WRONG_CHECK_CODE, QrLoginProgress,
+    ServerCapabilities,
 };
 use lattice_core::api::{Area, DeviceId, UserId};
 
@@ -19,6 +20,7 @@ pub(super) fn info(flows: Vec<LoginFlow>, oidc_issuer: Option<&str>) -> ServerIn
         versions: vec!["v1.11".to_owned()],
         login_flows: flows,
         oidc_issuer: oidc_issuer.map(str::to_owned),
+        capabilities: ServerCapabilities::default(),
     }
 }
 

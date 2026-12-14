@@ -43,6 +43,7 @@ pub fn page() -> Page {
             "login",
             "login_long",
             "login_oidc",
+            "login_oidc_no_qr",
             "login_empty",
             "login_sso",
             "login_offline",
@@ -743,6 +744,13 @@ mod tests {
     #[test]
     fn password_login_has_no_qr_sign_in() {
         let out = dump("login");
+        assert!(!out.contains("Sign in with QR code"), "{out}");
+    }
+
+    #[test]
+    fn oidc_without_the_device_grant_hides_the_qr_sign_in() {
+        let out = dump("login_oidc_no_qr");
+        assert!(out.contains("Continue"), "{out}");
         assert!(!out.contains("Sign in with QR code"), "{out}");
     }
 

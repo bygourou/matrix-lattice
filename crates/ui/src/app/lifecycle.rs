@@ -119,6 +119,7 @@ impl App {
             call: Default::default(),
             call_screens: BTreeMap::new(),
             call_room: None,
+            capabilities: None,
             incoming: BTreeMap::new(),
             legacy_ring: None,
             pending_declines: HashSet::new(),

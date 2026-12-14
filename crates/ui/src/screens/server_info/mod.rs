@@ -109,7 +109,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use lattice_core::api::Area;
-    use lattice_core::api::session::{LoginFlow, SsoProvider};
+    use lattice_core::api::session::{LoginFlow, ServerCapabilities, SsoProvider};
 
     use super::*;
 
@@ -124,6 +124,7 @@ mod tests {
                     name: "GitHub".to_owned(),
                 }],
             }],
+            capabilities: ServerCapabilities::default(),
         }
     }
 

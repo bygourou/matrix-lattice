@@ -59,6 +59,8 @@ impl App {
                     self.clear_incoming();
                     self.push_display_prefs();
                     // The results of the last account are not kept.
+                    self.capabilities = None;
+                    self.room.set_group_calls(true);
                     self.search = screens::search::State::default();
                     // Recordings and playbacks of the last account stop with it.
                     self.stop_voice();
@@ -147,6 +149,9 @@ impl App {
                 self.room_settings.on_event(&event);
                 if let Event::Crypto(CryptoEvt::Status(status)) = &event {
                     self.user_settings.set_crypto_status(Some(*status));
+                }
+                if let Event::Session(SessionEvt::Capabilities { capabilities }) = &event {
+                    self.capabilities = Some(*capabilities);
                 }
                 self.user_settings.on_event(&event);
                 self.spaces.on_event(&event);

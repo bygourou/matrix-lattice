@@ -1,7 +1,7 @@
 //! Fixtures of the server-info page: plain `lattice_core::api` data, no network.
 
 use lattice_core::api::ErrorKind;
-use lattice_core::api::session::{LoginFlow, ServerInfo, SsoProvider};
+use lattice_core::api::session::{LoginFlow, ServerCapabilities, ServerInfo, SsoProvider};
 
 /// A small homeserver: three spec versions, password and SSO with two providers.
 pub fn loaded() -> ServerInfo {
@@ -18,6 +18,7 @@ pub fn loaded() -> ServerInfo {
                 providers: vec![provider("github", "GitHub"), provider("google", "Google")],
             },
         ],
+        capabilities: ServerCapabilities::default(),
     }
 }
 
@@ -45,6 +46,7 @@ pub fn loaded_long() -> ServerInfo {
                     .to_owned(),
             ),
         ],
+        capabilities: ServerCapabilities::default(),
     }
 }
 
@@ -55,6 +57,7 @@ pub fn loaded_empty() -> ServerInfo {
         homeserver_url: "https://matrix.example.org".to_owned(),
         versions: Vec::new(),
         login_flows: Vec::new(),
+        capabilities: ServerCapabilities::default(),
     }
 }
 
@@ -67,6 +70,7 @@ pub fn sso_no_providers() -> ServerInfo {
         login_flows: vec![LoginFlow::Sso {
             providers: Vec::new(),
         }],
+        capabilities: ServerCapabilities::default(),
     }
 }
 

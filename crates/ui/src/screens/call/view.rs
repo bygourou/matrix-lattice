@@ -31,7 +31,7 @@ pub fn view(state: &CallScreen) -> Element<'_, CallMessage> {
             in_call(state, &tokens)
         } else if let Some(lobby) = state.lobby.as_ref() {
             lobby::view(state, lobby, &tokens)
-        } else if state.has_call() || state.joining.is_some() {
+        } else if state.livekit_focus() && (state.has_call() || state.joining.is_some()) {
             banner(state, &tokens)
         } else {
             Space::new().height(Length::Fixed(0.0)).into()

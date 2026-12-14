@@ -236,6 +236,13 @@ impl App {
                 .any(|summary| &summary.id == room && summary.is_encrypted);
             screen.set_encrypted(encrypted);
         }
+        // Without a LiveKit focus the header keeps only the legacy pair call, and the
+        // banner offers no group join (see `ServerCapabilities::livekit_focus`).
+        let group_calls = self.capabilities.is_none_or(|caps| caps.livekit_focus);
+        self.room.set_group_calls(group_calls);
+        for screen in self.call_screens.values_mut() {
+            screen.set_livekit_focus(group_calls);
+        }
         // The open room's tiles show a group call start as ended once nobody is in the call.
         let live = self
             .call_room

@@ -391,6 +391,18 @@ fn stage_of(state: &State) -> &qr_link::Stage {
 }
 
 #[test]
+fn hidden_link_cannot_be_started() {
+    let mut state = listed_state();
+    state.set_link_hidden(true);
+    let mut out = Vec::new();
+
+    state.update(Message::StartLink, &mut out);
+
+    assert!(out.is_empty());
+    assert!(state.link.is_none());
+}
+
+#[test]
 fn button_starts_grant_generate() {
     let mut state = listed_state();
     let mut out = Vec::new();
