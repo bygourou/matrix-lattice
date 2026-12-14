@@ -12,7 +12,6 @@
 use std::pin::Pin;
 
 use futures_util::Stream;
-use matrix_sdk_ui::room_list_service::RoomListService;
 
 use super::sliding::SlidingBackend;
 use crate::api::RoomId;
@@ -89,16 +88,6 @@ impl SyncBackend {
     pub(super) async fn set_focus_rooms(&self, rooms: &[RoomId]) {
         match self {
             Self::Sliding(backend) => backend.set_focus_rooms(rooms).await,
-        }
-    }
-
-    /// TEMPORARY, for R2b: the room list producer still reads the SDK's
-    /// `RoomListService` through this accessor. R2b replaces that producer with the
-    /// shared `RoomFeed`, this accessor goes away, and a backend without the SDK room
-    /// list service (classic) returns `None` here until then.
-    pub(in crate::rooms) fn room_list_service(&self) -> Option<&RoomListService> {
-        match self {
-            Self::Sliding(backend) => Some(backend.room_list_service()),
         }
     }
 }
