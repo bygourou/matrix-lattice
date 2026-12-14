@@ -51,6 +51,7 @@ impl AreaHandler for TimelineHandler {
                 ctx.emit(Event::Timeline(TimelineEvt::Pong { request }))
             }
             TimelineCmd::Close { room } => registry::close(&self.registry, ctx, &room),
+            TimelineCmd::Preload { room } => registry::preload(&self.registry, ctx, &room).await,
             TimelineCmd::PaginateBackwards {
                 request,
                 room,

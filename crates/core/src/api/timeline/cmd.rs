@@ -16,6 +16,15 @@ pub enum TimelineCmd {
         /// The room.
         room: RoomId,
     },
+    /// Warms the room's timeline in the background (the PreloadOnHover mod): builds it and
+    /// loads its first page exactly like a real open, but with no list subscriber. If the room
+    /// is opened soon after, the warmed timeline is promoted instead of built again. A room
+    /// already open, warm or warmed does nothing, and only one preload builds at a time: a new
+    /// request abandons the one still building. Fire-and-forget: no answer, failures are logged.
+    Preload {
+        /// The room.
+        room: RoomId,
+    },
     /// Loads older events; answers [`TimelineEvt::Paginated`].
     PaginateBackwards {
         /// Echoed back in the answer.

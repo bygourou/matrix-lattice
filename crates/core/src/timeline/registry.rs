@@ -45,6 +45,13 @@ const WARM: usize = 3;
 /// not count against it, as with rooms.
 const WARM_THREADS: usize = 3;
 
+/// How many preloaded timelines (the PreloadOnHover mod) are kept, most recent first. They
+/// live apart from [`WARM`]: a preload never evicts a warm or running room.
+const PRELOAD_SLOTS: usize = 2;
+
+/// How long a preloaded timeline is kept for opening, unless it is opened sooner.
+pub(super) const PRELOAD_TTL: Duration = Duration::from_secs(60);
+
 /// Events loaded on each side of a focused event.
 const FOCUS_CONTEXT: u16 = 20;
 
@@ -144,12 +151,33 @@ struct Warm {
     show_hidden: bool,
 }
 
+/// A timeline warmed in the background by a preload, kept apart from the warm ones until it
+/// is opened (then it is promoted) or its deadline passes.
+#[derive(Debug, Clone)]
+struct Preloaded {
+    timeline: Arc<Timeline>,
+    show_hidden: bool,
+    /// When the preload stops being usable; after it, the slot is dropped.
+    expires: tokio::time::Instant,
+    /// The flight that built it: an expiry left by an older preload of the same room must
+    /// not drop this one.
+    id: u64,
+}
+
 #[derive(Debug)]
 struct State {
     /// The open timelines, most recent first.
     open: Lru<RoomId, Warm>,
     /// The open thread timelines, most recent first, by room and thread root.
     threads: Lru<(RoomId, OwnedEventId), Warm>,
+    /// The preloaded timelines, most recent first (see [`Preloaded`]).
+    preloaded: Lru<RoomId, Preloaded>,
+    /// Source of preload flight ids, so a superseded build cannot store its timeline.
+    preload_seq: u64,
+    /// The preload currently building, if any: at most one, by room.
+    preload_flight: Option<(u64, RoomId)>,
+    /// How long a stored preload is kept. [`PRELOAD_TTL`] outside tests.
+    preload_ttl: Duration,
     /// Rooms whose timeline is focused on an event. Absent: the live timeline.
     focus: HashMap<RoomId, OwnedEventId>,
     /// One lock per room, held by a `Focus` command from its start to its answer, so the
@@ -181,6 +209,10 @@ impl Default for State {
         Self {
             open: Lru::new(WARM),
             threads: Lru::new(WARM_THREADS),
+            preloaded: Lru::new(PRELOAD_SLOTS),
+            preload_seq: 0,
+            preload_flight: None,
+            preload_ttl: PRELOAD_TTL,
             focus: HashMap::new(),
             focus_locks: HashMap::new(),
             focus_applied: HashMap::new(),
@@ -198,6 +230,8 @@ impl State {
     /// Stores `timeline` as the open timeline of `room`. Rooms with a running list are
     /// pinned: their producer keeps relaying the timeline stored here.
     fn store(&mut self, room: &RoomId, timeline: Arc<Timeline>, show_hidden: bool) {
+        // A room has one timeline: storing the warm one ends any preload of it.
+        self.preloaded.remove(room);
         let producers = &self.producers;
         self.open.insert(
             room.clone(),
@@ -336,6 +370,148 @@ impl Registry {
     /// The open timeline of `room`, if any. Marks it most recent.
     pub(super) fn cached(&self, room: &RoomId) -> Option<Arc<Timeline>> {
         lock(&self.state).open.get(room).map(|warm| warm.timeline)
+    }
+
+    /// Drops every preload whose deadline has passed. Called on each access to the slots,
+    /// so an expired preload is never opened even if its expiry task has not run yet.
+    pub(super) fn purge_expired_preloads(&self) {
+        let now = tokio::time::Instant::now();
+        lock(&self.state)
+            .preloaded
+            .entries
+            .retain(|(_, preloaded)| preloaded.expires > now);
+    }
+
+    /// The preloaded timeline of `room` and the value it was built with, if any and not
+    /// expired. Does not mark it recent.
+    fn peek_preloaded(&self, room: &RoomId) -> Option<(Arc<Timeline>, bool)> {
+        self.purge_expired_preloads();
+        lock(&self.state)
+            .preloaded
+            .peek(room)
+            .map(|preloaded| (preloaded.timeline.clone(), preloaded.show_hidden))
+    }
+
+    /// Takes the preloaded timeline of `room` out of its slot, if any and not expired.
+    fn take_preloaded(&self, room: &RoomId) -> Option<(Arc<Timeline>, bool)> {
+        self.purge_expired_preloads();
+        lock(&self.state)
+            .preloaded
+            .take(room)
+            .map(|preloaded| (preloaded.timeline, preloaded.show_hidden))
+    }
+
+    /// The preloaded timeline of `room`, if any. Test only.
+    #[cfg(test)]
+    fn preloaded_timeline(&self, room: &RoomId) -> Option<Arc<Timeline>> {
+        self.peek_preloaded(room).map(|(timeline, _)| timeline)
+    }
+
+    /// The rooms with a preloaded timeline, most recent first. Test only.
+    #[cfg(test)]
+    fn preloaded_rooms(&self) -> Vec<RoomId> {
+        self.purge_expired_preloads();
+        lock(&self.state).preloaded.keys_where(|_| true)
+    }
+
+    /// How long a stored preload is kept.
+    fn preload_ttl(&self) -> Duration {
+        lock(&self.state).preload_ttl
+    }
+
+    /// Claims the one preload flight for `room` and returns its id. `None` when `room` is
+    /// already open, preloaded or being preloaded. A flight building another room is
+    /// superseded: its result will be discarded instead of stored.
+    fn claim_preload(&self, room: &RoomId) -> Option<u64> {
+        self.purge_expired_preloads();
+        let mut state = lock(&self.state);
+        if state.open.contains(room) || state.preloaded.contains(room) {
+            return None;
+        }
+        if state
+            .preload_flight
+            .as_ref()
+            .is_some_and(|(_, building)| building == room)
+        {
+            return None;
+        }
+        state.preload_seq = state.preload_seq.wrapping_add(1);
+        let id = state.preload_seq;
+        state.preload_flight = Some((id, room.clone()));
+        Some(id)
+    }
+
+    /// Whether the flight `id` building `room` is still the current one.
+    fn preload_current(&self, id: u64, room: &RoomId) -> bool {
+        lock(&self.state).preload_flight.as_ref() == Some(&(id, room.clone()))
+    }
+
+    /// Ends the flight `id`, unless a newer one has replaced it.
+    fn clear_preload_flight(&self, id: u64) {
+        let mut state = lock(&self.state);
+        if state
+            .preload_flight
+            .as_ref()
+            .is_some_and(|(current, _)| *current == id)
+        {
+            state.preload_flight = None;
+        }
+    }
+
+    /// Stores `timeline` as the preload of `room` when the flight `id` is still current,
+    /// the registry is still under `generation`, and the room was not opened or preloaded
+    /// meanwhile. The flight ends either way. Returns whether it was stored.
+    fn store_preloaded(
+        &self,
+        room: &RoomId,
+        timeline: Arc<Timeline>,
+        show_hidden: bool,
+        id: u64,
+        generation: u64,
+    ) -> bool {
+        let mut state = lock(&self.state);
+        let current = state.preload_flight.as_ref() == Some(&(id, room.clone()));
+        if current {
+            state.preload_flight = None;
+        }
+        if !current || state.generation != generation {
+            return false;
+        }
+        if state.open.contains(room) || state.preloaded.contains(room) {
+            return false;
+        }
+        let ttl = state.preload_ttl;
+        state.preloaded.insert(
+            room.clone(),
+            Preloaded {
+                timeline,
+                show_hidden,
+                expires: tokio::time::Instant::now() + ttl,
+                id,
+            },
+            |_| false,
+        );
+        true
+    }
+
+    /// Drops the preload of `room` when it is the one the flight `id` stored.
+    fn expire_preload(&self, room: &RoomId, id: u64) {
+        let mut state = lock(&self.state);
+        let stored = state
+            .preloaded
+            .peek(room)
+            .is_some_and(|preloaded| preloaded.id == id);
+        if stored {
+            state.preloaded.remove(room);
+        }
+    }
+
+    /// Drops every preload and the flight in progress: they belong to a client that is gone,
+    /// or to a cache the SDK has cleared.
+    fn drop_preloaded(&self) {
+        let mut state = lock(&self.state);
+        state.preloaded = Lru::new(PRELOAD_SLOTS);
+        state.preload_flight = None;
     }
 
     /// The open timeline of thread `root` of `room`, if any. Marks it most recent.
@@ -525,6 +701,7 @@ impl Registry {
             return;
         }
         state.open.remove(room);
+        state.preloaded.remove(room);
         state.focus.remove(room);
     }
 
@@ -695,6 +872,9 @@ impl Registry {
     /// timeline is refilled from the server first (see `refill`). The other rooms are refilled
     /// after them, for the room list's previews.
     async fn rebuild_all(&self, ctx: &CoreCtx) {
+        // The SDK cleared its cached events for the change: a preload built before it would
+        // serve an emptied cache, so the slots are dropped (the next hover re-warms).
+        self.drop_preloaded();
         let show_hidden = hidden_events_shown(ctx).await;
         self.rebuild_pass(ctx, show_hidden, true).await;
         if let Some(client) = ctx.client() {
@@ -842,6 +1022,8 @@ impl Registry {
             state.generation = state.generation.wrapping_add(1);
             state.open = Lru::new(WARM);
             state.threads = Lru::new(WARM_THREADS);
+            state.preloaded = Lru::new(PRELOAD_SLOTS);
+            state.preload_flight = None;
             state.focus.clear();
             state.focus_locks.clear();
             state.focus_applied.clear();
@@ -883,6 +1065,25 @@ impl<K: PartialEq + Clone, V: Clone> Lru<K, V> {
             .collect()
     }
 
+    /// Whether an entry sits under `key`, without marking it recent.
+    fn contains(&self, key: &K) -> bool {
+        self.entries.iter().any(|(k, _)| k == key)
+    }
+
+    /// The value under `key`, if any, without marking it recent.
+    fn peek(&self, key: &K) -> Option<&V> {
+        self.entries
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, value)| value)
+    }
+
+    /// Removes and returns the value under `key`, if any.
+    fn take(&mut self, key: &K) -> Option<V> {
+        let index = self.entries.iter().position(|(k, _)| k == key)?;
+        self.entries.remove(index).map(|(_, value)| value)
+    }
+
     /// Removes the entry under `key`, if any.
     fn remove(&mut self, key: &K) {
         if let Some(index) = self.entries.iter().position(|(k, _)| k == key) {
@@ -920,12 +1121,14 @@ impl<K: PartialEq + Clone, V: Clone> Lru<K, V> {
 mod access;
 mod open;
 mod paginate;
+mod preload;
 mod produce;
 mod thread_rows;
 
 pub(super) use access::*;
 pub(super) use open::*;
 pub(super) use paginate::*;
+pub(super) use preload::*;
 pub(super) use produce::*;
 pub(super) use thread_rows::*;
 

@@ -1,5 +1,7 @@
 //! Opening timelines: the failure type, the client helpers, and building a timeline per room or thread.
 
+use std::time::Instant;
+
 use matrix_sdk::ruma::events::ignored_user_list::IgnoredUserListEventContent;
 
 use super::*;
@@ -192,9 +194,30 @@ pub(in crate::timeline) async fn open(
     reg.ensure_watcher(ctx);
     // Read before the client: a logout after this point makes `keep` refuse the result.
     let generation = reg.generation();
+    let started = Instant::now();
     let client = client(ctx)?;
     if let Some(timeline) = reg.cached(room) {
         return Ok(timeline);
+    }
+    // A preload of this room is promoted to a warm timeline instead of building another:
+    // no second build, no second first page. One built with another "show hidden events"
+    // value is dropped, as a stale warm one is rebuilt.
+    if let Some((_, shown)) = reg.peek_preloaded(room) {
+        let show_hidden = hidden_events_shown(ctx).await;
+        if show_hidden == shown
+            && let Some((timeline, _)) = reg.take_preloaded(room)
+        {
+            let timeline = reg.keep(room, timeline, show_hidden, generation);
+            tracing::debug!(
+                room = %room,
+                elapsed_ms = started.elapsed().as_millis(),
+                "timeline open (preloaded)"
+            );
+            return Ok(timeline);
+        }
+        if show_hidden != shown {
+            reg.take_preloaded(room);
+        }
     }
     let sdk_room = sdk_room(&client, room)?;
     let show_hidden = hidden_events_shown(ctx).await;
@@ -206,7 +229,13 @@ pub(in crate::timeline) async fn open(
         Arc::clone(ctx.thread_members()),
     )
     .await?;
-    Ok(reg.keep(room, timeline, show_hidden, generation))
+    let timeline = reg.keep(room, timeline, show_hidden, generation);
+    tracing::debug!(
+        room = %room,
+        elapsed_ms = started.elapsed().as_millis(),
+        "timeline open (cold)"
+    );
+    Ok(timeline)
 }
 
 /// The open timeline of thread `root` of `room`, building it if needed. A thread timeline
