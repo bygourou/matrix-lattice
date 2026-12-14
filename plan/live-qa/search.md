@@ -47,3 +47,37 @@ R11 | ok | steps: qa1-a: Ctrl+K, type "msg 3" then Escape | expected: Escape clo
 
 ## Harness notes
 - The switcher's "Searching..." state can be on screen when a shot is taken; wait before reading.
+
+## Final release QA (2026-12-02)
+Date: 2026-12-04   Commit: 7a8edae5 (ws/qa2-int)   Tester: q2e2
+Sessions: q2e2-a (q2e2a, --fresh), q2e2-b (q2e2b, --fresh). Room used: q2e2-qa (private; q2e2a admin, q2e2b joined). General not used. Only q2e2-a was used for search; q2e2-b was not used for search checks.
+C1 | ok | steps: q2e2-a Ctrl+K (top-left Search); type "notify" | expected: switcher lists rooms and people, and a route into message search (per the R1 note) | got: switcher lists q2e2-qa and a "Search messages for" route; no message hits directly in the switcher | shot: target/drive/q2e2-a/shots/019-s1-switcher-room.png
+C2 | ok | steps: q2e2-a room message search, "zzzz-no-match" | expected: empty state, no crash | got: "No messages found" (repeated on a second run) | shot: target/drive/q2e2-a/shots/022-s4-nomatch.png, 024-s4-nomatch2.png
+C3 | SKIP | steps: Enter on an empty query | expected: nothing happens or results clear | got: not run this pass | shot: -
+C4 | ok | steps: q2e2-a message search, 300-character query "a" x 300 | expected: no crash; empty state or results | got: "No messages found"; no crash; no blank area in the message panel. (The Quick switcher's 300-char case was not rechecked) | shot: target/drive/q2e2-a/shots/025-s5-300chars.png
+C5 | SKIP | steps: unicode queries | expected: each runs and text intact | got: not run this pass (covered by the 2026-12-01 R5 row) | shot: -
+C6 | SKIP | steps: click a result; room opens at the message | expected: room opens at the message | got: not run this pass | shot: -
+C7 | SKIP | steps: clear the query | expected: search clears; room list returns | got: not run this pass | shot: -
+C8 | SKIP | steps: type after results, then Escape | expected: no stale results | got: not run this pass (see X1 for a different staleness case) | shot: -
+C9 | SKIP | steps: narrow window; search | expected: panel fits | got: not run this pass | shot: -
+C10 | SKIP | steps: other user's message found by search | expected: the other user's message is found | got: not run this pass (no message from q2e2-b sent for search) | shot: -
+X2 (extra, scope check) | ok | steps: q2e2-a message search "notify" with scope "This room" on the DM, then scope "All rooms" | expected: hits in the scope selected | got: "This room" on the DM returns the DM hit; "All rooms" returns the DM hit plus three q2e2-qa hits; "Local index up to date" shown | shot: target/drive/q2e2-a/shots/020-s2-msgsearch-notify.png, 021-s3-allrooms-notify.png
+X1 (extra, new-message staleness) | BUG(low) | steps: q2e2-a message search for "stale17" (no match); q2e2-a sends "q2e2-17 stale17" in q2e2-qa; the search panel still shows the old result; re-run "stale17" | expected: an open search reflects the new message (or prompts to re-run) | got: panel still shows "No messages found" after the message was sent; the message was found only after re-running the query. Not reproduced for the "x"-after-query case (C8) | shot: target/drive/q2e2-a/shots/027-s7-stale-check.png, 028-s8-stale-before.png, 030-s9-stale-after.png, 031-s10-stale-rerun.png
+Notes (not filed as BUG):
+- In the message search field, typing did not register until the input was clicked (`click "#input"`). Tester harness note; the field works after the click.
+- Shot 020 and 021 are the "notify" searches, and the q2e2-qa hits match the messages sent in the room.
+
+## q2jb re-test (2026-12-02)
+Date: 2026-12-04   Commit: 10667083 (ws/qa2-int)   Tester: q2jb (claude-haiku)
+Sessions: q2jb-a (q2jba), q2jb-b (q2jbb), q2jb-c (q2jbc), all --fresh. Room: q2jb-qa (private; 3 members). Searches were run on q2jb-a. Seeds: q2jba "q2jb-6 Hello from q2jba"; q2jbb "q2jb-10 findme qa". Rows C1, C2 and C4 were not in this brief and were not run.
+C3 | ok | steps: q2jb-a click Search (Quick switcher); Enter on the empty field | expected: nothing happens or results clear; no crash | got: the switcher closed on Enter; no crash | shot: target/drive/q2jb-a/shots/016-c3-empty-enter.png
+C5 | ok | steps: q2jb-a room search "This room"; type "Été", Enter; "שלום", Enter; "🙂", Enter | expected: each query runs; text intact; no crash | got: each query shown intact in the field; after Enter "No messages found" each time; no crash; no garbling | shot: target/drive/q2jb-a/shots/017-c5-ete.png, 018-c5-hebrew.png, 019-c5-emoji.png, 020-c5-emoji-enter.png
+C6 | ok | steps: q2jb-a room search "hello", Enter; click "q2jb-6 Hello from q2jba" | expected: the room opens at the message | got: result listed (sender q2jba); clicked; the room opened with the message highlighted | shot: target/drive/q2jb-a/shots/021-c6-search-hello.png, 022-c6-opened.png
+C7 | ok | steps: q2jb-a search "findme", Enter; clear (key a ctrl, backspace) | expected: search clears; room list returns | got: query cleared to "Type a query and press Enter to search."; room list unchanged | shot: target/drive/q2jb-a/shots/023-c7-results.png, 024-c7-cleared.png
+C8 | ok | steps: q2jb-a search "hello", Enter; results on screen (shot 027); click the field, type "x" (query "hellox"); Escape | expected: no stale results after the edit; Escape closes | got: after "x" the old hits were cleared and the placeholder showed (2026-11-28 stale case not reproduced); Escape closed the panel | shot: target/drive/q2jb-a/shots/027-c8-hello-results.png, 028-c8-x-typed.png, 026-c8-after-escape.png
+C9 | ok | steps: q2jb-a resize 700 800; Quick switcher "q2jb"; message search "findme", Enter; resize 1280 800 | expected: panel fits; results readable | got: both fit and read clearly at 700x800; restored to 1280x800. Harness note: a rejected key name sent "findme" into the open search field (not the composer); nothing was sent | shot: target/drive/q2jb-a/shots/030-c9-narrow-msgsearch.png, 031-c9-narrow-switcher2.png
+C10 | ok | steps: q2jb-b sends "q2jb-10 findme qa" in q2jb-qa (the send click at the old position missed while Room info was open; the button at 928,768 sent it); q2jb-a room search "findme" | expected: finds q2jbb's message | got: "q2jbb · 4 Dec 2026, 10:49:04 / q2jb-10 findme qa" found | shot: target/drive/q2jb-a/shots/023-c7-results.png, target/drive/q2jb-b/shots/016-c10-seed.png
+Bug notes:
+- None in this re-test.
+Harness notes:
+- `tools/drive` rejects `ctrl+k`; click the Search field (225,29) and type instead. `resize W H` works.

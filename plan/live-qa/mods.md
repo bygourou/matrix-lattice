@@ -43,3 +43,71 @@ Notes:
 - Counts: ok 6 (R1–R5, R7), BUG 0, SKIP 2 (R6 harness-impossible, R8 not run for rate-limit risk).
 - R2 BUG from the prior wave (ccdfe18 / fe7593f): not reproduced at e4cf290e with the key saved. The key was read from the local grammalocal config into a shell variable and typed into the secure field; the value was never printed or written to a file.
 - Autocorrect was left on and the key stays saved on qa2-mods-a. Both sessions remain up until the final stop.
+
+## Final release QA (2026-12-02)
+
+Date: 2026-12-02   Commit: f564453f (ws/qa2-int)   Tester: q2cp (claude-haiku)   Sessions: q2cp-a (q2cpa), q2cp-b (q2cpb)
+
+M1 | ok | q2cp-a: hover "q2cp-1 plain send" > "..." > Pin; Room info > Pinned messages; Unpin | pin and unpin work | "Unpin" toggles; pinned list shows 1 then "0 pinned messages" | q2cp-a/shots/031-f13-pinned.png, 032-f13-unpinned.png, 033-f13-room-info-pinned.png. Not checked: q2cpb view of the pin (q2cp-b/shots/011-f13-pinned-bob.png shows no pin; not a verdict)
+M2 | SKIP | q2cp-a: Features > GIF picker on; click GIF in composer | picker works, or SKIP if no key | picker shows "Add an API key for Giphy to search."; no Giphy key configured, so not run | q2cp-a/shots/069-f19-gif-picker.png
+M3 | BUG(med) | q2cp-a: Features > Saved messages on; hover, right-click own and alice messages, "..." menu for a save action; open Saved messages | save action present; saved message listed | toggle on and Saved view opens ("No saved messages"), but no save action in hover toolbar, "..." menu, or right-click menus (own message and alice's); Features text says "Right-click a message to save it". Could not save/list/remove | q2cp-a/shots/068-f18-saved-gif-on.png, 070-f20-rclick-menu.png, 072-f21-saved-view.png, 075-f21-rclick-alice.png, 076-f21-rclick-alice2.png
+M4 | SKIP | q2cp-a: look for moderation log in Room info, Room options, Settings | log view opens | no moderation log entry in Room info, Room options (only Activity / A-Z), or Settings | q2cp-a/shots/077-f22-room-info.png, 079-f22-room-options.png
+M5 | ok | q2cp-a: Features: Saved messages, GIF picker, Autocorrect toggled on | toggles reflect state | each switch shows on; Autocorrect left on | q2cp-a/shots/067-f18-saved-toggled.png, 068-f18-saved-gif-on.png
+M6 | ok | q2cp-a: Autocorrect on; server http://127.0.0.1:8091/v2; API key saved (masked, from local config, not printed); composer "q2cp-19 teh quick brown fox"; wait; click "teh" | "teh" underlined; popover with suggestions; pick one | retry: "teh" underlined, popover "Did you mean to spell `teh` this way?" with tea / tech / the; picked "tea" and composer changed. The first try (q2cp-a/shots/057) showed no popover, retry after clearing composer worked. Prior C2 (no underline) did not reproduce with the key saved | q2cp-a/shots/053-f16-key-saved.png, 054-f16-key-saved2.png, 060-f17-clean-teh-click.png, 061-f17-picked-tea.png
+M7 | SKIP | q2cp-a: message subscriptions | run if listed in mods.md | not listed in mods.md, not run | none
+
+## Exhaustive QA (2026-12-08)
+
+Date: 2026-12-08   Commit: 1182250c (ws/qa2-int)   Tester: q3md (claude-haiku)   Sessions: q3md-a (q3mda), q3md-b (q3mdb)
+Evidence: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots, /home/guerin/qa-evidence/2026-12-08/q3md-b/shots, logs /home/guerin/qa-evidence/2026-12-08/q3md-a/log, /home/guerin/qa-evidence/2026-12-08/q3md-b/log. Panic count 0 in both logs.
+
+E4 lane (mods/extras):
+F1 | ok | q3md-a: Settings > Features; tree | 19 extras listed | all listed; toggles at x=1022 | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/001-features-top.png
+F2 | ok | Pinned rooms and Hide rooms on; room menu Hide, Pin, Mute 1h; Hidden tab > Unhide | room hides and restores; pin shows in space bar | hidden room list empties; Unhide restores; pinned button stays | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/019-q3md-17-pinned.png, 020, 021, 022
+F3 | ok | Room list sections: toggle Unread, People, Rooms, Latest, Mentions, Invites off/on | each chip follows its toggle | Mentions off removes chip, on restores | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/023, 024, 025
+F4 | ok | Message logger: limit 200050 then 50, Apply; Clear log | limit applied or refused | clamped to 20000 and 100 with a notice (clamp, not reject); Clear works | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/026, 027, 028
+F5 | ok (log note) | Deleted message logger on; q3md-4 Remove (context menu, confirm) | text kept in red with dismiss | "Message deleted" in timeline; original text shown in red. Log: ERROR matrix_sdk::send_queue 10:11:44 "key must be a string" building the redaction event (not user-visible) | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/032-q3md-29-removed.png; log line 115
+F6 | ok | Saved messages on; right-click > Save message; open list; search "zzzq"; Remove | entry saved, listed, searchable, removable | saved, listed with Jump and Remove; no-match text; Remove works | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/045, 046, 047
+F7 | ok | Saved messages off | star and menu entry hidden | star gone (space bar) and no "Save message" in menu | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/106, 107; back on 109
+F8 | ok | Message subscriptions: room menu Subscribe to a word, word q3mdword; q3md-b sends "q3md-5 this has q3mdword inside" | match listed with sender, room, time, Jump | hit list shows match; badge 1 | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/069, 070; q3md-b/shots/002
+F9 | BUG(med) | Autocorrect on (server 127.0.0.1:8091, LanguageTool HTTP 200); type "q3md-6 this is a recieve tset of teh spelling" in composer, wait 10-12 s | underline or suggestion on misspellings | no underline, no suggestion (find "recieve" = 0). Same result with Autocorrect off (q3md-9 typed, shot 145). Result does not depend on the toggle. Log: no autocorrect lines | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/072, 110, 145
+F10 | ok | Autocorrect on/off/on by click 1022,467 | toggle state follows click | verified by screenshot each time (102-104, 144, 146) | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/144, 146
+F11 | ok (cosmetic) | Pin q3md-1 (menu > Pin), count, Unpin | count and unpin work | "1 pinned message", then "0 pinned"; pinned preview shows raw backticks | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/076, 077, 078
+F12 | SKIP (not found) | Look for moderation log in Room info, Room settings tabs, Bridges, Advanced, Extensions | log view opens | no moderation log view on this build (grep "moderation log" in crates/ui: none). Extensions says "not available yet" | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/079, 081, 082, 083, 084, 085
+F13 | ok | Text replace rule "q3mdswap -> SWAPPED"; send "q3md-1 q3mdswap here and inline `q3mdswap` stays" | replace in plain text only | "SWAPPED" in plain text, code span left alone | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/012
+F14 | ok | Clean URLs on; send tracking-parameter link | utm_*/fbclid stripped | "https://example.com/page?keep=1" | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/013
+F15 | ok | Message link previews on; send a matrix.to event link | preview renders | preview shown | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/015
+F16 | BUG(med) candidate | User status toggle (Features, 1022,415): off, then on | visible status change in avatar menu or room list | toggle state changes, but no status control or indicator anywhere; no UI consumer in crates/ui (only crates/core and settings labels) | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/177, 178, 179
+F17 | ok | Streamer mode on/off (avatar menu and Features) | names and avatars masked on, shown when off | masked (on), shown (off) | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/055, 058, 163
+F18 | ok (unverified) | Streamer on; find pinned room label | room name hidden | names masked visually; accessible label of the pinned room button still reads "q3md-qa" (find). Not visible on screen; cause not settled | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/163
+F19 | ok | Ghost mode off/on; presence Busy, Away, Offline, Automatic; Status control off/on | each applies with checkmark; Status control off hides presence entries | verified by screenshot | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/057, 121-123, 125, 126, 131, 132
+F20 | ok (no visible effect) | Custom themes off/on; GIF picker off/on; Anonymise uploads off/on | state follows toggle | toggles verified (134-139). Custom themes shows no visible effect on screens tested | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/134-139
+F21 | ok | Blur media tab: Everywhere / Everywhere except DMs | radio follows click | verified (141, 142, 143). Second "Blur media" Features entry NOT checked | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/141, 142, 143
+F22 | ok (in-room) / BUG(med) (quick switcher) | Search: quick switcher "q3mdword"; room search "q3md" (This room); All rooms "q3md" | matches shown | in-room and all-rooms search return hits (148, 149); quick switcher shows "No results" for q3mdword though message exists (147). "This room" tab not reached | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/147, 148, 149
+F23 | ok | Mention pill and plain text notifications (see breadth section) | | see notifications rows below | 
+
+Notifications rows (cross-check, not E4):
+N1 | BUG(med) | q3md-b sent "q3md-7 hello @q3mda mention test" (plain) and "q3md-9 mention retest" with a real pill for q3mda; q3md-a badge 1-2 green, no red | red highlight, Mentions tab lists them | badge green; Mentions tab "You have no mentions."; room list says "You're all caught up" while badge is 1. Log: ERROR matrix_sdk::room 10:06:24 "Could not compute power levels for push conditions", WARN lattice_core::rooms::roles 10:06:23 "reading permissions failed ... InsufficientData". Candidate cause | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/113, 114, 115, 162, 180; log lines 31-34
+
+Auth/multi-account/e2ee rows (cross-check):
+A1 | BUG(med) | Add account: type a 300-character homeserver URL; Continue | field validated; clear error | "Something went wrong. Please try again." (auth C4 reproduced) | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/198
+A2 | ok | Sign out via avatar menu; confirm | sign-in screen, homeserver reset to default | verified | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/150, 151
+A3 | ok | Add account q3mdb (harness login), switch to q3mda | both accounts listed; switch keeps room state | verified | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/190, 192, 193
+A4 | BUG(med) candidate | After re-sign-in q3mda: timeline shows "need to verify this device for access to historical messages" rows and no earlier messages (q3md-1/2/3/5/7). q3mdb sees all history. Log: WARN matrix_sdk_crypto::machine "Can't find the room key" and matrix_sdk::event_cache::redecryptor from 10:38:05 UTC | history visible after re-sign-in or verified | history not shown | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/158, 159, 201; q3md-b/shots/006
+A5 | BUG(med) candidate | Settings > Sessions: verify this device "Verify with another device" from q3mda; then q3md-b (Settings > Sessions) "Verify" on the other device | request reaches the target, both sides show a prompt | q3mda shows "Waiting for the other device to accept" but q3md-b shows no prompt; q3md-b's list shows device IDs vPEFSOA7zM and JRvw6Gmrs2 that are not q3mda's current device aqSMnJ2SgO. Older q3mda device vDoPJqibhK is also in q3mda's log (WARN "Our own device might have been deleted", 10:38:05 UTC) | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/202, 205, 206, 207; q3md-b/shots/008-011, 014
+A6 | SKIP | Verify with recovery key; keyboard shortcuts; call view | | not reached (drive rejects ctrl chords; calls pre-join only, no media) | shot: /home/guerin/qa-evidence/2026-12-08/q3md-a/shots/094, 095; q3md-a/shots/096-098
+
+Log: 401 UnknownToken soft_logout bursts on q3md-a (10:09, 10:14, 10:19, 10:54, 10:56) and q3md-b (10:39-10:55); 404 "Account data not found" at 10:03 and 10:51; WARN "Our own device might have been deleted". Not user-visible. Worth a second look: they may explain A4 and A5.
+
+Not reached: keyboard shortcuts (no modifier chords in drive key); call view; second "Blur media" Features entry; search "This room" tab; Recovery key path.
+Sessions left: q3md-a and q3md-b stopped with --fresh at the end. Device LqOYEJCj5d not touched.
+
+## Re-test (2026-12-08)
+
+Commit 25355bc2, prefix q4st (q4sta on q4st-a and q4st-c, q4stb on q4st-b). Shots and logs: /home/guerin/qa-evidence/2026-12-08/<session>/.
+
+V1 | ok | steps: Settings > Features; scroll the full list | expected: no "User status" entry | got: 19 extras listed (Blur media ... Message link previews); "User status" absent | shots: q4st-a/shots/079-q4st-a-features.png, 080-q4st-a-features-end.png
+V2 | ok | steps: Features > Autocorrect on; Autocorrect page: server http://127.0.0.1:8091/v2; API key from the config into a shell variable (not printed); composer "q4st-12 this is a recieve tset of teh spelling"; click "recieve"; pick suggestion | expected: typos underlined; click shows suggestions; pick replaces the word | got: "recieve", "tset", "teh" underlined; popover "Did you mean to spell recieve" with receive, relieve, recipe; picking receive replaced it; API key shows "An API key is saved."; draft cleared, not sent | shots: q4st-a/shots/089-q4st-a-autocorrect-key2.png, 090-q4st-a-autocorrect-typed.png, 091-q4st-a-autocorrect-typed2.png, 092-q4st-a-autocorrect-popover.png, 093-q4st-a-autocorrect-picked.png
+V3 | ok | steps: Add account > Edit homeserver > 308-char address (brief said 300) > Continue | expected: "This doesn't look like a valid server address." | got: same message shown | shot: q4st-a/shots/099-q4st-a-add-account-result.png | note 4
+
+Note 4 (V3): the typed value was 308 characters (https:// + 292 a + .example), not 300.

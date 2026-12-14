@@ -40,3 +40,18 @@ Notes:
 - Sign-out confirm and sign-in homeserver fields were edited by typing with End + Backspace; Ctrl+A did not select the field text. Harness note only, not an app issue.
 - R3 one-time "Something went wrong" on the first Continue (see R3). Not reproduced in R10, so not filed as a BUG.
 - Sign-out and sign-in traffic was on http://localhost:8008; the sign-out log was not inspected this wave, so the prior-wave "server logout failed: Scheme for revocation endpoint URL must be HTTPS" line is neither confirmed nor ruled out here.
+
+## Final release QA (2026-12-02)
+Date: 2026-12-02   Commit: f564453f (ws/qa2-int)   Tester: q2us (claude-haiku)   Sessions: q2us-fr (q2usc, host); second account q2usa
+F1 | ok | steps: q2us-fr: User menu > Add account > homeserver localhost:8008 > Continue > login q2usa | expected: second account signs in; switcher lists both | got: "Welcome q2us QA Name"; switcher lists @q2usc:localhost and @q2usa:localhost | shot: /home/guerin/qa-evidence/2026-12-02/q2us-fr/shots/008-add-ok.png, /home/guerin/qa-evidence/2026-12-02/q2us-fr/shots/011-switcher-fr3.png
+F2 | ok | steps: Add account > login q2usa with a wrong password | expected: refused; first account stays active | got: refused message; Cancel returns | shot: /home/guerin/qa-evidence/2026-12-02/q2us-fr/shots/007-add-wrong-pw.png
+F3 | ok | steps: switcher: click @q2usc, then @q2usa; read rooms | expected: each account's rooms show, no mixed-up rooms | got: q2usc shows q2us-fr-qa ("Welcome q2usc"); q2usa shows q2us-qa after a few seconds of sync ("Welcome q2us QA Name") | shot: /home/guerin/qa-evidence/2026-12-02/q2us-fr/shots/012-switched-to-c.png, /home/guerin/qa-evidence/2026-12-02/q2us-fr/shots/014-switched-back-a2.png
+F4 | ok | steps: q2us-fr: User menu > Sign out on q2usa > "I don't want my encrypted messages" | expected: only the first account remains; no crash | got: menu lists only @q2usc:localhost; app still running | shot: /home/guerin/qa-evidence/2026-12-02/q2us-fr/shots/017-after-signout-menu.png
+F5 | SKIP | steps: unread and notification counts per account (send a message from one account, check the other's badge) | expected: per-account counts | got: not exercised, no cross-account message was sent in this run | shot: -
+F6 | ok | steps: q2us-fr: sign out the last account (q2usc) | expected: sign-in screen returns; no crash | got: sign-in form with homeserver shown; second sign-in works | shot: /home/guerin/qa-evidence/2026-12-02/q2us-fr/shots/022-signed-out-c5.png
+
+### Bug notes
+none
+
+### Harness notes
+- The account switcher uses the "@handle" items (not the names); the room list for the second account appeared after a few seconds of sync.

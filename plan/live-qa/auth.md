@@ -44,3 +44,21 @@ R14 | ok | steps: resize 600 500; tree 10; resize 1280 800 | expected: form refl
 R15 | ok | steps: stop qa1-a (data kept); start qa1-a (no --user); tree 6 | expected: fresh app is signed out; sign-in screen shows | got: "Sign in" screen shows. Weak: qa1-a was never signed in in this run | shot: target/drive/qa1-a/shots/004-c15-start.png
 
 Bug notes: none. R9 and R11 are SKIP (see reasons). Re-check of R2: no error text appeared; "Continue disabled" was not confirmed visually (the click just did nothing).
+
+## Final release QA (2026-12-02)
+Date: 2026-12-02   Commit: f564453f (ws/qa2-int)   Tester: q2us (claude-haiku)   Sessions: q2us-a (q2usa), q2us-fr (q2usc)
+F1 | ok | steps: q2us-fr: Add account > Edit homeserver http://localhost:8008 > Continue > login q2usa (correct password) | expected: the second account signs in ("Welcome") | got: browser step completed (200) and "Welcome q2us QA Name" shown | shot: /home/guerin/qa-evidence/2026-12-02/q2us-fr/shots/008-add-ok.png
+F2 | ok | steps: Add account > login q2usa with a wrong password | expected: refused with a message; app stays on the sign-in step | got: "the server refused the sign-in of q2usa (wrong password?)"; Cancel returns | shot: /home/guerin/qa-evidence/2026-12-02/q2us-fr/shots/007-add-wrong-pw.png
+F3 | ok | steps: sign-in flow for q2usa/q2usc on localhost:8008 (OIDC browser step, completed by the harness `login` command) | expected: OIDC sign-in completes and shows Welcome | got: "Go to your browser to complete sign in" then Welcome for each account; no hang | shot: /home/guerin/qa-evidence/2026-12-02/q2us-fr/shots/023-signin-again.png
+F4 | SKIP | steps: Add account > Create account | expected: registration form or a new account created | got: Create account opened the browser sign-up step ("Go to your browser to complete sign in") and cannot be completed by the harness; not worked around, Cancel returned. Reported to the pilot per the stack note | shot: /home/guerin/qa-evidence/2026-12-02/q2us-fr/shots/026-register-try3.png
+F5 | ok | steps: q2us-fr: User menu > Sign out > "I don't want my encrypted messages"; then sign in again as q2usc | expected: sign-in screen returns; sign in works again | got: sign-in form with homeserver shown (after "Sign out" confirm); login q2usc works, Welcome q2usc | shot: /home/guerin/qa-evidence/2026-12-02/q2us-fr/shots/022-signed-out-c5.png, /home/guerin/qa-evidence/2026-12-02/q2us-fr/shots/023-signin-again.png
+F6 | SKIP | steps: soft logout path | expected: soft logout keeps the session | got: not listed in this lane's steps and not exercised | shot: -
+F7 | SKIP | steps: re-test of R9: sign-in form, click Continue five times | expected: one browser sign-in only | got: not re-run in this run (the sign-in forms were used with the harness login command) | shot: -
+F8 | SKIP | steps: re-test of R11: sign-in and add-account forms, find "Forgot password" | expected: reset form or SKIP if not shown | got: the add-account form and the OIDC step show no "Forgot password" text (tree check); not shown, so SKIP | shot: -
+
+### Bug notes
+none (F4 SKIP as above)
+
+### Harness notes
+- The OIDC browser step was completed by the harness `login` command; the Create account path has no such helper.
+- The homeserver default (matrix-client.matrix.org) is unreachable here: "Can't reach the server." until localhost:8008 is set.

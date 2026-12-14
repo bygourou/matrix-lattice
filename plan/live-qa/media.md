@@ -89,3 +89,53 @@ R2-11 | ok (not reproduced) | steps: media-r-b: lightbox on the 15:20:59 image; 
 - A click on the File item by text was blocked by the open menu; use coordinates.
 - Pass 2 (2026-12-01): alice (media-r-a) sent big.bin twice. The second send came from a mis-sequenced command of the tester's own, not a designed step. R14 used either copy; both are 20 MB.
 - Pass 2: the first pick of save-r3.png was an empty file created with touch in target/qa-media/. The same applies to save-r3b.png.
+
+## Final release QA (2026-12-02)
+Date: 2026-12-02   Commit: f564453f (ws/qa2-int)   Tester: q2md (claude-haiku)   Sessions: q2md-a (q2mda), q2md-b (q2mdb)
+F1 | ok | steps: q2mda Attachment > File > pic1.png (48x48) > Send message | expected: image tile on both sides | got: tile on alice and bob | shot: /home/guerin/qa-evidence/2026-12-02/q2md-a/002-f1-alice-image.png
+F2 | ok | steps: q2mda sends notes.txt (16 B); q2mdb timeline Download to /tmp/q2md-out/notes-save.txt | expected: file saved intact | got: toast "Saved notes-save.txt"; cmp IDENTICAL to source | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/003-f2-bob-file.png
+F3 | SKIP | steps: q2mda sends clip.mp4 (320x240, 3 s); q2mdb opens the video tile | expected: plays, progress advances | got: tile renders; viewer opens with "Play video", "0:00 / 0:03", Mute, Save, Close. Playback not confirmed: a resend did not go out and the old tile was out of scroll reach | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/005-f3-bob-video-click.png
+F4 | BUG(med) | steps: q2mda sends audio.ogg (Opus, 3 s, 27 KB); q2mdb clicks "Play audio" | expected: audio plays (or Download works) | got: tile shows "Play audio 0:00 / --:--" and Download; Play audio shows toast "voice messages are not supported in this build" and does not play | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/007-f4-bob-audio-play.png
+F5 | ok | steps: q2mdb clicks the image tile | expected: lightbox with sender and time | got: lightbox with q2mda, "Wed, 2 Dec 2026, 07:55:50", zoom, fit, rotate, forward, save, close | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/008-f5-bob-lightbox.png
+F6 | ok | steps: lightbox zoom in, rotate right, Save to /tmp/q2md-out/img-save.png; Close (re-test of lightbox Save 0-byte) | expected: non-empty saved file | got: saved 1206 B, cmp IDENTICAL to pic1.png. Note: the saved bytes are the original, not the zoomed/rotated view | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/010-f6-lb-zoom-rotate.png
+F7 | ok | steps: lightbox on photo.jpg (640x480); Save to /tmp/q2md-out/photo-save.jpg | expected: non-empty saved file | got: 16877 B, cmp IDENTICAL to photo.jpg | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/013-f7-bob-photo.png
+F8 | ok | steps: photo.jpg lightbox zoom x2, rotate right, Fit | expected: controls respond | got: zoom and rotate change the view | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/016-f8-lb-photo-zoom.png
+F9 | ok (partial) | steps: q2mda Attachment > File > pic1.png, pic2.png, pic3.png; Send message | expected: all three arrive in composer order | got: all three arrive on bob; order checked only by eye (pic3 visible). | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/019-f9-bob-multi.png
+F10 | ok | steps: attach pic2.png, Remove attachment; then Attachment > File > pic1.png > Cancel in dialog; send text | expected: removed chip gone; cancelled pick adds nothing | got: composer cleared after remove; cancel leaves composer unchanged; text-only sends arrive on bob | shot: /home/guerin/qa-evidence/2026-12-02/q2md-a/005-f12-alice-cancel-attach.png
+F11 | ok | steps: drop small.png (160x120) on the window (drive drop) > Send message | expected: attached like paperclip, arrives | got: chip "small.png 2 KB" with Remove attachment; bob sees the image | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/037-m1-bob-drop.png
+F12 | BUG(med) | steps: q2mda Files panel > Save file on notes.txt; pick /tmp/q2md-out/notes-from-files.txt (then notes-retry.txt) | expected: non-empty file with the 16 B content | got: 0 bytes both tries. The timeline Download of the same file is intact (F2), so only the Files-panel Save path is affected | shot: /home/guerin/qa-evidence/2026-12-02/q2md-a/030-m4-alice-files-save.png
+R2-15 | SKIP | steps: re-test; not run for anim.gif in this pass | expected: both arrive | got: no gif sent; photo.jpg thumbnail seen in F7 only | shot: -
+R2-17 | SKIP | steps: re-test; room menu (right-click room) and Room info | expected: export dialog | got: no Export chat in room menu or Room info (2 members, Pinned, Threads, Files, Polls, Extensions, Copy link, Share room). Same as C-4 | shot: /home/guerin/qa-evidence/2026-12-02/q2md-a/028-m2-alice-roominfo.png
+R2-18 | SKIP | steps: re-test; Attachment > Voice message | expected: recording starts | got: toast "voice messages are not supported in this build"; no recording (build limit, same as C-5) | shot: /home/guerin/qa-evidence/2026-12-02/q2md-a/038-r18-alice-voice3.png
+R12 | SKIP | steps: not run (no reconnect step in this pass) | expected: images show after restart | got: not run | shot: -
+R13 | ok | steps: re-test; q2mda sends five text messages in a row (burst 1-5) | expected: all five arrive | got: bob sees burst 1 to 5 | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/038-r13-bob-burst.png
+
+## Bug notes
+- F4 (med): audio.ogg uploaded as a file renders with Play audio, but Play gives the voice-message toast. Repro: q2mda Attachment > File > audio.ogg; q2mdb click Play audio. Expected: plays (or the file is a playable audio). Got: toast only. Log: no toast-related ERROR in q2md-b log (its only ERRORs are 401 "Token is not active" at 07:09Z and 07:37Z).
+- F12 (med): Files-panel Save writes a 0-byte file for notes.txt (2 tries). Repro: Files panel > Save file on notes.txt; pick target path. Timeline Download of the same file works (F2). Evidence: /home/guerin/qa-evidence/2026-12-02/q2md-a/030-m4-alice-files-save.png, /home/guerin/qa-evidence/2026-12-02/q2md-a/031-m5-alice-files-save-retry.png. Log: /home/guerin/qa-evidence/2026-12-02/q2md-a/log has no panic and no ERROR/WARN at 07:06Z (the save time), only tantivy commit lines.
+
+## Harness notes
+- The composer moves with chips and open panels: the paperclip sits at (857,768) with the Files panel open; the menu item click by text can fail, use coordinates (File 872,621 / Poll 872,656 / Voice message 914,728).
+- q2md-b log has 401 "Token is not active" ERRORs at 07:09Z and 07:37Z; bob kept working, not investigated.
+- Scroll (scroll -10 at 800,400) did not bring older messages into the tree; the old video and beacon rows were not reachable this way.
+
+## Final release QA (2026-12-02): q2fp re-test of F12
+Date: 2026-12-04   Commit: 7a8edae5 (ws/qa2-int)   Tester: q2fp (claude-haiku)   Sessions: q2fp-a (q2fpa), q2fp-b (q2fpb)
+F1 | ok | steps: q2fp-a New room q2fp-qa (encryption on by default), Room info > Invite "@q2fpb:localhost"; q2fp-b Accept | expected: b joins the encrypted room | got: "q2fpa invited q2fpb", then "q2fpb accepted the invitation"; Room info shows Encrypted, 2 members | shot: /home/guerin/qa-evidence/2026-12-02/q2fp-b/002-files-panel-image.png
+F2 | ok | steps: q2fp-a Attachment > File > /tmp/q2fp/notes.txt (38 B) > Send message | expected: notes.txt arrives on b | got: notes.txt 38 B on both sides | shot: -
+F3 | ok | steps: re-test of F12: q2fp-b Room info > Files; `: > /tmp/q2fp/out-files.txt`, pick it, click Save file on notes.txt, wait 5 s | expected: non-empty copy of notes.txt | got: toast "Saved out-files.txt"; out-files.txt 38 B, cmp IDENTICAL; target/drive/q2fp-b/cache/media did not exist before, now 1 entry (38 B); no media save log line (log 35 lines before and after) | shot: /home/guerin/qa-evidence/2026-12-02/q2fp-b/001-files-save-click.png (text: /home/guerin/qa-evidence/2026-12-02/q2fp-b/f12-results.txt)
+F4 | ok | steps: re-test of F12 (timeline): q2fp-b timeline Download on notes.txt, pre-created 0 B /tmp/q2fp/out-timeline.txt, pick | expected: non-empty copy | got: toast "Saved out-timeline.txt"; 38 B, cmp IDENTICAL; cache/media still 1 entry; no log line | shot: - (text: .../q2fp-b/f12-results.txt)
+F5 | ok | steps: re-test of F12, sender side: q2fp-a Files panel > Save file on notes.txt, pre-created 0 B /tmp/q2fp/out-files-a.txt, pick | expected: non-empty copy | got: toast "Saved out-files-a.txt"; 38 B, cmp IDENTICAL; q2fp-a cache/media gained 1 entry (38 B); no log line | shot: - (text: .../q2fp-b/f12-results.txt)
+F6 | ok | steps: re-test of F12, repeat on b: Files panel > Save file on notes.txt, pre-created 0 B /tmp/q2fp/out-files-2.txt, pick | expected: non-empty copy | got: toast "Saved out-files-2.txt"; 38 B, cmp IDENTICAL; cache: no new entry (same key); no media save log line | shot: /home/guerin/qa-evidence/2026-12-02/q2fp-b/005-files-panel-repeat.png
+F7 | ok | steps: q2fp-a Attachment > File > /usr/share/pixmaps/debian-logo.png (48x48 PNG, 1206 B) > Send message; q2fp-b reopens Files (list shows debian-logo.png, Unknown size), pre-created 0 B /tmp/q2fp/out-image.png, pick, Save file | expected: non-empty copy of the PNG | got: toast "Saved out-image.png"; 1206 B, cmp IDENTICAL to debian-logo.png; cache entry already present before the save; no log line | shot: /home/guerin/qa-evidence/2026-12-02/q2fp-b/005-files-panel-repeat.png
+
+### Bug notes
+- None. F12 (0-byte Files-panel save) did not reproduce: 3 notes.txt Files-panel saves (2 on b, 1 on a) and 1 PNG Files-panel save on b all wrote the full bytes, and the timeline Download also wrote the full bytes. Verdict: HARNESS. The earlier 0-byte result (q2md, 08:06) is consistent with the save never running (the placeholder stays 0 B), but that run's cause is not verified here.
+- Observation (not a row): the PNG was missing from the Files panel on both sides while the panel was open after the send. On b it appeared only after a reopen (about 01:22, first shown as "Unknown size"). Not investigated further.
+
+### Harness notes
+- Member search needs the full Matrix ID: "q2fpb" gave "No results", "@q2fpb:localhost" worked.
+- A `pick` stays queued until the next file dialog. One queued early (out-files-2) was used by the repeat save; no other dialog ran in between.
+- The app writes no log line on a media save or download, so the log cannot show a save; the file bytes and the toast are the evidence.
+- The two file messages (notes.txt, debian-logo.png) went out with no text, so the `q2fp-<n>` prefix could not be added; rows are identified by file name.
+- Evidence: /home/guerin/qa-evidence/2026-12-02/q2fp-a and q2fp-b (shots 001-005, log, f12-results.txt, cache listings).

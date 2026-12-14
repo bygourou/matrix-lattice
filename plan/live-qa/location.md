@@ -73,3 +73,21 @@ Harness notes:
 - The Share location dialog's bottom buttons are scrolled out of view: `scroll -30 635 450` before clicking Cancel or Share location.
 - "Share location" as a click target also matches the dialog title (@450,192); use tree coordinates.
 - LATTICE_DRIVE_POSITION_FILE was set on start of qa2-loc-a. Rewriting it moves the live position.
+
+## Final release QA (2026-12-02)
+Date: 2026-12-02   Commit: f564453f (ws/qa2-int)   Tester: q2md (claude-haiku)   Sessions: q2md-a (q2mda), q2md-b (q2mdb)
+L1 | ok | steps: q2mda Attachment > Location > My live location (position 48.85660,2.35220 from /tmp/q2md-a.pos); Share for 15 minutes | expected: live beacon on both sides with the time | got: alice "You are sharing your live location" + Stop; bob "q2mda's live location", "Live until 08:16", "48.85660, 2.35220", Open in map | shot: /home/guerin/qa-evidence/2026-12-02/q2md-a/006-g1-alice-live-dialog.png; /home/guerin/qa-evidence/2026-12-02/q2md-b/024-g3-bob-live-start.png
+L2 | ok (partial) | steps: write 48.86000,2.34000 then 48.87000,2.36000 to the position file | expected: beacon follows on bob | got: bob shows 48.87000, 2.36000; the 48.86000 step not captured | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/025-g4-bob-live-moved.png
+L3 | SKIP | steps: re-test of expiry (R12): wait until 08:16 | expected: share ends on both sides | got: alice banner "You are sharing your live location" gone after expiry (shot 039-r12-alice-after-expiry). Bob's beacon is out of scroll reach; its end state not observed. Explicit Stop not tried | shot: /home/guerin/qa-evidence/2026-12-02/q2md-a/039-r12-alice-after-expiry.png
+L4 | ok | steps: q2mda My current location > Share location at 48.85660,2.35220 | expected: static location on bob | got: bob "Location at geo:48.8566,2.3522", "48.85660, 2.35220", Open in map | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/026-g6-bob-static.png
+L5 | ok | steps: q2mda Drop a Pin "48.8600, 2.3400" > share | expected: pin on bob | got: bob "Location at geo:48.86,2.34", "48.86000, 2.34000", Open in map | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/027-g8-bob-pin.png
+R7 | SKIP | steps: re-test; scroll the location tile | expected: map tile does not block scroll | got: no map tile rendered (text-only location messages), same as ccdfe18. Cannot run as written | shot: -
+R12 | SKIP | steps: re-test of expiry: see L3 | expected: shortest live share expires on both sides | got: alice side ended (banner gone at 08:16); bob side not observed | shot: /home/guerin/qa-evidence/2026-12-02/q2md-a/039-r12-alice-after-expiry.png
+R13 | SKIP | steps: restart mid-share | expected: share resumes or stops cleanly | got: not run in this pass (no restart; the share ended at expiry first) | shot: -
+
+## Bug notes
+- None confirmed in this lane's location rows. Open item: bob's side of the live-share end (L3, R12) is not observed; re-check with a bob-side view of the beacon.
+
+## Harness notes
+- The beacon on bob's side is far up the timeline after the poll/media rows; scroll (scroll -10 at 800,400) did not bring it into the tree, so the end state was not captured. Keep the location rows early in a run next time.
+- Location test: alice's live share used the position file /tmp/q2md-a.pos; restored to 48.85660,2.35220 before the static share.

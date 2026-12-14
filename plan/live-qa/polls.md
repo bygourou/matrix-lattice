@@ -59,3 +59,24 @@ Harness notes:
 - My first "Cancel" in the 20-answer modal missed (the button was scrolled out of view), so I typed R8's content into that stale modal and clicked "Create poll". The poll that posted was the R8 content, with the 17 blank answers dropped. Not an app bug, but R8 was not run on a clean composer.
 - qa2-b created a throwaway room "qa2-tmp" for R16. It is in qa2b's account; left in place.
 - The Create poll button and Cancel sit at the bottom of the modal; scroll -10 at 635,450 before clicking them.
+
+## Final release QA (2026-12-02)
+Date: 2026-12-02   Commit: f564453f (ws/qa2-int)   Tester: q2md (claude-haiku)   Sessions: q2md-a (q2mda), q2md-b (q2mdb)
+P1 | ok | steps: q2mda Attachment > Poll; "q2md-p1 Lunch?" answers Pizza, Soup; open poll; Create poll | expected: poll on both sides | got: poll shows, open poll help text | shot: /home/guerin/qa-evidence/2026-12-02/q2md-a/018-p6-alice-secret-open.png
+P2 | ok | steps: q2mdb votes Pizza | expected: counts update on both sides | got: "Based on 1 vote" | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/028-p2-bob-vote-pizza.png
+P3 | ok | steps: q2mdb changes vote to Soup | expected: vote moves, counts follow | got: alice: Pizza 0, Soup 1, "Based on 1 vote" | shot: /home/guerin/qa-evidence/2026-12-02/q2md-a/014-p3-alice-after-change.png
+P4 | ok | steps: q2mda votes Pizza (second open poll tally) | expected: 2 votes on both sides | got: "Based on 2 votes" on both | shot: /home/guerin/qa-evidence/2026-12-02/q2md-a/015-p4-alice-two-votes.png
+P5 | ok | steps: q2mda "q2md-p3 Secret2?" answers A, B; Closed poll selected (radio verified) | expected: closed poll created | got: created; the "closed" radio marks Closed poll | shot: /home/guerin/qa-evidence/2026-12-02/q2md-a/019-p7-alice-closed-selected.png
+P6 | ok | steps: q2mdb votes B on the closed poll; q2mda looks without voting | expected: results hidden until end | got: bob "Results are hidden until the poll ends."; alice "Vote to see the results. Results are hidden until the poll ends." | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/032-p8-bob-closed-vote.png
+P7 | ok | steps: q2mda context menu on the closed poll > End poll > End poll | expected: final results on both | got: "Final result, based on 1 vote", B marked Winner on both | shot: /home/guerin/qa-evidence/2026-12-02/q2md-a/024-p11-alice-ended.png
+P8 | ok | steps: q2mdb clicks A on the ended poll | expected: late vote refused | got: A greyed, B still winner, final still 1 vote | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/036-p12-bob-late-vote.png
+R7 | ok | steps: re-test; q2mda Attachment > Poll, Add an answer x25 | expected: refused at the limit with a message | got: stops at Answer 20; "A poll has at most 20 answers." | shot: /home/guerin/qa-evidence/2026-12-02/q2md-a/035-r7-alice-answers4.png
+R12 | SKIP | steps: re-test; open composer and scroll for a multiple-choice option | expected: single/multiple choice switch | got: only "Open poll" and "Closed poll"; no multiple-choice option (same as the 12-01 run) | shot: /home/guerin/qa-evidence/2026-12-02/q2md-a/017-p5-alice-types-open.png
+R13 | ok | steps: re-test; closed poll "Secret2?" with a vote | expected: tallies hidden while open | got: no tallies on either side while open (see P6) | shot: /home/guerin/qa-evidence/2026-12-02/q2md-b/032-p8-bob-closed-vote.png
+
+## Bug notes
+- None confirmed. Log: q2md-a/log has two WARN "trying to end a poll twice" at 07:04:50Z (about 08:04 local, the End poll step). The end still applied on both sides.
+- P5 note: the first "Secret?" poll was created as open by mistake (the Closed poll click landed on help text). Its results are a valid open-poll check, not the closed test. P6 uses the second poll.
+
+## Harness notes
+- A stray click on the open poll changed bob's vote from A to B on "q2md-p2 Secret?" (a valid change, not a bug).
