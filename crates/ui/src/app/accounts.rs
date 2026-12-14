@@ -573,6 +573,10 @@ impl App {
         self.live_shares.clear();
         self.call_screens.clear();
         self.call_room = None;
+        // The next account's homeserver is unknown until its core re-announces it.
+        self.capabilities = None;
+        self.room.set_group_calls(true);
+        self.user_settings.forget_capabilities();
         self.search = screens::search::State::default();
         self.overlay = None;
         self.extras.overlay_closed();

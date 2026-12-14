@@ -339,6 +339,15 @@ impl State {
         }
     }
 
+    /// Forgets the announced capabilities: the shown account changed, so they describe
+    /// another homeserver. The next announcement fills them again.
+    pub fn forget_capabilities(&mut self) {
+        self.capabilities = None;
+        if let Some(session) = self.session.as_mut() {
+            session.sessions.set_link_hidden(false);
+        }
+    }
+
     /// Gives the Encryption tab the crypto state the app knows. Called when the dialog opens and
     /// when the status changes.
     pub fn set_crypto_status(&mut self, status: Option<CryptoStatus>) {
