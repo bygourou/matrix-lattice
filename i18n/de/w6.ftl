@@ -31,6 +31,7 @@ w6-room-list-compose-new-room = Neue Gruppe
 w6-room-list-menu-mark-read = Als gelesen markieren
 w6-room-list-menu-mark-unread = Als ungelesen markieren
 w6-room-list-menu-favourite = Favorit
+w6-room-list-menu-notifications = Benachrichtigungen
 w6-room-list-menu-leave = Verlassen
 w6-room-list-cancel = Abbrechen
 w6-room-list-leave = Verlassen

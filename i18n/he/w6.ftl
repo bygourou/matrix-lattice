@@ -23,6 +23,7 @@ w6-room-list-filter-rooms = חדרים
 w6-room-list-sort-activity = פעילות
 w6-room-list-compose-new-room = חדר חדש
 w6-room-list-menu-favourite = מועדף
+w6-room-list-menu-notifications = התראות
 w6-room-list-menu-leave = לעזוב
 w6-room-list-cancel = ביטול
 w6-room-list-leave = לעזוב

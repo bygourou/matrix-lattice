@@ -272,6 +272,7 @@ w11-slash-converttodm = 转换房间为私聊
 w11-slash-converttoroom = 转换私聊到房间
 w11-slash-help-title = 命令帮助
 w11-composer-send-as-message = 作为消息发送
+w11-autocomplete-at-room = 通知房间全体成员
 w11-a11y-voice-call = 语音通话
 w11-a11y-video-call = 视频通话
 w11-a11y-cancel-reply = 取消回复消息

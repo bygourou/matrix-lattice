@@ -28,6 +28,7 @@ w6-room-list-compose-new-room = Uusi huone
 w6-room-list-menu-mark-read = Merkitse luetuksi
 w6-room-list-menu-mark-unread = Merkitse lukemattomaksi
 w6-room-list-menu-favourite = Suosikki
+w6-room-list-menu-notifications = Ilmoitukset
 w6-room-list-menu-leave = Poistu
 w6-room-list-cancel = Peruuta
 w6-room-list-leave = Poistu

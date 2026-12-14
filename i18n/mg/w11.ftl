@@ -255,6 +255,7 @@ w11-slash-converttodm = Manova ny efitrano ho DM
 w11-slash-converttoroom = Manova ny DM ho efitra iray
 w11-slash-help-title = Fanampiana baiko
 w11-composer-send-as-message = Alefaso ho hafatra
+w11-autocomplete-at-room = Ampahafantaro ny efitrano manontolo
 w11-a11y-voice-call = Antso an-tariby
 w11-a11y-video-call = Antso an-tsary
 w11-a11y-cancel-reply = Manafoana ny famaliana hafatra

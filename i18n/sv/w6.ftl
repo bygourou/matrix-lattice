@@ -32,6 +32,7 @@ w6-room-list-compose-new-room = Nytt rum
 w6-room-list-menu-mark-read = Markera som läst
 w6-room-list-menu-mark-unread = Markera som oläst
 w6-room-list-menu-favourite = Favoritmarkera
+w6-room-list-menu-notifications = Aviseringar
 w6-room-list-menu-leave = Lämna
 w6-room-list-cancel = Avbryt
 w6-room-list-leave = Lämna

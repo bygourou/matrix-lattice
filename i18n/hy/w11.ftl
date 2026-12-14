@@ -265,6 +265,7 @@ w11-slash-converttodm = Սենյակը վերածում է DM-ի(անհատակ�
 w11-slash-converttoroom = Փոխակերպում է DM-ը (անձնական զրույցը)՝ սենյակի
 w11-slash-help-title = Հրամանի օգնություն
 w11-composer-send-as-message = Ուղարկել որպես հաղորդագրություն
+w11-autocomplete-at-room = Տեղեկացնել ամբողջ սենյակին
 w11-a11y-voice-call = Ձայնային զանգ
 w11-a11y-video-call = Տեսազանգ
 w11-a11y-cancel-reply = Չեղարկել հաղորդագրությանը պատասխանելը

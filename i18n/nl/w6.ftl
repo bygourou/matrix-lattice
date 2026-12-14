@@ -25,6 +25,7 @@ w6-room-list-filter-rooms = Kamers
 w6-room-list-sort-activity = Activiteit
 w6-room-list-compose-new-room = Nieuwe kamer
 w6-room-list-menu-favourite = Favoriet
+w6-room-list-menu-notifications = Meldingen
 w6-room-list-menu-leave = Verlaten
 w6-room-list-cancel = Annuleer
 w6-room-list-leave = Verlaten

@@ -31,6 +31,7 @@ w6-room-list-compose-new-room = Новый чат
 w6-room-list-menu-mark-read = Отметить как прочитанное
 w6-room-list-menu-mark-unread = Отметить как непрочитанное
 w6-room-list-menu-favourite = Избранное
+w6-room-list-menu-notifications = Уведомления
 w6-room-list-menu-leave = Покинуть
 w6-room-list-cancel = Отмена
 w6-room-list-leave = Покинуть

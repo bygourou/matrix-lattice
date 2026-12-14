@@ -268,6 +268,7 @@ w11-slash-converttodm = Premení miestnosť na priamu správu
 w11-slash-converttoroom = Premení priamu správu na miestnosť
 w11-slash-help-title = Pomocník príkazov
 w11-composer-send-as-message = Odoslať ako správu
+w11-autocomplete-at-room = Oznamovať celú miestnosť
 w11-a11y-voice-call = Hlasový hovor
 w11-a11y-video-call = Video hovor
 w11-a11y-cancel-reply = Zrušiť odpovedanie na správu

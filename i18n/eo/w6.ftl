@@ -21,6 +21,7 @@ w6-room-list-filter-people = Personoj
 w6-room-list-filter-rooms = Ĉambroj
 w6-room-list-sort-activity = Aktiveco
 w6-room-list-menu-favourite = Elstarigi
+w6-room-list-menu-notifications = Sciigoj
 w6-room-list-menu-leave = Foriri
 w6-room-list-cancel = Nuligi
 w6-room-list-leave = Foriri

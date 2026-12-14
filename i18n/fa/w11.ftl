@@ -180,6 +180,7 @@ w11-slash-converttodm = اتاق را به DM تبدیل می کند
 w11-slash-converttoroom = DM را به اتاق تبدیل می کند
 w11-slash-help-title = راهنمای دستور
 w11-composer-send-as-message = ارسال به عنوان پیام
+w11-autocomplete-at-room = به کل اتاق اطلاع بده
 w11-a11y-voice-call = تماس صوتی
 w11-a11y-video-call = تماس تصویری
 w11-a11y-cancel-reply = پاسخ به پیام را لغو کن

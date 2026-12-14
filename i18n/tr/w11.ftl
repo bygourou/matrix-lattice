@@ -260,6 +260,7 @@ w11-slash-converttodm = Odayı bir DM'ye dönüştürür
 w11-slash-converttoroom = DM'yi bir odaya dönüştürür
 w11-slash-help-title = Komut Yardımı
 w11-composer-send-as-message = Mesaj olarak gönder
+w11-autocomplete-at-room = Tüm odayı bilgilendir
 w11-a11y-voice-call = Sesli arama
 w11-a11y-video-call = Görüntülü arama
 w11-a11y-cancel-reply = Mesajı yanıtlamayı iptal et

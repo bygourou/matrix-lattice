@@ -24,6 +24,7 @@ w6-room-list-filter-rooms = Salas
 w6-room-list-sort-activity = Actividade
 w6-room-list-compose-new-room = Nova sala
 w6-room-list-menu-favourite = Favorita
+w6-room-list-menu-notifications = Notificacións
 w6-room-list-menu-leave = Saír
 w6-room-list-cancel = Cancelar
 w6-room-list-leave = Saír

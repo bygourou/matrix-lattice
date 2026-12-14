@@ -29,6 +29,7 @@ w6-room-list-compose-new-room = Ruangan baru
 w6-room-list-menu-mark-read = Tandai sebagai dibaca
 w6-room-list-menu-mark-unread = Tandai sebagai belum dibaca
 w6-room-list-menu-favourite = Favorit
+w6-room-list-menu-notifications = Notifikasi
 w6-room-list-menu-leave = Tinggalkan
 w6-room-list-cancel = Batalkan
 w6-room-list-leave = Tinggalkan

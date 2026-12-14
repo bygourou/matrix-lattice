@@ -20,6 +20,7 @@ shell-banner-enter-key-text = با وارد کردن کلید امنیتی خو�
 w6-room-list-filter-people = افراد
 w6-room-list-filter-rooms = اتاق‌ها
 w6-room-list-menu-favourite = علاقه‌مندی‌ها
+w6-room-list-menu-notifications = آگاهی‌ها
 w6-room-list-menu-leave = خروج
 w6-room-list-cancel = لغو
 w6-room-list-leave = خروج

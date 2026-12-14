@@ -271,6 +271,7 @@ w11-slash-converttodm = Перетворює кімнату на приватн�
 w11-slash-converttoroom = Перетворює приватну бесіду на кімнату
 w11-slash-help-title = Допомога команди
 w11-composer-send-as-message = Надіслати як повідомлення
+w11-autocomplete-at-room = Сповістити всю кімнату
 w11-a11y-voice-call = Голосовий виклик
 w11-a11y-video-call = Відеовиклик
 w11-a11y-cancel-reply = Скасувати відповідання на повідомлення

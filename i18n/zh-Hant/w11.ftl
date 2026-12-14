@@ -257,6 +257,7 @@ w11-slash-converttodm = 將聊天室轉換為私人訊息
 w11-slash-converttoroom = 將私人訊息轉換為聊天室
 w11-slash-help-title = 指令說明
 w11-composer-send-as-message = 以訊息傳送
+w11-autocomplete-at-room = 通知整個聊天室
 w11-a11y-voice-call = 語音通話
 w11-a11y-video-call = 視訊通話
 w11-a11y-cancel-reply = 取消回覆訊息

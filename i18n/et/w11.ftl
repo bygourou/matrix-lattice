@@ -271,6 +271,7 @@ w11-slash-converttodm = Muuda jututuba otsevestluseks
 w11-slash-converttoroom = Muuda otsevestlus jututoaks
 w11-slash-help-title = Abiteave käskude kohta
 w11-composer-send-as-message = Saada sõnumina
+w11-autocomplete-at-room = Teavita kogu jututuba
 w11-a11y-voice-call = Häälkõne
 w11-a11y-video-call = Videokõne
 w11-a11y-cancel-reply = Tühista sõnumile vastamine

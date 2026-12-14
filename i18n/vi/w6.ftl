@@ -27,6 +27,7 @@ w6-room-list-compose-new-room = Tạo phòng
 w6-room-list-menu-mark-read = Đánh dấu đã đọc
 w6-room-list-menu-mark-unread = Đánh dấu là chưa đọc
 w6-room-list-menu-favourite = Yêu thích
+w6-room-list-menu-notifications = Thông báo
 w6-room-list-menu-leave = Rời khỏi
 w6-room-list-cancel = Huỷ bỏ
 w6-room-list-leave = Rời khỏi

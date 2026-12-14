@@ -257,6 +257,7 @@ w11-slash-converttodm = Konverterer rummet til en direkte samtale
 w11-slash-converttoroom = Konverterer den direkte samtale til et rum
 w11-slash-help-title = Hjælp til kommandoer
 w11-composer-send-as-message = Send som besked
+w11-autocomplete-at-room = Giv hele rummet besked
 w11-a11y-voice-call = Stemmeopkald
 w11-a11y-video-call = Videoopkald
 w11-a11y-cancel-reply = Annullér svar på en besked

@@ -201,6 +201,7 @@ w11-slash-converttodm = Individuigas la ĉambron
 w11-slash-converttoroom = Malindividuigas la ĉambron
 w11-slash-help-title = Helpo pri komando
 w11-composer-send-as-message = Sendi mesaĝon
+w11-autocomplete-at-room = Sciigi la tutan ĉambron
 w11-a11y-voice-call = Voĉvoko
 w11-a11y-video-call = Vidvoko
 w11-a11y-cancel-reply = Nuligi respondon al mesaĝo

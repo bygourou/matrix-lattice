@@ -21,6 +21,7 @@ w6-room-list-filter-rooms = Kambariai
 w6-room-list-sort-activity = Aktyvumą
 w6-room-list-compose-new-room = Naujas kambarys
 w6-room-list-menu-favourite = Mėgstamas
+w6-room-list-menu-notifications = Pranešimai
 w6-room-list-menu-leave = Palikti
 w6-room-list-cancel = Atšaukti
 w6-room-list-leave = Palikti

@@ -270,6 +270,7 @@ w11-slash-converttodm = Преобразовывает комнату в ЛС
 w11-slash-converttoroom = Преобразовать ЛС в комнату
 w11-slash-help-title = Помощь команды
 w11-composer-send-as-message = Отправить как сообщение
+w11-autocomplete-at-room = Уведомить весь чат
 w11-a11y-voice-call = Голосовой вызов
 w11-a11y-video-call = Видеовызов
 w11-a11y-cancel-reply = Отмена ответа на сообщение

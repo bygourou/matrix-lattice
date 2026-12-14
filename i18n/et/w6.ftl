@@ -30,6 +30,7 @@ w6-room-list-compose-new-room = Uus jututuba
 w6-room-list-menu-mark-read = Märgi loetuks
 w6-room-list-menu-mark-unread = Märgi mitteloetuks
 w6-room-list-menu-favourite = Lemmik
+w6-room-list-menu-notifications = Teavitused
 w6-room-list-menu-leave = Lahku
 w6-room-list-cancel = Loobu
 w6-room-list-leave = Lahku

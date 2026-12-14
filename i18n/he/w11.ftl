@@ -204,6 +204,7 @@ w11-slash-converttodm = ממיר את החדר ל- DM
 w11-slash-converttoroom = המר את השיחה הפרטית לחדר
 w11-slash-help-title = עזרה לפיקוד
 w11-composer-send-as-message = שלח כהודעה
+w11-autocomplete-at-room = הודע לכל החדר
 w11-a11y-voice-call = שיחת אודיו
 w11-a11y-video-call = שיחת וידאו
 w11-a11y-cancel-reply = בטל מענה להודעה

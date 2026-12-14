@@ -32,6 +32,7 @@ w6-room-list-compose-new-room = 新建房间
 w6-room-list-menu-mark-read = 设为已读
 w6-room-list-menu-mark-unread = 设为未读
 w6-room-list-menu-favourite = 收藏
+w6-room-list-menu-notifications = 通知
 w6-room-list-menu-leave = 离开
 w6-room-list-cancel = 取消
 w6-room-list-leave = 离开

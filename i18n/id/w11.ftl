@@ -268,6 +268,7 @@ w11-slash-converttodm = Mengubah ruangan ini ke pesan langsung
 w11-slash-converttoroom = Mengubah pesan langsung ke ruangan
 w11-slash-help-title = Bantuan Perintah
 w11-composer-send-as-message = Kirim sebagai pesan
+w11-autocomplete-at-room = Beri tahu seluruh ruangan
 w11-a11y-voice-call = Panggilan suara
 w11-a11y-video-call = Panggilan video
 w11-a11y-cancel-reply = Batalkan membalas ke pesan

@@ -254,6 +254,7 @@ w11-slash-converttodm = Pārveido istabu par DM
 w11-slash-converttoroom = Pārveido DM par istabu
 w11-slash-help-title = Komandu palīdzība
 w11-composer-send-as-message = Nosūtīt kā ziņu
+w11-autocomplete-at-room = Paziņot visai istabai
 w11-a11y-voice-call = Balss zvans
 w11-a11y-video-call = Video zvans
 w11-source-original = Oriģinālais notikuma pirmkods

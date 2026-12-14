@@ -257,6 +257,7 @@ w11-slash-converttodm = Converte la stanza in un MD
 w11-slash-converttoroom = Converte il MD in una stanza
 w11-slash-help-title = Aiuto comando
 w11-composer-send-as-message = Invia come messaggio
+w11-autocomplete-at-room = Notifica l'intera stanza
 w11-a11y-voice-call = Telefonata
 w11-a11y-video-call = Videochiamata
 w11-a11y-cancel-reply = Annulla la risposta a un messaggio

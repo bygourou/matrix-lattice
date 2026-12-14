@@ -249,6 +249,7 @@ w11-slash-converttodm = E shndërron dhomën në një DM
 w11-slash-converttoroom = E shndërron DM-në në një dhomë
 w11-slash-help-title = Ndihmë Urdhri
 w11-composer-send-as-message = Dërgoni një mesazh
+w11-autocomplete-at-room = Njofto krejt dhomën
 w11-a11y-voice-call = Thirrje audio
 w11-a11y-video-call = Thirrje video
 w11-a11y-cancel-reply = Anulo përgjigjen te një mesazh

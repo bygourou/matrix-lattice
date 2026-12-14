@@ -31,6 +31,7 @@ w6-room-list-compose-new-room = Nova soba
 w6-room-list-menu-mark-read = Označi kao pročitano
 w6-room-list-menu-mark-unread = Označi kao nepročitano
 w6-room-list-menu-favourite = Favorit
+w6-room-list-menu-notifications = Obavijesti
 w6-room-list-menu-leave = Napusti
 w6-room-list-cancel = Otkazati
 w6-room-list-leave = Napusti

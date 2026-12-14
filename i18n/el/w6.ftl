@@ -26,6 +26,7 @@ w6-room-list-filter-rooms = Αίθουσες
 w6-room-list-sort-activity = Δραστηριότητα
 w6-room-list-compose-new-room = Νέα αίθουσα
 w6-room-list-menu-favourite = Αγαπημένο
+w6-room-list-menu-notifications = Ειδοποιήσεις
 w6-room-list-menu-leave = Αποχώρηση
 w6-room-list-cancel = Ακύρωση
 w6-room-list-leave = Αποχώρηση

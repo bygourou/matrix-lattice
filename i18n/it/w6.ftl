@@ -27,6 +27,7 @@ w6-room-list-sort-activity = Attività
 w6-room-list-compose-new-room = Nuova stanza
 w6-room-list-menu-mark-read = Segna come letto
 w6-room-list-menu-favourite = Preferito
+w6-room-list-menu-notifications = Notifiche
 w6-room-list-menu-leave = Esci
 w6-room-list-cancel = Annulla
 w6-room-list-leave = Esci

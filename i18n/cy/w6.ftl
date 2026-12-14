@@ -29,6 +29,7 @@ w6-room-list-compose-new-room = Ystafell newydd
 w6-room-list-menu-mark-read = Marcio fel wedi'i ddarllen
 w6-room-list-menu-mark-unread = Marcio fel heb ei ddarllen
 w6-room-list-menu-favourite = Ffefryn
+w6-room-list-menu-notifications = Hysbysiadau
 w6-room-list-menu-leave = Gadael
 w6-room-list-cancel = Canslo
 w6-room-list-leave = Gadael

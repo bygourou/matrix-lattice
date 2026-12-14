@@ -271,6 +271,7 @@ w11-slash-converttodm = Převede místnost na přímou zprávu
 w11-slash-converttoroom = Převede přímou zprávu na místnost
 w11-slash-help-title = Nápověda příkazu
 w11-composer-send-as-message = Odeslat jako zprávu
+w11-autocomplete-at-room = Oznámení pro celou místnost
 w11-a11y-voice-call = Hlasový hovor
 w11-a11y-video-call = Videohovor
 w11-a11y-cancel-reply = Zrušení odpovědi na zprávu

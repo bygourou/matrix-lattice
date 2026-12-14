@@ -207,6 +207,7 @@ w11-slash-devtools = Atveria Programuotojo Įrankių dialogą
 w11-slash-myroomnick = Pakeičia jūsų rodomą slapyvardį tik esamame kambaryje
 w11-slash-help-title = Komandų pagalba
 w11-composer-send-as-message = Siųsti kaip žinutę
+w11-autocomplete-at-room = Pranešti visam kambariui
 w11-a11y-voice-call = Balso skambutis
 w11-a11y-video-call = Vaizdo skambutis
 w11-a11y-cancel-reply = Atšaukti atsakymą į žinutę

@@ -268,6 +268,7 @@ w11-slash-converttodm = Yn trosi'r ystafell yn DM
 w11-slash-converttoroom = Yn trosi'r DM yn ystafell
 w11-slash-help-title = Cymorth Gorchymyn
 w11-composer-send-as-message = Anfon fel neges
+w11-autocomplete-at-room = Rhowch wybod i'r ystafell gyfan
 w11-a11y-voice-call = Galwad llais
 w11-a11y-video-call = Galwad fideo
 w11-a11y-cancel-reply = Diddymu ateb neges

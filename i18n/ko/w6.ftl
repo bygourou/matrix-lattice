@@ -30,6 +30,7 @@ w6-room-list-compose-new-room = 새로운 방 만들기
 w6-room-list-menu-mark-read = 읽음으로 표시
 w6-room-list-menu-mark-unread = 읽지 않음으로 표시
 w6-room-list-menu-favourite = 즐겨찾기
+w6-room-list-menu-notifications = 알림
 w6-room-list-menu-leave = 떠나기
 w6-room-list-cancel = 취소
 w6-room-list-leave = 떠나기

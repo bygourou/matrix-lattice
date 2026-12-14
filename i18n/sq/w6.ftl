@@ -27,6 +27,7 @@ w6-room-list-sort-activity = Veprimtari
 w6-room-list-compose-new-room = Dhomë e re
 w6-room-list-menu-mark-read = Vëri shenjë si të lexuar
 w6-room-list-menu-favourite = Bëje të parapëlqyer
+w6-room-list-menu-notifications = Njoftime
 w6-room-list-menu-leave = Dilni
 w6-room-list-cancel = Anuloje
 w6-room-list-leave = Dilni

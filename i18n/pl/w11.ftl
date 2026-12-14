@@ -271,6 +271,7 @@ w11-slash-converttodm = Zamienia pokój w wiadomość prywatną
 w11-slash-converttoroom = Zmienia wiadomości prywatne w pokój
 w11-slash-help-title = Komenda pomocy
 w11-composer-send-as-message = Wyślij jako wiadomość
+w11-autocomplete-at-room = Powiadom cały pokój
 w11-a11y-voice-call = Rozmowa głosowa
 w11-a11y-video-call = Rozmowa wideo
 w11-a11y-cancel-reply = Anuluj odpowiadanie na wiadomość

@@ -234,6 +234,7 @@ w11-slash-converttodm = Verandert deze kamer in een directe chat
 w11-slash-converttoroom = Verandert deze directe chat in een kamer
 w11-slash-help-title = Hulp bij opdrachten
 w11-composer-send-as-message = Versturen als bericht
+w11-autocomplete-at-room = Laat dit aan het hele kamer weten
 w11-a11y-voice-call = Spraakoproep
 w11-a11y-video-call = Video-oproep
 w11-a11y-cancel-reply = Antwoord op bericht annuleren

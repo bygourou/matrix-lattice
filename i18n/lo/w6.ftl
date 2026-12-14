@@ -23,6 +23,7 @@ w6-room-list-filter-rooms = ຫ້ອງ
 w6-room-list-sort-activity = ກິດຈະກໍາ
 w6-room-list-compose-new-room = ຫ້ອງໃຫມ່
 w6-room-list-menu-favourite = ສິ່ງທີ່ມັກ
+w6-room-list-menu-notifications = ການແຈ້ງເຕືອນ
 w6-room-list-menu-leave = ອອກຈາກ
 w6-room-list-cancel = ຍົກເລີກ
 w6-room-list-leave = ອອກຈາກ

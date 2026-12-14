@@ -26,6 +26,7 @@ w6-room-list-filter-rooms = Rum
 w6-room-list-compose-new-room = Nyt rum
 w6-room-list-menu-mark-read = Markér som læst
 w6-room-list-menu-favourite = Favorit
+w6-room-list-menu-notifications = Notifikationer
 w6-room-list-menu-leave = Forlad
 w6-room-list-cancel = Afbryd
 w6-room-list-leave = Forlad

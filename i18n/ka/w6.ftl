@@ -25,6 +25,7 @@ w6-room-list-filter-rooms = ოთახები
 w6-room-list-compose-new-room = ახალი ოთახი
 w6-room-list-menu-mark-read = წაკითხულად მონიშვნა
 w6-room-list-menu-favourite = საყვარელი
+w6-room-list-menu-notifications = შეტყობინებები
 w6-room-list-menu-leave = დატოვება
 w6-room-list-cancel = გაუქმება
 w6-room-list-leave = დატოვება

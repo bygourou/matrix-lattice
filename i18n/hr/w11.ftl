@@ -271,6 +271,7 @@ w11-slash-converttodm = Preinačuje sobu u izravnu poruku
 w11-slash-converttoroom = Preinačuje izravnu poruku u sobu
 w11-slash-help-title = Pomoć za naredbe
 w11-composer-send-as-message = Pošalji kao poruku
+w11-autocomplete-at-room = Obavijestite cijelu sobu
 w11-a11y-voice-call = Glasovni poziv
 w11-a11y-video-call = Videopoziv
 w11-a11y-cancel-reply = Otkaži odgovaranje na poruku

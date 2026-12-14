@@ -250,6 +250,7 @@ w11-slash-converttodm = Chuyển đổi phòng thành tin nhắn chat trực ti�
 w11-slash-converttoroom = Chuyển đổi chat trực tiếp DM thành một phòng
 w11-slash-help-title = Lệnh Trợ giúp
 w11-composer-send-as-message = Gửi dưới dạng tin nhắn
+w11-autocomplete-at-room = Thông báo cho cả phòng
 w11-a11y-voice-call = Gọi thoại
 w11-a11y-video-call = Gọi video
 w11-a11y-cancel-reply = Hủy trả lời tin nhắn

@@ -32,6 +32,7 @@ w6-room-list-compose-new-room = Nowy pokój
 w6-room-list-menu-mark-read = Oznacz jako przeczytane
 w6-room-list-menu-mark-unread = Oznacz jako nieprzeczytane
 w6-room-list-menu-favourite = Ulubiony
+w6-room-list-menu-notifications = Powiadomienia
 w6-room-list-menu-leave = Opuść
 w6-room-list-cancel = Anuluj
 w6-room-list-leave = Opuść

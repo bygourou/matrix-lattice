@@ -27,6 +27,7 @@ w6-room-list-sort-activity = アクティビティー順
 w6-room-list-compose-new-room = 新しいルーム
 w6-room-list-menu-mark-read = 既読にする
 w6-room-list-menu-favourite = お気に入り
+w6-room-list-menu-notifications = 通知
 w6-room-list-menu-leave = 退出
 w6-room-list-cancel = キャンセル
 w6-room-list-leave = 退出

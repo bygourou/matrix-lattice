@@ -256,6 +256,7 @@ w11-slash-converttodm = Convierte la sala a un mensaje directo
 w11-slash-converttoroom = Convierte el mensaje directo a sala
 w11-slash-help-title = Ayuda del comando
 w11-composer-send-as-message = Enviar como mensaje
+w11-autocomplete-at-room = Notificar a toda la sala
 w11-a11y-voice-call = Llamada de voz
 w11-a11y-video-call = Llamada de vídeo
 w11-a11y-cancel-reply = Cancelar responder al mensaje

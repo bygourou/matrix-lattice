@@ -29,6 +29,7 @@ w6-room-list-compose-new-room = Nová miestnosť
 w6-room-list-menu-mark-read = Označiť ako prečítané
 w6-room-list-menu-mark-unread = Označiť ako neprečítané
 w6-room-list-menu-favourite = Obľúbiť
+w6-room-list-menu-notifications = Oznámenia
 w6-room-list-menu-leave = Opustiť
 w6-room-list-cancel = Zrušiť
 w6-room-list-leave = Opustiť

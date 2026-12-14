@@ -214,6 +214,7 @@ w11-slash-converttodm = ປ່ຽນຫ້ອງເປັນ DM
 w11-slash-converttoroom = ປ່ຽນ DM ເປັນຫ້ອງ
 w11-slash-help-title = ຄໍາສັ່ງຊ່ວຍເຫຼືອ
 w11-composer-send-as-message = ສົ່ງຂໍ້ເປັນຄວາມ
+w11-autocomplete-at-room = ແຈ້ງຫ້ອງທັງໝົດ
 w11-a11y-voice-call = ໂທດ້ວຍສຽງ
 w11-a11y-video-call = ໂທດ້ວວິດີໂອ
 w11-a11y-cancel-reply = ຍົກເລີກການຕອບກັບຂໍ້ຄວາມ

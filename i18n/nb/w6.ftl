@@ -29,6 +29,7 @@ w6-room-list-compose-new-room = Nytt rom
 w6-room-list-menu-mark-read = Marker som lest
 w6-room-list-menu-mark-unread = Marker som ulest
 w6-room-list-menu-favourite = Favoritt
+w6-room-list-menu-notifications = Varsler
 w6-room-list-menu-leave = Forlat
 w6-room-list-cancel = Avbryt
 w6-room-list-leave = Forlat

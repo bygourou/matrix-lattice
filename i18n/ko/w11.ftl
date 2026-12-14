@@ -271,6 +271,7 @@ w11-slash-converttodm = 방을 DM으로 변환합니다
 w11-slash-converttoroom = DM을 방으로 변환
 w11-slash-help-title = 명령어 도움
 w11-composer-send-as-message = 메시지로 보내기
+w11-autocomplete-at-room = 방 전체에 알림
 w11-a11y-voice-call = 음성 통화
 w11-a11y-video-call = 영상 통화
 w11-a11y-cancel-reply = 메시지 답장 취소

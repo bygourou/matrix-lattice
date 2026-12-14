@@ -27,6 +27,7 @@ w6-room-list-compose-new-room = Jauna istaba
 w6-room-list-menu-mark-read = Atzīmēt kā izlasītu
 w6-room-list-menu-mark-unread = Atzīmēt kā nelasītu
 w6-room-list-menu-favourite = Izlase
+w6-room-list-menu-notifications = Paziņojumi
 w6-room-list-menu-leave = Pamest
 w6-room-list-cancel = Atcelt
 w6-room-list-leave = Pamest

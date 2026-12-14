@@ -271,6 +271,7 @@ w11-slash-converttodm = Közvetlen beszélgetéssé alakítja a szobát
 w11-slash-converttoroom = Szobává alakítja a közvetlen beszélgetést
 w11-slash-help-title = Parancsok súgója
 w11-composer-send-as-message = Küldés üzenetként
+w11-autocomplete-at-room = Az egész szoba értesítése
 w11-a11y-voice-call = Hanghívás
 w11-a11y-video-call = Videóhívás
 w11-a11y-cancel-reply = Üzenetre válaszolás megszakítása

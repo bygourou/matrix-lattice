@@ -260,6 +260,7 @@ w11-slash-converttodm = Muuntaa huoneen yksityisviestiksi
 w11-slash-converttoroom = Muuntaa yksityisviestin huoneeksi
 w11-slash-help-title = Komento-ohje
 w11-composer-send-as-message = Lähetä viestinä
+w11-autocomplete-at-room = Ilmoita koko huoneelle
 w11-a11y-voice-call = Äänipuhelu
 w11-a11y-video-call = Videopuhelu
 w11-a11y-cancel-reply = Peruuta viestiin vastaaminen

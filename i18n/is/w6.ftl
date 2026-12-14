@@ -24,6 +24,7 @@ w6-room-list-sort-activity = Virkni
 w6-room-list-compose-new-room = Ný spjallrás
 w6-room-list-menu-mark-read = Merkja sem lesið
 w6-room-list-menu-favourite = Eftirlæti
+w6-room-list-menu-notifications = Tilkynningar
 w6-room-list-menu-leave = Fara út
 w6-room-list-cancel = Hætta við
 w6-room-list-leave = Fara út

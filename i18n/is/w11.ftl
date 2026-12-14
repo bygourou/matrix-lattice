@@ -233,6 +233,7 @@ w11-slash-converttodm = Umbreytir spjallrás yfir í bein skilaboð
 w11-slash-converttoroom = Umbreytir beinum skilaboðum yfir í spjallrás
 w11-slash-help-title = Hjálp við skipun
 w11-composer-send-as-message = Senda sem skilaboð
+w11-autocomplete-at-room = Tilkynna öllum á spjallrásinni
 w11-a11y-voice-call = Raddsímtal
 w11-a11y-video-call = Myndsímtal
 w11-a11y-cancel-reply = Hætta við að svara skilaboðum

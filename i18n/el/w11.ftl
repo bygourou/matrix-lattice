@@ -248,6 +248,7 @@ w11-slash-converttodm = Μετατρέπει το δωμάτιο σε προσω
 w11-slash-converttoroom = Μετατρέπει την προσωπική συνομιλία σε δωμάτιο
 w11-slash-help-title = Βοήθεια Εντολών
 w11-composer-send-as-message = Αποστολή ως μήνυμα
+w11-autocomplete-at-room = Ειδοποιήστε όλη την αίθουσα
 w11-a11y-voice-call = Φωνητική κλήση
 w11-a11y-video-call = Βιντεοκλήση
 w11-a11y-cancel-reply = Ακύρωση απάντησης σε μήνυμα

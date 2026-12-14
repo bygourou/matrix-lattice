@@ -27,6 +27,7 @@ w6-room-list-sort-activity = Asa atao
 w6-room-list-compose-new-room = Efitrano vaovao
 w6-room-list-menu-mark-read = Mariho ho voavaky
 w6-room-list-menu-favourite = Toerana tena
+w6-room-list-menu-notifications = Fampahatsiahivana
 w6-room-list-menu-leave = Lasa
 w6-room-list-cancel = Hanafoana
 w6-room-list-leave = Lasa

@@ -29,6 +29,7 @@ w6-room-list-compose-new-room = Yeni oda
 w6-room-list-menu-mark-read = Okundu olarak işaretle
 w6-room-list-menu-mark-unread = Okunmamış olarak işaretle
 w6-room-list-menu-favourite = Favori
+w6-room-list-menu-notifications = Bildirimler
 w6-room-list-menu-leave = Ayrıl
 w6-room-list-cancel = İptal
 w6-room-list-leave = Ayrıl

@@ -29,6 +29,7 @@ w6-room-list-compose-new-room = Nova sala
 w6-room-list-menu-mark-read = Marcar como lido
 w6-room-list-menu-mark-unread = Marcar como não lido
 w6-room-list-menu-favourite = Favoritar
+w6-room-list-menu-notifications = Notificações
 w6-room-list-menu-leave = Sair
 w6-room-list-cancel = Cancelar
 w6-room-list-leave = Sair

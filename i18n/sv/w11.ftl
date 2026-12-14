@@ -271,6 +271,7 @@ w11-slash-converttodm = Konverterar rummet till ett DM
 w11-slash-converttoroom = Konverterar DMet till ett rum
 w11-slash-help-title = Kommandohjälp
 w11-composer-send-as-message = Skicka som meddelande
+w11-autocomplete-at-room = Meddela hela rummet
 w11-a11y-voice-call = Röstsamtal
 w11-a11y-video-call = Videosamtal
 w11-a11y-cancel-reply = Avbryt svar på ett meddelande

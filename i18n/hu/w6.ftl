@@ -31,6 +31,7 @@ w6-room-list-compose-new-room = Új szoba
 w6-room-list-menu-mark-read = Megjelölés olvasottként
 w6-room-list-menu-mark-unread = Megjelölés olvasatlanként
 w6-room-list-menu-favourite = Kedvencnek jelölés
+w6-room-list-menu-notifications = Értesítések
 w6-room-list-menu-leave = Elhagyás
 w6-room-list-cancel = Mégse
 w6-room-list-leave = Elhagyás

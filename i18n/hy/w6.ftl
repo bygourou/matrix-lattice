@@ -29,6 +29,7 @@ w6-room-list-compose-new-room = Նոր սենյակ
 w6-room-list-menu-mark-read = Նշել որպես կարդացված
 w6-room-list-menu-mark-unread = Նշել որպես չկարդացված
 w6-room-list-menu-favourite = Սիրված
+w6-room-list-menu-notifications = Ծանուցումներ
 w6-room-list-menu-leave = Հեռանալ
 w6-room-list-cancel = Չեղարկել
 w6-room-list-leave = Հեռանալ

@@ -271,6 +271,7 @@ w11-slash-converttodm = Wandelt die Gruppe in eine Direktnachricht um
 w11-slash-converttoroom = Wandelt die Direktnachricht in eine Gruppe um
 w11-slash-help-title = Befehlshilfe
 w11-composer-send-as-message = Als Nachricht senden
+w11-autocomplete-at-room = Alle im Chat benachrichtigen
 w11-a11y-voice-call = Sprachanruf
 w11-a11y-video-call = Videoanruf
 w11-a11y-cancel-reply = Nachricht beantworten abbrechen

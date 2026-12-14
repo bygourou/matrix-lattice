@@ -27,6 +27,7 @@ w6-room-list-sort-activity = 訊息順序
 w6-room-list-compose-new-room = 新聊天室
 w6-room-list-menu-mark-read = 標示為已讀
 w6-room-list-menu-favourite = 加入我的最愛
+w6-room-list-menu-notifications = 通知
 w6-room-list-menu-leave = 離開
 w6-room-list-cancel = 取消
 w6-room-list-leave = 離開

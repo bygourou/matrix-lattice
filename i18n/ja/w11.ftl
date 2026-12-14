@@ -247,6 +247,7 @@ w11-slash-converttodm = ルームをダイレクトメッセージに変換
 w11-slash-converttoroom = ダイレクトメッセージをルームに変換
 w11-slash-help-title = コマンドヘルプ
 w11-composer-send-as-message = メッセージとして送信
+w11-autocomplete-at-room = ルーム全体に通知
 w11-a11y-voice-call = 音声通話
 w11-a11y-video-call = ビデオ通話
 w11-a11y-cancel-reply = メッセージへの返信をキャンセル
