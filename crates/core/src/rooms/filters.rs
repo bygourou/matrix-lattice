@@ -115,8 +115,8 @@ fn hidden_rule(hidden: &BTreeSet<crate::api::RoomId>) -> Option<BoxedFilterFn> {
 /// SDK's read-receipt filter counts only the events of the rooms already cached.
 /// `Mentions` is stricter: only rooms with unread mentions match, like Element's
 /// MentionsFilter, so a room flagged unread by hand stays under `Unread` only. The mention
-/// count comes from the event cache, so `Mentions` only matches once it has computed the
-/// read receipts of the room.
+/// count is the larger of the event cache's and the server's (see `unread_mentions`), so
+/// `Mentions` also matches on the first sync, before the room's slice is loaded.
 fn category_filter(filter: RoomListFilter) -> Option<BoxedFilterFn> {
     let filter: BoxedFilterFn = match filter {
         RoomListFilter::All => return None,

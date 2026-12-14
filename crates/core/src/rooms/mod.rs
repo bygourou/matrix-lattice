@@ -40,9 +40,9 @@ mod upgrade;
 pub use error::RoomsError;
 pub use state::RoomsState;
 
-/// The unread messages of a room, as the badges count them (see `room_list`). Also used by the
-/// space bar and the pinned rooms.
-pub(crate) use room_list::unread_messages;
+/// The unread messages and mentions of a room, as the badges count them (see `room_list`).
+/// Also used by the space bar and the pinned rooms.
+pub(crate) use room_list::{unread_mentions, unread_messages};
 
 use std::sync::{Arc, OnceLock};
 

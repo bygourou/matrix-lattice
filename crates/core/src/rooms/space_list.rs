@@ -14,7 +14,7 @@ use matrix_sdk::{Client, RoomState};
 use matrix_sdk_base::RoomInfoNotableUpdateReasons;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
-use super::room_list::unread_messages;
+use super::room_list::{unread_mentions, unread_messages};
 use super::space_order::{self, OrderEcho};
 use super::spaces::space_children;
 use crate::api::rooms::SpaceSummary;
@@ -211,7 +211,7 @@ async fn read_spaces(
         }
         let counts = Unread {
             messages: unread_messages(&room),
-            highlights: room.unread_notification_counts().highlight_count,
+            highlights: unread_mentions(&room),
         };
         unread.insert(child, counts);
     }

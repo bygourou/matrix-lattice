@@ -69,7 +69,7 @@ pub struct RoomSummary {
     pub last_message: Option<String>,
     /// Timestamp of the last activity, milliseconds since the Unix epoch.
     pub timestamp_ms: Option<u64>,
-    /// Number of unread messages (client-side count).
+    /// Number of unread messages.
     pub unread_count: u64,
     /// Number of unread mentions / keyword matches (highlights).
     pub highlight_count: u64,

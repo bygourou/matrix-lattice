@@ -1088,6 +1088,202 @@ async fn burst_with_a_mention_is_a_red_badge() {
     assert_eq!(row.highlight_count, 1);
 }
 
+/// The state of a room alice and bob joined, for the unread-count tests.
+fn alice_and_bob_state() -> Vec<serde_json::Value> {
+    vec![
+        json!({
+            "type": "m.room.create", "event_id": "$create:b.c", "sender": "@bob:localhost",
+            "origin_server_ts": 1000, "state_key": "",
+            "content": {"creator": "@bob:localhost", "room_version": "11"},
+        }),
+        json!({
+            "type": "m.room.power_levels", "event_id": "$levels:b.c",
+            "sender": "@bob:localhost", "origin_server_ts": 1000, "state_key": "",
+            "content": {"users": {"@bob:localhost": 100}},
+        }),
+        join_event("$bob-member", "@bob:localhost"),
+        join_event("$alice-member", "@alice:localhost"),
+    ]
+}
+
+/// A client of `server` logged in as alice, with its event cache subscribed (the SDK counts
+/// unread messages and mentions there, so it must be subscribed).
+async fn event_cache_alice(server: &MatrixMockServer) -> Client {
+    let user = matrix_sdk::ruma::user_id!("@alice:localhost").to_owned();
+    let device: matrix_sdk::ruma::OwnedDeviceId = "DEVICEID".into();
+    let client = server
+        .client_builder()
+        .logged_in_with_token("1234".to_owned(), user, device)
+        .build()
+        .await;
+    client.event_cache().subscribe().unwrap();
+    client
+}
+
+/// On the first sync the timeline is a limited slice of the room (two events here), so the
+/// SDK's client-side count only sees those two unread and their one mention, while the server
+/// counts five unread and two highlights in all: the badge shows the server counts, not the
+/// slice. One live message after that brings both sides up by one, and the badge follows.
+#[tokio::test]
+async fn loaded_slice_unread_count_shows_the_server_count() {
+    let server = MatrixMockServer::new().await;
+    let client = event_cache_alice(&server).await;
+    let (client, room) = joined_room_of(&server, client, alice_and_bob_state()).await;
+    serve_sync(
+        &server,
+        &client,
+        json!({"next_batch": "s2", "account_data": {"events": [default_push_rules()]}}),
+    )
+    .await;
+    serve_sync(
+        &server,
+        &client,
+        json!({"next_batch": "s3", "rooms": {"join": {ROOM: {
+            "state": {"events": []},
+            "timeline": {"events": [mention_of_alice("$slice-mention"), burst_message("$slice-plain", 2001)], "limited": true, "prev_batch": "p-before-slice"},
+            "unread_notifications": {"notification_count": 5, "highlight_count": 2},
+        }}}}),
+    )
+    .await;
+
+    // The event cache runs behind the sync: wait until it counted the two loaded events.
+    let counted = tokio::time::timeout(Duration::from_secs(5), async {
+        while room.num_unread_messages() < 2 || room.num_unread_mentions() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        counted.is_ok(),
+        "the SDK counts the loaded slice: {} messages, {} mentions",
+        room.num_unread_messages(),
+        room.num_unread_mentions(),
+    );
+    assert_eq!(
+        room.unread_notification_counts().notification_count,
+        5,
+        "the server counts landed with the sync",
+    );
+    let row = to_vm(&room);
+    assert_eq!(row.unread_count, 5);
+    assert_eq!(row.highlight_count, 2);
+
+    // One live message, counted by both sides.
+    serve_sync(
+        &server,
+        &client,
+        json!({"next_batch": "s4", "rooms": {"join": {ROOM: {
+            "state": {"events": []},
+            "timeline": {"events": [burst_message("$live", 2002)], "limited": false, "prev_batch": "p-slice"},
+            "unread_notifications": {"notification_count": 6, "highlight_count": 2},
+        }}}}),
+    )
+    .await;
+    let counted = tokio::time::timeout(Duration::from_secs(5), async {
+        while room.num_unread_messages() < 3 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        counted.is_ok(),
+        "the SDK counts the live message: {} messages",
+        room.num_unread_messages(),
+    );
+    let row = to_vm(&room);
+    assert_eq!(row.unread_count, 6);
+    assert_eq!(row.highlight_count, 2);
+}
+
+/// A muted room shows no badge number, however many unread the counts hold: the cached
+/// user-defined notification mode zeroes both counts.
+#[tokio::test]
+async fn muted_room_unread_count_is_zero() {
+    let server = MatrixMockServer::new().await;
+    let client = event_cache_alice(&server).await;
+    let (client, room) = joined_room_of(&server, client, alice_and_bob_state()).await;
+    serve_sync(
+        &server,
+        &client,
+        json!({"next_batch": "s2", "rooms": {"join": {ROOM: {
+            "state": {"events": []},
+            "timeline": {"events": [], "limited": false, "prev_batch": "p"},
+            "unread_notifications": {"notification_count": 5, "highlight_count": 2},
+        }}}}),
+    )
+    .await;
+
+    let row = to_vm(&room);
+    assert_eq!(row.unread_count, 5);
+    assert_eq!(row.highlight_count, 2);
+
+    room.update_cached_user_defined_notification_mode(
+        matrix_sdk::notification_settings::RoomNotificationMode::Mute,
+    );
+    let row = to_vm(&room);
+    assert_eq!(row.unread_count, 0);
+    assert_eq!(row.highlight_count, 0);
+}
+
+/// An encrypted room's first sync loads one encrypted event while the server counts four
+/// unread: the badge shows the server count, as Element does from the same server total, and
+/// no highlight, which the server cannot see in encrypted content.
+#[tokio::test]
+async fn encrypted_room_unread_count_shows_the_server_count() {
+    let server = MatrixMockServer::new().await;
+    let client = event_cache_alice(&server).await;
+    let mut state = alice_and_bob_state();
+    state.insert(
+        1,
+        json!({
+            "type": "m.room.encryption", "event_id": "$enc:b.c", "sender": "@bob:localhost",
+            "origin_server_ts": 1000, "state_key": "",
+            "content": {"algorithm": "m.megolm.v1.aes-sha2"},
+        }),
+    );
+    let (client, room) = joined_room_of(&server, client, state).await;
+    serve_sync(
+        &server,
+        &client,
+        json!({"next_batch": "s2", "account_data": {"events": [default_push_rules()]}}),
+    )
+    .await;
+    serve_sync(
+        &server,
+        &client,
+        json!({"next_batch": "s3", "rooms": {"join": {ROOM: {
+            "state": {"events": []},
+            "timeline": {"events": [{
+                "type": "m.room.encrypted", "event_id": "$encrypted-msg", "sender": "@bob:localhost",
+                "origin_server_ts": 2000,
+                "content": {
+                    "algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "AAAA",
+                    "device_id": "DEVICEID", "sender_key": "AAAA", "session_id": "",
+                },
+            }], "limited": true, "prev_batch": "p-before-slice"},
+            "unread_notifications": {"notification_count": 4, "highlight_count": 0},
+        }}}}),
+    )
+    .await;
+
+    // The event cache runs behind the sync: wait until it counted the loaded encrypted event.
+    let counted = tokio::time::timeout(Duration::from_secs(5), async {
+        while room.num_unread_messages() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        counted.is_ok(),
+        "the SDK counts the loaded encrypted event: {} messages",
+        room.num_unread_messages(),
+    );
+    let row = to_vm(&room);
+    assert!(row.is_encrypted);
+    assert_eq!(row.unread_count, 4);
+    assert_eq!(row.highlight_count, 0);
+}
+
 /// `RoomListLoaded` comes from the sync lifecycle's `synced` flag: it fires once
 /// the first sync response of the client lands.
 #[tokio::test]
