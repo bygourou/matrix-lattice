@@ -479,6 +479,7 @@ fn accept_of_a_cancelled_request_does_nothing() {
         flow: flow(),
         phase: VerificationPhase::Cancelled {
             reason: "user".to_owned(),
+            code: "m.user".to_owned(),
             by_us: false,
         },
     }));
@@ -509,6 +510,7 @@ fn stale_flow_events_are_ignored() {
         flow: other_flow(),
         phase: VerificationPhase::Cancelled {
             reason: "user".to_owned(),
+            code: "m.user".to_owned(),
             by_us: false,
         },
     }));
@@ -669,6 +671,213 @@ fn error_without_request_fails_the_open_flow() {
             flow: flow()
         })]
     );
+}
+
+#[test]
+fn cancelled_keeps_the_reason_and_code() {
+    let mut state = in_sas();
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+        flow: flow(),
+        phase: VerificationPhase::Cancelled {
+            reason: "The verification process timed out.".to_owned(),
+            code: "m.timeout".to_owned(),
+            by_us: false,
+        },
+    }));
+    assert!(matches!(
+        &state.step,
+        Step::Cancelled { reason, code, by_us }
+            if reason == "The verification process timed out."
+                && code == "m.timeout"
+                && !*by_us
+    ));
+    assert_eq!(
+        device::cancelled_text("The verification process timed out.", "m.timeout", false),
+        t!("w6-verify-cancelled-timeout")
+    );
+    assert_eq!(
+        device::cancelled_text("A custom reason", "io.example.custom", false),
+        "A custom reason"
+    );
+    assert_eq!(
+        device::cancelled_text("", "io.example.custom", false),
+        t!("w6-verify-ended")
+    );
+}
+
+#[test]
+fn not_found_for_the_flow_ends_it_without_cancelling() {
+    let mut state = in_sas();
+    state.on_event(&Event::Error {
+        area: Area::Crypto,
+        request: None,
+        kind: ErrorKind::NotFound,
+    });
+    assert!(matches!(state.step, Step::Ended));
+    assert!(
+        state.take_outbox().is_empty(),
+        "the flow is gone, nothing to cancel"
+    );
+}
+
+#[test]
+fn try_again_restarts_with_the_same_user() {
+    let mut state = State::default();
+    state.start(Entry::VerifyUser(UserId::from("@bob:example.org")));
+    let request = queued_request(&mut state);
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationStarted {
+        request,
+        flow: flow(),
+    }));
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+        flow: flow(),
+        phase: VerificationPhase::Cancelled {
+            reason: "The verification process timed out.".to_owned(),
+            code: "m.timeout".to_owned(),
+            by_us: false,
+        },
+    }));
+    let _ = state.update(Message::TryAgain);
+    assert!(matches!(state.step, Step::Waiting));
+    let outbox = state.take_outbox();
+    assert!(
+        matches!(
+            outbox.as_slice(),
+            [Command::Crypto(CryptoCmd::RequestVerification {
+                user: Some(user),
+                device: None,
+                ..
+            })] if *user == UserId::from("@bob:example.org")
+        ),
+        "{outbox:?}"
+    );
+    assert_eq!(
+        state.title(),
+        t!("w11-verify-user-title", user = "@bob:example.org")
+    );
+}
+
+#[test]
+fn try_again_restarts_with_the_same_device() {
+    let mut state = State::default();
+    state.start(Entry::VerifyOtherDevice {
+        device: DeviceId::from("BOB1"),
+        name: "Bob's laptop".to_owned(),
+    });
+    let request = queued_request(&mut state);
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationStarted {
+        request,
+        flow: flow(),
+    }));
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+        flow: flow(),
+        phase: VerificationPhase::Cancelled {
+            reason: "The user cancelled the verification.".to_owned(),
+            code: "m.user".to_owned(),
+            by_us: false,
+        },
+    }));
+    let _ = state.update(Message::TryAgain);
+    assert!(matches!(state.step, Step::Waiting));
+    let outbox = state.take_outbox();
+    assert!(
+        matches!(
+            outbox.as_slice(),
+            [Command::Crypto(CryptoCmd::RequestVerification {
+                user: None,
+                device: Some(device),
+                ..
+            })] if *device == DeviceId::from("BOB1")
+        ),
+        "{outbox:?}"
+    );
+    assert_eq!(
+        device::waiting_text(&state),
+        t!("w11-verify-waiting-device", device = "Bob's laptop")
+    );
+}
+
+#[test]
+fn try_again_restarts_self_verification() {
+    let mut state = State::default();
+    state.start(Entry::VerifyDevice);
+    let _ = state.update(Message::VerifyWithDevice);
+    let request = queued_request(&mut state);
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationStarted {
+        request,
+        flow: flow(),
+    }));
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+        flow: flow(),
+        phase: VerificationPhase::Cancelled {
+            reason: "The verification ended.".to_owned(),
+            code: "m.unknown_transaction".to_owned(),
+            by_us: false,
+        },
+    }));
+    let _ = state.update(Message::TryAgain);
+    assert!(matches!(state.step, Step::Waiting));
+    let outbox = state.take_outbox();
+    assert!(
+        matches!(
+            outbox.as_slice(),
+            [Command::Crypto(CryptoCmd::RequestVerification {
+                user: None,
+                device: None,
+                ..
+            })]
+        ),
+        "{outbox:?}"
+    );
+}
+
+#[test]
+fn peer_start_after_ready_accepts_and_shows_the_emoji() {
+    let mut state = State::default();
+    state.start(Entry::VerifyDevice);
+    let _ = state.update(Message::VerifyWithDevice);
+    let request = queued_request(&mut state);
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationStarted {
+        request,
+        flow: flow(),
+    }));
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+        flow: flow(),
+        phase: VerificationPhase::Ready,
+    }));
+    let outbox = state.take_outbox();
+    assert!(
+        matches!(
+            outbox.as_slice(),
+            [Command::Crypto(CryptoCmd::StartSas { flow: sent })] if *sent == flow()
+        ),
+        "{outbox:?}"
+    );
+    // The peer's start wins the race: the core emits Sas instead of cancelling.
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+        flow: flow(),
+        phase: VerificationPhase::Sas,
+    }));
+    let outbox = state.take_outbox();
+    assert!(
+        matches!(
+            outbox.as_slice(),
+            [Command::Crypto(CryptoCmd::AcceptSas { flow: sent })] if *sent == flow()
+        ),
+        "{outbox:?}"
+    );
+    state.on_event(&Event::Crypto(CryptoEvt::SasKeys {
+        flow: flow(),
+        emojis: Some(emoji()),
+        decimals: (1, 2, 3),
+    }));
+    assert!(matches!(
+        state.step,
+        Step::Sas {
+            emojis: Some(_),
+            ..
+        }
+    ));
 }
 
 #[test]

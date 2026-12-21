@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use matrix_sdk::ruma::events::key::verification::VerificationMethod;
 use matrix_sdk::test_utils::mocks::MatrixMockServer;
 use serde_json::{Value, json};
@@ -45,9 +47,10 @@ fn done_request_emits_done_phase() {
 #[test]
 fn cancelled_phase_keeps_reason_and_side() {
     assert_eq!(
-        cancelled_phase("User declined the request", false),
+        cancelled_phase("User declined the request", false, &CancelCode::User),
         VerificationPhase::Cancelled {
             reason: "User declined the request".to_owned(),
+            code: "m.user".to_owned(),
             by_us: false,
         }
     );
@@ -318,6 +321,23 @@ fn to_device_request(sender: &str, flow_id: &str, sent_ms: u64) -> Value {
     })
 }
 
+/// A to-device SAS start from `sender`'s device `BOB_DEVICE` for `flow_id`.
+fn to_device_start(sender: &str, flow_id: &str) -> Value {
+    json!({
+        "type": "m.key.verification.start",
+        "sender": sender,
+        "content": {
+            "from_device": BOB_DEVICE,
+            "transaction_id": flow_id,
+            "method": "m.sas.v1",
+            "key_agreement_protocols": ["curve25519-hkdf-sha256"],
+            "hashes": ["sha256"],
+            "message_authentication_codes": ["hkdf-hmac-sha256.v2"],
+            "short_authentication_string": ["decimal", "emoji"],
+        }
+    })
+}
+
 /// An in-room verification request sent by `sender` in `ROOM`.
 fn room_request(sender: &str, event_id: &str, sent_ms: u64) -> Value {
     json!({
@@ -336,6 +356,9 @@ fn room_request(sender: &str, event_id: &str, sent_ms: u64) -> Value {
     })
 }
 
+/// The next sync batch id, unique per sync so the SDK does not drop a repeated response.
+static SYNC_BATCH: AtomicU64 = AtomicU64::new(1);
+
 /// Runs one sync of `client` delivering `to_device` events and `room_events` in `ROOM`.
 /// The handlers run inside `sync_once`, so their events are sent when it returns.
 async fn sync_with(
@@ -344,8 +367,9 @@ async fn sync_with(
     to_device: Vec<Value>,
     room_events: Vec<Value>,
 ) {
+    let batch = SYNC_BATCH.fetch_add(1, Ordering::Relaxed);
     let body = json!({
-        "next_batch": "s2",
+        "next_batch": format!("s{batch}"),
         "to_device": { "events": to_device },
         "rooms": {
             "join": {
@@ -401,6 +425,135 @@ async fn to_device_request_emits_requested_then_state() {
             }),
         ]
     );
+}
+
+/// A received to-device request accepted on `client`, with the mock server ready for its
+/// answers. Returns the flow and its SDK request.
+async fn ready_request(
+    server: &MatrixMockServer,
+    client: &Client,
+    flow_id: &str,
+) -> (VerificationFlow, VerificationRequest) {
+    server
+        .mock_send_to_device()
+        .expect_any_access_token()
+        .ok()
+        .mount()
+        .await;
+    sync_with(
+        server,
+        client,
+        vec![to_device_request(BOB, flow_id, ms_ago(Duration::ZERO))],
+        vec![],
+    )
+    .await;
+    let flow = VerificationFlow {
+        user: UserId::from(BOB),
+        flow_id: flow_id.to_owned(),
+    };
+    let user = matrix_sdk::ruma::UserId::parse(BOB).unwrap();
+    let request = client
+        .encryption()
+        .get_verification_request(&user, flow_id)
+        .await
+        .unwrap();
+    request.accept().await.unwrap();
+    assert!(request.is_ready());
+    (flow, request)
+}
+
+#[tokio::test]
+async fn start_sas_on_a_ready_request_starts_it_and_a_repeat_does_not_cancel() {
+    let server = MatrixMockServer::new().await;
+    server.mock_crypto_endpoints_preset().await;
+    let (alice, _bob) = server.set_up_alice_and_bob_for_encryption().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, _rx) = ctx_with_client(dir.path(), Some(alice.clone()));
+    let (flow, request) = ready_request(&server, &alice, "$txn").await;
+
+    sas::start(flow.clone(), &ctx).await;
+    assert!(matches!(
+        request.state(),
+        VerificationRequestState::Transitioned { .. }
+    ));
+    let user = matrix_sdk::ruma::UserId::parse(BOB).unwrap();
+    let sas = alice
+        .encryption()
+        .get_verification(&user, &flow.flow_id)
+        .await
+        .unwrap()
+        .sas()
+        .unwrap();
+    assert!(!sas.is_cancelled());
+
+    // A second StartSas (the UI queues one on Ready) must not start another SAS.
+    sas::start(flow.clone(), &ctx).await;
+    let sas = alice
+        .encryption()
+        .get_verification(&user, &flow.flow_id)
+        .await
+        .unwrap()
+        .sas()
+        .unwrap();
+    assert!(!sas.is_cancelled());
+}
+
+#[tokio::test]
+async fn start_sas_on_a_peer_started_request_keeps_the_sas_and_emits_sas_phase() {
+    let server = MatrixMockServer::new().await;
+    server.mock_crypto_endpoints_preset().await;
+    let (alice, _bob) = server.set_up_alice_and_bob_for_encryption().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut rx) = ctx_with_client(dir.path(), Some(alice.clone()));
+    let flows = Flows::default();
+    watch(&flows, &ctx).await;
+    let (flow, _request) = ready_request(&server, &alice, "$txn").await;
+
+    sync_with(&server, &alice, vec![to_device_start(BOB, "$txn")], vec![]).await;
+
+    // The request tracker hands the peer-started SAS to sas::track, which emits the Sas phase.
+    let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
+        matches!(
+            evt,
+            Event::Crypto(CryptoEvt::VerificationState { flow: f, phase: VerificationPhase::Sas })
+                if *f == flow
+        )
+    })
+    .await;
+    assert_eq!(
+        got,
+        Some(Event::Crypto(CryptoEvt::VerificationState {
+            flow: flow.clone(),
+            phase: VerificationPhase::Sas,
+        }))
+    );
+    let user = matrix_sdk::ruma::UserId::parse(BOB).unwrap();
+    let sas = alice
+        .encryption()
+        .get_verification(&user, &flow.flow_id)
+        .await
+        .unwrap()
+        .sas()
+        .unwrap();
+    assert!(matches!(
+        sas.state(),
+        matrix_sdk::encryption::verification::SasState::Started { .. }
+    ));
+
+    // The queued StartSas must leave the peer-started SAS alone.
+    sas::start(flow.clone(), &ctx).await;
+    let sas = alice
+        .encryption()
+        .get_verification(&user, &flow.flow_id)
+        .await
+        .unwrap()
+        .sas()
+        .unwrap();
+    assert!(matches!(
+        sas.state(),
+        matrix_sdk::encryption::verification::SasState::Started { .. }
+    ));
+    assert!(!sas.is_cancelled());
 }
 
 /// The paths of the `sendToDevice` requests the server received so far.

@@ -4,7 +4,9 @@ use std::pin::pin;
 
 use futures_util::StreamExt;
 use matrix_sdk::Client;
-use matrix_sdk::encryption::verification::{Emoji, SasState, SasVerification, VerificationRequest};
+use matrix_sdk::encryption::verification::{
+    Emoji, SasState, SasVerification, VerificationRequest, VerificationRequestState,
+};
 use matrix_sdk::ruma::events::key::verification::cancel::CancelCode;
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId};
 
@@ -62,8 +64,10 @@ fn emit_state(ctx: &CoreCtx, flow: &VerificationFlow, state: &SasState) -> bool 
     matches!(state, SasState::Done { .. } | SasState::Cancelled(_))
 }
 
-/// Handles `CryptoCmd::StartSas`. Only starts the SAS: `verification.rs` tracks it once the
-/// request reports the transition, so this does not call `track`.
+/// Handles `CryptoCmd::StartSas`. Starts the SAS only when the request is `Ready`: the peer
+/// may have started it first (the request is then `Transitioned`), and a second SAS for the
+/// same flow makes the SDK cancel both. `verification.rs` tracks the SAS once the request
+/// reports the transition, so this does not call `track`.
 pub(super) async fn start(flow: VerificationFlow, ctx: &CoreCtx) {
     let Some(client) = client_or_report(ctx) else {
         return;
@@ -72,9 +76,31 @@ pub(super) async fn start(flow: VerificationFlow, ctx: &CoreCtx) {
         return;
     };
     let Some(request) = request_of(&client, &user, &flow.flow_id).await else {
-        not_found(ctx);
+        not_found(&flow, ctx);
         return;
     };
+    // Re-checked right before starting: the peer's start may have won the race since the UI
+    // sent the command, and that SAS is already tracked.
+    match request.state() {
+        VerificationRequestState::Ready { .. } => {}
+        VerificationRequestState::Transitioned { .. } => {
+            tracing::debug!(
+                user = %flow.user,
+                flow_id = %flow.flow_id,
+                "sas start skipped: the other side already started the SAS"
+            );
+            return;
+        }
+        state => {
+            tracing::debug!(
+                user = %flow.user,
+                flow_id = %flow.flow_id,
+                ?state,
+                "sas start skipped: the request is not ready"
+            );
+            return;
+        }
+    }
     match request.start_sas().await {
         Ok(Some(_)) => {}
         Ok(None) => ctx.error(
@@ -95,7 +121,7 @@ pub(super) async fn accept(flow: VerificationFlow, ctx: &CoreCtx) {
         return;
     };
     let Some(sas) = sas_of(&client, &user, &flow.flow_id).await else {
-        not_found(ctx);
+        not_found(&flow, ctx);
         return;
     };
     if let Err(err) = sas.accept().await {
@@ -112,7 +138,7 @@ pub(super) async fn confirm(flow: VerificationFlow, ctx: &CoreCtx) {
         return;
     };
     let Some(sas) = sas_of(&client, &user, &flow.flow_id).await else {
-        not_found(ctx);
+        not_found(&flow, ctx);
         return;
     };
     if let Err(err) = sas.confirm().await {
@@ -129,7 +155,7 @@ pub(super) async fn mismatch(flow: VerificationFlow, ctx: &CoreCtx) {
         return;
     };
     let Some(sas) = sas_of(&client, &user, &flow.flow_id).await else {
-        not_found(ctx);
+        not_found(&flow, ctx);
         return;
     };
     if let Err(err) = sas.mismatch().await {
@@ -181,6 +207,7 @@ fn cancelled_to_phase(reason: &str, by_us: bool, code: &CancelCode) -> Verificat
     }
     VerificationPhase::Cancelled {
         reason: reason.to_owned(),
+        code: code.as_str().to_owned(),
         by_us,
     }
 }
@@ -247,7 +274,12 @@ async fn sas_of(
 }
 
 /// Tells the UI that the flow is unknown.
-fn not_found(ctx: &CoreCtx) {
+fn not_found(flow: &VerificationFlow, ctx: &CoreCtx) {
+    tracing::warn!(
+        user = %flow.user,
+        flow_id = %flow.flow_id,
+        "sas command: verification flow not found"
+    );
     ctx.error(Area::Crypto, None, ErrorKind::NotFound);
 }
 
@@ -399,6 +431,7 @@ mod tests {
             cancelled_to_phase("User cancelled the verification", true, &CancelCode::User),
             VerificationPhase::Cancelled {
                 reason: "User cancelled the verification".to_owned(),
+                code: "m.user".to_owned(),
                 by_us: true,
             }
         );

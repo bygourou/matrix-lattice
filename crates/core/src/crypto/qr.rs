@@ -132,6 +132,7 @@ fn cancelled_to_phase(reason: &str, by_us: bool, code: &CancelCode) -> Verificat
     }
     VerificationPhase::Cancelled {
         reason: reason.to_owned(),
+        code: code.as_str().to_owned(),
         by_us,
     }
 }
@@ -461,6 +462,7 @@ mod tests {
             cancelled_to_phase("User cancelled the verification", true, &CancelCode::User),
             VerificationPhase::Cancelled {
                 reason: "User cancelled the verification".to_owned(),
+                code: "m.user".to_owned(),
                 by_us: true,
             }
         );
@@ -480,6 +482,7 @@ mod tests {
             cancelled_to_phase("The keys do not match.", false, &CancelCode::KeyMismatch),
             VerificationPhase::Cancelled {
                 reason: "The keys do not match.".to_owned(),
+                code: "m.key_mismatch".to_owned(),
                 by_us: false,
             }
         );

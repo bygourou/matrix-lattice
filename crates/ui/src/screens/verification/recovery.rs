@@ -103,7 +103,8 @@ pub fn view(state: &State) -> Element<'_, Message> {
         | Step::Sas { .. }
         | Step::Done(Finished::Verified)
         | Step::Mismatched
-        | Step::Cancelled { .. } => Vec::new(),
+        | Step::Cancelled { .. }
+        | Step::Ended => Vec::new(),
     };
     iced::widget::column(body)
         .spacing(tokens.space.x2)

@@ -131,9 +131,15 @@ enum Step {
     Mismatched,
     /// Ended without success.
     Cancelled {
+        /// Why the SDK cancelled it, for when the code is unknown.
+        reason: String,
+        /// The SDK cancel code (for example `m.user` or `m.timeout`).
+        code: String,
         /// `true`: we cancelled.
         by_us: bool,
     },
+    /// The flow ended before the step could go on (`ErrorKind::NotFound`).
+    Ended,
     /// The core failed the step.
     Failed,
     /// The recovery key is entered, and the core refused it or failed.
@@ -220,6 +226,8 @@ pub enum Message {
     SaveRecoveryKey,
     /// Cancel the step in progress: ends the flow or the reset, then closes.
     Cancel,
+    /// Restarts the verification after a cancelled or ended flow, with the same target.
+    TryAgain,
     /// Close the dialog.
     Close,
 }
@@ -337,6 +345,7 @@ impl State {
                 }
             }
             Message::SaveRecoveryKey => self.save_key(),
+            Message::TryAgain => self.try_again(),
             Message::Cancel | Message::Close => self.close(),
         }
         Task::none()
@@ -496,9 +505,14 @@ impl State {
                 };
             }
             None if self.flow_open() => {
-                // The core cannot go on with this flow: release it.
-                self.queue_on_flow(|flow| CryptoCmd::CancelVerification { flow });
-                self.step = Step::Failed;
+                if matches!(kind, ErrorKind::NotFound) {
+                    // The SDK no longer knows the flow: it is over, nothing to cancel.
+                    self.step = Step::Ended;
+                } else {
+                    // The core cannot go on with this flow: release it.
+                    self.queue_on_flow(|flow| CryptoCmd::CancelVerification { flow });
+                    self.step = Step::Failed;
+                }
             }
             _ => {}
         }
@@ -530,12 +544,48 @@ impl State {
                 self.step = Step::Done(Finished::Verified);
             }
             VerificationPhase::Mismatched => self.step = Step::Mismatched,
-            VerificationPhase::Cancelled { by_us, .. } => {
-                self.step = Step::Cancelled { by_us: *by_us };
+            VerificationPhase::Cancelled {
+                reason,
+                code,
+                by_us,
+            } => {
+                self.step = Step::Cancelled {
+                    reason: reason.clone(),
+                    code: code.clone(),
+                    by_us: *by_us,
+                };
             }
             // QR verification is not offered by this dialog.
             VerificationPhase::Requested | VerificationPhase::Qr | VerificationPhase::QrScanned => {
             }
+        }
+    }
+
+    /// Restarts the verification with the same target after a cancelled or ended flow.
+    fn try_again(&mut self) {
+        if !matches!(self.step, Step::Cancelled { .. } | Step::Ended) {
+            return;
+        }
+        match self.entry.clone() {
+            Some(Entry::VerifyUser(user)) => {
+                self.abandon();
+                self.entry = Some(Entry::VerifyUser(user.clone()));
+                self.request_verification(Some(user), None);
+            }
+            Some(Entry::VerifyOtherDevice { device, name }) => {
+                self.abandon();
+                self.entry = Some(Entry::VerifyOtherDevice {
+                    device: device.clone(),
+                    name,
+                });
+                self.request_verification(None, Some(device));
+            }
+            None | Some(Entry::VerifyDevice) => {
+                self.abandon();
+                self.entry = Some(Entry::VerifyDevice);
+                self.request_verification(None, None);
+            }
+            _ => {}
         }
     }
 

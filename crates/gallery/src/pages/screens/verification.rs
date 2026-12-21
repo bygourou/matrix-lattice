@@ -13,7 +13,8 @@ use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `default` (choose a way to verify), `waiting` (the other device
 /// has not answered), `sas` (emoji), `sas_decimals`, `done`, `mismatched`, `cancelled`,
-/// `failed` (the core failed the flow), `incoming` (a request from another device, accepted),
+/// `ended` (the flow was not found), `failed` (the core failed the flow), `incoming` (a
+/// request from another device, accepted),
 /// `enter_key`, `enter_key_error` (a rejected key), `enter_key_restoring` (the key was sent, the core
 /// restores the keys), `recovery_progress`, `recovery_key` (the
 /// new key, once), `reset_password` and `reset_browser`.
@@ -28,6 +29,7 @@ pub fn page() -> Page {
             "done",
             "mismatched",
             "cancelled",
+            "ended",
             "failed",
             "incoming",
             "enter_key",
@@ -65,8 +67,18 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             let mut state = started();
             state.on_event(&phase(VerificationPhase::Cancelled {
                 reason: "The other side cancelled".to_owned(),
+                code: "m.user".to_owned(),
                 by_us: false,
             }));
+            state
+        }
+        "ended" => {
+            let mut state = started();
+            state.on_event(&Event::Error {
+                area: Area::Crypto,
+                request: None,
+                kind: ErrorKind::NotFound,
+            });
             state
         }
         "failed" => {
@@ -403,6 +415,23 @@ mod tests {
             out.contains("The other side cancelled the verification."),
             "{out}"
         );
+        assert!(out.contains("Try again"), "{out}");
+    }
+
+    #[test]
+    fn ended_says_the_verification_ended() {
+        let out = dump("ended");
+        assert!(out.contains("The verification ended."), "{out}");
+        assert!(out.contains("Try again"), "{out}");
+    }
+
+    #[test]
+    fn script_try_again_restarts_the_verification() {
+        let mut page = build("cancelled");
+        let out =
+            harness::transcript(page.as_mut(), Some("click \"Try again\"\n")).expect("script");
+        assert!(out.contains("cmd: Crypto(RequestVerification"), "{out}");
+        assert!(out.contains("Dog"), "{out}");
     }
 
     #[test]
