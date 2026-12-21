@@ -1,5 +1,8 @@
 use super::*;
 
+use iced::advanced::text::Paragraph as _;
+
+use crate::widgets::ellipsis;
 use crate::widgets::rich_text::emoji;
 
 /// The state of a [`TextEditor`].
@@ -11,6 +14,75 @@ pub(super) struct State {
     pub(super) partial_scroll: f32,
     /// The mark pressed, until the button is released or the pointer drags.
     pub(super) pressed_mark: Option<PressedMark>,
+    /// The placeholder last cut for its bounds, so an empty editor shapes it once per width.
+    placeholder: RefCell<Option<ShownPlaceholder>>,
+}
+
+/// A placeholder cut to the editor's text bounds.
+struct ShownPlaceholder {
+    source: String,
+    width: f32,
+    size: Pixels,
+    font: Font,
+    line_height: LineHeight,
+    text: String,
+}
+
+/// Measures `line` as one line in `font` at `size`.
+fn measure_line(line: &str, font: Font, size: Pixels, line_height: LineHeight) -> f32 {
+    <iced::Renderer as text::Renderer>::Paragraph::with_text(Text {
+        content: line,
+        bounds: Size::new(f32::INFINITY, f32::INFINITY),
+        size,
+        line_height,
+        font,
+        align_x: text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: text::Shaping::Advanced,
+        wrapping: Wrapping::None,
+    })
+    .min_bounds()
+    .width
+}
+
+/// The placeholder of an empty editor, cut with an ellipsis to `width` so that it never wraps
+/// under the one-line field and is not clipped mid-word.
+fn shown_placeholder(
+    state: &State,
+    source: &str,
+    width: f32,
+    size: Pixels,
+    font: Font,
+    line_height: LineHeight,
+) -> String {
+    let mut cache = state.placeholder.borrow_mut();
+    if let Some(cached) = cache.as_ref()
+        && cached.source == source
+        && cached.width == width
+        && cached.size == size
+        && cached.font == font
+        && cached.line_height == line_height
+    {
+        return cached.text.clone();
+    }
+    let single = ellipsis::one_line(source);
+    let text = ellipsis::truncate(&single, width, |line| {
+        measure_line(line, font, size, line_height)
+    });
+    if text.is_empty() {
+        // Nothing fits: keep the cache empty so a wider editor recalculates.
+        *cache = None;
+        return text;
+    }
+    *cache = Some(ShownPlaceholder {
+        source: source.to_owned(),
+        width,
+        size,
+        font,
+        line_height,
+        text: text.clone(),
+    });
+    text
 }
 
 #[derive(Debug, Clone)]
@@ -74,6 +146,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TextEditor<'_, Message>
             drag_click: None,
             partial_scroll: 0.0,
             pressed_mark: None,
+            placeholder: RefCell::new(None),
         })
     }
 
@@ -359,25 +432,36 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TextEditor<'_, Message>
         let text_bounds = bounds.shrink(self.padding);
 
         if internal.editor.is_empty() {
-            if let Some(placeholder) = self.placeholder.clone() {
-                renderer.fill_text(
-                    Text {
-                        content: placeholder.into_owned(),
-                        bounds: text_bounds.size(),
-                        size: self
-                            .text_size
-                            .unwrap_or_else(|| core_text::Renderer::default_size(renderer)),
-                        line_height: self.line_height,
-                        font,
-                        align_x: text::Alignment::Default,
-                        align_y: iced::alignment::Vertical::Top,
-                        shaping: text::Shaping::Advanced,
-                        wrapping: self.wrapping,
-                    },
-                    text_bounds.position(),
-                    style.placeholder,
-                    text_bounds,
+            if let Some(placeholder) = self.placeholder.as_deref() {
+                let size = self
+                    .text_size
+                    .unwrap_or_else(|| core_text::Renderer::default_size(renderer));
+                let shown = shown_placeholder(
+                    state,
+                    placeholder,
+                    text_bounds.width,
+                    size,
+                    font,
+                    self.line_height,
                 );
+                if !shown.is_empty() {
+                    renderer.fill_text(
+                        Text {
+                            content: shown,
+                            bounds: text_bounds.size(),
+                            size,
+                            line_height: self.line_height,
+                            font,
+                            align_x: text::Alignment::Default,
+                            align_y: iced::alignment::Vertical::Top,
+                            shaping: text::Shaping::Advanced,
+                            wrapping: Wrapping::None,
+                        },
+                        text_bounds.position(),
+                        style.placeholder,
+                        text_bounds,
+                    );
+                }
             }
         } else {
             let translation = text_bounds.position() - Point::ORIGIN;
@@ -495,12 +579,29 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TextEditor<'_, Message>
         &mut self,
         tree: &mut widget::Tree,
         layout: Layout<'_>,
-        _renderer: &iced::Renderer,
+        renderer: &iced::Renderer,
         operation: &mut dyn widget::Operation,
     ) {
         let state = tree.state.downcast_mut::<State>();
+        let bounds = layout.bounds();
+        if self.content.0.borrow().editor.is_empty()
+            && let Some(placeholder) = self.placeholder.as_deref()
+        {
+            let size = self
+                .text_size
+                .unwrap_or_else(|| core_text::Renderer::default_size(renderer));
+            let font = self.font.unwrap_or_else(crate::theme::fonts::text_font);
+            let area = bounds.shrink(self.padding);
+            let shown =
+                shown_placeholder(state, placeholder, area.width, size, font, self.line_height);
+            if !shown.is_empty() {
+                let width = measure_line(&shown, font, size, self.line_height).min(area.width);
+                let shown_bounds = Rectangle::new(area.position(), Size::new(width, area.height));
+                operation.text(None, shown_bounds, placeholder);
+            }
+        }
 
-        operation.focusable(self.id.as_ref(), layout.bounds(), state);
+        operation.focusable(self.id.as_ref(), bounds, state);
     }
 }
 

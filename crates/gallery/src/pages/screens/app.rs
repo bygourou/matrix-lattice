@@ -234,6 +234,46 @@ mod tests {
         assert!(!out.contains(SETTINGS_ONLY), "{out}");
     }
 
+    /// The bounds `[x,y WxH]` at the end of a dumped line, when it has one.
+    fn line_bounds(line: &str) -> Option<(f32, f32, f32, f32)> {
+        let start = line.rfind('[')?;
+        let end = line[start..].find(']')? + start;
+        let (xy, wh) = line[start + 1..end].split_once(' ')?;
+        let (x, y) = xy.split_once(',')?;
+        let (w, h) = wh.split_once('x')?;
+        Some((
+            x.parse().ok()?,
+            y.parse().ok()?,
+            w.parse().ok()?,
+            h.parse().ok()?,
+        ))
+    }
+
+    /// At 700 px the composer placeholder is ellipsized to the field's width instead of
+    /// wrapping under its one-line height: its text bounds stay inside the window.
+    #[test]
+    fn composer_placeholder_fits_the_narrow_window() {
+        let window = iced::Size::new(700.0, 800.0);
+        let out = dump_in("default", window);
+
+        let line = out
+            .lines()
+            .find_map(|line| {
+                let line = line.trim_start();
+                line.strip_prefix("text \"Send a message\u{2026}\"")
+                    .map(|rest| (line, rest))
+            })
+            .unwrap_or_else(|| panic!("the composer placeholder is missing:\n{out}"));
+        let (x, y, width, height) = line_bounds(line.1).expect("placeholder bounds");
+        assert!(x >= 0.0 && y >= 0.0, "{}", line.0);
+        assert!(
+            x + width <= window.width,
+            "placeholder overflows the window: {}",
+            line.0
+        );
+        assert!(width > 0.0 && height > 0.0, "{}", line.0);
+    }
+
     #[test]
     fn right_panel_shows_room_info() {
         // At the default 800 px the shell gives the panel's room to the room pane, so this fixture

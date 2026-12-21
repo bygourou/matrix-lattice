@@ -143,6 +143,53 @@ pub(super) fn map_index_error(err: &IndexError) -> SearchError {
     }
 }
 
+/// The original event an edit replaces, when `value` is a replacement event.
+fn original_of(value: &Value) -> Option<OwnedEventId> {
+    let relates = value.get("content")?.get("m.relates_to")?;
+    if relates.get("rel_type")?.as_str()? != "m.replace" {
+        return None;
+    }
+    OwnedEventId::try_from(relates.get("event_id")?.as_str()?).ok()
+}
+
+/// The event id a hit jumps to and the text it shows: an edit hit maps to its original event,
+/// keeping the edit's latest text with the original's sender and time.
+async fn resolve_edit(
+    room: &Room,
+    value: &Value,
+    event_id: &OwnedEventId,
+    text: Text,
+) -> (OwnedEventId, Text) {
+    let Some(original_id) = original_of(value) else {
+        return (event_id.to_owned(), text);
+    };
+    let original = match room.load_or_fetch_event(&original_id, None).await {
+        Ok(event) => serde_json::from_str::<Value>(event.raw().json().get())
+            .ok()
+            .and_then(|value| text_of(&value)),
+        Err(err) => {
+            tracing::warn!(
+                room = %room.room_id(),
+                event = %original_id,
+                error = %err,
+                "edited hit: original event not loaded"
+            );
+            None
+        }
+    };
+    match original {
+        Some(original) => (
+            original_id,
+            Text {
+                sender: original.sender,
+                ts_ms: original.ts_ms,
+                body: text.body,
+            },
+        ),
+        None => (original_id, text),
+    }
+}
+
 /// One hit, or `None` when its event cannot be loaded or has no text to show.
 async fn load_hit(
     room: &Room,
@@ -162,14 +209,15 @@ async fn load_hit(
         tracing::warn!(room = %room.room_id(), event = %event_id, "search hit dropped: event has no text (still encrypted?)");
         return None;
     };
+    let (target_id, text) = resolve_edit(room, &value, event_id, text).await;
     let (before, after) = if context > 0 {
-        context_of(room, event_id, context).await
+        context_of(room, &target_id, context).await
     } else {
         (Vec::new(), Vec::new())
     };
     Some(SearchHit {
         room: RoomId::from(room.room_id().as_str()),
-        event: EventId::from(event_id.as_str()),
+        event: EventId::from(target_id.as_str()),
         sender: text.sender,
         // Filled by `names::fill` once the hits are merged.
         sender_name: None,
@@ -686,10 +734,48 @@ mod tests {
         })
     }
 
+    /// An edit of the message `original` with `body`.
+    fn edit_event(id: &str, original: &str, body: &str, ts: u64) -> Value {
+        json!({
+            "type": "m.room.message",
+            "event_id": id,
+            "sender": "@bob:localhost",
+            "origin_server_ts": ts,
+            "content": {
+                "msgtype": "m.text",
+                "body": format!("* {body}"),
+                "m.new_content": { "msgtype": "m.text", "body": body },
+                "m.relates_to": { "rel_type": "m.replace", "event_id": original },
+            },
+        })
+    }
+
+    /// A redaction of `target`.
+    fn redaction_event(id: &str, target: &str, ts: u64) -> Value {
+        json!({
+            "type": "m.room.redaction",
+            "event_id": id,
+            "sender": "@bob:localhost",
+            "origin_server_ts": ts,
+            "redacts": target,
+            "content": {},
+        })
+    }
+
     /// Syncs once with `events` as the timeline of the joined `ROOM`.
     async fn sync_timeline(server: &MatrixMockServer, client: &Client, events: Vec<Value>) {
+        sync_timeline_batch(server, client, "s1", events).await;
+    }
+
+    /// Syncs once, `batch` as the next batch, with `events` as the timeline of the joined `ROOM`.
+    async fn sync_timeline_batch(
+        server: &MatrixMockServer,
+        client: &Client,
+        batch: &str,
+        events: Vec<Value>,
+    ) {
         let body = json!({
-            "next_batch": "s1",
+            "next_batch": batch,
             "rooms": { "join": { ROOM: {
                 "state": { "events": [] },
                 "timeline": { "events": events, "limited": false, "prev_batch": "p0" },
@@ -705,6 +791,194 @@ mod tests {
             .sync_once(matrix_sdk::config::SyncSettings::default())
             .await
             .unwrap();
+    }
+
+    /// The local hits of `query` in `ROOM`, on a fresh core context.
+    async fn local_hits(dir: &std::path::Path, client: Client, query: &str) -> Vec<SearchHit> {
+        let ctx = ctx_with(dir, Some(client));
+        let scope = SearchScope::Room(RoomId::from(ROOM));
+        search(&ctx, query, &scope, 0, 20, 0).await.unwrap().hits
+    }
+
+    #[tokio::test]
+    async fn live_edit_replaces_the_original_text_and_id() {
+        let (server, client) = mock_client().await;
+        client.event_cache().subscribe().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        sync_timeline(&server, &client, vec![text_event(1, "rescfind old")]).await;
+        let edited_ts = 1_700_100_000_000u64;
+        sync_timeline_batch(
+            &server,
+            &client,
+            "s2",
+            vec![edit_event(
+                "$edit:localhost",
+                "$e1:localhost",
+                "rescfind new",
+                edited_ts,
+            )],
+        )
+        .await;
+
+        let old = local_hits(dir.path(), client.clone(), "old").await;
+        assert!(old.is_empty(), "the old text still matches: {old:?}");
+        let hits = local_hits(dir.path(), client, "rescfind").await;
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].event, EventId::from("$e1:localhost"));
+        assert_eq!(hits[0].body, "rescfind new");
+        assert_eq!(hits[0].ts_ms, 1_700_000_000_001);
+    }
+
+    #[tokio::test]
+    async fn edit_seen_before_original_is_indexed_once_with_latest_text() {
+        let (server, client) = mock_client().await;
+        client.event_cache().subscribe().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let edited_ts = 1_700_100_000_000u64;
+        sync_timeline(
+            &server,
+            &client,
+            vec![edit_event(
+                "$edit:localhost",
+                "$e1:localhost",
+                "rescfind new",
+                edited_ts,
+            )],
+        )
+        .await;
+        sync_timeline_batch(&server, &client, "s2", vec![text_event(1, "rescfind old")]).await;
+
+        let old = local_hits(dir.path(), client.clone(), "old").await;
+        assert!(old.is_empty(), "the old text still matches: {old:?}");
+        let hits = local_hits(dir.path(), client, "rescfind").await;
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].event, EventId::from("$e1:localhost"));
+        assert_eq!(hits[0].body, "rescfind new");
+    }
+
+    #[tokio::test]
+    async fn redaction_removes_an_edited_message() {
+        let (server, client) = mock_client().await;
+        client.event_cache().subscribe().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        sync_timeline(&server, &client, vec![text_event(1, "rescfind old")]).await;
+        sync_timeline_batch(
+            &server,
+            &client,
+            "s2",
+            vec![edit_event(
+                "$edit:localhost",
+                "$e1:localhost",
+                "rescfind new",
+                1_700_100_000_000,
+            )],
+        )
+        .await;
+        sync_timeline_batch(
+            &server,
+            &client,
+            "s3",
+            vec![redaction_event(
+                "$red:localhost",
+                "$e1:localhost",
+                1_700_200_000_000,
+            )],
+        )
+        .await;
+
+        let hits = local_hits(dir.path(), client, "rescfind").await;
+        assert!(hits.is_empty(), "{hits:?}");
+    }
+
+    #[tokio::test]
+    async fn backfill_after_an_edit_keeps_one_hit_with_the_latest_text() {
+        let (server, client) = mock_client().await;
+        client.event_cache().subscribe().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let body = json!({
+            "next_batch": "s1",
+            "rooms": { "join": { ROOM: {
+                "state": { "events": [] },
+                "timeline": {
+                    "events": [edit_event(
+                        "$edit:localhost",
+                        "$e1:localhost",
+                        "rescfind new",
+                        1_700_100_000_000,
+                    )],
+                    "limited": true,
+                    "prev_batch": "p0",
+                },
+            } } }
+        });
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server.server())
+            .await;
+        let chunk = json!({
+            "start": "p0",
+            "chunk": [text_event(1, "rescfind old")],
+            "state": [],
+        });
+        Mock::given(method("GET"))
+            .and(path(format!("/_matrix/client/v3/rooms/{ROOM}/messages")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(chunk))
+            .mount(server.server())
+            .await;
+        client
+            .sync_once(matrix_sdk::config::SyncSettings::default())
+            .await
+            .unwrap();
+        let room = client
+            .get_room(&matrix_sdk::ruma::RoomId::parse(ROOM).unwrap())
+            .unwrap();
+        super::super::crawler::crawl_room_for_test(&client, &room).await;
+
+        let old = local_hits(dir.path(), client.clone(), "old").await;
+        assert!(old.is_empty(), "the old text still matches: {old:?}");
+        let hits = local_hits(dir.path(), client, "rescfind").await;
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].event, EventId::from("$e1:localhost"));
+        assert_eq!(hits[0].body, "rescfind new");
+    }
+
+    #[tokio::test]
+    async fn crawl_after_a_live_edit_keeps_one_hit() {
+        let (server, client) = mock_client().await;
+        client.event_cache().subscribe().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        sync_timeline(&server, &client, vec![text_event(1, "rescfind old")]).await;
+        sync_timeline_batch(
+            &server,
+            &client,
+            "s2",
+            vec![edit_event(
+                "$edit:localhost",
+                "$e1:localhost",
+                "rescfind new",
+                1_700_100_000_000,
+            )],
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/_matrix/client/v3/rooms/{ROOM}/messages")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "start": "p0", "chunk": [], "state": []
+            })))
+            .mount(server.server())
+            .await;
+        let room = client
+            .get_room(&matrix_sdk::ruma::RoomId::parse(ROOM).unwrap())
+            .unwrap();
+        super::super::crawler::crawl_room_for_test(&client, &room).await;
+
+        let old = local_hits(dir.path(), client.clone(), "old").await;
+        assert!(old.is_empty(), "the old text still matches: {old:?}");
+        let hits = local_hits(dir.path(), client, "rescfind").await;
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].event, EventId::from("$e1:localhost"));
+        assert_eq!(hits[0].body, "rescfind new");
     }
 
     #[tokio::test]
