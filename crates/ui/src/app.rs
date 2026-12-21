@@ -1,7 +1,7 @@
 //! The iced application: holds every screen, routes messages, and bridges the core's
 //! events into the UI as subscriptions.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use futures_util::stream::{self, Stream, StreamExt};
 use iced::keyboard::{self, Key, key::Named};
 use iced::{Element, Point, Rectangle, Size, Subscription, Task, window};
 use lattice_core::api::calls::{CallIntent, VideoFrames};
-use lattice_core::api::crypto::BackupStatus;
+use lattice_core::api::crypto::{BackupStatus, VerificationFlow};
 use lattice_core::api::extras::{THEME_MAX_BYTES, ThemeText};
 use lattice_core::api::media::{MediaCmd, MediaEvt, MediaRef};
 use lattice_core::api::rooms::{
@@ -188,6 +188,8 @@ pub struct App {
     last_unread: Option<(u32, bool)>,
     /// The id of the next toast this app raises (toasts need unique ids).
     next_toast_id: u64,
+    /// The toast raised for each incoming verification request, so its end dismisses it.
+    incoming_toasts: HashMap<VerificationFlow, u64>,
     /// The screen currently shown.
     pub screen: Screen,
     /// The dialog open over the shell, if any.

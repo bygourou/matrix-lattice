@@ -66,7 +66,13 @@ impl App {
         let text = t!("w6-app-verify-request", from = from);
         let answer = |message| Message::ToastAction(id, Box::new(Message::Verification(message)));
         let accept = answer(screens::verification::Message::AcceptIncoming(flow.clone()));
-        let decline = answer(screens::verification::Message::DeclineIncoming(flow));
+        let decline = answer(screens::verification::Message::DeclineIncoming(
+            flow.clone(),
+        ));
+        // One toast per request: a repeated notice replaces the old one's place in the map.
+        if let Some(previous) = self.incoming_toasts.insert(flow, id) {
+            self.shell.dismiss_toast(previous);
+        }
         self.shell.push_toast(
             Toast::new(id, Kind::Info, text)
                 .action(t!("w6-app-verify"), accept)

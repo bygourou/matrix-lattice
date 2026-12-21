@@ -321,6 +321,19 @@ fn to_device_request(sender: &str, flow_id: &str, sent_ms: u64) -> Value {
     })
 }
 
+/// A to-device cancel from `sender`'s device `BOB_DEVICE` for `flow_id`.
+fn to_device_cancel(sender: &str, flow_id: &str) -> Value {
+    json!({
+        "type": "m.key.verification.cancel",
+        "sender": sender,
+        "content": {
+            "transaction_id": flow_id,
+            "reason": "The user cancelled the verification.",
+            "code": "m.user"
+        }
+    })
+}
+
 /// A to-device SAS start from `sender`'s device `BOB_DEVICE` for `flow_id`.
 fn to_device_start(sender: &str, flow_id: &str) -> Value {
     json!({
@@ -712,4 +725,63 @@ async fn cancel_stale_forgets_ended_flows() {
     cancel_stale(&alice, &flows.trackers, BOB).await;
 
     assert!(flows.trackers.of_user(BOB).is_empty());
+}
+
+#[tokio::test]
+async fn incoming_request_never_opened_emits_cancelled_when_the_other_side_cancels() {
+    let server = MatrixMockServer::new().await;
+    server.mock_crypto_endpoints_preset().await;
+    let (alice, _bob) = server.set_up_alice_and_bob_for_encryption().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut rx) = ctx_with_client(dir.path(), Some(alice.clone()));
+    let flows = Flows::default();
+    watch(&flows, &ctx).await;
+
+    sync_with(
+        &server,
+        &alice,
+        vec![to_device_request(BOB, "$txn", ms_ago(Duration::ZERO))],
+        vec![],
+    )
+    .await;
+    let flow = VerificationFlow {
+        user: UserId::from(BOB),
+        flow_id: "$txn".to_owned(),
+    };
+    assert_eq!(
+        drain(&mut rx),
+        vec![
+            Event::Crypto(CryptoEvt::VerificationRequested {
+                flow: flow.clone(),
+                we_started: false,
+                self_verification: false,
+                other_device: Some(DeviceId::from(BOB_DEVICE)),
+            }),
+            Event::Crypto(CryptoEvt::VerificationState {
+                flow: flow.clone(),
+                phase: VerificationPhase::Requested,
+            }),
+        ]
+    );
+
+    sync_with(&server, &alice, vec![to_device_cancel(BOB, "$txn")], vec![]).await;
+
+    let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
+        matches!(
+            evt,
+            Event::Crypto(CryptoEvt::VerificationState { flow: f, .. }) if *f == flow
+        )
+    })
+    .await;
+    assert_eq!(
+        got,
+        Some(Event::Crypto(CryptoEvt::VerificationState {
+            flow,
+            phase: VerificationPhase::Cancelled {
+                reason: "The user cancelled the verification.".to_owned(),
+                code: "m.user".to_owned(),
+                by_us: false,
+            },
+        }))
+    );
 }

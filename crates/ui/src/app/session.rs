@@ -12,6 +12,7 @@ impl App {
                 self.overlay = None;
                 self.extras.overlay_closed();
                 self.shell.reset_session();
+                self.incoming_toasts.clear();
                 self.room.close();
                 self.thread.close();
                 self.thread_composer.set_room(None);

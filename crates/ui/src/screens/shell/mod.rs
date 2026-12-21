@@ -348,7 +348,7 @@ impl State {
                     self.dismissed.push(banner);
                 }
             }
-            Message::DismissToast(id) => self.toasts.dismiss(id),
+            Message::DismissToast(id) => self.dismiss_toast(id),
             Message::Tick(now) => self.toasts.tick(now),
         }
         Task::none()
@@ -596,6 +596,17 @@ impl State {
     /// Adds a toast at the end of the queue. The screen that raises it chooses its id.
     pub fn push_toast(&mut self, toast: Toast<app::Message>) {
         self.toasts.push(toast);
+    }
+
+    /// Removes the toast with `id`, shown or queued.
+    pub fn dismiss_toast(&mut self, id: u64) {
+        self.toasts.dismiss(id);
+    }
+
+    /// How many toasts are raised (shown or queued), for tests.
+    #[cfg(test)]
+    pub(crate) fn toast_count(&self) -> usize {
+        self.toasts.len()
     }
 
     /// The toast timers, and the cursor and release events while a splitter is dragged.

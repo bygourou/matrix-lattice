@@ -65,6 +65,7 @@ impl App {
             window_size,
             last_unread: None,
             next_toast_id: 0,
+            incoming_toasts: HashMap::new(),
             screen: Screen::default(),
             overlay: None,
             extensions: Extensions::new(),

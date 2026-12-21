@@ -590,6 +590,7 @@ impl App {
         self.invite_checks.clear();
         self.pending_declines.clear();
         self.pending_lobby = None;
+        self.incoming_toasts.clear();
         self.avatars.clear();
         self.live_shares.clear();
         self.call_screens.clear();
