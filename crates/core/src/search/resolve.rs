@@ -63,10 +63,22 @@ fn tokens(text: &str) -> Vec<String> {
     tokens
 }
 
+/// Lenient on purpose: a query token matches a body token it starts, like the servers' prefix
+/// search ("hel" finds "hello").
 fn contains_phrase(haystack: &[String], phrase: &[String]) -> bool {
-    haystack
-        .windows(phrase.len())
-        .any(|window| window == phrase)
+    haystack.windows(phrase.len()).any(|window| {
+        window
+            .iter()
+            .zip(phrase)
+            .all(|(body, wanted)| body.starts_with(wanted.as_str()))
+    })
+}
+
+/// Whether a hit whose indexed text was `indexed` still answers `query` once its latest text
+/// is `latest`. Unchanged text is trusted (the index matched it, maybe by stemming); only a
+/// text an edit replaced is checked again.
+pub(super) fn still_matches(indexed: Option<&str>, latest: &str, query: &str) -> bool {
+    indexed == Some(latest) || body_matches_query(latest, query)
 }
 
 /// The original event and its replacement (edit) relations, from the event cache when it has
@@ -236,6 +248,16 @@ mod tests {
         assert!(body_matches_query(body, "newword beta"));
         assert!(!body_matches_query(body, "beta-newword"));
         assert!(!body_matches_query(body, "rq6-30 missing"));
+    }
+
+    #[test]
+    fn unchanged_text_is_trusted_and_edited_text_is_checked_by_prefix() {
+        // The server matched it by stemming: the unchanged text is kept.
+        assert!(still_matches(Some("running late"), "running late", "runs"));
+        // An edit replaced the matched word.
+        assert!(!still_matches(Some("old word"), "new text", "old"));
+        // Prefix search, as the servers do.
+        assert!(still_matches(Some("old"), "hello there", "hel"));
     }
 
     #[test]

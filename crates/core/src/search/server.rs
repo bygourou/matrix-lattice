@@ -9,7 +9,7 @@ use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, UInt};
 use matrix_sdk::{Client, Room};
 use serde_json::Value;
 
-use super::resolve::{body_matches_query, latest_message};
+use super::resolve::{latest_message, still_matches};
 use super::{SearchError, ServerPage};
 use crate::api::search::{HitSource, SearchHit, SearchLine, SearchScope};
 use crate::api::{EventId, RoomId, UserId};
@@ -52,34 +52,41 @@ pub(super) async fn search(
 /// original text stays matched after an edit, and an edit survives the redaction of its
 /// original), so the hit is checked against the room's current state when the room is known.
 async fn keep_latest_hits(client: &Client, query: &str, hits: Vec<SearchHit>) -> Vec<SearchHit> {
-    let mut kept = Vec::with_capacity(hits.len());
-    for mut hit in hits {
-        let Some(room) = room_of(client, &hit.room) else {
-            kept.push(hit);
-            continue;
-        };
-        let Ok(event_id) = OwnedEventId::try_from(hit.event.as_str()) else {
-            continue;
-        };
-        match latest_message(&room, &event_id).await {
-            Ok(Some(text)) if body_matches_query(&text.body, query) => {
-                hit.sender = text.sender;
-                hit.ts_ms = text.ts_ms;
-                hit.body = text.body;
-                kept.push(hit);
-            }
-            Ok(Some(_)) => {
-                tracing::debug!(room = %room.room_id(), event = %event_id, "server hit dropped: latest text does not match the query");
-            }
-            Ok(None) => {
-                tracing::debug!(room = %room.room_id(), event = %event_id, "server hit dropped: event is redacted");
-            }
-            Err(err) => {
-                tracing::warn!(room = %room.room_id(), event = %event_id, error = %err, "server hit dropped: event not loaded");
-            }
+    let checked = hits.into_iter().map(|hit| keep_latest(client, query, hit));
+    futures_util::future::join_all(checked)
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// One server hit refreshed with its latest text, or `None` when it must be dropped. A hit
+/// whose event cannot be loaded is kept as the server sent it.
+async fn keep_latest(client: &Client, query: &str, mut hit: SearchHit) -> Option<SearchHit> {
+    let Some(room) = room_of(client, &hit.room) else {
+        return Some(hit);
+    };
+    let event_id = OwnedEventId::try_from(hit.event.as_str()).ok()?;
+    match latest_message(&room, &event_id).await {
+        Ok(Some(text)) if still_matches(Some(&hit.body), &text.body, query) => {
+            hit.sender = text.sender;
+            hit.ts_ms = text.ts_ms;
+            hit.body = text.body;
+            Some(hit)
+        }
+        Ok(Some(_)) => {
+            tracing::debug!(room = %room.room_id(), event = %event_id, "server hit dropped: latest text does not match the query");
+            None
+        }
+        Ok(None) => {
+            tracing::debug!(room = %room.room_id(), event = %event_id, "server hit dropped: event is redacted");
+            None
+        }
+        Err(err) => {
+            tracing::warn!(room = %room.room_id(), event = %event_id, error = %err, "server hit kept unchecked: event not loaded");
+            Some(hit)
         }
     }
-    kept
 }
 
 /// The room of a hit when the client knows it.

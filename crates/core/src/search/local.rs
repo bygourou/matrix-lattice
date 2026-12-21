@@ -6,7 +6,7 @@ use matrix_sdk::{Client, Room, RoomState};
 use matrix_sdk_search::error::IndexError;
 use serde_json::Value;
 
-use super::resolve::{body_matches_query, latest_message, text_of};
+use super::resolve::{latest_message, message_body, still_matches, text_of};
 use super::{LocalPage, SearchError};
 use crate::api::search::{HitSource, SearchHit, SearchLine, SearchScope};
 use crate::api::{EventId, RoomId};
@@ -182,7 +182,8 @@ async fn load_hit(
             return None;
         }
     };
-    if !body_matches_query(&text.body, query) {
+    let indexed = message_body(&value);
+    if !still_matches(indexed.as_deref(), &text.body, query) {
         tracing::debug!(room = %room.room_id(), event = %event_id, target = %target_id, "search hit dropped: latest text does not match the query");
         return None;
     }
