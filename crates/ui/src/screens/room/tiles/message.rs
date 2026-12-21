@@ -36,7 +36,8 @@ const IRC_NAME_WIDTH: f32 = 160.0;
 const IRC_ICON: f32 = 14.0;
 
 /// The share of a bubble row a bubble may take, against the spacer on its other side (7 of 10,
-/// Element's 70% maximum width), and the widest timeline (logical px), centred.
+/// Element's 70% maximum width), and the widest timeline column (logical px), centred in the
+/// timeline pane.
 const BUBBLE_PORTION: u16 = 7;
 const BUBBLE_SPACE_PORTION: u16 = 3;
 const TIMELINE_MAX_WIDTH: f32 = 1200.0;
@@ -238,8 +239,8 @@ fn irc<'a>(
 
 /// The bubble layout: each message in a rounded bubble, ours on the right and the others' on the
 /// left, with the sender's name above the first bubble of a run and the avatar beside it. The
-/// bubbles take at most [`BUBBLE_PORTION`] of the row, and the timeline is kept to
-/// [`TIMELINE_MAX_WIDTH`], centred.
+/// bubbles take at most [`BUBBLE_PORTION`] of the row, and the timeline column is kept to
+/// [`TIMELINE_MAX_WIDTH`], centred in the pane.
 fn bubble<'a>(
     event: &'a EventItem,
     place: Place,
@@ -343,12 +344,18 @@ fn bubble<'a>(
     } else {
         GROUP_TOP
     };
-    container(line.width(Length::Fill))
-        .width(Length::Fill)
-        .max_width(TIMELINE_MAX_WIDTH)
-        .center_x(Length::Fill)
-        .padding(Padding::new(0.0).top(top))
-        .into()
+    // The capped column is centred in a full-width row: `center_x` only aligns the content
+    // inside the capped box, so the box itself must sit in an outer centered container to avoid
+    // being left-aligned on panes wider than TIMELINE_MAX_WIDTH.
+    container(
+        container(line.width(Length::Fill))
+            .width(Length::Fill)
+            .max_width(TIMELINE_MAX_WIDTH)
+            .padding(Padding::new(0.0).top(top)),
+    )
+    .width(Length::Fill)
+    .align_x(iced::alignment::Horizontal::Center)
+    .into()
 }
 
 /// The time of a row, centred in a column of [`TIMESTAMP_WIDTH`] on the height of one line.
@@ -682,6 +689,72 @@ mod tests {
         assert_eq!(body(event), "Hello");
         assert_eq!(event.sender, UserId::from("@alice:x"));
         assert!(matches!(event.key, EventKey::Remote(_)));
+    }
+
+    /// The bounds of the body "hi" of a bubble row from `sender` (own when `own`) in a pane
+    /// `width` px wide, rendered with the bubble layout.
+    fn bubble_body_bounds(own: bool, width: f32) -> iced::Rectangle {
+        let sender = if own { "@em:x" } else { "@alice:x" };
+        let mut row = text_at("bubble", sender, 0);
+        if let TimelineItemKind::Event(event) = &mut row.kind {
+            event.is_own = own;
+        }
+        let TimelineItemKind::Event(event) = &row.kind else {
+            panic!("an event row");
+        };
+        let prefs = DisplayPrefs {
+            layout: MessageLayout::Bubble,
+            ..DisplayPrefs::default()
+        };
+        let place = Place {
+            continuation: false,
+            hovered: false,
+            thread_link: false,
+            waiting: false,
+        };
+        let body: Element<'_, app::Message> = iced::widget::text("hi").into();
+        let tile = view(
+            event,
+            place,
+            body,
+            None,
+            &prefs,
+            &no_emoji,
+            &Tokens::light(),
+        );
+        let framed: Element<'_, app::Message> = container(tile).width(Length::Fixed(width)).into();
+        let mut sim = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(width, 600.0),
+            framed,
+        );
+        sim.find("hi").expect("the body is shown").bounds()
+    }
+
+    #[test]
+    fn bubble_column_is_centered_in_a_wide_pane() {
+        let own = bubble_body_bounds(true, 2000.0);
+        let own_right = own.x + own.width;
+        assert!(
+            own_right > 1400.0,
+            "own bubble right edge is {own_right}, expected past 1400 in the centred column"
+        );
+        let other = bubble_body_bounds(false, 2000.0);
+        assert!(
+            other.x > 400.0 && other.x < 500.0,
+            "other bubble left edge is {}, expected near the column start at 400",
+            other.x
+        );
+    }
+
+    #[test]
+    fn bubble_own_message_stays_at_the_right_edge_on_a_narrow_pane() {
+        let own = bubble_body_bounds(true, 800.0);
+        let own_right = own.x + own.width;
+        assert!(
+            own_right > 700.0 && own_right <= 800.0,
+            "own bubble right edge is {own_right}, expected near the pane's right edge"
+        );
     }
 
     /// A tile of a 200-character name with no space, in a column `width` px wide, rendered: the
