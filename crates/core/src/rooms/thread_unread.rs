@@ -1,13 +1,18 @@
 //! Threads activity centre (W16.3): the rooms with unread threads, the `UnreadThreads` list.
 //!
-//! A room is scanned when it may have changed: every joined room once when the list is
-//! subscribed, then a room whose sync brings it events or a receipt. A scan reads the room's
+//! A room is scanned when it may have changed: every joined room once when the client
+//! appears, then a room whose sync brings it events or a receipt. A scan reads the room's
 //! first thread roots from the server, newest activity first (`scan_threads`), and each root's
 //! unread state is the threads panel's rule. The level of an unread thread comes from the push
 //! actions of the sync events that reply in it: highlight, else notify. A reply synced before this
 //! session, or an encrypted one (its relation is not readable), has no level and counts as activity.
+//!
+//! The scanner runs with the rooms watcher, whether or not the list is subscribed, and publishes
+//! its snapshot in [`RoomsState::thread_unread`]: the `UnreadThreads` list, the Unread room-list
+//! filter and mark-all-read all read that shared state.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use matrix_sdk::deserialized_responses::TimelineEvent;
 use matrix_sdk::notification_settings::RoomNotificationMode;
@@ -19,14 +24,17 @@ use matrix_sdk::{Client, RoomState};
 use matrix_sdk_base::RoomInfoNotableUpdateReasons;
 use serde_json::Value;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+use tokio::sync::watch;
 
 use crate::api::rooms::{ThreadLevel, UnreadThreadRoom};
 use crate::api::{ListKey, ListSink, ListSubscription, MxcUri, RoomId, SinkState};
 use crate::ctx::CoreCtx;
 use crate::timeline::room_lists::scan_threads;
 
+use super::state::{RoomsState, ThreadUnread};
+
 /// Serves `ListKey::UnreadThreads`: spawns the producer through `ctx.lists().spawn`.
-pub(super) fn subscribe(sub: ListSubscription, ctx: &CoreCtx) {
+pub(super) fn subscribe(sub: ListSubscription, state: &RoomsState, ctx: &CoreCtx) {
     let sink = match sub.into_sink::<UnreadThreadRoom>() {
         Ok(sink) => sink,
         Err(sub) => {
@@ -34,7 +42,7 @@ pub(super) fn subscribe(sub: ListSubscription, ctx: &CoreCtx) {
             return;
         }
     };
-    let producer = produce(sink, ctx.clone());
+    let producer = produce(sink, state.thread_unread.subscribe());
     ctx.lists().spawn(ListKey::UnreadThreads, producer);
 }
 
@@ -231,26 +239,82 @@ async fn scan_room(client: &Client, board: &mut Board, id: &OwnedRoomId) {
     }
 }
 
-/// The producer of `ListKey::UnreadThreads`: waits for a client, scans every joined room, sends
-/// the list, then scans the rooms that sync touched and re-sends the list when it changed, until
-/// the sink closes, the client changes or the updates end.
-async fn produce(mut sink: ListSink<UnreadThreadRoom>, ctx: CoreCtx) {
-    let mut changes = ctx.client_changes();
-    let client = loop {
-        let current = changes.borrow_and_update().clone();
-        if let Some(client) = current {
-            break client;
+/// Serves `ListKey::UnreadThreads` from the shared thread-unread state: sends the current rows,
+/// then again whenever the scanner publishes new ones, until the sink closes or the client
+/// changes.
+async fn produce(mut sink: ListSink<UnreadThreadRoom>, mut rx: watch::Receiver<Arc<ThreadUnread>>) {
+    let mut sent: Option<Arc<ThreadUnread>> = None;
+    loop {
+        let current = rx.borrow_and_update().clone();
+        if sent.as_ref() != Some(&current) {
+            sent = Some(Arc::clone(&current));
+            if sink.reset(current.rows.clone()).await == SinkState::Closed {
+                return;
+            }
         }
         tokio::select! {
-            changed = changes.changed() => {
+            changed = rx.changed() => {
                 if changed.is_err() {
                     return;
                 }
             }
             () = sink.closed() => return,
         }
-    };
+    }
+}
 
+/// The thread-unread snapshot of `board`.
+fn snapshot(board: &Board) -> ThreadUnread {
+    let rows = board.list();
+    let rooms = rows.iter().map(|row| row.room.clone()).collect();
+    ThreadUnread { rows, rooms }
+}
+
+/// Publishes `next` when it differs from the value shared with the room list.
+fn publish(state: &RoomsState, next: ThreadUnread) {
+    state.thread_unread.send_if_modified(|current| {
+        if **current == next {
+            false
+        } else {
+            *current = Arc::new(next);
+            true
+        }
+    });
+}
+
+/// Keeps the shared thread-unread state current for the current client, whether or not the
+/// `UnreadThreads` list is subscribed. Clears it when the client goes away or changes, then
+/// scans the new client.
+pub(super) async fn watch_clients(state: &RoomsState, ctx: &CoreCtx) {
+    let mut changes = ctx.client_changes();
+    loop {
+        let current = changes.borrow_and_update().clone();
+        match current {
+            Some(client) => {
+                if !scan_client(&client, state, &mut changes).await {
+                    publish(state, ThreadUnread::default());
+                    return;
+                }
+                publish(state, ThreadUnread::default());
+            }
+            None => {
+                publish(state, ThreadUnread::default());
+                if changes.changed().await.is_err() {
+                    publish(state, ThreadUnread::default());
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Scans `client`'s joined rooms and follows sync updates until the client changes (`true`) or
+/// the update stream ends (`false`). A failed scan keeps what was stored.
+async fn scan_client(
+    client: &Client,
+    state: &RoomsState,
+    changes: &mut watch::Receiver<Option<Client>>,
+) -> bool {
     // Subscribed before the first scan, so an update that arrives meanwhile is not lost.
     let mut updates = client.subscribe_to_all_room_updates();
     // A room whose unread counts or read receipts changed in Lattice itself (for example
@@ -258,33 +322,26 @@ async fn produce(mut sink: ListSink<UnreadThreadRoom>, ctx: CoreCtx) {
     let mut notable = client.room_info_notable_update_receiver();
     let mut notable_open = true;
     let mut board = Board::default();
-    let mut dirty = joined_rooms(&client);
-    let mut snapshot: Vec<UnreadThreadRoom> = Vec::new();
+    let mut dirty = joined_rooms(client);
     loop {
         for id in std::mem::take(&mut dirty) {
-            scan_room(&client, &mut board, &id).await;
+            scan_room(client, &mut board, &id).await;
         }
-        let next = board.list();
-        if next != snapshot {
-            snapshot = next;
-            if sink.reset(snapshot.clone()).await == SinkState::Closed {
-                return;
-            }
-        }
+        publish(state, snapshot(&board));
         tokio::select! {
             update = updates.recv() => {
                 match update {
                     Ok(update) => absorb(&mut board, &mut dirty, &update),
-                    Err(RecvError::Lagged(_)) => dirty.extend(joined_rooms(&client)),
-                    Err(RecvError::Closed) => return,
+                    Err(RecvError::Lagged(_)) => dirty.extend(joined_rooms(client)),
+                    Err(RecvError::Closed) => return false,
                 }
                 // Updates that queued up meanwhile are covered by this one pass.
                 loop {
                     match updates.try_recv() {
                         Ok(update) => absorb(&mut board, &mut dirty, &update),
-                        Err(TryRecvError::Lagged(_)) => dirty.extend(joined_rooms(&client)),
+                        Err(TryRecvError::Lagged(_)) => dirty.extend(joined_rooms(client)),
                         Err(TryRecvError::Empty) => break,
-                        Err(TryRecvError::Closed) => return,
+                        Err(TryRecvError::Closed) => return false,
                     }
                 }
             }
@@ -295,16 +352,11 @@ async fn produce(mut sink: ListSink<UnreadThreadRoom>, ctx: CoreCtx) {
                             dirty.insert(update.room_id);
                         }
                     }
-                    Err(RecvError::Lagged(_)) => dirty.extend(joined_rooms(&client)),
+                    Err(RecvError::Lagged(_)) => dirty.extend(joined_rooms(client)),
                     Err(RecvError::Closed) => notable_open = false,
                 }
             }
-            _ = changes.changed() => {
-                // The client went away (logout): end with an empty list.
-                let _ = sink.reset(Vec::new()).await;
-                return;
-            }
-            () = sink.closed() => return,
+            changed = changes.changed() => return changed.is_ok(),
         }
     }
 }
@@ -580,8 +632,18 @@ mod tests {
         let (tx, mut events) = broadcast::channel(16);
         let ctx = CoreCtx::new(test_util::test_config(dir.path()), tx);
         ctx.set_client(Some(client));
+        let state = Arc::new(RoomsState::default());
+        let scanner_state = Arc::clone(&state);
+        let scanner_ctx = ctx.clone();
+        let _scanner = tokio::spawn(async move {
+            watch_clients(&scanner_state, &scanner_ctx).await;
+        });
         let (sink, mut stream) = list_channel::<UnreadThreadRoom>(16);
-        subscribe(ListSubscription::new(ListKey::UnreadThreads, sink), &ctx);
+        subscribe(
+            ListSubscription::new(ListKey::UnreadThreads, sink),
+            &state,
+            &ctx,
+        );
 
         async fn wait_rows(
             stream: &mut crate::api::ListStream<UnreadThreadRoom>,

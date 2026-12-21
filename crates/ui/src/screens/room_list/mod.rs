@@ -605,6 +605,13 @@ impl State {
         has_thread(&self.unread_threads, room)
     }
 
+    /// Whether any listed room is unread, unread threads included (see [`any_unread`]): the
+    /// notifications page reads it, so that it never says all is caught up while a room is
+    /// unread.
+    pub fn any_unread(&self) -> bool {
+        any_unread(self.list.items(), &self.unread_threads)
+    }
+
     /// Applies a core event: the answers the "Add to space" dialog waits for. The room list
     /// changes otherwise only through its stream.
     pub fn on_event(&mut self, event: &Event) {
@@ -721,7 +728,7 @@ impl State {
         (0..steps)
             .map(order)
             .filter_map(|index| rooms.get(index))
-            .find(|room| is_unread(room))
+            .find(|room| is_unread(room, &self.unread_threads))
             .map(|room| room.id.clone())
     }
 
@@ -984,15 +991,20 @@ fn shortcut(
     }
 }
 
-/// Whether `room` has unread messages, highlights included, or is marked unread.
-fn is_unread(room: &RoomSummary) -> bool {
-    room.unread_count > 0 || room.highlight_count > 0 || room.marked_unread
+/// Whether `room` has unread messages, highlights included, is marked unread, or is among
+/// `threads` (the rooms with unread threads).
+fn is_unread(room: &RoomSummary, threads: &[UnreadThreadRoom]) -> bool {
+    room.unread_count > 0
+        || room.highlight_count > 0
+        || room.marked_unread
+        || has_thread(threads, &room.id)
 }
 
-/// Whether any of `rooms` has an unread badge, a mention or a mark: the notifications page
-/// reads it, so that it never says all is caught up while a room is unread.
-pub fn any_unread(rooms: &[RoomSummary]) -> bool {
-    rooms.iter().any(is_unread)
+/// Whether any of `rooms` has an unread badge, a mention, a mark, or unread threads in
+/// `threads`: the notifications page reads it, so that it never says all is caught up while a
+/// room is unread.
+pub fn any_unread(rooms: &[RoomSummary], threads: &[UnreadThreadRoom]) -> bool {
+    rooms.iter().any(|room| is_unread(room, threads))
 }
 
 /// The message of a key press: Escape closes the leave dialog or collapses the filter row (see

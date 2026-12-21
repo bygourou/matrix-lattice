@@ -679,6 +679,70 @@ async fn room_list_refilters_when_hidden_set_changes() {
     .expect("the room list refilters within 5s");
 }
 
+/// The Unread filter lists a room whose only unread is thread replies, and refilters when the
+/// shared thread-unread set changes.
+#[tokio::test]
+async fn unread_filter_follows_the_thread_unread_set() {
+    use crate::rooms::state::ThreadUnread;
+
+    const THREADED: &str = "!threaded:b.c";
+    let server = MatrixMockServer::new().await;
+    let client = server.client_builder().build().await;
+    Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "next_batch": "s1",
+            "rooms": { "join": { THREADED: {
+                "state": { "events": [name_event("Threads")] },
+                "timeline": { "events": [], "limited": false, "prev_batch": "p" },
+                "account_data": { "events": [] },
+                "ephemeral": { "events": [] },
+            } } }
+        })))
+        .mount(server.server())
+        .await;
+    client
+        .sync_once(matrix_sdk::config::SyncSettings::default())
+        .await
+        .unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let (events, _rx) = broadcast::channel(64);
+    let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+    ctx.set_client(Some(client));
+    let state = RoomsState::default();
+    let (sink, mut stream) = list_channel::<RoomSummary>(16);
+    super::subscribe(ListSubscription::new(ListKey::RoomList, sink), &state, &ctx);
+
+    let mut rows = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut stream, &mut rows, |rows| {
+            ids(rows) == room_ids(&[THREADED])
+        })
+        .await;
+        state.query.send_replace(RoomListQuery {
+            filter: RoomListFilter::Unread,
+            ..Default::default()
+        });
+        fold_until(&mut stream, &mut rows, |rows| ids(rows).is_empty()).await;
+
+        let thread_unread = ThreadUnread {
+            rows: Vec::new(),
+            rooms: [RoomId::from(THREADED)].into_iter().collect(),
+        };
+        state.thread_unread.send_replace(Arc::new(thread_unread));
+        fold_until(&mut stream, &mut rows, |rows| {
+            ids(rows) == room_ids(&[THREADED])
+        })
+        .await;
+
+        state.thread_unread.send_replace(Arc::default());
+        fold_until(&mut stream, &mut rows, |rows| ids(rows).is_empty()).await;
+    })
+    .await
+    .expect("the Unread filter follows the thread-unread set within 5s");
+}
+
 /// Home hides the children of the joined spaces; a space scope lists only the children
 /// of that space, from the `m.space.child` state the sync delivers.
 #[tokio::test]

@@ -57,6 +57,8 @@ use crate::ctx::{AreaHandler, CoreCtx};
 const CLIENT_WATCH_TASK: &str = "rooms.client_watch";
 /// Key of the task that turns sync notifications into `RoomsEvt::Notification`.
 const NOTIFY_TASK: &str = "rooms.notify";
+/// Key of the task that scans the rooms with unread threads.
+const THREAD_UNREAD_TASK: &str = "rooms.thread_unread";
 
 /// Handles [`RoomsCmd`].
 #[derive(Debug, Default)]
@@ -102,6 +104,13 @@ impl RoomsHandler {
                 sync::follow_timeline_rooms(&subscribe_state, &subscribe_ctx).await;
             });
             ctx.replace_task(sync::SUBSCRIBE_TASK, subscribe.abort_handle());
+
+            let threads_state = Arc::clone(&self.state);
+            let threads_ctx = ctx.clone();
+            let threads = tokio::spawn(async move {
+                thread_unread::watch_clients(&threads_state, &threads_ctx).await;
+            });
+            ctx.replace_task(THREAD_UNREAD_TASK, threads.abort_handle());
         });
     }
 }
@@ -143,7 +152,10 @@ impl AreaHandler for RoomsHandler {
                 request,
                 scope,
                 private,
-            } => actions::mark_all_read(request, scope, private, ctx).await,
+            } => {
+                let thread_unread = self.state.thread_unread.borrow().clone();
+                actions::mark_all_read(request, scope, private, thread_unread, ctx).await;
+            }
             RoomsCmd::Leave { request, room } => actions::leave(request, room, ctx).await,
             RoomsCmd::Forget { request, room } => actions::forget(request, room, ctx).await,
             RoomsCmd::GetInvitePreview { request, room } => {
@@ -541,7 +553,7 @@ impl AreaHandler for RoomsHandler {
                 members::subscribe(sub, room, ctx);
             }
             ListKey::Spaces => space_list::subscribe(sub, ctx, Arc::clone(&self.order)),
-            ListKey::UnreadThreads => thread_unread::subscribe(sub, ctx),
+            ListKey::UnreadThreads => thread_unread::subscribe(sub, &self.state, ctx),
             ListKey::SpaceChildren(ref space) => {
                 let space = space.clone();
                 space_hierarchy::subscribe(sub, space, ctx);

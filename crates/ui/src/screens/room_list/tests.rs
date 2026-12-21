@@ -392,25 +392,37 @@ fn compose_entries_queue_intents() {
     assert!(state.take_intents().is_empty());
 }
 
+/// A room with one unread thread, as the `UnreadThreads` list carries it.
+fn unread_thread(id: &str) -> UnreadThreadRoom {
+    UnreadThreadRoom {
+        room: RoomId::from(id),
+        name: id.to_owned(),
+        avatar: None,
+        level: lattice_core::api::rooms::ThreadLevel::Activity,
+        unread_threads: 1,
+    }
+}
+
 #[test]
-fn any_unread_counts_badges_mentions_and_marks() {
-    assert!(!any_unread(&[]));
-    assert!(!any_unread(&[room("!a:x"), room("!b:x")]));
+fn any_unread_counts_badges_mentions_marks_and_threads() {
+    assert!(!any_unread(&[], &[]));
+    assert!(!any_unread(&[room("!a:x"), room("!b:x")], &[]));
     let unread = RoomSummary {
         unread_count: 1,
         ..room("!c:x")
     };
-    assert!(any_unread(&[room("!a:x"), unread]));
+    assert!(any_unread(&[room("!a:x"), unread], &[]));
     let mention = RoomSummary {
         highlight_count: 1,
         ..room("!d:x")
     };
-    assert!(any_unread(&[mention]));
+    assert!(any_unread(&[mention], &[]));
     let marked = RoomSummary {
         marked_unread: true,
         ..room("!e:x")
     };
-    assert!(any_unread(&[marked]));
+    assert!(any_unread(&[marked], &[]));
+    assert!(any_unread(&[room("!f:x")], &[unread_thread("!f:x")]));
 }
 
 #[test]
@@ -960,18 +972,22 @@ fn unread_neighbour_wraps_forward() {
 #[test]
 fn unread_threads_mark_their_room_only() {
     let mut state = State::default();
-    let thread = |id: &str| UnreadThreadRoom {
-        room: RoomId::from(id),
-        name: id.to_owned(),
-        avatar: None,
-        level: lattice_core::api::rooms::ThreadLevel::Activity,
-        unread_threads: 1,
-    };
-    state.on_unread_threads(ListDiff::Reset(vec![thread("!qa:lattice.test")]));
+    state.on_unread_threads(ListDiff::Reset(vec![unread_thread("!qa:lattice.test")]));
     assert!(state.has_unread_threads(&RoomId::from("!qa:lattice.test")));
     assert!(!state.has_unread_threads(&RoomId::from("!other:lattice.test")));
     state.on_unread_threads(ListDiff::Clear);
     assert!(!state.has_unread_threads(&RoomId::from("!qa:lattice.test")));
+}
+
+#[test]
+fn unread_threads_count_as_any_unread_and_next_unread() {
+    let mut state = with_rooms(&["!a", "!b"]);
+    assert!(!state.any_unread());
+    state.on_unread_threads(ListDiff::Reset(vec![unread_thread("!b")]));
+    assert!(state.any_unread(), "a thread-only room is unread");
+    state.selected = Some(RoomId::from("!a"));
+    assert_eq!(state.unread_neighbour(true), Some(RoomId::from("!b")));
+    assert_eq!(state.unread_neighbour(false), Some(RoomId::from("!b")));
 }
 
 #[test]

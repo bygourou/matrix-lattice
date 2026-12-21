@@ -1,5 +1,6 @@
 //! State shared by the rooms area's tasks: the sync backend, the room list query and scope.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
@@ -7,7 +8,8 @@ use tokio::sync::{Notify, watch};
 
 use super::sync::SyncBackend;
 
-use crate::api::rooms::{RoomListQuery, SpaceScope};
+use crate::api::RoomId;
+use crate::api::rooms::{RoomListQuery, SpaceScope, UnreadThreadRoom};
 
 /// Whether the current backend has answered its first sync response, with the generation of
 /// the last reset: a consumer that missed a coalesced false-then-true still sees the new
@@ -18,6 +20,22 @@ pub struct Synced {
     pub answered: bool,
     /// Counts the resets (start, stop, client change): the generation of `answered`.
     pub generation: u64,
+}
+
+/// The rooms with unread threads, as the thread activity scanner last saw them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct ThreadUnread {
+    /// The rows of the `UnreadThreads` list, in the activity centre's order.
+    pub(super) rows: Vec<UnreadThreadRoom>,
+    /// The room IDs that have at least one unread thread.
+    pub(super) rooms: BTreeSet<RoomId>,
+}
+
+impl ThreadUnread {
+    /// Whether `room` has at least one unread thread.
+    pub(super) fn contains(&self, room: &RoomId) -> bool {
+        self.rooms.contains(room)
+    }
 }
 
 /// Shared by every command and list task of the rooms area. Cheap to share by `&`.
@@ -34,6 +52,10 @@ pub struct RoomsState {
     pub query: watch::Sender<RoomListQuery>,
     /// Current room list scope (home or one space); the room list producer reacts to changes.
     pub scope: watch::Sender<SpaceScope>,
+    /// Rooms with unread threads: published by the thread activity scanner whether or not
+    /// the `UnreadThreads` list is subscribed, read by the Unread filter, mark all read and
+    /// the list subscription.
+    pub(super) thread_unread: watch::Sender<Arc<ThreadUnread>>,
     /// Notified by `LoadMoreRooms`; the room list producer adds one page.
     pub more_rooms: Arc<Notify>,
     /// Bumped by `StopSync`; `StartSync` compares it before installing a service built
@@ -50,6 +72,7 @@ impl Default for RoomsState {
             scope: watch::Sender::new(SpaceScope::Home {
                 show_all_rooms: false,
             }),
+            thread_unread: watch::Sender::new(Arc::default()),
             more_rooms: Arc::new(Notify::new()),
             stops: AtomicU64::new(0),
         }
