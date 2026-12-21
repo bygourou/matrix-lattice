@@ -73,6 +73,7 @@ w10-gif-provider = Fournisseur de GIF
 w10-gif-provider-giphy = Giphy
 w10-gif-provider-klipy = Klipy
 w10-gif-search = Rechercher des GIF
+w10-gif-search-button = Rechercher
 w10-gif-keys-named = Clés d’API pour { $provider }
 w10-gif-no-key = Ajoutez une clé d’API pour { $provider } afin de lancer une recherche.
 w10-gif-searching = Recherche…

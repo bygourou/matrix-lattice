@@ -3,21 +3,27 @@ use lattice_core::api::{Area, ErrorKind, Event, ExtrasEvt};
 use super::*;
 
 fn gif(id: &str) -> Gif {
+    gif_sized(id, 0, 0, None)
+}
+
+fn gif_sized(id: &str, width: u32, height: u32, size_bytes: Option<u64>) -> Gif {
     Gif {
         provider: GifProvider::Giphy,
         id: id.to_owned(),
         title: String::new(),
         preview: GifImage {
             url: format!("https://media.example/{id}.gif"),
-            width: 0,
-            height: 0,
+            width,
+            height,
             mime: "image/gif".to_owned(),
+            size_bytes: None,
         },
         full: GifImage {
             url: format!("https://media.example/{id}/full.gif"),
-            width: 0,
-            height: 0,
+            width,
+            height,
             mime: "image/gif".to_owned(),
+            size_bytes,
         },
     }
 }
@@ -454,4 +460,80 @@ fn a_failed_download_shows_the_error_and_a_new_pick_clears_it() {
     let _ = state.update(Message::PickGif(serial));
     assert!(!state.gif.download_error);
     assert!(state.gif.download.is_some());
+}
+
+#[test]
+fn search_button_sends_the_query_without_waiting_for_the_pause() {
+    let mut state = open();
+    let _ = state.update(Message::GifSearch("cat".to_owned()));
+    assert!(queued(&mut state).is_empty());
+    let _ = state.update(Message::GifSearchSubmit);
+    match queued(&mut state).as_slice() {
+        [
+            ExtrasCmd::SearchGifs {
+                provider, query, ..
+            },
+        ] => {
+            assert_eq!(*provider, GifProvider::Giphy);
+            assert_eq!(query, "cat");
+        }
+        other => panic!("expected one SearchGifs, got {other:?}"),
+    }
+}
+
+#[test]
+fn blank_search_submit_shows_the_favourites_and_sends_nothing() {
+    let mut state = open();
+    let _ = state.update(Message::GifSearch("   ".to_owned()));
+    let _ = state.update(Message::GifSearchSubmit);
+    assert!(state.gif.results.is_empty());
+    assert!(queued(&mut state).is_empty());
+}
+
+#[test]
+fn masonry_places_each_tile_in_the_shorter_column() {
+    let mut state = open();
+    let _ = state.update(Message::GifSearch("cat".to_owned()));
+    state.gif_search_due(state.gif.generation);
+    let search = search_request(&mut state);
+    let gifs = [
+        gif_sized("wide", 300, 100, Some(1_000)),
+        gif_sized("square", 200, 200, None),
+        gif_sized("tall", 100, 300, None),
+        gif_sized("next", 300, 100, None),
+    ];
+    state.gif_results(search, &gifs);
+    let columns = masonry_columns(&state.gif.results, 100.0, 8.0);
+    let ids = |column: &[(&Tile, f32)]| -> Vec<String> {
+        column.iter().map(|(tile, _)| tile.gif.id.clone()).collect()
+    };
+    assert_eq!(ids(&columns[0]), ["wide", "tall"]);
+    assert_eq!(ids(&columns[1]), ["square", "next"]);
+    assert_eq!(columns[0][0].1, 100.0 / 3.0);
+    assert_eq!(columns[1][0].1, 100.0);
+}
+
+#[test]
+fn hover_and_pick_mark_the_tile_and_the_close_clears_it() {
+    let mut state = with_result("a");
+    let serial = state.gif.results[0].serial;
+    let _ = state.update(Message::GifHover(Some(serial)));
+    assert_eq!(state.gif.hovered, Some(serial));
+    assert!(state.gif.selected.is_none());
+    let _ = state.update(Message::GifHover(None));
+    assert!(state.gif.hovered.is_none());
+    let _ = state.update(Message::PickGif(serial));
+    assert_eq!(state.gif.selected, Some(serial));
+    state.close_gif_picker();
+    assert!(state.gif.selected.is_none());
+    assert!(state.gif.hovered.is_none());
+}
+
+#[test]
+fn a_full_gif_size_is_formatted_for_the_preview_badge() {
+    assert_eq!(format_size(0), "0 B");
+    assert_eq!(format_size(1023), "1023 B");
+    assert_eq!(format_size(1024), "1 KB");
+    assert_eq!(format_size(345_678), "338 KB");
+    assert_eq!(format_size(1_258_291), "1.2 MB");
 }

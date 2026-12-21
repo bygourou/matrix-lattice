@@ -118,6 +118,7 @@ fn sample(id: &str) -> Gif {
         width: 200,
         height: 100,
         mime: "image/gif".to_owned(),
+        size_bytes: None,
     };
     Gif {
         provider: GifProvider::Giphy,
@@ -1095,8 +1096,8 @@ fn giphy_answer_keeps_usable_items() {
                 "id": "abc",
                 "title": "Cat",
                 "images": {
-                    "fixed_width": { "url": "https://media.giphy.com/abc/200w.gif", "width": "200", "height": "150" },
-                    "original": { "url": "https://media.giphy.com/abc/giphy.gif", "width": "480", "height": "360" }
+                    "fixed_width": { "url": "https://media.giphy.com/abc/200w.gif", "width": "200", "height": "150", "size": "123456" },
+                    "original": { "url": "https://media.giphy.com/abc/giphy.gif", "width": "480", "height": "360", "size": "654321" }
                 }
             },
             {
@@ -1129,12 +1130,14 @@ fn giphy_answer_keeps_usable_items() {
                 width: 200,
                 height: 150,
                 mime: "image/gif".to_owned(),
+                size_bytes: Some(123_456),
             },
             full: GifImage {
                 url: "https://media.giphy.com/abc/giphy.gif".to_owned(),
                 width: 480,
                 height: 360,
                 mime: "image/gif".to_owned(),
+                size_bytes: Some(654_321),
             },
         }]
     );
@@ -1148,8 +1151,8 @@ fn klipy_answer_keeps_usable_items() {
                 "id": 42,
                 "content_description": "dog",
                 "media_formats": {
-                    "tinygif": { "url": "https://cdn.klipy.com/42/tiny.webp", "dims": [160, 90] },
-                    "gif": { "url": "https://cdn.klipy.com/42/full.gif", "dims": [480, 270] }
+                    "tinygif": { "url": "https://cdn.klipy.com/42/tiny.webp", "dims": [160, 90], "size": 23456 },
+                    "gif": { "url": "https://cdn.klipy.com/42/full.gif", "dims": [480, 270], "size": 345678 }
                 }
             },
             {
@@ -1174,15 +1177,50 @@ fn klipy_answer_keeps_usable_items() {
                 width: 160,
                 height: 90,
                 mime: "image/webp".to_owned(),
+                size_bytes: Some(23_456),
             },
             full: GifImage {
                 url: "https://cdn.klipy.com/42/full.gif".to_owned(),
                 width: 480,
                 height: 270,
                 mime: "image/gif".to_owned(),
+                size_bytes: Some(345_678),
             },
         }]
     );
+}
+
+#[test]
+fn gif_size_is_read_from_string_or_number_and_ignored_when_missing_or_zero() {
+    let body = json!({
+        "data": [
+            {
+                "id": "missing",
+                "images": {
+                    "fixed_width": { "url": "https://media.giphy.com/m/200w.gif", "width": "200", "height": "150" },
+                    "original": { "url": "https://media.giphy.com/m/giphy.gif", "width": "480", "height": "360", "size": "0" }
+                }
+            }
+        ]
+    });
+    let gifs = parse_giphy(&body).unwrap();
+    assert_eq!(gifs[0].preview.size_bytes, None);
+    assert_eq!(gifs[0].full.size_bytes, None);
+
+    let number = json!({
+        "results": [
+            {
+                "id": "n",
+                "media_formats": {
+                    "tinygif": { "url": "https://cdn.klipy.com/n/tiny.webp", "dims": [160, 90], "size": 1000 },
+                    "gif": { "url": "https://cdn.klipy.com/n/full.gif", "dims": [480, 270], "size": 2000 }
+                }
+            }
+        ]
+    });
+    let gifs = parse_klipy(&number).unwrap();
+    assert_eq!(gifs[0].preview.size_bytes, Some(1000));
+    assert_eq!(gifs[0].full.size_bytes, Some(2000));
 }
 
 #[test]
@@ -1212,13 +1250,13 @@ fn search_url_carries_key_and_query_as_parameters() {
 
 #[test]
 fn image_refuses_other_hosts_plain_http_and_videos() {
-    assert!(image("http://media.giphy.com/a.gif", 1, 1).is_none());
-    assert!(image("https://media.giphy.com/a.mp4", 1, 1).is_none());
-    assert!(image("https://evil.example/a.gif", 1, 1).is_none());
-    assert!(image("https://giphy.com.evil.example/a.gif", 1, 1).is_none());
-    assert!(image("https://media.giphy.com/a.gif?x=1.mp4", 1, 1).is_some());
+    assert!(image("http://media.giphy.com/a.gif", 1, 1, None).is_none());
+    assert!(image("https://media.giphy.com/a.mp4", 1, 1, None).is_none());
+    assert!(image("https://evil.example/a.gif", 1, 1, None).is_none());
+    assert!(image("https://giphy.com.evil.example/a.gif", 1, 1, None).is_none());
+    assert!(image("https://media.giphy.com/a.gif?x=1.mp4", 1, 1, None).is_some());
     assert_eq!(
-        image("https://i.giphy.com/a.webp", 2, 3).map(|image| image.mime),
+        image("https://i.giphy.com/a.webp", 2, 3, None).map(|image| image.mime),
         Some("image/webp".to_owned())
     );
 }

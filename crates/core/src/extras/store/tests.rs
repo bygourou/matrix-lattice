@@ -819,6 +819,7 @@ fn gif(provider: GifProvider, id: &str) -> Gif {
         width: 320,
         height: 240,
         mime: "image/gif".to_owned(),
+        size_bytes: None,
     };
     Gif {
         provider,

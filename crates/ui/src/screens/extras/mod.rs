@@ -440,8 +440,12 @@ pub enum Message {
     SelectGifProvider(GifProvider),
     /// The user typed in the GIF search.
     GifSearch(String),
+    /// The user submitted the GIF search (Enter or the Search button).
+    GifSearchSubmit,
     /// The pause after a typed GIF query ran out (the number is the query's generation).
     GifSearchDue(u64),
+    /// The pointer entered (`Some`) or left (`None`) a GIF tile (its serial).
+    GifHover(Option<u64>),
     /// The user clicked the star of a GIF tile: its GIF joins the favourites, or leaves them
     /// (the number is the tile's serial).
     ToggleGifFavourite(u64),
