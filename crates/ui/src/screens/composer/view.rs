@@ -656,8 +656,8 @@ impl State {
     }
 
     /// The entries of the attach menu: "File", "Poll", "Location" and "Voice". "File" and "Voice"
-    /// are enabled in the main timeline only, as files and voice messages cannot be sent in a
-    /// thread. A pick closes the menu (the message does).
+    /// are offered in the main timeline only; the GIF picker attaches its GIF to the thread
+    /// composer directly. A pick closes the menu (the message does).
     pub(super) fn attach_items(&self) -> Vec<menu::Item<Message>> {
         let action = |label: String, on_select: Option<Message>| menu::Item::Action {
             label,

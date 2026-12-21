@@ -27,15 +27,17 @@ use crate::registry::{Page, PageMsg, PageView};
 const ROOM: &str = "!general:example.org";
 
 /// The page, with fixtures `no_key` (Giphy, no key stored), `favourites` (a key stored, three
-/// favourites, empty query), `results` (the query "cat" searched), `key_editor` (the gear of
-/// Giphy open), `downloading` (a favourite picked, its full image not yet answered) and
-/// `download_failed` (a favourite picked, the core refuses its full image).
+/// favourites with mixed aspect ratios and sizes, empty query), `masonry` (the same, first tile
+/// hovered), `results` (the query "cat" searched), `key_editor` (the gear of Giphy open),
+/// `downloading` (a favourite picked, its full image not yet answered) and `download_failed` (a
+/// favourite picked, the core refuses its full image).
 pub fn page() -> Page {
     Page {
         name: "extras_gif_picker",
         fixtures: &[
             "no_key",
             "favourites",
+            "masonry",
             "results",
             "key_editor",
             "downloading",
@@ -77,6 +79,7 @@ fn new_page(fixture: &str) -> GifPickerPage {
     page.answer_outbox();
     match fixture {
         "results" => page.send(Message::GifSearch("cat".to_owned())),
+        "masonry" => page.send(Message::GifHover(Some(0))),
         "key_editor" => page.send(Message::OpenGifKeys(GifProvider::Giphy)),
         "downloading" | "download_failed" => page.send(Message::PickGif(0)),
         _ => {}
@@ -338,6 +341,22 @@ mod tests {
         assert!(!out.contains("Searching"), "{out}");
         for title in ["Cat jumping", "Thumbs up", "Applause"] {
             assert!(out.contains(title), "{title} missing from:\n{out}");
+        }
+        assert_eq!(out.matches("Remove from favourites").count(), 3, "{out}");
+    }
+
+    #[test]
+    fn masonry_fixture_shows_mixed_ratios_sizes_and_a_hovered_favourite() {
+        let out = dump("masonry");
+        for expected in [
+            "Cat jumping",
+            "Thumbs up",
+            "Applause",
+            "1.2 MB",
+            "402 KB",
+            "957 KB",
+        ] {
+            assert!(out.contains(expected), "{expected} missing from:\n{out}");
         }
         assert_eq!(out.matches("Remove from favourites").count(), 3, "{out}");
     }

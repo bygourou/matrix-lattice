@@ -129,12 +129,7 @@ impl State {
             self.outbox.push(Command::Timeline(command));
         }
         if !attachments.is_empty() {
-            if self.thread.is_some() {
-                self.intents
-                    .push(Intent::Notify(t!("w6-composer-thread-no-files")));
-            } else {
-                self.send_attachments(&room, attachments, reply_to);
-            }
+            self.send_attachments(&room, attachments, reply_to, self.thread.clone());
         }
         if sends && self.thread.is_none() && self.prefs.scroll_to_bottom_on_send {
             self.intents.push(Intent::Sent);
@@ -332,6 +327,7 @@ impl State {
         room: &RoomId,
         attachments: Vec<Attachment>,
         mut in_reply_to: Option<EventId>,
+        thread: Option<EventId>,
     ) {
         for attachment in attachments {
             let Attachment { name, mime, data } = attachment;
@@ -353,6 +349,7 @@ impl State {
                     bytes,
                     caption: None,
                     in_reply_to: in_reply_to.take(),
+                    thread: thread.clone(),
                 }));
         }
         self.send_next_attachment();

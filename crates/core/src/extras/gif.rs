@@ -484,6 +484,7 @@ fn giphy_image(images: &Value, names: &[&str]) -> Option<GifImage> {
             media.get("url")?.as_str()?,
             number(media.get("width")),
             number(media.get("height")),
+            bytes(media.get("size")),
         )
     })
 }
@@ -526,6 +527,7 @@ fn klipy_image(formats: &Value, names: &[&str]) -> Option<GifImage> {
             media.get("url")?.as_str()?,
             number(dims.and_then(|dims| dims.first())),
             number(dims.and_then(|dims| dims.get(1))),
+            bytes(media.get("size")),
         )
     })
 }
@@ -533,7 +535,7 @@ fn klipy_image(formats: &Value, names: &[&str]) -> Option<GifImage> {
 /// An image of a GIF at `url`, `None` when the URL is not `https://` on an allowed host or the file
 /// is a video. The MIME type comes from the extension: `image/webp` for `.webp`, `image/gif`
 /// otherwise.
-fn image(url: &str, width: u32, height: u32) -> Option<GifImage> {
+fn image(url: &str, width: u32, height: u32, size_bytes: Option<u64>) -> Option<GifImage> {
     if !Url::parse(url).is_ok_and(|parsed| allowed_host(&parsed)) {
         return None;
     }
@@ -551,6 +553,7 @@ fn image(url: &str, width: u32, height: u32) -> Option<GifImage> {
         width,
         height,
         mime: mime.to_owned(),
+        size_bytes,
     })
 }
 
@@ -595,6 +598,17 @@ fn text(item: &Value, field: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned()
+}
+
+/// A file size in bytes, written as a string (Giphy) or a number (Klipy); `None` when missing,
+/// not a number or zero.
+fn bytes(value: Option<&Value>) -> Option<u64> {
+    let parsed = match value {
+        Some(Value::String(text)) => text.trim().parse::<u64>().ok(),
+        Some(Value::Number(number)) => number.as_u64(),
+        _ => None,
+    };
+    parsed.filter(|bytes| *bytes > 0)
 }
 
 /// A pixel size, written as a string (Giphy) or a number; 0 when missing or not a size.

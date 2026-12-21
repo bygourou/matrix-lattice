@@ -10,7 +10,7 @@
 //! GIF and LanguageTool API keys are not in the store: they are in the keyring (see `gif.rs` and
 //! `autocorrect.rs`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -205,7 +205,7 @@ pub(super) fn feature_on(conn: &Connection, feature: FeatureId) -> rusqlite::Res
             |row| row.get::<_, bool>(0),
         )
         .optional()?;
-    Ok(enabled.unwrap_or(false))
+    Ok(enabled.unwrap_or_else(|| feature.default_enabled()))
 }
 
 /// The limits of the message logger, read on a connection.

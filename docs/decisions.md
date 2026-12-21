@@ -26,6 +26,7 @@ decision to W9 (or ask Em).
   `im.vector.web.settings` (read-merge-write, keep unknown keys).
 - **D8** Mods (W10) are native features with toggles, off by default, data in a local
   encrypted `extras.sqlite` per account, never synced. No plugin system, no CSS, no JS.
+  Amended 2026-12-21 (Em): PinnedRooms, RoomListSections, StatusControl, GifPicker and PreloadOnHover default on.
 - **D9** Busy presence = `unavailable` + `status_msg` "Busy"; MSC3026 only when the server
   advertises it.
 - **D10** Hidden/pinned rooms are keyed by room ID (the mod used names: a bug).

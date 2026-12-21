@@ -14,7 +14,7 @@ use ui::screens::extras::{Message, State};
 use crate::fixtures::extras as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
-/// The page, with fixtures `default` (all off), `loading`, `some_enabled`, `error` and
+/// The page, with fixtures `default` (the five mods on by default), `loading`, `some_enabled`, `error` and
 /// `preload_on_hover` (the PreloadOnHover mod on, so its toggle shows on).
 pub fn page() -> Page {
     Page {
@@ -40,7 +40,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     match fixture {
         "loading" => {}
         "default" => {
-            page.stored = fixtures::none();
+            page.stored = fixtures::default_on();
             page.answer_outbox();
         }
         "some_enabled" => {

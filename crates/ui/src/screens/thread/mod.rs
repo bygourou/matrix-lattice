@@ -717,8 +717,8 @@ impl State {
     ) -> Element<'a, app::Message> {
         let extras = ctx.extras;
         let call = ctx.call;
-        // A popup over the timeline: a composer's, or the GIF picker of the room's composer.
-        let popup_open = composer_popup || extras.gif_picker_open_for(room, None);
+        // A popup over the timeline: a composer's, or the GIF picker of the thread's composer.
+        let popup_open = composer_popup || extras.gif_picker_open_for(room, self.root.as_ref());
         let tiles = &self.tiles;
         let actions = &self.actions;
         let reaction_picker = self.reaction_picker.as_ref();

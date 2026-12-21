@@ -571,7 +571,7 @@ mod tests {
             .handle(
                 ExtrasCmd::SetFeature {
                     request,
-                    feature: FeatureId::GifPicker,
+                    feature: FeatureId::HideRoom,
                     enabled: true,
                 },
                 &ctx,
@@ -583,7 +583,14 @@ mod tests {
             got,
             Some(Event::Extras(ExtrasEvt::Features {
                 request: Some(request),
-                enabled: vec![FeatureId::GifPicker],
+                enabled: vec![
+                    FeatureId::HideRoom,
+                    FeatureId::PinRooms,
+                    FeatureId::RoomListSections,
+                    FeatureId::StatusControl,
+                    FeatureId::GifPicker,
+                    FeatureId::PreloadOnHover,
+                ],
             }))
         );
     }
@@ -600,7 +607,7 @@ mod tests {
             .handle(
                 ExtrasCmd::SetFeature {
                     request: set,
-                    feature: FeatureId::PinRooms,
+                    feature: FeatureId::HideRoom,
                     enabled: true,
                 },
                 &ctx,
@@ -621,7 +628,14 @@ mod tests {
             got,
             Some(Event::Extras(ExtrasEvt::Features {
                 request: Some(get),
-                enabled: vec![FeatureId::PinRooms],
+                enabled: vec![
+                    FeatureId::HideRoom,
+                    FeatureId::PinRooms,
+                    FeatureId::RoomListSections,
+                    FeatureId::StatusControl,
+                    FeatureId::GifPicker,
+                    FeatureId::PreloadOnHover,
+                ],
             }))
         );
     }
@@ -688,7 +702,13 @@ mod tests {
             got,
             Some(Event::Extras(ExtrasEvt::Features {
                 request: None,
-                enabled: vec![],
+                enabled: vec![
+                    FeatureId::PinRooms,
+                    FeatureId::RoomListSections,
+                    FeatureId::StatusControl,
+                    FeatureId::GifPicker,
+                    FeatureId::PreloadOnHover,
+                ],
             }))
         );
     }

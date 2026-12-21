@@ -125,7 +125,8 @@ impl GifProvider {
     }
 }
 
-/// One image of a GIF: where it is, and its size in pixels (0 when the provider did not say).
+/// One image of a GIF: where it is, its size in pixels (0 when the provider did not say) and its
+/// file size in bytes when the provider reported one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GifImage {
     /// The `https://` URL of the image.
@@ -136,6 +137,9 @@ pub struct GifImage {
     pub height: u32,
     /// The MIME type, from the URL extension (`image/gif` or `image/webp`).
     pub mime: String,
+    /// The file size in bytes, `None` when the provider did not report one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
 }
 
 /// A GIF found by a search, or kept as a favourite.

@@ -302,6 +302,16 @@ impl ImageView {
     /// The frame, with the picture or the placeholder, and `on_press` when the image is
     /// clicked (it opens the picture, say). Without `on_press` it is not a button.
     pub fn view<'a, M: Clone + 'a>(&'a self, on_press: Option<M>) -> Element<'a, M> {
+        self.view_with_size(self.frame_size(), on_press)
+    }
+
+    /// [`ImageView::view`] with the frame drawn at `size` (logical pixels) instead of the size
+    /// computed at construction: a masonry grid fits the picture to the width of its column.
+    pub fn view_with_size<'a, M: Clone + 'a>(
+        &'a self,
+        size: (f32, f32),
+        on_press: Option<M>,
+    ) -> Element<'a, M> {
         let tokens = theme::active();
         let colors = &tokens.colors;
         let surface = colors.bg_subtle_primary;
@@ -350,8 +360,8 @@ impl ImageView {
         };
 
         let framed = container(body)
-            .width(Length::Fixed(self.width))
-            .height(Length::Fixed(self.height))
+            .width(Length::Fixed(size.0))
+            .height(Length::Fixed(size.1))
             .clip(true)
             .style(move |_: &Theme| container::Style {
                 background: Some(Background::Color(surface)),

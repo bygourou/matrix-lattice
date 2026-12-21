@@ -561,7 +561,7 @@ fn gif_button_toggles_the_popover_of_its_composer() {
 }
 
 #[test]
-fn gif_button_is_not_offered_in_a_thread() {
+fn gif_button_is_offered_in_a_thread() {
     let extensions = Extensions::new();
     let call: call::State = Default::default();
     let mut extras: extras::State = Default::default();
@@ -569,16 +569,26 @@ fn gif_button_is_not_offered_in_a_thread() {
         request: None,
         enabled: vec![FeatureId::GifPicker],
     }));
+    let room = RoomId::from("!room:example.org");
+    let root = EventId::from("$root:example.org");
     let target = ComposerTarget {
-        room: RoomId::from("!room:example.org"),
-        thread: Some(EventId::from("$root:example.org")),
+        room: room.clone(),
+        thread: Some(root.clone()),
         text: String::new(),
     };
     let ctx = ExtCtx {
         extras: &extras,
         call: &call,
     };
-    assert!(extensions.composer_buttons.views(&ctx, &target).is_empty());
+    assert_eq!(extensions.composer_buttons.views(&ctx, &target).len(), 1);
+    assert!(matches!(
+        gif_button_message(&target, false),
+        crate::app::Message::Extras(Message::OpenGifPicker(opened, Some(opened_thread)))
+            if opened == room && opened_thread == root
+    ));
+    let _ = extras.update(Message::OpenGifPicker(room.clone(), Some(root.clone())));
+    assert!(extras.gif_picker_open_for(&room, Some(&root)));
+    assert!(!extras.gif_picker_open_for(&room, None));
 }
 
 #[test]

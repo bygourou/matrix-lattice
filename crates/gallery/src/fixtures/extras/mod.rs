@@ -12,9 +12,23 @@ use lattice_core::api::extras::{
 };
 use lattice_core::api::{EventId, FeatureId, RoomId, UserId};
 
-/// No feature on: the account as it is after login.
+/// No feature on: an explicit off state (the user turned every default-on mod off).
 pub fn none() -> BTreeSet<FeatureId> {
     BTreeSet::new()
+}
+
+/// The features on by default for a fresh account: Pinned rooms, room list sections, status
+/// control, GIF picker and preload on hover.
+pub fn default_on() -> BTreeSet<FeatureId> {
+    [
+        FeatureId::PinRooms,
+        FeatureId::RoomListSections,
+        FeatureId::StatusControl,
+        FeatureId::GifPicker,
+        FeatureId::PreloadOnHover,
+    ]
+    .into_iter()
+    .collect()
 }
 
 /// Nine features on: hide rooms, pinned rooms, custom themes, clean URLs, anonymised uploads,
@@ -364,27 +378,28 @@ pub fn gif_keys_giphy() -> Vec<GifProvider> {
     vec![GifProvider::Giphy]
 }
 
-/// Three favourite GIFs, newest added first.
+/// Three favourite GIFs, newest added first, with mixed aspect ratios and full file sizes.
 pub fn gif_favourites() -> Vec<Gif> {
     vec![
-        giphy_gif("gf1", "Cat jumping"),
-        giphy_gif("gf2", "Thumbs up"),
-        giphy_gif("gf3", "Applause"),
+        giphy_gif_sized("gf1", "Cat jumping", (320, 180), Some(1_258_291)),
+        giphy_gif_sized("gf2", "Thumbs up", (200, 200), Some(412_000)),
+        giphy_gif_sized("gf3", "Applause", (180, 320), Some(980_000)),
     ]
 }
 
-/// The six GIFs a search for "cat" finds, in the order Giphy gave them.
+/// The six GIFs a search for "cat" finds, in the order Giphy gave them, with mixed aspect ratios
+/// and file sizes (one without a reported size).
 pub fn gif_search_hits() -> Vec<Gif> {
     [
-        ("s1", "Cat jumping"),
-        ("s2", "Cat wash"),
-        ("s3", "Sleepy cat"),
-        ("s4", "Cat typing"),
-        ("s5", "Cat dance"),
-        ("s6", ""),
+        ("gf1", "Cat jumping", (320, 180), Some(1_258_291)),
+        ("s2", "Cat wash", (200, 200), Some(512_000)),
+        ("s3", "Sleepy cat", (180, 320), Some(980_000)),
+        ("s4", "Cat typing", (300, 120), None),
+        ("s5", "Cat dance", (240, 180), Some(1_500_000)),
+        ("s6", "", (160, 90), Some(64_000)),
     ]
     .into_iter()
-    .map(|(id, title)| giphy_gif(id, title))
+    .map(|(id, title, (width, height), size)| giphy_gif_sized(id, title, (width, height), size))
     .collect()
 }
 
@@ -611,24 +626,35 @@ pub fn themes_long() -> Vec<StoredTheme> {
     themes
 }
 
-/// A Giphy GIF with a preview and a full image on `media.giphy.com`. An empty title is kept as
-/// it is: the picker names such a GIF "GIF".
-fn giphy_gif(id: &str, title: &str) -> Gif {
+/// A Giphy GIF with a preview and a full image on `media.giphy.com`, at `size` pixels and with
+/// `size_bytes` for the full image. An empty title is kept as it is: the picker names such a GIF
+/// "GIF".
+fn giphy_gif_sized(
+    id: &str,
+    title: &str,
+    (width, height): (u32, u32),
+    size_bytes: Option<u64>,
+) -> Gif {
+    let full_width = 480;
+    let full_height =
+        (u64::from(full_width) * u64::from(height.max(1)) / u64::from(width.max(1))).max(1) as u32;
     Gif {
         provider: GifProvider::Giphy,
         id: id.to_owned(),
         title: title.to_owned(),
         preview: GifImage {
             url: format!("https://media.giphy.com/media/{id}/200w.gif"),
-            width: 200,
-            height: 150,
+            width,
+            height,
             mime: "image/gif".to_owned(),
+            size_bytes: None,
         },
         full: GifImage {
             url: format!("https://media.giphy.com/media/{id}/giphy.gif"),
-            width: 480,
-            height: 360,
+            width: full_width,
+            height: full_height,
             mime: "image/gif".to_owned(),
+            size_bytes,
         },
     }
 }

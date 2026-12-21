@@ -3,7 +3,7 @@ w10-placeholder = W10
 
 ## Features tab (10.2)
 w10-settings-features = Features
-w10-features-intro = Optional features, off by default. Changes apply at once.
+w10-features-intro = Optional features. Changes apply at once.
 w10-features-loading = Loading…
 w10-features-failed = Could not save the change. Try again.
 w10-feature-hide-room = Hide rooms
@@ -82,6 +82,7 @@ w10-gif-provider = GIF provider
 w10-gif-provider-giphy = Giphy
 w10-gif-provider-klipy = Klipy
 w10-gif-search = Search GIFs
+w10-gif-search-button = Search
 w10-gif-keys-named = API keys for { $provider }
 w10-gif-no-key = Add an API key for { $provider } to search.
 w10-gif-searching = Searching...

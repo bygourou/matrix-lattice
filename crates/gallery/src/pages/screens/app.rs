@@ -97,13 +97,13 @@ fn app_in(fixture: &str, window: iced::Size) -> AppPage {
         Event::Crypto(CryptoEvt::Status(shell_fixtures::crypto(fixture))),
     ));
     // The features, as the core answers them: until this answer the app hides the names (the
-    // streamer mode is assumed on), so it is always delivered. The Themes feature is on when the
-    // fixture applies a bundled theme.
-    let enabled = if applied_theme(fixture).is_some() {
-        extras_fixtures::themes_on().into_iter().collect()
-    } else {
-        Vec::new()
-    };
+    // streamer mode is assumed on), so it is always delivered. The default mods are on, and the
+    // Themes feature too when the fixture applies a bundled theme.
+    let mut enabled = extras_fixtures::default_on();
+    if applied_theme(fixture).is_some() {
+        enabled.extend(extras_fixtures::themes_on());
+    }
+    let enabled = enabled.into_iter().collect();
     let _ = app.update(Message::Core(
         AccountKey::FIRST,
         Event::Extras(ExtrasEvt::Features {

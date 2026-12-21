@@ -218,20 +218,36 @@ impl App {
         Task::batch(tasks)
     }
 
-    /// Attaches a GIF the picker downloaded to the main composer of its room. The GIF is dropped
-    /// when that room is no longer the composer's, or when the picker was opened in a thread.
+    /// Attaches a GIF the picker downloaded to the composer it was opened for: the main composer
+    /// of its room, or the thread composer of its thread. The GIF is dropped when that composer
+    /// is no longer showing that room (and thread).
     pub(super) fn attach_gif(
         &mut self,
         target: screens::extras::gif_picker::GifTarget,
         attachment: Attachment,
     ) -> Task<Message> {
-        if target.thread.is_some() || self.composer.room() != Some(&target.room) {
-            tracing::debug!("a downloaded GIF has no main composer of its room to go to");
-            return Task::none();
+        match target.thread {
+            Some(thread) => {
+                if self.thread_composer.room() != Some(&target.room)
+                    || self.thread_composer.thread() != Some(&thread)
+                {
+                    tracing::debug!("a downloaded GIF has no thread composer to go to");
+                    return Task::none();
+                }
+                self.thread_composer
+                    .add_attachment(attachment)
+                    .map(Message::ThreadComposer)
+            }
+            None => {
+                if self.composer.room() != Some(&target.room) {
+                    tracing::debug!("a downloaded GIF has no main composer of its room to go to");
+                    return Task::none();
+                }
+                self.composer
+                    .add_attachment(attachment)
+                    .map(Message::Composer)
+            }
         }
-        self.composer
-            .add_attachment(attachment)
-            .map(Message::Composer)
     }
 
     /// Saves the drafts of both composers and sends the commands they queued, before the app

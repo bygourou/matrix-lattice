@@ -2,7 +2,7 @@ w10-placeholder = W10
 
 ## Onglet Fonctionnalités (10.2)
 w10-settings-features = Fonctionnalités
-w10-features-intro = Fonctionnalités facultatives, désactivées par défaut. Les modifications prennent effet immédiatement.
+w10-features-intro = Fonctionnalités facultatives. Les modifications prennent effet immédiatement.
 w10-features-failed = Impossible d’enregistrer la modification. Réessayez.
 w10-feature-hide-room = Masquer des salons
 w10-feature-hide-room-description = Faites un clic droit sur un salon et choisissez « Masquer le salon » pour le retirer de la liste des salons. Affichez-le de nouveau depuis l’onglet « Salons masqués ».
@@ -73,6 +73,7 @@ w10-gif-provider = Fournisseur de GIF
 w10-gif-provider-giphy = Giphy
 w10-gif-provider-klipy = Klipy
 w10-gif-search = Rechercher des GIF
+w10-gif-search-button = Rechercher
 w10-gif-keys-named = Clés d’API pour { $provider }
 w10-gif-no-key = Ajoutez une clé d’API pour { $provider } afin de lancer une recherche.
 w10-gif-searching = Recherche…

@@ -775,7 +775,7 @@ impl State {
     }
 
     /// Whether the attach button is shown: only for a new message or a reply, in the main
-    /// timeline or a thread. A thread offers polls only (files cannot be sent in a thread yet).
+    /// timeline or a thread. The thread's menu keeps its file and voice entries disabled.
     fn can_attach(&self) -> bool {
         matches!(self.mode, Mode::Normal | Mode::Reply { .. })
     }

@@ -3,7 +3,8 @@
 use super::*;
 
 impl ExtrasStore {
-    /// The enabled features, in [`FeatureId::ALL`] order. Unknown keys are ignored.
+    /// The enabled features, in [`FeatureId::ALL`] order. Unknown keys are ignored, and a feature
+    /// with no stored row uses [`FeatureId::default_enabled`].
     pub fn enabled_features(&self) -> Result<Vec<FeatureId>, ExtrasError> {
         let rows = self.with_conn(|conn| {
             let mut stmt = conn.prepare("SELECT id, enabled FROM features")?;
@@ -12,14 +13,20 @@ impl ExtrasStore {
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
         })?;
-        let on: HashSet<FeatureId> = rows
+        let stored: HashMap<FeatureId, bool> = rows
             .iter()
-            .filter(|(_, enabled)| *enabled)
-            .filter_map(|(key, _)| FeatureId::from_key(key))
+            .filter_map(|(key, enabled)| {
+                FeatureId::from_key(key).map(|feature| (feature, *enabled))
+            })
             .collect();
         Ok(FeatureId::ALL
             .into_iter()
-            .filter(|feature| on.contains(feature))
+            .filter(|feature| {
+                stored
+                    .get(feature)
+                    .copied()
+                    .unwrap_or_else(|| feature.default_enabled())
+            })
             .collect())
     }
 

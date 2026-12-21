@@ -1,8 +1,10 @@
 //! The GIF picker (W10.11a2), a popover of the GIF button of the composer: a provider dropdown, a
-//! search field (sent once the typing paused for [`DEBOUNCE`]), a grid of animated previews, the
-//! favourites while the query is empty, a star on each preview to keep it, and a gear opening the
-//! API key editor of the provider. A click on a preview asks the core for its full image, which is
-//! then attached to the composer the picker was opened for (the popover closes).
+//! search field and its Search button (a query is also sent once the typing paused for
+//! [`DEBOUNCE`]), a two-column masonry of animated previews at their aspect ratio, the favourites
+//! while the query is empty, a star overlaid on each preview to keep it, the file size of the full
+//! GIF when the provider reported it, an accent outline on the hovered or selected preview, and a
+//! gear opening the API key editor of the provider. A click on a preview asks the core for its full
+//! image, which is then attached to the composer the picker was opened for (the popover closes).
 //!
 //! The screen never fetches. It asks the core for the search and for the preview bytes, and
 //! decodes the bytes on the blocking pool through [`ImageView`]. The frame clock runs only while
@@ -13,8 +15,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::theme::fonts::text;
-use iced::widget::{column, container, row};
-use iced::{Alignment, Element, Length, Subscription, Task, window};
+use iced::alignment::{Horizontal, Vertical};
+use iced::widget::{button as iced_button, column, container, mouse_area, responsive, row, stack};
+use iced::{Alignment, Background, Border, Element, Length, Subscription, Task, Theme, window};
 use lattice_core::api::extras::{Gif, GifImage, GifProvider, Secret};
 use lattice_core::api::{Command, EventId, ExtrasCmd, RequestId, RoomId};
 
@@ -34,14 +37,18 @@ use crate::widgets::text_field::text_field;
 /// The pause after the last keystroke before the search is sent.
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
-/// Previews per row of the grid.
-const COLUMNS: usize = 3;
+/// Columns of the masonry grid.
+const COLUMNS: usize = 2;
 
-/// Largest size of a preview, in logical pixels.
+/// Bounds used to keep the declared aspect ratio of a preview in its [`ImageView`]; the masonry
+/// draws it at the width of its column.
 const PREVIEW_MAX: (f32, f32) = (160.0, 120.0);
 
 /// Size of the icons of the star and the gear, in logical pixels.
 const ICON_SIZE: f32 = 16.0;
+
+/// Width of the accent outline of a hovered or selected preview, in logical pixels.
+const OUTLINE_WIDTH: f32 = 2.0;
 
 /// Width of the picker's panel, in logical pixels: the emoji picker's, so the composer's popovers
 /// have the same size.
@@ -116,6 +123,10 @@ pub struct GifState {
     results: Vec<Tile>,
     /// The previews of the favourites, kept across rebuilds when the GIF is still a favourite.
     favourite_tiles: Vec<Tile>,
+    /// The tile under the pointer, if any.
+    hovered: Option<u64>,
+    /// The tile chosen last (its download is awaited), outlined until another pick or the close.
+    selected: Option<u64>,
     /// The serial of the next tile.
     next_serial: u64,
     /// The download of the GIF the user clicked last, while it is awaited.
@@ -219,6 +230,8 @@ impl State {
         self.gif.open = false;
         self.gif.last_tick = None;
         self.gif.search_latest = None;
+        self.gif.hovered = None;
+        self.gif.selected = None;
         self.gif.clear_download();
         self.gif.results.clear();
         self.gif.favourite_tiles.clear();
@@ -243,6 +256,8 @@ impl State {
     pub(super) fn open_gif_picker(&mut self, room: RoomId, thread: Option<EventId>) {
         self.gif.open = true;
         self.gif.target = Some(GifTarget { room, thread });
+        self.gif.hovered = None;
+        self.gif.selected = None;
         self.gif.clear_download();
         self.queue_gif(|request| ExtrasCmd::GetGifSettings { request });
         self.rebuild_favourite_tiles();
@@ -274,6 +289,8 @@ impl State {
             // The favourites are shown: an answer to the search still in flight is ignored.
             self.gif.search_latest = None;
             self.gif.results.clear();
+            self.gif.hovered = None;
+            self.gif.selected = None;
             self.sync_gif();
             return Task::none();
         }
@@ -294,6 +311,27 @@ impl State {
         }
     }
 
+    /// The user submitted the search (Enter or the Search button): the pause is skipped and the
+    /// search is sent now, or the favourites are shown when the query is blank.
+    pub(super) fn gif_search_submit(&mut self) {
+        self.gif.generation = self.gif.generation.wrapping_add(1);
+        if self.gif.query.trim().is_empty() {
+            self.gif.search_latest = None;
+            self.gif.search_error = false;
+            self.gif.results.clear();
+            self.gif.hovered = None;
+            self.gif.selected = None;
+            self.sync_gif();
+            return;
+        }
+        self.send_gif_search();
+    }
+
+    /// The pointer entered (`Some`) or left (`None`) a preview.
+    pub(super) fn gif_hover(&mut self, serial: Option<u64>) {
+        self.gif.hovered = serial;
+    }
+
     /// Sends the search of the query with the provider, or clears the results when the provider
     /// has no key: the page then asks for one.
     fn send_gif_search(&mut self) {
@@ -310,6 +348,8 @@ impl State {
         }
         // The previews of the previous search go with it: the grid never shows another query's.
         self.gif.results.clear();
+        self.gif.hovered = None;
+        self.gif.selected = None;
         let request = RequestId::next();
         self.gif.search_latest = Some(request);
         self.outbox.push(Command::Extras(ExtrasCmd::SearchGifs {
@@ -374,6 +414,7 @@ impl State {
         let request = RequestId::next();
         self.gif.download = Some(Download { request, target });
         self.gif.download_error = false;
+        self.gif.selected = Some(serial);
         self.outbox
             .push(Command::Extras(ExtrasCmd::DownloadGif { request, gif }));
         self.sync_gif();
@@ -527,6 +568,8 @@ impl State {
         }
         self.gif.search_latest = None;
         self.gif.search_error = false;
+        self.gif.hovered = None;
+        self.gif.selected = None;
         let results: Vec<Tile> = gifs.iter().cloned().map(|gif| self.new_tile(gif)).collect();
         self.gif.results = results;
         self.sync_gif();
@@ -688,8 +731,9 @@ impl GifState {
     }
 }
 
-/// Renders the page: the provider and the gear, the search field, the key editor when open, the
-/// state line, then the grid of previews, or the empty line when there is none to show.
+/// Renders the page: the provider and the gear, the search field and its Search button, the key
+/// editor when open, the state line, then the masonry of previews, or the empty line when there is
+/// none to show.
 pub fn view(state: &State) -> Element<'_, Message> {
     let tokens = theme::active();
     let colours = &tokens.colors;
@@ -716,14 +760,24 @@ pub fn view(state: &State) -> Element<'_, Message> {
     let header = row![picker, gear]
         .spacing(tokens.space.x2)
         .align_y(Alignment::Center);
-    let search = text_field(
-        Some(&t!("w10-gif-search")),
-        &gif.query,
-        &t!("w10-gif-search"),
-        Message::GifSearch,
+    let search_label = t!("w10-gif-search");
+    let search: Element<'_, Message> = accessible::labelled(
+        text_field(None, &gif.query, &search_label, Message::GifSearch)
+            .on_submit(Message::GifSearchSubmit)
+            .width(Length::Fill),
+        &search_label,
     );
+    let submit_label = t!("w10-gif-search-button");
+    let submit = button::labelled(
+        button::primary(&submit_label, Some(Message::GifSearchSubmit)),
+        &submit_label,
+    );
+    let search_row = row![container(search).width(Length::Fill), submit]
+        .spacing(tokens.space.x2)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
 
-    let mut lines: Vec<Element<'_, Message>> = vec![header.into(), search.into()];
+    let mut lines: Vec<Element<'_, Message>> = vec![header.into(), search_row.into()];
     if !gif.has_key.contains(&gif.provider) {
         lines.push(
             text(t!(
@@ -767,13 +821,10 @@ pub fn view(state: &State) -> Element<'_, Message> {
             lines.push(secondary(empty));
         }
     } else {
-        lines.extend(shown.chunks(COLUMNS).map(|chunk| {
-            row(chunk
-                .iter()
-                .map(|tile| tile_view(tile, gif.is_favourite(&tile.gif))))
-            .spacing(tokens.space.x2)
-            .into()
-        }));
+        let grid = responsive(move |size| masonry_view(gif, shown, size.width))
+            .width(Length::Fill)
+            .height(Length::Shrink);
+        lines.push(grid.into());
     }
     if gif.download.is_some() {
         lines.push(secondary(t!("w10-gif-downloading")));
@@ -794,9 +845,74 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .into()
 }
 
-/// One preview: the picture (a click picks it) and its star below. The star's colour shows
-/// whether the GIF is a favourite, and its spoken label says what the click does.
-fn tile_view(tile: &Tile, favourite: bool) -> Element<'_, Message> {
+/// The two masonry columns of `shown` at `column_width`: each tile goes to the shorter column, at
+/// full column width and with the height its aspect ratio gives. Returns the tile and its height.
+fn masonry_columns(shown: &[Tile], column_width: f32, gap: f32) -> [Vec<(&Tile, f32)>; COLUMNS] {
+    let mut columns: [Vec<(&Tile, f32)>; COLUMNS] = std::array::from_fn(|_| Vec::new());
+    let mut heights = [0.0_f32; COLUMNS];
+    for tile in shown {
+        let (frame_width, frame_height) = tile.image.frame_size();
+        let ratio = if frame_width > 0.0 {
+            frame_height / frame_width
+        } else {
+            0.75
+        };
+        let image_height = (column_width * ratio).max(1.0);
+        let mut target = 0;
+        for index in 1..COLUMNS {
+            if heights[index] < heights[target] {
+                target = index;
+            }
+        }
+        if !columns[target].is_empty() {
+            heights[target] += gap;
+        }
+        columns[target].push((tile, image_height));
+        heights[target] += image_height;
+    }
+    columns
+}
+
+/// The masonry grid at the width the scroller gives it: two columns of previews, side by side.
+fn masonry_view<'a>(gif: &'a GifState, shown: &'a [Tile], width: f32) -> Element<'a, Message> {
+    let tokens = theme::active();
+    let gap = tokens.space.x2;
+    let column_width = ((width - gap * (COLUMNS as f32 - 1.0)) / COLUMNS as f32).max(1.0);
+    let mut columns = masonry_columns(shown, column_width, gap).into_iter();
+    let column_of = |tiles: Vec<(&'a Tile, f32)>| -> Element<'a, Message> {
+        let children: Vec<Element<'a, Message>> = tiles
+            .into_iter()
+            .map(|(tile, height)| {
+                let favourite = gif.is_favourite(&tile.gif);
+                let active = gif.hovered == Some(tile.serial) || gif.selected == Some(tile.serial);
+                tile_view(tile, column_width, height, favourite, active)
+            })
+            .collect();
+        column(children)
+            .spacing(gap)
+            .width(Length::Fixed(column_width))
+            .into()
+    };
+    let left = columns.next().unwrap_or_default();
+    let right = columns.next().unwrap_or_default();
+    row![column_of(left), column_of(right)]
+        .spacing(gap)
+        .align_y(Vertical::Top)
+        .width(Length::Fill)
+        .into()
+}
+
+/// One preview at the width of its column: the picture (a click picks it), the star overlaid in
+/// the top-right corner (its colour shows whether the GIF is a favourite, its spoken label says
+/// what the click does), the size of the full GIF in the bottom-left corner when known, and the
+/// accent outline when the tile is hovered or selected.
+fn tile_view<'a>(
+    tile: &'a Tile,
+    width: f32,
+    height: f32,
+    favourite: bool,
+    active: bool,
+) -> Element<'a, Message> {
     let tokens = theme::active();
     let colours = &tokens.colors;
     let colour = if favourite {
@@ -809,24 +925,109 @@ fn tile_view(tile: &Tile, favourite: bool) -> Element<'_, Message> {
     } else {
         t!("w10-gif-favourite")
     };
-    let star = button::labelled(
-        button::content(
-            icon(Icon::Favourite, ICON_SIZE, colour),
-            Some(Message::ToggleGifFavourite(tile.serial)),
-        ),
-        &label,
-    );
     let title = if tile.gif.title.trim().is_empty() {
         t!("w10-gif")
     } else {
         tile.gif.title.clone()
     };
-    let picture =
-        accessible::labelled(tile.image.view(Some(Message::PickGif(tile.serial))), &title);
-    column![picture, star]
-        .spacing(tokens.space.x1)
-        .width(Length::FillPortion(1))
+    let picture = accessible::labelled(
+        tile.image
+            .view_with_size((width, height), Some(Message::PickGif(tile.serial))),
+        &title,
+    );
+    let star_tokens = tokens.clone();
+    let star = iced_button(icon(Icon::Favourite, ICON_SIZE, colour))
+        .padding(tokens.space.x1)
+        .on_press(Message::ToggleGifFavourite(tile.serial))
+        .style(move |_: &Theme, status| {
+            let background = match status {
+                iced_button::Status::Hovered | iced_button::Status::Pressed => {
+                    star_tokens.colors.bg_action_secondary_hovered
+                }
+                _ => star_tokens.colors.bg_subtle_secondary,
+            };
+            iced_button::Style {
+                background: Some(Background::Color(background)),
+                text_color: colour,
+                border: Border {
+                    radius: star_tokens.radius.full.into(),
+                    ..Border::default()
+                },
+                ..iced_button::Style::default()
+            }
+        });
+    let star = accessible::labelled(star, &label);
+    let star_layer = container(star)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Right)
+        .align_y(Vertical::Top)
+        .padding(tokens.space.x1);
+
+    let mut layers: Vec<Element<'a, Message>> = vec![picture, star_layer.into()];
+    if let Some(bytes) = tile.gif.full.size_bytes {
+        let badge_tokens = tokens.clone();
+        let badge = container(
+            text(format_size(bytes))
+                .size(tokens.font.size_body_xs)
+                .color(colours.text_primary),
+        )
+        .padding([tokens.space.x0_5, tokens.space.x1])
+        .style(move |_: &Theme| {
+            let mut background = badge_tokens.colors.bg_canvas_default;
+            background.a = 0.85;
+            container::Style {
+                background: Some(Background::Color(background)),
+                border: Border {
+                    radius: badge_tokens.radius.sm.into(),
+                    ..Border::default()
+                },
+                ..container::Style::default()
+            }
+        });
+        let size_layer = container(badge)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Horizontal::Left)
+            .align_y(Vertical::Bottom)
+            .padding(tokens.space.x1);
+        layers.push(size_layer.into());
+    }
+    let outline_tokens = tokens.clone();
+    let frame = container(stack(layers))
+        .width(Length::Fixed(width))
+        .height(Length::Fixed(height))
+        .clip(true)
+        .style(move |_: &Theme| container::Style {
+            border: Border {
+                color: if active {
+                    outline_tokens.colors.border_accent_primary
+                } else {
+                    outline_tokens.colors.transparent
+                },
+                width: if active { OUTLINE_WIDTH } else { 0.0 },
+                radius: outline_tokens.radius.md.into(),
+            },
+            ..container::Style::default()
+        });
+    mouse_area(frame)
+        .on_enter(Message::GifHover(Some(tile.serial)))
+        .on_exit(Message::GifHover(None))
         .into()
+}
+
+/// A file size as shown on a preview: "1.2 MB", "345 KB", "12 B".
+fn format_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    let value = bytes as f64;
+    if value >= MB {
+        format!("{:.1} MB", value / MB)
+    } else if value >= KB {
+        format!("{:.0} KB", (value / KB).round())
+    } else {
+        format!("{bytes} B")
+    }
 }
 
 /// The API key editor: its title, the secure field, Save, Remove (when a key is stored) and

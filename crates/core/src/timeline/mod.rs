@@ -274,6 +274,7 @@ impl AreaHandler for TimelineHandler {
                 bytes,
                 caption,
                 in_reply_to,
+                thread,
             } => {
                 let upload = attachment::Upload {
                     request,
@@ -283,6 +284,7 @@ impl AreaHandler for TimelineHandler {
                     bytes,
                     caption,
                     in_reply_to,
+                    thread,
                     voice: None,
                 };
                 attachment::send(&self.registry, upload, ctx).await

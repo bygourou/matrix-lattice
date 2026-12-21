@@ -372,9 +372,8 @@ impl Extension<SpaceBarTarget> for SubscriptionButtons {
 }
 
 /// The GIF button of the composer bar, with the GifPicker feature on. It opens the GIF picker
-/// as a popover of the button, for the room the composer writes to, and closes it again when
-/// clicked while open. Not offered in a thread: a downloaded GIF is attached to the main composer
-/// only.
+/// as a popover of the button, for the room (and thread) the composer writes to, and closes it
+/// again when clicked while open.
 struct GifButton;
 
 impl Extension<ComposerTarget> for GifButton {
@@ -387,7 +386,7 @@ impl Extension<ComposerTarget> for GifButton {
         ctx: &ExtCtx<'a>,
         target: &ComposerTarget,
     ) -> Option<Element<'a, crate::app::Message>> {
-        if target.thread.is_some() || !ctx.extras.is_enabled(FeatureId::GifPicker) {
+        if !ctx.extras.is_enabled(FeatureId::GifPicker) {
             return None;
         }
         let open = ctx
