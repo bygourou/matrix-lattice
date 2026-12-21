@@ -211,9 +211,10 @@ fn combine(
     Ok((merge_hits(local_hits, server_hits), cursor))
 }
 
-/// Drops the server hits the local index already gave (same room and event), then orders the
-/// page by time, newest first. Scores are not compared across sources: they do not share a scale.
-/// Ties keep the local hits first.
+/// Drops the server hits the local index already gave (same room and event), orders the page by
+/// time, newest first, and keeps one hit per message (an edit can come back beside its original;
+/// the newer one carries the latest text). Scores are not compared across sources: they do not
+/// share a scale. Ties keep the local hits first.
 fn merge_hits(local: Vec<SearchHit>, server: Vec<SearchHit>) -> Vec<SearchHit> {
     let kept: Vec<SearchHit> = {
         let known: HashSet<(&RoomId, &EventId)> =
@@ -226,6 +227,8 @@ fn merge_hits(local: Vec<SearchHit>, server: Vec<SearchHit>) -> Vec<SearchHit> {
     let mut hits = local;
     hits.extend(kept);
     hits.sort_by_key(|hit| Reverse(hit.ts_ms));
+    let mut seen = HashSet::new();
+    hits.retain(|hit| seen.insert((hit.room.clone(), hit.event.clone())));
     hits
 }
 
@@ -390,6 +393,23 @@ mod tests {
             .map(|hit| (hit.event.as_str(), hit.source))
             .collect();
         assert_eq!(got, [("$2", HitSource::Server), ("$1", HitSource::Local)]);
+    }
+
+    #[test]
+    fn merge_hits_keeps_one_server_hit_per_event() {
+        let server = vec![
+            hit(ROOM, "$1", 10, HitSource::Server),
+            hit(ROOM, "$1", 20, HitSource::Server),
+            hit(ROOM, "$2", 30, HitSource::Server),
+        ];
+
+        let hits = merge_hits(Vec::new(), server);
+
+        let got: Vec<(&str, u64)> = hits
+            .iter()
+            .map(|hit| (hit.event.as_str(), hit.ts_ms))
+            .collect();
+        assert_eq!(got, [("$2", 30), ("$1", 20)]);
     }
 
     #[test]
