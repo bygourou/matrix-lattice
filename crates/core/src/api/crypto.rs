@@ -165,6 +165,8 @@ pub enum VerificationPhase {
     Cancelled {
         /// Why, for the UI copy and logs.
         reason: String,
+        /// The SDK cancel code (for example `m.user` or `m.timeout`), for the UI copy.
+        code: String,
         /// `true`: we cancelled.
         by_us: bool,
     },

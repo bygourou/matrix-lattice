@@ -12,6 +12,7 @@ use matrix_sdk::encryption::identities::RequestVerificationError;
 use matrix_sdk::encryption::verification::VerificationRequestState;
 use matrix_sdk::encryption::verification::{Verification, VerificationRequest};
 use matrix_sdk::event_handler::EventHandlerHandle;
+use matrix_sdk::ruma::events::key::verification::cancel::CancelCode;
 use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
 use matrix_sdk::ruma::events::room::message::{MessageType, OriginalSyncRoomMessageEvent};
 use tokio::task::JoinHandle;
@@ -242,7 +243,7 @@ pub(super) async fn accept(flow: VerificationFlow, ctx: &CoreCtx) {
         return;
     };
     let Some(request) = request_of(&client, &flow).await else {
-        return not_found(ctx);
+        return not_found(&flow, ctx);
     };
     if let Err(err) = request.accept().await {
         report(None, ctx, CryptoError::from(err));
@@ -255,7 +256,7 @@ pub(super) async fn cancel(flow: VerificationFlow, ctx: &CoreCtx) {
         return;
     };
     let Some(request) = request_of(&client, &flow).await else {
-        return not_found(ctx);
+        return not_found(&flow, ctx);
     };
     if let Err(err) = request.cancel().await {
         report(None, ctx, CryptoError::from(err));
@@ -459,17 +460,20 @@ fn phase_from_state(state: &VerificationRequestState) -> Option<VerificationPhas
         VerificationRequestState::Ready { .. } => Some(VerificationPhase::Ready),
         VerificationRequestState::Transitioned { .. } => None,
         VerificationRequestState::Done => Some(VerificationPhase::Done),
-        VerificationRequestState::Cancelled(info) => {
-            Some(cancelled_phase(info.reason(), info.cancelled_by_us()))
-        }
+        VerificationRequestState::Cancelled(info) => Some(cancelled_phase(
+            info.reason(),
+            info.cancelled_by_us(),
+            info.cancel_code(),
+        )),
     }
 }
 
 /// The phase of a cancelled request. Takes the parts of the SDK's `CancelInfo` (its
 /// constructor is private to the SDK).
-fn cancelled_phase(reason: &str, by_us: bool) -> VerificationPhase {
+fn cancelled_phase(reason: &str, by_us: bool, code: &CancelCode) -> VerificationPhase {
     VerificationPhase::Cancelled {
         reason: reason.to_owned(),
+        code: code.as_str().to_owned(),
         by_us,
     }
 }
@@ -528,7 +532,12 @@ fn is_recent(sent_ms: u64) -> bool {
 }
 
 /// Tells the UI that the flow is unknown.
-fn not_found(ctx: &CoreCtx) {
+fn not_found(flow: &VerificationFlow, ctx: &CoreCtx) {
+    tracing::warn!(
+        user = %flow.user,
+        flow_id = %flow.flow_id,
+        "verification: flow not found"
+    );
     ctx.error(Area::Crypto, None, ErrorKind::NotFound);
 }
 

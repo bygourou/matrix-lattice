@@ -75,14 +75,24 @@ pub fn view(state: &State) -> Element<'_, Message> {
             warning(t!("w6-verify-mismatched")),
             actions(vec![close(false)]),
         ],
-        Step::Cancelled { by_us } => {
-            let reason = if *by_us {
-                t!("w6-verify-cancelled-by-us")
-            } else {
-                t!("w6-verify-cancelled-by-them")
-            };
-            vec![hint(reason), actions(vec![close(false)])]
-        }
+        Step::Cancelled {
+            reason,
+            code,
+            by_us,
+        } => vec![
+            hint(cancelled_text(reason, code, *by_us)),
+            actions(vec![
+                button::primary(&t!("w6-verify-try-again"), Some(Message::TryAgain)).into(),
+                close(false),
+            ]),
+        ],
+        Step::Ended => vec![
+            hint(t!("w6-verify-ended")),
+            actions(vec![
+                button::primary(&t!("w6-verify-try-again"), Some(Message::TryAgain)).into(),
+                close(false),
+            ]),
+        ],
         Step::Failed => vec![
             error_text(t!("w6-verify-failed")),
             actions(vec![close(false)]),
@@ -102,6 +112,31 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .spacing(tokens.space.x2)
         .width(Length::Fill)
         .into()
+}
+
+/// Human wording of a cancelled flow: the SDK cancel code when known, else the SDK reason.
+pub(super) fn cancelled_text(reason: &str, code: &str, by_us: bool) -> String {
+    match code {
+        "m.user" => {
+            if by_us {
+                t!("w6-verify-cancelled-by-us")
+            } else {
+                t!("w6-verify-cancelled-by-them")
+            }
+        }
+        "m.timeout" => t!("w6-verify-cancelled-timeout"),
+        "m.unknown_transaction" => t!("w6-verify-cancelled-unknown-transaction"),
+        "m.unknown_method" => t!("w6-verify-cancelled-unknown-method"),
+        "m.unexpected_message" => t!("w6-verify-cancelled-unexpected-message"),
+        "m.key_mismatch" => t!("w6-verify-cancelled-key-mismatch"),
+        "m.user_mismatch" => t!("w6-verify-cancelled-user-mismatch"),
+        "m.invalid_message" => t!("w6-verify-cancelled-invalid-message"),
+        "m.accepted" => t!("w6-verify-cancelled-accepted"),
+        "m.mismatched_commitment" => t!("w6-verify-cancelled-mismatched-commitment"),
+        "m.mismatched_sas" => t!("w6-verify-cancelled-mismatched-sas"),
+        _ if reason.trim().is_empty() => t!("w6-verify-ended"),
+        _ => reason.to_owned(),
+    }
 }
 
 /// The line of the waiting step: the other device, or the user the flow is with.

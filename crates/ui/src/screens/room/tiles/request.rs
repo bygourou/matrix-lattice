@@ -185,6 +185,7 @@ mod tests {
             ALICE,
             VerificationPhase::Cancelled {
                 reason: "user cancelled".to_owned(),
+                code: "m.user".to_owned(),
                 by_us: false,
             },
         );
