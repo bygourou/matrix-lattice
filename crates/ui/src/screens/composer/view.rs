@@ -367,6 +367,11 @@ pub(super) fn excerpt(body: &str) -> String {
     }
 }
 
+/// Width below which the composer folds its secondary toolbar actions into the overflow menu, in
+/// logical pixels (the width the box gives its contents). Above it the full toolbar leaves the
+/// editor a comfortable share; below it the editor keeps about half of the bar or more.
+const NARROW_WIDTH: f32 = 600.0;
+
 impl State {
     /// Renders the composer area, with the W0.7 composer buttons of the room. Empty while no
     /// room is open.
@@ -380,94 +385,19 @@ impl State {
         // While recording, the field and what writes to it (the attach menu, the emoji picker,
         // the format bar and the text send) are not offered.
         let recording = self.recording.as_ref();
-        let attach = (self.can_attach() && recording.is_none()).then(|| self.attach_button());
-        let emoji = editor::toolbar_button(
-            Icon::Emoji,
-            recording
-                .is_none()
-                .then(|| app::Message::Composer(Message::TogglePicker)),
-            &t!("w6-composer-emoji"),
-            Position::Top,
-        );
-        let emoji = self.emoji_popover(emoji, recording.is_none());
-        let formatting_label = if self.show_formatting {
-            t!("w11-composer-mode-plain")
-        } else {
-            t!("w11-composer-mode-rich-text")
-        };
-        let formatting = editor::toolbar_button(
-            Icon::TextFormatting,
-            (self.editor.is_enabled() && recording.is_none())
-                .then_some(app::Message::Composer(Message::ToggleFormatting)),
-            &formatting_label,
-            Position::Bottom,
-        );
-        let rich_toggle = rich_button(
-            RichGlyph::Text("Aa"),
-            self.editor.is_rich(),
-            (self.editor.is_enabled() && recording.is_none())
-                .then_some(app::Message::Composer(Message::ToggleRich)),
-            &t!("w11-composer-rich-mode-toggle"),
-        );
-        let input: Element<'_, app::Message> = match recording {
-            Some(recording) => self.recording_bar(recording),
-            None => {
-                let input: Element<'_, Message> =
-                    container(editor::view(&self.editor, Arc::clone(&tokens)).map(Message::Editor))
-                        .width(Length::Fill)
-                        .into();
-                let input = self.external_popover(self.spelling_popover(input));
-                input.map(app::Message::Composer)
-            }
-        };
         let can_send = send_enabled(&self.editor, recording.is_some());
-        let send = editor::send_button(
-            can_send.then_some(app::Message::Composer(Message::Send)),
-            &t!("w6-panel-send-message"),
-            Position::Top,
-        );
-        // Beside Send: the schedule menu, in the main timeline only (a thread is not scheduled).
-        let can_schedule = self.schedulable();
-        let schedule = (recording.is_none() && self.room.is_some() && self.thread.is_none())
-            .then(|| self.schedule_button(can_schedule));
 
-        // The box holds the field, and on its right Element's buttons in its order: format, Aa,
-        // emoji, attach, the composer buttons, then send. While recording it holds the recording
-        // bar only: the buttons are not offered.
-        let contents: Element<'_, app::Message> = match recording {
-            Some(_) => input,
-            None => {
-                let mut tools = Row::new()
-                    .spacing(tokens.space.x1_5)
-                    .align_y(Alignment::Center)
-                    .push(formatting)
-                    .push(rich_toggle)
-                    .push(emoji);
-                if let Some(attach) = attach {
-                    tools = tools.push(attach.map(app::Message::Composer));
-                }
-                if !ext.composer_buttons.is_empty() {
-                    let target = ComposerTarget {
-                        room: room.clone(),
-                        thread: self.thread.clone(),
-                        text: self.editor.text(),
-                    };
-                    for button in ext.composer_buttons.views(ctx, &target) {
-                        tools = tools.push(button);
-                    }
-                }
-                let tools = match schedule {
-                    Some(schedule) => tools.push(schedule.map(app::Message::Composer)),
-                    None => tools,
-                };
-                let tools = tools.push(send);
-                Row::new()
-                    .align_y(Alignment::Center)
-                    .push(container(input).width(Length::Fill))
-                    .push(tools)
-                    .into()
-            }
-        };
+        // The toolbar depends on the width the box gets: narrow, its secondary actions fold into
+        // the overflow menu so the editor keeps a usable width. Build the contents in `responsive`.
+        // The closure keeps the context's inner references, not the local `ExtCtx` borrow.
+        let (extras, call) = (ctx.extras, ctx.call);
+        let contents: Element<'_, app::Message> = iced::widget::responsive(move |size| {
+            let ctx = ExtCtx { extras, call };
+            self.box_contents(ext, &ctx, room, size.width)
+        })
+        .width(Length::Fill)
+        .height(Length::Shrink)
+        .into();
         let bar = Column::new()
             .push(editor::rule())
             .push(composer_box(contents));
@@ -512,6 +442,229 @@ impl State {
             left: tokens.space.x2,
         });
         Column::new().push(stack).push(bar).into()
+    }
+
+    /// The contents of the box at `width`: the editor (or the recording bar) and, unless
+    /// recording, the toolbar. Narrow, the toolbar keeps Emoji, the overflow menu and Send; wide,
+    /// it keeps every button in Element's order: format, Aa, emoji, attach, composer buttons,
+    /// schedule, send.
+    fn box_contents<'a>(
+        &'a self,
+        ext: &'a Extensions,
+        ctx: &ExtCtx<'a>,
+        room: &'a RoomId,
+        width: f32,
+    ) -> Element<'a, app::Message> {
+        let tokens = theme::active();
+        let recording = self.recording.as_ref();
+        let input: Element<'_, app::Message> = match recording {
+            Some(recording) => self.recording_bar(recording),
+            None => {
+                let input: Element<'_, Message> =
+                    container(editor::view(&self.editor, Arc::clone(&tokens)).map(Message::Editor))
+                        .width(Length::Fill)
+                        .into();
+                let input = self.external_popover(self.spelling_popover(input));
+                input.map(app::Message::Composer)
+            }
+        };
+        if recording.is_some() {
+            return input;
+        }
+        let can_send = send_enabled(&self.editor, false);
+        let emoji = editor::toolbar_button(
+            Icon::Emoji,
+            Some(app::Message::Composer(Message::TogglePicker)),
+            &t!("w6-composer-emoji"),
+            Position::Top,
+        );
+        let emoji = self.emoji_popover(emoji, true);
+        let send = editor::send_button(
+            can_send.then_some(app::Message::Composer(Message::Send)),
+            &t!("w6-panel-send-message"),
+            Position::Top,
+        );
+        let narrow = width < NARROW_WIDTH;
+        let tools: Element<'_, app::Message> = if narrow {
+            let more = self.more_button(ext, ctx, room);
+            Row::new()
+                .spacing(tokens.space.x1_5)
+                .align_y(Alignment::Center)
+                .push(emoji)
+                .push(more)
+                .push(send)
+                .into()
+        } else {
+            let formatting_label = if self.show_formatting {
+                t!("w11-composer-mode-plain")
+            } else {
+                t!("w11-composer-mode-rich-text")
+            };
+            let formatting = editor::toolbar_button(
+                Icon::TextFormatting,
+                self.editor
+                    .is_enabled()
+                    .then_some(app::Message::Composer(Message::ToggleFormatting)),
+                &formatting_label,
+                Position::Bottom,
+            );
+            let rich_toggle = rich_button(
+                RichGlyph::Text("Aa"),
+                self.editor.is_rich(),
+                self.editor
+                    .is_enabled()
+                    .then_some(app::Message::Composer(Message::ToggleRich)),
+                &t!("w11-composer-rich-mode-toggle"),
+            );
+            let mut tools = Row::new()
+                .spacing(tokens.space.x1_5)
+                .align_y(Alignment::Center)
+                .push(formatting)
+                .push(rich_toggle)
+                .push(emoji);
+            if self.can_attach() {
+                tools = tools.push(self.attach_button().map(app::Message::Composer));
+            }
+            if !ext.composer_buttons.is_empty() {
+                let target = ComposerTarget {
+                    room: room.clone(),
+                    thread: self.thread.clone(),
+                    text: self.editor.text(),
+                };
+                for button in ext.composer_buttons.views(ctx, &target) {
+                    tools = tools.push(button);
+                }
+            }
+            if self.thread.is_none() {
+                let can_schedule = self.schedulable();
+                tools = tools.push(
+                    self.schedule_button(can_schedule)
+                        .map(app::Message::Composer),
+                );
+            }
+            tools = tools.push(send);
+            tools.into()
+        };
+        let row: Element<'_, app::Message> = Row::new()
+            .align_y(Alignment::Center)
+            .push(container(input).width(Length::Fill))
+            .push(tools)
+            .into();
+        // The GIF button sits in the overflow menu when narrow, so its view (which carries the
+        // picker popover) is not in the bar: show the picker over the bar itself while open.
+        if narrow && ctx.extras.gif_picker_open_for(room, self.thread.as_ref()) {
+            let picker: Element<'_, app::Message> =
+                extras::gif_picker::view(ctx.extras).map(app::Message::Extras);
+            menu::popover_end(
+                row,
+                picker,
+                true,
+                app::Message::Extras(extras::Message::CloseGifPicker),
+            )
+        } else {
+            row
+        }
+    }
+
+    /// The overflow button of a narrow composer: a round + button that opens the menu of the
+    /// secondary actions the bar folded away.
+    fn more_button<'a>(
+        &'a self,
+        ext: &'a Extensions,
+        ctx: &ExtCtx<'a>,
+        room: &'a RoomId,
+    ) -> Element<'a, app::Message> {
+        let label = t!("w6-composer-more-options");
+        let enabled = self.editor.is_enabled();
+        let trigger = icon::round_icon_button(
+            Icon::Plus,
+            IconButtonSize::Small,
+            enabled.then_some(app::Message::Composer(Message::MoreMenu(true))),
+        );
+        let menu = menu::menu_button(
+            trigger,
+            menu::Menu::new(self.more_items(ext, ctx, room)),
+            self.more_open,
+            enabled,
+            |open| app::Message::Composer(Message::MoreMenu(open)),
+        );
+        tooltip::tooltip(accessible::labelled(menu, &label), &label, Position::Top)
+    }
+
+    /// The entries of the overflow menu: the secondary actions of the toolbar, in the order the
+    /// wide bar shows them (formatting, rich text, attachment actions, composer buttons,
+    /// schedule).
+    fn more_items(
+        &self,
+        ext: &Extensions,
+        ctx: &ExtCtx<'_>,
+        room: &RoomId,
+    ) -> Vec<menu::Item<app::Message>> {
+        let enabled = self.editor.is_enabled();
+        let msg = |message: Message| app::Message::Composer(message);
+        let action = |label: String, icon: Option<Icon>, on_select: Option<app::Message>| {
+            menu::Item::Action {
+                label,
+                icon,
+                on_select,
+                destructive: false,
+            }
+        };
+        let formatting_label = if self.show_formatting {
+            t!("w11-composer-mode-plain")
+        } else {
+            t!("w11-composer-mode-rich-text")
+        };
+        let mut items = vec![
+            action(
+                formatting_label.to_string(),
+                Some(Icon::TextFormatting),
+                enabled.then(|| msg(Message::ToggleFormatting)),
+            ),
+            action(
+                t!("w11-composer-rich-mode-toggle").to_string(),
+                None,
+                enabled.then(|| msg(Message::ToggleRich)),
+            ),
+        ];
+        if self.can_attach() {
+            items.push(menu::Item::Header(t!("w6-composer-attach").to_string()));
+            items.push(action(
+                t!("w6-composer-attach-file").to_string(),
+                Some(Icon::Document),
+                self.thread.is_none().then(|| msg(Message::PickFiles)),
+            ));
+            items.push(action(
+                t!("w6-composer-attach-poll").to_string(),
+                None,
+                Some(msg(Message::CreatePoll)),
+            ));
+            items.push(action(
+                t!("w6-composer-attach-location").to_string(),
+                None,
+                Some(msg(Message::ShareLocation)),
+            ));
+            items.push(action(
+                t!("w6-composer-attach-voice").to_string(),
+                None,
+                self.thread.is_none().then(|| msg(Message::RecordVoice)),
+            ));
+        }
+        let target = ComposerTarget {
+            room: room.clone(),
+            thread: self.thread.clone(),
+            text: self.editor.text(),
+        };
+        items.extend(ext.composer_buttons.menu_items(ctx, &target));
+        if self.thread.is_none() {
+            let can_schedule = self.schedulable();
+            items.push(action(
+                t!("w16-scheduled-menu-item").to_string(),
+                Some(Icon::Time),
+                can_schedule.then(|| msg(Message::ScheduleMessage)),
+            ));
+        }
+        items
     }
 
     /// The recording bar, in place of the text field while a voice message is recorded (Element's

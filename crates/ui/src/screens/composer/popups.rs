@@ -340,12 +340,13 @@ impl State {
     }
 
     /// Whether a popup of the composer is open over the timeline: the emoji picker (not while
-    /// recording), the attach or schedule menu, the spelling or Autocorrect popover, or the
-    /// autocomplete list. The GIF picker is the extras' popover, so it is not counted here.
+    /// recording), the attach, schedule or overflow menu, the spelling or Autocorrect popover, or
+    /// the autocomplete list. The GIF picker is the extras' popover, so it is not counted here.
     pub fn popup_open(&self) -> bool {
         (self.picker.is_some() && self.recording.is_none())
             || self.attach_open
             || self.schedule_open
+            || self.more_open
             || self.spelling_popup.is_some()
             || self.external_popup.is_some()
             || self.autocomplete.is_open()

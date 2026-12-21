@@ -94,6 +94,20 @@ impl State {
                 }
                 Task::none()
             }
+            Message::MoreMenu(open) => {
+                if open == self.more_open {
+                    Task::none()
+                } else if open {
+                    self.picker = None;
+                    self.attach_open = false;
+                    self.schedule_open = false;
+                    self.more_open = true;
+                    Task::none()
+                } else {
+                    self.more_open = false;
+                    Task::none()
+                }
+            }
             Message::OpenScheduled => {
                 if let Some(room) = self.room.clone() {
                     self.intents.push(Intent::OpenScheduled(room));

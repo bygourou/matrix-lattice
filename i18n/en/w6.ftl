@@ -406,6 +406,7 @@ w6-composer-replying-to = Replying to { $name }
 w6-composer-editing = Editing message
 w6-composer-cancel = Cancel
 w6-composer-emoji = Emoji
+w6-composer-more-options = More options
 w6-composer-send = Send
 w6-composer-attach = Attachment
 w6-composer-attach-file = File
