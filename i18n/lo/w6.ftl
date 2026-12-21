@@ -90,6 +90,7 @@ w6-action-thread = ຕອບໃນກະທູ້
 w6-deco-reactions-with-more = { $list }{ $others }
 w6-composer-cancel = ຍົກເລີກ
 w6-composer-emoji = ອີໂມຈິ
+w6-composer-more-options = ທາງເລືອກເພີ່ມເຕີມ
 w6-composer-send = ສົ່ງ
 w6-composer-attach = ຄັດຕິດ
 w6-composer-attach-poll = ການສໍາຫລວດ

@@ -92,6 +92,7 @@ w6-deco-thread-replies =
 w6-action-thread = Responder en hilo
 w6-composer-cancel = Cancelar
 w6-composer-emoji = Emoticono
+w6-composer-more-options = Mas opciones
 w6-composer-send = Enviar
 w6-composer-attach = Adjunto
 w6-composer-attach-poll = Encuesta

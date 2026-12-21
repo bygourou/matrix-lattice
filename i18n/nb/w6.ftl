@@ -106,6 +106,7 @@ w6-deco-shield-unknown-device = Kryptert av en ukjent eller slettet enhet.
 w6-deco-shield-unsigned-device = Kryptert med en enhet som ikke er verifisert av eieren.
 w6-composer-cancel = Avbryt
 w6-composer-emoji = Emoji
+w6-composer-more-options = Flere alternativer
 w6-composer-send = Send
 w6-composer-attach = Vedlegg
 w6-composer-attach-file = Fil

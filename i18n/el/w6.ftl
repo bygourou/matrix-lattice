@@ -94,6 +94,7 @@ w6-deco-shield-unknown-device = Κρυπτογραφημένο από άγνωσ
 w6-deco-shield-unsigned-device = Κρυπτογραφημένο από συσκευή που δεν έχει επαληθευτεί από τον κάτοχό της.
 w6-composer-cancel = Ακύρωση
 w6-composer-emoji = Εικονίδια
+w6-composer-more-options = Περισσότερες επιλογές
 w6-composer-send = Αποστολή
 w6-composer-attach = Επισύναψη
 w6-composer-attach-poll = Ψηφοφορία

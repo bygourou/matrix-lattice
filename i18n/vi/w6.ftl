@@ -93,6 +93,7 @@ w6-action-thread = Trả lời theo chủ đề
 w6-deco-reactions-with-more = { $list }{ $others }
 w6-composer-cancel = Huỷ bỏ
 w6-composer-emoji = Biểu tượng cảm xúc
+w6-composer-more-options = Thêm tùy chọn
 w6-composer-send = Gửi
 w6-composer-attach = Tập tin đính kèm
 w6-composer-attach-poll = Bỏ phiếu

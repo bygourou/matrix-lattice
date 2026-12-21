@@ -96,6 +96,7 @@ w6-deco-shield-unknown-device = Avy aminy olona tsy fantatra na hofafana
 w6-deco-shield-unsigned-device = Avy aminy fitaovana iray tsy voamarin'ny tompony.
 w6-composer-cancel = Hanafoana
 w6-composer-emoji = Sary fanehoam-pietseam-po
+w6-composer-more-options = Safidy bebe kokoa
 w6-composer-send = Alefaso
 w6-composer-attach = Fanamariana
 w6-composer-attach-poll = fitsapan-kevitra

@@ -74,6 +74,7 @@ w6-action-thread = מענה בשרשור
 w6-deco-reactions-with-more = { $list }-{ $others }
 w6-composer-cancel = ביטול
 w6-composer-emoji = אימוג'י
+w6-composer-more-options = אפשרויות נוספות
 w6-composer-send = שלח
 w6-composer-attach = נספחים
 w6-composer-attach-poll = סקר

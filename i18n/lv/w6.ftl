@@ -96,6 +96,7 @@ w6-deco-shield-unknown-device = Šifrēts ar nezināmu vai dzēstu ierīci.
 w6-deco-shield-unsigned-device = Šifrēts ar ierīci, kuru nav verificējis tās īpašnieks.
 w6-composer-cancel = Atcelt
 w6-composer-emoji = Emocijzīmes
+w6-composer-more-options = Papildus iespējas
 w6-composer-send = Sūtīt
 w6-composer-attach = Pielikums
 w6-composer-attach-poll = Aptauja

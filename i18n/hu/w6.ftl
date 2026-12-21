@@ -98,6 +98,7 @@ w6-deco-shield-unknown-device = Ismeretlen vagy törölt eszköz által titkosí
 w6-deco-shield-unsigned-device = A tulajdonos által nem ellenőrzött eszköz által titkosítva.
 w6-composer-cancel = Mégse
 w6-composer-emoji = Emodzsi
+w6-composer-more-options = További beállítások
 w6-composer-send = Elküldés
 w6-composer-attach = Melléklet
 w6-composer-attach-file = Fájl

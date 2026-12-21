@@ -94,6 +94,7 @@ w6-deco-shield-unknown-device = Wedi'i amgryptio gan ddyfais anhysbys neu wedi'i
 w6-deco-shield-unsigned-device = Wedi'i amgryptio gan ddyfais nad yw wedi'i dilysu gan ei pherchennog.
 w6-composer-cancel = Canslo
 w6-composer-emoji = Emoji
+w6-composer-more-options = Rhagor o ddewisiadau
 w6-composer-send = Anfon
 w6-composer-attach = Atodiad
 w6-composer-attach-file = Ffeil

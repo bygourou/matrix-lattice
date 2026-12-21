@@ -104,6 +104,7 @@ w6-deco-shield-unknown-device = Գաղտնագրված է անհայտ կամ ջ
 w6-deco-shield-unsigned-device = Գաղտնագրված է սարքի կողմից, որը չի ստուգվել իր սեփականատիրոջ կողմից։
 w6-composer-cancel = Չեղարկել
 w6-composer-emoji = Էմոջի
+w6-composer-more-options = Լրացուցիչ ընտրանքներ
 w6-composer-send = Ուղարկել
 w6-composer-attach = Կցորդ
 w6-composer-attach-file = Ֆայլ

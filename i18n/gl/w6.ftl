@@ -88,6 +88,7 @@ w6-deco-thread-replies =
     }
 w6-action-thread = Responder nun fío
 w6-composer-cancel = Cancelar
+w6-composer-more-options = Máis opcións
 w6-composer-send = Enviar
 w6-composer-attach = Anexo
 w6-composer-attach-poll = Enquisa

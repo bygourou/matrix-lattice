@@ -107,6 +107,7 @@ w6-deco-shield-unknown-device = Krüptitud tundmatu või kustutatud seadme poolt
 w6-deco-shield-unsigned-device = Krüptitud seadme poolt, mida selle omanik ei ole verifitseerinud.
 w6-composer-cancel = Loobu
 w6-composer-emoji = Emotikon
+w6-composer-more-options = Täiendavad seadistused
 w6-composer-send = Saada
 w6-composer-attach = Manus
 w6-composer-attach-file = Fail

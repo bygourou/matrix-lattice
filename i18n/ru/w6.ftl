@@ -98,6 +98,7 @@ w6-deco-shield-unknown-device = Зашифровано неизвестным и
 w6-deco-shield-unsigned-device = Зашифровано устройством, не проверенным владельцем.
 w6-composer-cancel = Отмена
 w6-composer-emoji = Смайлы
+w6-composer-more-options = Дополнительные параметры
 w6-composer-send = Отправить
 w6-composer-attach = Вложение
 w6-composer-attach-file = Файл

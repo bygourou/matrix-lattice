@@ -91,6 +91,7 @@ w6-deco-thread-replies =
     }
 w6-action-thread = Përgjigjuni te rrjedha
 w6-composer-cancel = Anuloje
+w6-composer-more-options = Më tepër mundësi
 w6-composer-send = Dërgoje
 w6-composer-attach = Bashkëngjitje
 w6-composer-attach-poll = Pyetësor

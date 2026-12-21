@@ -99,6 +99,7 @@ w6-deco-thread-replies =
 w6-action-thread = Vastaa ketjuun
 w6-composer-cancel = Peruuta
 w6-composer-emoji = Emoji
+w6-composer-more-options = Lisää asetuksia
 w6-composer-send = Lähetä
 w6-composer-attach = Liite
 w6-composer-attach-file = Tiedosto

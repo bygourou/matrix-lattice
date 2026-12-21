@@ -107,6 +107,7 @@ w6-deco-shield-unknown-device = Šifrováno neznámým nebo smazaným zařízen�
 w6-deco-shield-unsigned-device = Šifrováno zařízením, které nebylo ověřeno jeho vlastníkem.
 w6-composer-cancel = Storno
 w6-composer-emoji = Emoji
+w6-composer-more-options = Více možností
 w6-composer-send = Odeslat
 w6-composer-attach = Příloha
 w6-composer-attach-file = Soubor

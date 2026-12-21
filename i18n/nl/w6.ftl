@@ -90,6 +90,7 @@ w6-deco-thread-replies =
 w6-action-thread = Reageer in draad
 w6-composer-cancel = Annuleer
 w6-composer-emoji = Emoji
+w6-composer-more-options = Meer opties
 w6-composer-send = Versturen
 w6-composer-attach = Bijlage
 w6-composer-attach-location = Locatie

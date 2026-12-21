@@ -103,6 +103,7 @@ w6-deco-shield-unknown-device = Bilinmeyen veya silinmiş bir cihaz tarafından 
 w6-deco-shield-unsigned-device = Sahibi tarafından doğrulanmamış bir cihaz tarafından şifrelenmiştir.
 w6-composer-cancel = İptal
 w6-composer-emoji = Emoji
+w6-composer-more-options = Daha fazla seçenek
 w6-composer-send = Gönder
 w6-composer-attach = Ek dosya
 w6-composer-attach-file = Dosya

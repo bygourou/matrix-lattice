@@ -89,6 +89,7 @@ w6-deco-thread-replies =
 w6-action-thread = Svara í spjallþræði
 w6-composer-cancel = Hætta við
 w6-composer-emoji = Tjáningartáknmynd
+w6-composer-more-options = Fleiri valkostir
 w6-composer-send = Senda
 w6-composer-attach = Viðhengi
 w6-composer-attach-poll = Könnun

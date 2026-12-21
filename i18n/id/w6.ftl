@@ -106,6 +106,7 @@ w6-deco-shield-unknown-device = Dienkripsi oleh perangkat yang tidak dikenal ata
 w6-deco-shield-unsigned-device = Dienkripsi oleh perangkat yang tidak diverifikasi oleh pemiliknya.
 w6-composer-cancel = Batalkan
 w6-composer-emoji = Emoji
+w6-composer-more-options = Opsi lebih banyak
 w6-composer-send = Kirim
 w6-composer-attach = Lampiran
 w6-composer-attach-file = Berkas

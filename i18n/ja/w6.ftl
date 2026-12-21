@@ -94,6 +94,7 @@ w6-action-thread = スレッドで返信
 w6-deco-reactions-with-more = { $list }{ $others }
 w6-composer-cancel = キャンセル
 w6-composer-emoji = 絵文字
+w6-composer-more-options = 他のオプション
 w6-composer-send = 送信
 w6-composer-attach = 添付ファイル
 w6-composer-attach-poll = アンケート

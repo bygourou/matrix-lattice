@@ -78,6 +78,7 @@ w6-deco-retry = Reprovi
 w6-deco-cancel = Nuligi
 w6-composer-cancel = Nuligi
 w6-composer-emoji = Mienetoj
+w6-composer-more-options = Pliaj elektebloj
 w6-composer-send = Sendi
 w6-composer-attach = Aldonaĵo
 w6-composer-attach-poll = Balotenketo

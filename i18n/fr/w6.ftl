@@ -372,6 +372,7 @@ w6-composer-replying-to = Réponse à { $name }
 w6-composer-editing = Modification du message
 w6-composer-cancel = Annuler
 w6-composer-emoji = Émojis
+w6-composer-more-options = Plus d’options
 w6-composer-send = Envoyer
 w6-composer-attach = Pièce jointe
 w6-composer-attach-file = Fichier

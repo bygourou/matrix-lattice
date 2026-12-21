@@ -86,6 +86,7 @@ w6-deco-thread-replies =
 w6-action-thread = Atsakyti temoje
 w6-composer-cancel = Atšaukti
 w6-composer-emoji = Jaustukai
+w6-composer-more-options = Daugiau parinkčių
 w6-composer-send = Siųsti
 w6-composer-attach = Priedas
 w6-composer-attach-poll = Apklausa

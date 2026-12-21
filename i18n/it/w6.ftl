@@ -96,6 +96,7 @@ w6-deco-shield-unknown-device = Crittografato da un dispositivo sconosciuto o el
 w6-deco-shield-unsigned-device = Crittografato da un dispositivo non verificato dal suo proprietario.
 w6-composer-cancel = Annulla
 w6-composer-emoji = Emoji
+w6-composer-more-options = Altre opzioni
 w6-composer-send = Invia
 w6-composer-attach = Allegato
 w6-composer-attach-poll = Sondaggio

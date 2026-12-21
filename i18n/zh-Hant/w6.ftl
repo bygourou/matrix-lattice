@@ -97,6 +97,7 @@ w6-deco-thread-replies =
 w6-action-thread = 在討論串中回覆
 w6-composer-cancel = 取消
 w6-composer-emoji = 表情符號
+w6-composer-more-options = 更多選項
 w6-composer-send = 傳送
 w6-composer-attach = 附件
 w6-composer-attach-poll = 投票

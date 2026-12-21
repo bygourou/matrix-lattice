@@ -104,6 +104,7 @@ w6-deco-shield-unknown-device = 알 수 없거나 삭제된 장치에 의해 암
 w6-deco-shield-unsigned-device = 소유자가 확인하지 않은 장치에 의해 암호화되었습니다.
 w6-composer-cancel = 취소
 w6-composer-emoji = 이모지
+w6-composer-more-options = 추가 옵션
 w6-composer-send = 보내기
 w6-composer-attach = 첨부 파일
 w6-composer-attach-file = 파일

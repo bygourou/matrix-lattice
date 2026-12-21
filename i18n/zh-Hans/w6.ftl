@@ -109,6 +109,7 @@ w6-deco-shield-unknown-device = 由未知或已被删除的设备加密。
 w6-deco-shield-unsigned-device = 由未经所有者验证的设备加密。
 w6-composer-cancel = 取消
 w6-composer-emoji = 表情符号
+w6-composer-more-options = 更多选项
 w6-composer-send = 发送
 w6-composer-attach = 附件
 w6-composer-attach-file = 文件
