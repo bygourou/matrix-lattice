@@ -245,13 +245,8 @@ pub(super) fn user_menu_items(
         streamer::name(name.unwrap_or(user_id)).into_owned(),
     )];
     if name.is_some() {
-        // Shown without an action: drawn as a disabled line.
-        items.push(Item::Action {
-            label: streamer::name(user_id).into_owned(),
-            icon: None,
-            on_select: None,
-            destructive: false,
-        });
+        // Shown without an action: a single-line identifier, ellipsized when too long.
+        items.push(Item::UserId(streamer::name(user_id).into_owned()));
     }
     items.extend(accounts_items(accounts));
     items.push(settings_item(
@@ -542,7 +537,7 @@ mod tests {
         set_streamer_mode(false);
         // The header, then the user ID line under the name; the settings follow.
         let labels: Vec<String> = match items.as_slice() {
-            [Item::Header(name), Item::Action { label, .. }, ..] => {
+            [Item::Header(name), Item::UserId(label), ..] => {
                 vec![name.clone(), label.clone()]
             }
             _ => Vec::new(),

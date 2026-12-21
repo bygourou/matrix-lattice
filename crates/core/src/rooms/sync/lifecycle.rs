@@ -4,7 +4,7 @@
 //! starts, so a future classic backend finds the same ground the sliding one does.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 
 use futures_util::{Stream, StreamExt};
 use matrix_sdk::Client;
@@ -83,10 +83,10 @@ async fn start_with(state: &RoomsState, ctx: &CoreCtx, client: Client) {
     // A new client has not answered yet: `synced` stays false until its first response
     // (the watcher task sets it), and a replacement never inherits the old client's.
     reset_synced(state);
+    let generation = state.synced.borrow().generation;
     let synced = SyncedFlag {
         flag: state.synced.clone(),
-        generations: Arc::clone(&state.sync_generation),
-        generation: state.sync_generation.load(Ordering::SeqCst),
+        generation,
     };
     // The watcher is registered before `start()` awaits: a `stop` during that await aborts it,
     // and a later `start` registers its own watcher in its place.
@@ -146,13 +146,15 @@ pub(in crate::rooms) async fn stop(state: &RoomsState, ctx: &CoreCtx) {
     publish(ctx, SyncStatus::Idle);
 }
 
-/// Bumps the generation of `synced`, then clears it, in that order: a watcher tap loading
-/// the generation inside the `synced` lock then either sets the flag before this reset
-/// (and is overwritten) or sees the new generation and leaves it clear. No stale
-/// watcher can resurrect the previous client's answer.
+/// Bumps the generation of `synced` and clears `answered` together, under the watch lock: a
+/// watcher tap either sets the flag before this reset (and is overwritten) or sees the new
+/// generation and leaves it clear. No stale watcher can resurrect the previous client's
+/// answer, and a consumer that missed a coalesced reset still sees the new generation.
 fn reset_synced(state: &RoomsState) {
-    state.sync_generation.fetch_add(1, Ordering::SeqCst);
-    state.synced.send_replace(false);
+    state.synced.send_modify(|synced| {
+        synced.generation = synced.generation.wrapping_add(1);
+        synced.answered = false;
+    });
 }
 
 /// Runs sync while a client exists: starts it when one appears, stops it when it goes.
@@ -188,24 +190,23 @@ pub(in crate::rooms) async fn watch_client(
     }
 }
 
-/// The `synced` flag as one backend's watcher holds it: the flag itself, the shared
-/// generation counter, and this backend's generation. `flip` sets the flag only while
-/// the generation still matches (the load runs inside the flag's lock, see
-/// `reset_synced`), so a stopped backend's late beat cannot set a reset flag.
+/// The `synced` state as one backend's watcher holds it: the sender and this backend's
+/// generation. `flip` sets `answered` only while the generation still matches (the check runs
+/// inside the watch lock, see `reset_synced`), so a stopped backend's late beat cannot set a
+/// reset generation's flag.
 #[derive(Clone)]
 struct SyncedFlag {
-    flag: watch::Sender<bool>,
-    generations: Arc<AtomicU64>,
+    flag: watch::Sender<super::super::Synced>,
     generation: u64,
 }
 
 impl SyncedFlag {
     fn flip(&self) {
-        self.flag.send_if_modified(|answered| {
-            if *answered || self.generations.load(Ordering::SeqCst) != self.generation {
+        self.flag.send_if_modified(|synced| {
+            if synced.answered || synced.generation != self.generation {
                 false
             } else {
-                *answered = true;
+                synced.answered = true;
                 true
             }
         });

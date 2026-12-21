@@ -7,29 +7,58 @@ use lattice_core::api::crypto::{
 use lattice_core::api::rooms::SyncStatus;
 use ui::app::accounts::{AccountKey, AccountSummary};
 
+/// The very long user ID of the `user_menu_long` fixture (the own user and the first account).
+pub const LONG_USER_ID: &str = "@someone-with-a-very-long-local-part:examples.co.uk:8448";
+/// A long server name shown as a user ID of the `user_menu_long` fixture.
+pub const LONG_SERVER_ID: &str =
+    "@another-account-with-an-even-longer-user-id:very-long-homeserver-subdomain.example.org";
+/// The very long display name of the `user_menu_long` fixture: it has to wrap.
+pub const LONG_NAME: &str = "Jérémy with a very long display name that has to wrap inside the account menu without ever running past its right edge";
+/// A long descriptive label like a menu status entry: it has to wrap too.
+pub const LONG_STATUS: &str =
+    "Invisibility off — click to turn it on and hide your read receipts and typing notices";
+
+/// The own user and display name of the named fixture: `user_menu_long` has the very long ones.
+pub fn own(fixture: &str) -> (&'static str, Option<&'static str>) {
+    if fixture == "user_menu_long" {
+        (LONG_USER_ID, Some(LONG_NAME))
+    } else {
+        ("@em:example.org", Some("Em"))
+    }
+}
+
 /// The accounts of the account switcher in the named fixture: `user_menu_accounts` has three, the
-/// one shown (checked, no dot), one with unread messages, and one with a highlight. Every other
-/// fixture has none.
+/// one shown (checked, no dot), one with unread messages, and one with a highlight;
+/// `user_menu_long` has very long user IDs and display names (and one account without a display
+/// name, whose user ID is the label). Every other fixture has none.
 pub fn accounts(fixture: &str) -> Vec<AccountSummary> {
-    if fixture != "user_menu_accounts" {
+    if fixture != "user_menu_accounts" && fixture != "user_menu_long" {
         return Vec::new();
     }
-    let account = |key: u64, user: &str, name: &str, unread: u32, highlight: bool, active: bool| {
-        AccountSummary {
-            key: AccountKey(key),
-            user: Some(UserId::from(user.to_owned())),
-            name: Some(name.to_owned()),
-            avatar: None,
-            unread,
-            highlight,
-            active,
-            switch_allowed: !active,
-        }
-    };
+    let account =
+        |key: u64, user: &str, name: Option<&str>, unread: u32, highlight: bool, active: bool| {
+            AccountSummary {
+                key: AccountKey(key),
+                user: Some(UserId::from(user.to_owned())),
+                name: name.map(str::to_owned),
+                avatar: None,
+                unread,
+                highlight,
+                active,
+                switch_allowed: !active,
+            }
+        };
+    if fixture == "user_menu_long" {
+        return vec![
+            account(0, LONG_USER_ID, Some(LONG_NAME), 0, false, true),
+            account(1, LONG_SERVER_ID, Some("Bob"), 2, false, false),
+            account(2, LONG_SERVER_ID, None, 1, true, false),
+        ];
+    }
     vec![
-        account(0, "@em:example.org", "Em", 0, false, true),
-        account(1, "@bob:example.org", "Bob", 2, false, false),
-        account(2, "@work:example.org", "Work", 1, true, false),
+        account(0, "@em:example.org", Some("Em"), 0, false, true),
+        account(1, "@bob:example.org", Some("Bob"), 2, false, false),
+        account(2, "@work:example.org", Some("Work"), 1, true, false),
     ]
 }
 

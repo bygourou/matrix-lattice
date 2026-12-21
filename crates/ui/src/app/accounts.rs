@@ -73,6 +73,10 @@ pub struct Slot {
     pub state: SlotState,
     /// The restore asked of this account's core, until it answers (the staggered restore at start).
     pub restore: Option<RequestId>,
+    /// Counts the session changes of this slot (restore, login, logout). The room list
+    /// subscription hashes it, so it is rebuilt for the new client instead of keeping a stream
+    /// of the old session.
+    pub session_generation: u64,
 }
 
 impl Slot {
@@ -92,6 +96,7 @@ impl Slot {
             unread: (0, false),
             state: SlotState::default(),
             restore: None,
+            session_generation: 0,
         }
     }
 }
@@ -364,6 +369,16 @@ impl App {
         let mut bound = None;
         let mut unbound = false;
         if let Some(slot) = self.accounts.slots.get_mut(&key) {
+            if matches!(
+                event,
+                Event::Session(
+                    SessionEvt::Restored { .. }
+                        | SessionEvt::LoggedIn { .. }
+                        | SessionEvt::LoggedOut { .. }
+                )
+            ) {
+                slot.session_generation = slot.session_generation.wrapping_add(1);
+            }
             // The answer to the restore this slot waits for: a failure of it is a signed-out account.
             let restore_answered = answer.is_some() && slot.restore == answer;
             if restore_answered {
@@ -554,11 +569,17 @@ impl App {
             }
         }
         self.pending_open = None;
+        self.pending_threads = None;
         self.pending_alias = None;
         self.pending_link = None;
         self.autocorrect_revisions = [None, None];
         self.text_rules_revision = None;
         self.saves.clear();
+        self.scheduled.clear();
+        self.slash_sends.clear();
+        self.leave_forgets.clear();
+        self.forget_sends.clear();
+        self.leave_sends.clear();
         self.voice_fetch = None;
         self.voice_room = None;
         self.indexing_read = None;
@@ -605,6 +626,8 @@ impl App {
         self.dialogs.sign_out.close();
         self.room_settings.close();
         self.user_settings.close();
+        self.room_list.reset_for_account();
+        self.right_panel.reset_for_account();
         self.spaces.reset();
         self.lightbox = None;
         self.close_video();

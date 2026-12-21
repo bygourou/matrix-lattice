@@ -225,18 +225,18 @@ async fn synced_flips_on_the_first_response_and_resets_when_the_client_goes() {
     let running = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Running));
     let idle = Event::Rooms(RoomsEvt::SyncState(SyncStatus::Idle));
 
-    assert!(!*handler.state.synced.borrow());
+    assert!(!handler.state.synced.borrow().answered);
     ctx.set_client(Some(client));
     // `Running` is published only after a response, and `synced` flips with that response.
     let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == running).await;
     assert_eq!(got, Some(running));
-    assert!(*handler.state.synced.borrow());
+    assert!(handler.state.synced.borrow().answered);
 
     ctx.set_client(None);
     let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == idle).await;
     assert_eq!(got, Some(idle));
     // The client is gone: its answer no longer counts.
-    assert!(!*handler.state.synced.borrow());
+    assert!(!handler.state.synced.borrow().answered);
 }
 
 #[tokio::test]
@@ -252,7 +252,7 @@ async fn synced_resets_on_client_change_without_logout() {
     ctx.set_client(Some(first));
     let got = await_event(&mut rx, Duration::from_secs(5), |evt| *evt == running).await;
     assert_eq!(got, Some(running.clone()));
-    assert!(*handler.state.synced.borrow());
+    assert!(handler.state.synced.borrow().answered);
     let before = handler.state.sync.borrow().clone().expect("first backend");
 
     // No `None` in between: the watcher stops the first backend (resetting `synced`)
@@ -275,7 +275,7 @@ async fn synced_resets_on_client_change_without_logout() {
     .await;
     assert!(installed.is_ok(), "second backend never installed");
     assert!(
-        !*handler.state.synced.borrow(),
+        !handler.state.synced.borrow().answered,
         "new backend installed but not yet answered: synced must be reset"
     );
 
@@ -283,7 +283,7 @@ async fn synced_resets_on_client_change_without_logout() {
     assert_eq!(got, Some(running));
     let after = handler.state.sync.borrow().clone().expect("second backend");
     assert!(!Arc::ptr_eq(&before, &after));
-    assert!(*handler.state.synced.borrow());
+    assert!(handler.state.synced.borrow().answered);
 }
 
 /// The query pairs of every recorded classic `/sync` request, in arrival order.
@@ -361,7 +361,7 @@ async fn classic_client_publishes_connecting_then_running() {
 
     let backend = state.sync.borrow().clone().expect("installed backend");
     assert_eq!(backend.mode(), SyncMode::Classic);
-    assert!(*state.synced.borrow());
+    assert!(state.synced.borrow().answered);
 
     stop(&state, &ctx).await;
 

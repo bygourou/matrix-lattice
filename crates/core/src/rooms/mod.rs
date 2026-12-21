@@ -40,7 +40,7 @@ mod unread_backfill;
 mod upgrade;
 
 pub use error::RoomsError;
-pub use state::RoomsState;
+pub use state::{RoomsState, Synced};
 
 /// The unread messages and mentions of a room, as the badges count them (see `room_list`).
 /// Also used by the space bar and the pinned rooms.

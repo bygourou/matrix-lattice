@@ -23,7 +23,10 @@ impl App {
                 self.dialogs.sign_out.close();
                 self.room_settings.close();
                 self.user_settings.close();
+                self.room_list.reset_for_account();
+                self.right_panel.reset_for_account();
                 self.spaces.reset();
+                self.scheduled.clear();
                 self.clear_forced_presence();
                 self.live_shares.clear();
                 Task::none()
@@ -44,6 +47,7 @@ impl App {
         self.send(Command::Rooms(RoomsCmd::StartSync));
         self.shell.init();
         self.room_list.init();
+        self.spaces.init();
         self.extras.init();
         // The features are unknown again for this session: the views hide the activity until read.
         self.push_display_prefs();

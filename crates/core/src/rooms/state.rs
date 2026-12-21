@@ -9,19 +9,27 @@ use super::sync::SyncBackend;
 
 use crate::api::rooms::{RoomListQuery, SpaceScope};
 
+/// Whether the current backend has answered its first sync response, with the generation of
+/// the last reset: a consumer that missed a coalesced false-then-true still sees the new
+/// generation, so it can announce the list loaded again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Synced {
+    /// Whether the backend answered its first sync response.
+    pub answered: bool,
+    /// Counts the resets (start, stop, client change): the generation of `answered`.
+    pub generation: u64,
+}
+
 /// Shared by every command and list task of the rooms area. Cheap to share by `&`.
 pub struct RoomsState {
     /// The running sync backend; `None` until `StartSync` and after `StopSync`.
     pub(super) sync: watch::Sender<Option<Arc<SyncBackend>>>,
-    /// Whether the current client has answered a first sync response. The sync
-    /// watcher sets it on that first response; every reset (stop, replacement, failed
-    /// start) bumps `sync_generation` with it, so a stale watcher of the previous
-    /// backend can no longer set it (see the lifecycle). The room list producer (R2b)
-    /// reads `RoomListLoaded` from this flag.
-    pub(super) synced: watch::Sender<bool>,
-    /// Generation of `synced`: bumped on every reset of the flag. A backend's watcher
-    /// captures it at install and may set `synced` only while it still matches.
-    pub(super) sync_generation: Arc<AtomicU64>,
+    /// Whether the current client has answered a first sync response, with its generation:
+    /// the sync watcher sets `answered` on that response, and every reset (stop, replacement,
+    /// failed start) bumps `generation` and clears `answered` under the watch lock, so a
+    /// stale watcher of the previous backend can no longer set it (see the lifecycle). The
+    /// room list producer reads `RoomListLoaded` from it.
+    pub(super) synced: watch::Sender<Synced>,
     /// Current room list query; the room list producer reacts to changes.
     pub query: watch::Sender<RoomListQuery>,
     /// Current room list scope (home or one space); the room list producer reacts to changes.
@@ -37,8 +45,7 @@ impl Default for RoomsState {
     fn default() -> Self {
         Self {
             sync: watch::Sender::new(None),
-            synced: watch::Sender::new(false),
-            sync_generation: Arc::new(AtomicU64::new(0)),
+            synced: watch::Sender::new(Synced::default()),
             query: watch::Sender::new(RoomListQuery::default()),
             scope: watch::Sender::new(SpaceScope::Home {
                 show_all_rooms: false,

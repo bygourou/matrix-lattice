@@ -390,6 +390,7 @@ impl App {
             let rooms = RoomListSource {
                 key,
                 core: core.clone(),
+                session_generation: slot.session_generation,
             };
             subs.push(Subscription::run_with(rooms, room_list_sub));
         }

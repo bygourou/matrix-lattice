@@ -1334,6 +1334,40 @@ async fn room_list_loaded_fires_from_the_synced_flag() {
     .expect("the room list loads within 5s");
 }
 
+/// A sync reset coalesced with its first response (the watcher observed only the new
+/// answered generation, never the false in between) still announces `RoomListLoaded` again.
+#[tokio::test]
+async fn room_list_loaded_fires_after_a_coalesced_sync_reset() {
+    const GENERAL: &str = "!general:b.c";
+    let body = classic_body(
+        json!({GENERAL: classic_joined(vec![classic_name(GENERAL, "General")], vec![])}),
+        json!({}),
+        json!({}),
+        vec![],
+    );
+    let mut list = ClassicList::with_body(body).await;
+    let mut rows = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 1).await;
+        list.await_room_list_loaded().await;
+    })
+    .await
+    .expect("the first RoomListLoaded fires within 5s");
+
+    let generation = list.handler.state.synced.borrow().generation;
+    list.handler
+        .state
+        .synced
+        .send_replace(crate::rooms::Synced {
+            answered: true,
+            generation: generation + 1,
+        });
+
+    tokio::time::timeout(Duration::from_secs(5), list.await_room_list_loaded())
+        .await
+        .expect("RoomListLoaded fires again for the new generation");
+}
+
 /// The producer waits for a client when subscribed before login, lists its rooms
 /// once it is set, and ends when the client goes away (the client-change rule
 /// that replaces the old backend-replacement one).

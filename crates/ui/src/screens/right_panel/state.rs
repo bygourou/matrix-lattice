@@ -1,6 +1,12 @@
 use super::*;
 
 impl State {
+    /// Forgets everything of the previous account: the room, the notifications, the ignored
+    /// users and the pending requests.
+    pub fn reset_for_account(&mut self) {
+        *self = Self::default();
+    }
+
     /// Sets the open room and its summary, when the app has it. A new room id clears the member
     /// list, the filter, the pinned messages and the pending requests, and goes back to the
     /// summary, and drops the ignored users and the ignore in flight. The same id keeps them, and
