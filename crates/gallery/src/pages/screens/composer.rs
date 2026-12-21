@@ -58,6 +58,8 @@ pub fn page() -> Page {
             "scheduled",
             "schedule_menu",
             "thread_gif",
+            "narrow",
+            "thread_narrow",
         ],
         build,
     }
@@ -87,7 +89,9 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             type_text(&mut state, "lunch at noon?");
             let _ = state.update(ComposerMessage::ToggleScheduleMenu);
         }
-        "thread" => state.set_thread(Some(fixtures::room()), Some(fixtures::thread_root())),
+        "thread" | "thread_narrow" => {
+            state.set_thread(Some(fixtures::room()), Some(fixtures::thread_root()));
+        }
         "thread_gif" => state.set_thread(Some(fixtures::room()), Some(fixtures::thread_root())),
         "formatting" => {
             type_text(&mut state, "say hello");
@@ -156,18 +160,26 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     let _ = state.take_outbox();
     let _ = state.take_intents();
     let mut extras = extras::State::default();
-    if fixture == "thread_gif" {
+    if matches!(fixture, "thread_gif" | "narrow" | "thread_narrow") {
         extras.on_event(&Event::Extras(ExtrasEvt::Features {
             request: None,
             enabled: extras_fixtures::default_on().into_iter().collect(),
         }));
     }
+    // The narrow fixtures are as wide as the composer's pane in the app: the room pane at the
+    // 600 px window minimum, and the 320 px thread panel.
+    let pane_width = match fixture {
+        "narrow" => Some(308.0),
+        "thread_narrow" => Some(320.0),
+        _ => None,
+    };
     Box::new(ComposerPage {
         state,
         extensions: Extensions::new(),
         extras,
         call: call::State,
         log: Vec::new(),
+        pane_width,
     })
 }
 
@@ -217,6 +229,8 @@ struct ComposerPage {
     call: call::State,
     /// Commands and intents queued since the last [`PageView::take_log`].
     log: Vec<String>,
+    /// The width of the composer's pane, for the narrow fixtures; full width otherwise.
+    pane_width: Option<f32>,
 }
 
 /// The messages of the page: the composer's own, and the others the page can receive (none).
@@ -232,7 +246,14 @@ impl PageView for ComposerPage {
             extras: &self.extras,
             call: &self.call,
         };
-        self.state.view(&self.extensions, &ctx).map(map_message)
+        let view: Element<'_, app::Message> = self.state.view(&self.extensions, &ctx);
+        let view: Element<'_, app::Message> = match self.pane_width {
+            Some(width) => iced::widget::container(view)
+                .width(iced::Length::Fixed(width))
+                .into(),
+            None => view,
+        };
+        view.map(map_message)
     }
 
     /// Applies a composer message. The copy and the uploads are not run (the gallery has no
@@ -476,6 +497,48 @@ mod tests {
         page.update(&PageMsg::new(Msg::Composer(ComposerMessage::Send)));
         let log = page.take_log();
         assert!(log.iter().any(|line| line.contains("The cat")), "{log:?}");
+    }
+
+    #[test]
+    fn narrow_fixtures_fold_the_toolbar_into_more_options() {
+        for fixture in ["narrow", "thread_narrow"] {
+            let out = dump(fixture);
+            assert!(out.contains("label \"More options\""), "{fixture}:\n{out}");
+            assert!(
+                !out.contains("label \"Show formatting\""),
+                "{fixture}:\n{out}"
+            );
+            assert!(out.contains("text \"Send a message"), "{fixture}:\n{out}");
+        }
+        let wide = dump("empty");
+        assert!(wide.contains("label \"Show formatting\""), "{wide}");
+        assert!(!wide.contains("label \"More options\""), "{wide}");
+    }
+
+    #[test]
+    fn opening_more_options_offers_the_secondary_actions() {
+        for fixture in ["narrow", "thread_narrow"] {
+            let mut page = build(fixture);
+            page.update(&PageMsg::new(Msg::Composer(ComposerMessage::MoreMenu(
+                true,
+            ))));
+            let out = harness::transcript(page.as_mut(), None).expect("dump");
+            for label in [
+                "Show formatting",
+                "Rich text editor",
+                "Attachment",
+                "Poll",
+                "GIF",
+            ] {
+                assert!(out.contains(label), "{fixture}: missing {label}:\n{out}");
+            }
+        }
+        let mut page = build("narrow");
+        page.update(&PageMsg::new(Msg::Composer(ComposerMessage::MoreMenu(
+            true,
+        ))));
+        let out = harness::transcript(page.as_mut(), None).expect("dump");
+        assert!(out.contains("Schedule message"), "{out}");
     }
 
     #[test]
