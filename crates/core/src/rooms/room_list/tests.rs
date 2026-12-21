@@ -1818,6 +1818,58 @@ async fn classic_server_unread_counts_reach_room_summary() {
     assert_eq!(rows[0].highlight_count, 1);
 }
 
+/// Thread notifications in a classic sync response do not make the room badge:
+/// the room's main timeline is read (a `main`-threaded receipt on its latest
+/// event), so its unread count is zero even though the server reports unread
+/// thread notifications separately.
+#[tokio::test]
+async fn classic_read_main_timeline_is_no_badge_with_thread_notifications() {
+    const GENERAL: &str = "!general:b.c";
+    let mut general = classic_joined(vec![classic_name(GENERAL, "General")], vec![]);
+    general["timeline"] = json!({
+        "events": [{
+            "type": "m.room.message",
+            "event_id": "$main:b.c",
+            "sender": "@bob:b.c",
+            "origin_server_ts": 1000,
+            "content": {"msgtype": "m.text", "body": "hello"},
+        }],
+        "limited": false,
+        "prev_batch": "p",
+    });
+    general["ephemeral"] = json!({
+        "events": [{
+            "type": "m.receipt",
+            "content": {
+                "$main:b.c": {
+                    "m.read": {
+                        "@example:localhost": {"ts": 2000, "thread_id": "main"}
+                    }
+                }
+            }
+        }],
+    });
+    general["unread_notifications"] = json!({"notification_count": 0, "highlight_count": 0});
+    general["unread_thread_notifications"] = json!({
+        "$thread:b.c": {"notification_count": 5, "highlight_count": 2}
+    });
+    let body = classic_body(json!({GENERAL: general}), json!({}), json!({}), vec![]);
+    let mut list = ClassicList::with_body(body).await;
+    let mut rows = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 1).await;
+        fold_until(&mut list.stream, &mut rows, |rows| {
+            rows[0].unread_count == 0 && rows[0].highlight_count == 0
+        })
+        .await;
+    })
+    .await
+    .expect("the room arrives within 5s");
+
+    assert_eq!(rows[0].unread_count, 0);
+    assert_eq!(rows[0].highlight_count, 0);
+}
+
 /// A `m.push_rules` event muting `room`: an enabled override rule matching
 /// the room with no notify action, which the SDK maps to `Mute`.
 fn classic_push_rules_mute(room: &str) -> serde_json::Value {

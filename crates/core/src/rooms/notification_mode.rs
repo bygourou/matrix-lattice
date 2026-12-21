@@ -33,7 +33,7 @@ pub(crate) async fn set_cached_notification_mode(room: &Room, mode: Option<RoomN
 
 /// Broadcasts a room-info notable update for `room` with the `NONE` reason, so the
 /// room list feed re-reads it. See [`set_cached_notification_mode`].
-async fn emit_notable_update(room: &Room) {
+pub(crate) async fn emit_notable_update(room: &Room) {
     room.update_room_info(|info| (info, RoomInfoNotableUpdateReasons::NONE))
         .await;
 }

@@ -22,6 +22,7 @@ pub(crate) mod notification_mode;
 mod notifications;
 mod notify;
 mod pins;
+mod read_state;
 mod removal;
 mod roles;
 mod room_list;
@@ -44,6 +45,7 @@ pub use state::RoomsState;
 
 /// The unread messages and mentions of a room, as the badges count them (see `room_list`).
 /// Also used by the space bar and the pinned rooms.
+pub(crate) use read_state::{mark_room_read_locally, record_own_receipt};
 pub(crate) use room_list::{unread_mentions, unread_messages};
 
 use std::sync::{Arc, OnceLock};
