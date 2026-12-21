@@ -23,6 +23,7 @@ use tokio::sync::{Notify, watch};
 use super::RoomsState;
 use super::filters::{ScopeFilter, build_filter};
 use super::spaces::{scope_filter, space_children, space_children_keeping};
+use super::state::ThreadUnread;
 use crate::api::rooms::{
     Membership, RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsEvt, SpaceScope,
 };
@@ -45,12 +46,25 @@ pub(super) fn subscribe(sub: ListSubscription, state: &RoomsState, ctx: &CoreCtx
         sink,
         ctx.client_changes(),
         state.synced.subscribe(),
-        state.query.subscribe(),
-        state.scope.subscribe(),
+        FilterWatches {
+            query: state.query.subscribe(),
+            scope: state.scope.subscribe(),
+            thread_unread: state.thread_unread.subscribe(),
+        },
         Arc::clone(&state.more_rooms),
         ctx.clone(),
     );
     ctx.lists().spawn(ListKey::RoomList, producer);
+}
+
+/// The watches the room list producer reads to rebuild its filter.
+struct FilterWatches {
+    /// The room list query.
+    query: watch::Receiver<RoomListQuery>,
+    /// The space scope.
+    scope: watch::Receiver<SpaceScope>,
+    /// The rooms with unread threads.
+    thread_unread: watch::Receiver<Arc<ThreadUnread>>,
 }
 
 /// The room list producer: waits for a logged-in client, then pushes the room list
@@ -63,11 +77,15 @@ async fn produce(
     mut sink: ListSink<RoomSummary>,
     mut clients_rx: watch::Receiver<Option<Client>>,
     mut synced_rx: watch::Receiver<super::Synced>,
-    mut query_rx: watch::Receiver<RoomListQuery>,
-    mut scope_rx: watch::Receiver<SpaceScope>,
+    watches: FilterWatches,
     more_rooms: Arc<Notify>,
     ctx: CoreCtx,
 ) {
+    let FilterWatches {
+        query: mut query_rx,
+        scope: mut scope_rx,
+        thread_unread: mut thread_rx,
+    } = watches;
     // Holding the client keeps its room-info update sender alive for as long as the
     // list lives.
     let client = loop {
@@ -106,7 +124,16 @@ async fn produce(
     // The hidden rooms (W10) are read here and on every change, like the scope.
     let mut hidden_rx = ctx.hidden_rooms();
     let mut hidden = hidden_rx.borrow_and_update().clone();
-    let mut applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden);
+    // The rooms with unread threads (the thread scanner's shared state): the Unread filter
+    // reads it, and the list refilters when that room set changes.
+    let mut thread_unread = thread_rx.borrow_and_update().clone();
+    let mut applied = set_filter(
+        &controller,
+        &query_rx.borrow(),
+        &scope_rule,
+        &hidden,
+        &thread_unread,
+    );
 
     // The SDK order, always: `snapshot` mirrors the SDK list. `sort` is the order the sink holds.
     let mut snapshot: Vec<RoomSummary> = Vec::new();
@@ -161,7 +188,7 @@ async fn produce(
                 // A sort change does not refilter: the sort is applied at the end of the turn.
                 let query = query_rx.borrow();
                 if filter_key(&query) != applied {
-                    applied = set_filter(&controller, &query, &scope_rule, &hidden);
+                    applied = set_filter(&controller, &query, &scope_rule, &hidden, &thread_unread);
                 }
             }
             changed = scope_rx.changed() => {
@@ -170,14 +197,27 @@ async fn produce(
                 }
                 scope = scope_rx.borrow_and_update().clone();
                 scope_rule = scope_filter(&scope, &children);
-                applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden);
+                applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden, &thread_unread);
             }
             changed = hidden_rx.changed() => {
                 if changed.is_err() {
                     return;
                 }
                 hidden = hidden_rx.borrow_and_update().clone();
-                applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden);
+                applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden, &thread_unread);
+            }
+            changed = thread_rx.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                let next = thread_rx.borrow_and_update().clone();
+                let rooms_changed = next.rooms != thread_unread.rooms;
+                thread_unread = next;
+                // Only the Unread filter reads the thread set; a full reset is costly.
+                let query = query_rx.borrow();
+                if rooms_changed && query.filter == RoomListFilter::Unread {
+                    applied = set_filter(&controller, &query, &scope_rule, &hidden, &thread_unread);
+                }
             }
             update = room_updates.recv() => {
                 // The children of a joined space come from its state, so a room update that
@@ -196,7 +236,7 @@ async fn produce(
                     if next != children {
                         children = next;
                         scope_rule = scope_filter(&scope, &children);
-                        applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden);
+                        applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden, &thread_unread);
                     }
                 }
             }
@@ -224,13 +264,13 @@ async fn produce(
                 // Only a text query reads the names, so only then is the filter set again.
                 let has_text = !query_rx.borrow().text.trim().is_empty();
                 if named && has_text {
-                    applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden);
+                    applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden, &thread_unread);
                 }
             }
             _ = direct_changed.notified() => {
                 // Every row is read again, so a room that became or stopped being a DM moves
                 // between People and Rooms.
-                applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden);
+                applied = set_filter(&controller, &query_rx.borrow(), &scope_rule, &hidden, &thread_unread);
             }
             _ = more_rooms.notified() => controller.add_one_page(),
             // Any client change ends this producer: it is bound to the client it
@@ -378,15 +418,21 @@ fn filter_key(query: &RoomListQuery) -> FilterKey {
     (query.filter, query.text.trim().to_owned())
 }
 
-/// Sets the SDK filter from the query, the scope and the hidden rooms. Returns the filter key
-/// it applied.
+/// Sets the SDK filter from the query, the scope, the hidden rooms and the rooms with unread
+/// threads. Returns the filter key it applied.
 fn set_filter(
     controller: &RoomFeed,
     query: &RoomListQuery,
     scope_rule: &ScopeFilter,
     hidden: &Arc<BTreeSet<RoomId>>,
+    thread_unread: &Arc<ThreadUnread>,
 ) -> FilterKey {
-    controller.set_filter(build_filter(query, scope_rule, Arc::clone(hidden)));
+    controller.set_filter(build_filter(
+        query,
+        scope_rule,
+        Arc::clone(hidden),
+        Arc::clone(thread_unread),
+    ));
     filter_key(query)
 }
 

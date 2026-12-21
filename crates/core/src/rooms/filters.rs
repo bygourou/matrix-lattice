@@ -16,6 +16,7 @@ use matrix_sdk_ui::room_list_service::filters::{
 };
 
 use super::room_list::{unread_mentions, unread_messages};
+use super::state::ThreadUnread;
 use crate::api::rooms::{RoomListFilter, RoomListQuery};
 
 /// The rooms a scope keeps, computed by `spaces::scope_filter` from the joined spaces.
@@ -54,6 +55,7 @@ pub(super) fn build_filter(
     query: &RoomListQuery,
     scope: &ScopeFilter,
     hidden: Arc<BTreeSet<crate::api::RoomId>>,
+    thread_unread: Arc<ThreadUnread>,
 ) -> BoxedFilterFn {
     let mut filters: Vec<BoxedFilterFn> = vec![
         Box::new(new_filter_non_left()),
@@ -65,7 +67,7 @@ pub(super) fn build_filter(
     if let Some(hidden) = hidden_rule(&hidden) {
         filters.push(hidden);
     }
-    if let Some(category) = category_filter(query.filter) {
+    if let Some(category) = category_filter(query.filter, &thread_unread) {
         filters.push(category);
     }
     let text = query.text.trim();
@@ -111,17 +113,30 @@ fn hidden_rule(hidden: &BTreeSet<crate::api::RoomId>) -> Option<BoxedFilterFn> {
 
 /// The category filter of `filter`, or `None` when the category does not narrow the list.
 ///
-/// `Unread` is the badge's rule (unread messages OR marked unread, see `unread_messages`): the
-/// SDK's read-receipt filter counts only the events of the rooms already cached.
-/// `Mentions` is stricter: only rooms with unread mentions match, like Element's
-/// MentionsFilter, so a room flagged unread by hand stays under `Unread` only. The mention
-/// count is the larger of the event cache's and the server's (see `unread_mentions`), so
-/// `Mentions` also matches on the first sync, before the room's slice is loaded.
-fn category_filter(filter: RoomListFilter) -> Option<BoxedFilterFn> {
+/// `Unread` is the badge's rule (unread messages, marked unread, or unread threads in the
+/// shared thread state, see `unread_messages`): the SDK's read-receipt filter counts only the
+/// events of the rooms already cached, and does not see thread replies here.
+/// `Mentions` is stricter: only rooms with unread mentions match, like Element's MentionsFilter,
+/// so a room flagged unread by hand stays under `Unread` only. The mention count is the larger of
+/// the event cache's and the server's (see `unread_mentions`), so `Mentions` also matches on the
+/// first sync, before the room's slice is loaded.
+fn category_filter(
+    filter: RoomListFilter,
+    thread_unread: &Arc<ThreadUnread>,
+) -> Option<BoxedFilterFn> {
     let filter: BoxedFilterFn = match filter {
         RoomListFilter::All => return None,
         RoomListFilter::Unread => {
-            Box::new(|room: &RoomListItem| unread_messages(room) > 0 || room.is_marked_unread())
+            let threads: HashSet<OwnedRoomId> = thread_unread
+                .rooms
+                .iter()
+                .filter_map(|id| OwnedRoomId::try_from(id.as_str()).ok())
+                .collect();
+            Box::new(move |room: &RoomListItem| {
+                unread_messages(room) > 0
+                    || room.is_marked_unread()
+                    || threads.contains(room.room_id())
+            })
         }
         RoomListFilter::People => Box::new(new_filter_category(RoomCategory::People)),
         RoomListFilter::Rooms => Box::new(new_filter_category(RoomCategory::Group)),
@@ -261,7 +276,28 @@ mod tests {
         query: &RoomListQuery,
         scope: &ScopeFilter,
     ) -> Vec<String> {
-        let filter = build_filter(query, scope, Arc::default());
+        let filter = build_filter(query, scope, Arc::default(), Arc::default());
+        rooms
+            .iter()
+            .filter(|room| filter(room))
+            .map(|room| room.room_id().to_string())
+            .collect()
+    }
+
+    /// Like [`matching`], with `rooms` in the shared thread-unread set.
+    fn matching_threads(
+        rooms: &[RoomListItem],
+        query: &RoomListQuery,
+        threads: &[&str],
+    ) -> Vec<String> {
+        let thread_unread = Arc::new(ThreadUnread {
+            rows: Vec::new(),
+            rooms: threads
+                .iter()
+                .map(|id| crate::api::RoomId::from(*id))
+                .collect(),
+        });
+        let filter = build_filter(query, &ScopeFilter::Any, Arc::default(), thread_unread);
         rooms
             .iter()
             .filter(|room| filter(room))
@@ -279,6 +315,7 @@ mod tests {
             &query(RoomListFilter::All, ""),
             &ScopeFilter::Any,
             Arc::new(hidden),
+            Arc::default(),
         );
         rooms
             .iter()
@@ -343,6 +380,16 @@ mod tests {
         let got = matching(&rooms, &query(RoomListFilter::Unread, ""));
 
         assert_eq!(got, [BOB, LUNCH]);
+    }
+
+    #[tokio::test]
+    async fn unread_matches_rooms_with_only_unread_threads() {
+        let (_server, rooms) = synced_rooms().await;
+
+        // ALPHA has no unread messages and no mark: only its thread replies make it unread.
+        let got = matching_threads(&rooms, &query(RoomListFilter::Unread, ""), &[ALPHA]);
+
+        assert_eq!(got, [ALPHA, BOB, LUNCH]);
     }
 
     #[tokio::test]

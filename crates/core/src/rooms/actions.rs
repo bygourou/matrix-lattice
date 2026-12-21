@@ -1,5 +1,6 @@
 //! 2.4 Room actions: favourite, low priority, read/unread, leave, forget.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -15,6 +16,7 @@ use crate::api::{Event, RequestId, RoomId, RoomsEvt};
 use crate::ctx::CoreCtx;
 
 use super::spaces::{SpaceChildren, scope_filter, space_children};
+use super::state::ThreadUnread;
 use super::{RoomsError, mark_room_read_locally, report};
 
 /// How many rooms `mark_all_read` marks at once.
@@ -70,20 +72,27 @@ pub(super) async fn set_unread(
 
 /// Marks every unread room of `scope` read. Home ignores `show_all_rooms`. The rooms are marked
 /// `MARK_ALL_CONCURRENCY` at a time: a failure does not stop the others, and the first one is
-/// reported once they are all done.
+/// reported once they are all done. `thread_unread` is the shared thread-unread state: a room
+/// whose only unread is thread replies is marked read as well.
 pub(super) async fn mark_all_read(
     request: RequestId,
     scope: SpaceScope,
     private: bool,
+    thread_unread: Arc<ThreadUnread>,
     ctx: &CoreCtx,
 ) {
-    let outcome = mark_all(scope, private, ctx).await;
+    let outcome = mark_all(scope, private, &thread_unread, ctx).await;
     answer(request, outcome, ctx);
 }
 
 /// Marks the unread, joined, non-space, non-hidden rooms of `scope` read. A space that is not
 /// joined, or whose children cannot be read, is an error: its rooms are not known.
-async fn mark_all(scope: SpaceScope, private: bool, ctx: &CoreCtx) -> Result<(), RoomsError> {
+async fn mark_all(
+    scope: SpaceScope,
+    private: bool,
+    thread_unread: &ThreadUnread,
+    ctx: &CoreCtx,
+) -> Result<(), RoomsError> {
     let client = ctx.client().ok_or(RoomsError::NotLoggedIn)?;
     let scope = match scope {
         SpaceScope::Home { .. } => SpaceScope::Home {
@@ -110,7 +119,7 @@ async fn mark_all(scope: SpaceScope, private: bool, ctx: &CoreCtx) -> Result<(),
         .into_iter()
         .filter(|room| !room.is_space() && rule.keeps(room.room_id()))
         .filter(|room| !hidden.contains(&RoomId::from(room.room_id().as_str())))
-        .filter(is_unread)
+        .filter(|room| is_unread(room, thread_unread))
         .collect();
     let outcomes: Vec<Result<(), RoomsError>> = stream::iter(rooms)
         .map(|room| async move { mark_one(&room, !private).await })
@@ -136,9 +145,12 @@ async fn mark_one(room: &Room, public: bool) -> Result<(), RoomsError> {
     }
 }
 
-/// Whether a room has something to mark read: unread messages, notifications or the flag.
-fn is_unread(room: &Room) -> bool {
-    has_counts(room) || room.is_marked_unread()
+/// Whether a room has something to mark read: unread messages, notifications, the flag or
+/// unread threads.
+fn is_unread(room: &Room, thread_unread: &ThreadUnread) -> bool {
+    has_counts(room)
+        || room.is_marked_unread()
+        || thread_unread.contains(&RoomId::from(room.room_id().as_str()))
 }
 
 /// Whether a room has unread messages or notifications, as the server counts them.
@@ -886,6 +898,41 @@ mod tests {
                 show_all_rooms: true,
             },
             false,
+            Arc::new(ThreadUnread::default()),
+            &ctx,
+        )
+        .await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn mark_all_read_marks_a_room_with_only_unread_threads() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = server.client_builder().build().await;
+        // alpha has no unread main messages: only its thread replies are unread.
+        sync_rooms(&server, &client, vec![room("alpha", 0)]).await;
+        expect_receipts(&server, "alpha", PUBLIC, 1).await;
+        let (ctx, mut rx) = ctx_on(client, dir.path());
+        let thread_unread = Arc::new(ThreadUnread {
+            rows: Vec::new(),
+            rooms: [RoomId::from(id("alpha").as_str())].into_iter().collect(),
+        });
+        let request = RequestId::next();
+
+        mark_all_read(
+            request,
+            SpaceScope::Home {
+                show_all_rooms: true,
+            },
+            false,
+            thread_unread,
             &ctx,
         )
         .await;
@@ -925,7 +972,14 @@ mod tests {
         let request = RequestId::next();
         let scope = SpaceScope::Space(RoomId::from(id("work").as_str()));
 
-        mark_all_read(request, scope, false, &ctx).await;
+        mark_all_read(
+            request,
+            scope,
+            false,
+            Arc::new(ThreadUnread::default()),
+            &ctx,
+        )
+        .await;
 
         let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
@@ -959,7 +1013,14 @@ mod tests {
         let scope = SpaceScope::Home {
             show_all_rooms: false,
         };
-        mark_all_read(request, scope, false, &ctx).await;
+        mark_all_read(
+            request,
+            scope,
+            false,
+            Arc::new(ThreadUnread::default()),
+            &ctx,
+        )
+        .await;
 
         let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
@@ -983,7 +1044,14 @@ mod tests {
         let scope = SpaceScope::Home {
             show_all_rooms: true,
         };
-        mark_all_read(request, scope, true, &ctx).await;
+        mark_all_read(
+            request,
+            scope,
+            true,
+            Arc::new(ThreadUnread::default()),
+            &ctx,
+        )
+        .await;
 
         let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
@@ -1007,7 +1075,14 @@ mod tests {
         let scope = SpaceScope::Home {
             show_all_rooms: true,
         };
-        mark_all_read(request, scope, false, &ctx).await;
+        mark_all_read(
+            request,
+            scope,
+            false,
+            Arc::new(ThreadUnread::default()),
+            &ctx,
+        )
+        .await;
 
         let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(evt, Event::Error { area: Area::Rooms, request: Some(got), .. } if *got == request)
@@ -1033,7 +1108,14 @@ mod tests {
         let scope = SpaceScope::Home {
             show_all_rooms: true,
         };
-        mark_all_read(request, scope, false, &ctx).await;
+        mark_all_read(
+            request,
+            scope,
+            false,
+            Arc::new(ThreadUnread::default()),
+            &ctx,
+        )
+        .await;
 
         let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
@@ -1062,7 +1144,14 @@ mod tests {
         // GHOST is not a joined space: its children are unknown, so nothing is marked.
         let scope = SpaceScope::Space(RoomId::from(id("ghost").as_str()));
 
-        mark_all_read(request, scope, false, &ctx).await;
+        mark_all_read(
+            request,
+            scope,
+            false,
+            Arc::new(ThreadUnread::default()),
+            &ctx,
+        )
+        .await;
 
         let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(evt, Event::Error { area: Area::Rooms, request: Some(got), .. } if *got == request)
@@ -1082,7 +1171,14 @@ mod tests {
             show_all_rooms: true,
         };
 
-        mark_all_read(request, scope, false, &ctx).await;
+        mark_all_read(
+            request,
+            scope,
+            false,
+            Arc::new(ThreadUnread::default()),
+            &ctx,
+        )
+        .await;
 
         let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(
@@ -1120,7 +1216,14 @@ mod tests {
             show_all_rooms: true,
         };
 
-        mark_all_read(request, scope, false, &ctx).await;
+        mark_all_read(
+            request,
+            scope,
+            false,
+            Arc::new(ThreadUnread::default()),
+            &ctx,
+        )
+        .await;
 
         let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
@@ -1144,7 +1247,14 @@ mod tests {
             show_all_rooms: true,
         };
 
-        mark_all_read(request, scope, false, &ctx).await;
+        mark_all_read(
+            request,
+            scope,
+            false,
+            Arc::new(ThreadUnread::default()),
+            &ctx,
+        )
+        .await;
 
         let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(evt, Event::Error { area: Area::Rooms, request: Some(got), .. } if *got == request)
@@ -1180,7 +1290,14 @@ mod tests {
             show_all_rooms: true,
         };
 
-        mark_all_read(request, scope, false, &ctx).await;
+        mark_all_read(
+            request,
+            scope,
+            false,
+            Arc::new(ThreadUnread::default()),
+            &ctx,
+        )
+        .await;
 
         let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
