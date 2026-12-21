@@ -50,6 +50,7 @@ fn upload(request: RequestId, name: &str, mime: &str) -> Upload {
         bytes: vec![1, 2, 3, 4],
         caption: None,
         in_reply_to: None,
+        thread: None,
         voice: None,
     }
 }
@@ -226,6 +227,75 @@ async fn echo_after_rejection(soft_logout: bool, on_upload: bool) -> (Option<&'s
         Ok(matrix_sdk::SessionChange::UnknownToken(data)) if data.soft_logout == soft_logout
     );
     (label, broadcast)
+}
+
+#[tokio::test]
+async fn thread_attachment_carries_thread_relation() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, mut rx) = context(&client);
+    let own = client.user_id().unwrap().to_owned();
+    server.mock_room_state_encryption().plain().mount().await;
+    server
+        .mock_media_config()
+        .ok(uint!(1_000_000))
+        .mount()
+        .await;
+    server
+        .mock_authenticated_media_config()
+        .ok(uint!(1_000_000))
+        .mount()
+        .await;
+    server
+        .mock_upload()
+        .ok(mxc_uri!("mxc://localhost/pixel"))
+        .mount()
+        .await;
+    // The thread has no event yet: the fallback reply fetches its root.
+    Mock::given(method("GET"))
+        .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/event/[^/]+$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "type": "m.room.message",
+            "event_id": "$root:localhost",
+            "sender": "@alice:localhost",
+            "origin_server_ts": 1_700_000_000_000u64,
+            "content": { "msgtype": "m.text", "body": "root" },
+        })))
+        .mount(server.server())
+        .await;
+    let (sent, mock) = server
+        .mock_room_send()
+        .ok_with_capture(event_id!("$reply:localhost"), own);
+    mock.mount().await;
+    let reg = Registry::default();
+    let request = RequestId::next();
+    let mut upload = upload(request, "pixel.png", "image/png");
+    upload.thread = Some(EventId::from("$root:localhost"));
+
+    send(&reg, upload, &ctx).await;
+
+    let answer = await_event(&mut rx, TIMEOUT, |evt| match evt {
+        Event::Timeline(TimelineEvt::Queued { request: got, .. }) => *got == request,
+        Event::Error {
+            request: Some(got), ..
+        } => *got == request,
+        _ => false,
+    })
+    .await;
+    assert!(
+        matches!(answer, Some(Event::Timeline(TimelineEvt::Queued { .. }))),
+        "the attachment was not queued: {answer:?}"
+    );
+    let event = tokio::time::timeout(TIMEOUT, sent)
+        .await
+        .expect("the attachment is sent in time")
+        .expect("the attachment reached the server");
+    let event = serde_json::to_value(&event).expect("the event serialises");
+    assert_eq!(event["content"]["msgtype"], "m.image");
+    assert_eq!(event["content"]["m.relates_to"]["rel_type"], "m.thread");
+    assert_eq!(
+        event["content"]["m.relates_to"]["event_id"],
+        "$root:localhost"
+    );
 }
 
 #[tokio::test]

@@ -202,6 +202,8 @@ pub enum TimelineCmd {
         caption: Option<String>,
         /// The event replied to, when the composer is in reply mode.
         in_reply_to: Option<EventId>,
+        /// The thread root when the file is sent as a thread reply; `None` for the main timeline.
+        thread: Option<EventId>,
     },
     /// Sends a recorded voice message: an `m.audio` with `org.matrix.msc3245.voice` and
     /// `org.matrix.msc1767.audio` (duration and waveform), through the send queue like

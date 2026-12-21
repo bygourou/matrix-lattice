@@ -38,6 +38,8 @@ pub(super) struct Upload {
     pub bytes: Vec<u8>,
     pub caption: Option<String>,
     pub in_reply_to: Option<EventId>,
+    /// The thread root when the file goes into a thread; `None` for the main timeline.
+    pub thread: Option<EventId>,
     /// Set for a voice message: its metadata replaces the file's.
     pub voice: Option<VoiceMeta>,
 }
@@ -71,6 +73,7 @@ impl Upload {
             bytes: ogg,
             caption: None,
             in_reply_to,
+            thread: None,
             voice: Some(voice),
         }
     }
@@ -97,6 +100,7 @@ async fn queue(reg: &Registry, upload: Upload, ctx: &CoreCtx) -> Result<(), Erro
         bytes,
         caption,
         in_reply_to,
+        thread,
         voice,
         ..
     } = upload;
@@ -128,9 +132,17 @@ async fn queue(reg: &Registry, upload: Upload, ctx: &CoreCtx) -> Result<(), Erro
         .filter(|text| !text.trim().is_empty())
         .map(TextMessageEventContent::plain);
 
-    let (timeline, returned_to_live) = registry::live_for_send(reg, ctx, &room)
-        .await
-        .map_err(|err| err.kind())?;
+    let (timeline, returned_to_live) = match thread {
+        Some(root) => {
+            let timeline = registry::thread(reg, ctx, &room, &root)
+                .await
+                .map_err(|failure| failure.kind())?;
+            (timeline, false)
+        }
+        None => registry::live_for_send(reg, ctx, &room)
+            .await
+            .map_err(|err| err.kind())?,
+    };
     if returned_to_live {
         ctx.emit(Event::Timeline(TimelineEvt::ReturnedToLive {
             room: room.clone(),

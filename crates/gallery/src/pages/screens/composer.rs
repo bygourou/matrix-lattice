@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use iced::widget::text_editor::{Action, Edit, Motion};
 use iced::{Element, Point, Rectangle, Size};
+use lattice_core::api::{Event, ExtrasEvt};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::host::{SpellChecker, SpellSuggester};
@@ -15,6 +16,7 @@ use ui::screens::composer::{Message as ComposerMessage, State};
 use ui::screens::extras;
 use ui::widgets::composer::{Message as EditorMessage, RichAction};
 
+use crate::fixtures::extras as extras_fixtures;
 use crate::fixtures::screens::composer as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
@@ -30,8 +32,9 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `rich_replying` (a reply, typed in rich mode), `rich_lists` (rich mode, the bar shown, the
 /// caret in a bulleted list item with "hello" in bold: the list and bold buttons active),
 /// `rich_link` (rich mode, the link dialog open on "docs" with the text not in a link),
-/// `scheduled` (the "2 scheduled" banner of the room) and `schedule_menu` (the schedule menu
-/// open beside Send, over a typed message).
+/// `scheduled` (the "2 scheduled" banner of the room), `schedule_menu` (the schedule menu
+/// open beside Send, over a typed message) and `thread_gif` (the thread composer with the GIF
+/// button, the GifPicker mod on).
 pub fn page() -> Page {
     Page {
         name: "composer_area",
@@ -54,6 +57,7 @@ pub fn page() -> Page {
             "rich_link",
             "scheduled",
             "schedule_menu",
+            "thread_gif",
         ],
         build,
     }
@@ -84,6 +88,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             let _ = state.update(ComposerMessage::ToggleScheduleMenu);
         }
         "thread" => state.set_thread(Some(fixtures::room()), Some(fixtures::thread_root())),
+        "thread_gif" => state.set_thread(Some(fixtures::room()), Some(fixtures::thread_root())),
         "formatting" => {
             type_text(&mut state, "say hello");
             for _ in 0..5 {
@@ -150,10 +155,17 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     // The setup is not a user action: its commands are not logged.
     let _ = state.take_outbox();
     let _ = state.take_intents();
+    let mut extras = extras::State::default();
+    if fixture == "thread_gif" {
+        extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: extras_fixtures::default_on().into_iter().collect(),
+        }));
+    }
     Box::new(ComposerPage {
         state,
         extensions: Extensions::new(),
-        extras: extras::State::default(),
+        extras,
         call: call::State,
         log: Vec::new(),
     })
@@ -333,6 +345,12 @@ mod tests {
         )));
         let out = harness::transcript(page.as_mut(), None).expect("dump");
         assert!(out.contains("Poll"), "{out}");
+    }
+
+    #[test]
+    fn thread_gif_fixture_shows_the_gif_button() {
+        let out = dump("thread_gif");
+        assert!(out.contains("GIF"), "{out}");
     }
 
     #[test]

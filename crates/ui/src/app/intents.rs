@@ -183,10 +183,13 @@ impl App {
                 tracing::debug!(?intent, "scheduled messages are for the main timeline");
                 Task::none()
             }
-            // Files cannot be sent in a thread: SendAttachment has no thread, so the clipboard
-            // and the file picker are not offered there and their requests are dropped.
+            // The thread composer does not offer the file picker or clipboard files yet: its
+            // requests are dropped (the GIF picker attaches its GIF to it directly).
             Intent::ReadClipboard | Intent::PickFiles => {
-                tracing::debug!(?intent, "files cannot be sent in a thread");
+                tracing::debug!(
+                    ?intent,
+                    "file picking is not offered in the thread composer"
+                );
                 Task::none()
             }
             // The poll is created in the thread: its root is the thread of the poll.

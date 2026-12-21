@@ -39,6 +39,7 @@ pub(super) fn gif_of(id: &str) -> Gif {
         width: 200,
         height: 100,
         mime: "image/gif".to_owned(),
+        size_bytes: None,
     };
     Gif {
         provider: GifProvider::Giphy,
@@ -65,6 +66,10 @@ pub(super) fn app_with_gif_picker(
         has_key: vec![GifProvider::Giphy],
         favourites: vec![gif_of("a")],
     })));
+    if let Some(root) = thread.clone() {
+        let _ = app.room_intent(screens::room::Intent::OpenThread(root));
+        let _ = app.flush();
+    }
     let _ = app.update(Message::Extras(screens::extras::Message::OpenGifPicker(
         RoomId::from(room),
         thread,
@@ -103,8 +108,32 @@ pub(super) fn sends_gif(commands: &[Command]) -> bool {
     commands.iter().any(|command| {
         matches!(
             command,
-            Command::Timeline(TimelineCmd::SendAttachment { name, mime, bytes, .. })
-                if name == "a.gif" && mime == "image/gif" && bytes == &[1, 2, 3]
+            Command::Timeline(TimelineCmd::SendAttachment {
+                name,
+                mime,
+                bytes,
+                thread: None,
+                ..
+            }) if name == "a.gif" && mime == "image/gif" && bytes == &[1, 2, 3]
+        )
+    })
+}
+
+/// Whether the commands send the file `a.gif` of `bytes` into the thread `root`.
+pub(super) fn sends_gif_in_thread(commands: &[Command], root: &EventId) -> bool {
+    commands.iter().any(|command| {
+        matches!(
+            command,
+            Command::Timeline(TimelineCmd::SendAttachment {
+                name,
+                mime,
+                bytes,
+                thread: Some(opened_root),
+                ..
+            }) if name == "a.gif"
+                && mime == "image/gif"
+                && bytes == &[1, 2, 3]
+                && opened_root == root
         )
     })
 }
@@ -136,14 +165,21 @@ fn downloaded_gif_is_attached_to_the_composer_and_sent_on_send() {
 }
 
 #[test]
-fn gif_answer_for_a_thread_is_not_attached() {
+fn gif_answer_for_a_thread_is_attached_to_the_thread_composer() {
     let thread = EventId::from("$root:lattice.test");
-    let (mut app, mut endpoint) = app_with_gif_picker("!design:lattice.test", Some(thread));
+    let (mut app, mut endpoint) = app_with_gif_picker("!design:lattice.test", Some(thread.clone()));
     let download = pick_first_gif(&mut app, &mut endpoint);
 
     let _ = app.update(gif_file(download));
-    let _ = app.update(Message::Composer(screens::composer::Message::Send));
-    assert!(!sends_gif(&sent(&mut endpoint)));
+    assert!(
+        !app.extras.gif_picker_open(),
+        "the picker closes once the GIF is attached"
+    );
+    let _ = sent(&mut endpoint);
+    let _ = app.update(Message::ThreadComposer(screens::composer::Message::Send));
+    let commands = sent(&mut endpoint);
+    assert!(sends_gif_in_thread(&commands, &thread), "{commands:?}");
+    assert!(!sends_gif(&commands), "not the main timeline: {commands:?}");
 }
 
 #[test]

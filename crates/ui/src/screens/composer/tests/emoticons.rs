@@ -313,17 +313,21 @@ fn thread_mode_reply_sets_in_reply_to() {
 }
 
 #[test]
-fn thread_mode_drops_attachments_with_notice() {
+fn thread_mode_sends_attachments_as_thread_replies() {
     let mut state = open();
     state.set_thread(Some(room()), Some(EventId::from("$root")));
     two_files(&mut state);
     send(&mut state);
-    assert!(messages(&mut state).is_empty());
-    let intents = state.take_intents();
+    let cmds = messages(&mut state);
     assert!(
-        matches!(intents.as_slice(), [Intent::Notify(text)] if *text == t!("w6-composer-thread-no-files")),
-        "{intents:?}"
+        matches!(
+            cmds.as_slice(),
+            [TimelineCmd::SendAttachment { name, thread: Some(root), .. }]
+                if name == "a.txt" && *root == EventId::from("$root")
+        ),
+        "{cmds:?}"
     );
+    assert!(other_intents(&mut state).is_empty());
 }
 
 /// The request of the first attachment sent.
