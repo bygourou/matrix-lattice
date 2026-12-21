@@ -152,6 +152,8 @@ pub enum ErrorKind {
     Auth,
     /// The server refused (`M_FORBIDDEN`).
     Forbidden,
+    /// The account is already signed in in this app (its store is open in another core).
+    AccountOpen,
     /// Room, event, user or media not found.
     NotFound,
     /// Rate limited; retry after this many milliseconds if the server said so.

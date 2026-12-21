@@ -253,6 +253,7 @@ fn error_text(kind: &ErrorKind, form: Form) -> String {
         (ErrorKind::Auth, Form::Login) => t!("auth-error-credentials"),
         (ErrorKind::Network, _) => t!("auth-error-network"),
         (ErrorKind::RateLimited { .. }, _) => t!("auth-error-rate-limit"),
+        (ErrorKind::AccountOpen, _) => t!("auth-error-account-open"),
         (ErrorKind::Other(message), _) if message.as_str() == QR_LOGIN_UNSUPPORTED => {
             t!("w11-auth-qr-unsupported")
         }
@@ -1094,6 +1095,14 @@ mod tests {
         assert_eq!(
             error_text(&ErrorKind::Auth, Form::Login),
             t!("auth-error-credentials")
+        );
+    }
+
+    #[test]
+    fn an_account_already_signed_in_says_so() {
+        assert_eq!(
+            error_text(&ErrorKind::AccountOpen, Form::Login),
+            "This account is already signed in."
         );
     }
 }
