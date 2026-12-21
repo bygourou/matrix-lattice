@@ -298,7 +298,7 @@ impl App {
             self.thread_view()
         } else {
             self.right_panel
-                .view(screens::room_list::any_unread(self.room_list.rooms()))
+                .view(self.room_list.any_unread())
                 .map(Message::RightPanel)
         }
     }
@@ -361,7 +361,7 @@ impl App {
             Screen::Verification => self.verification.view().map(Message::Verification),
             Screen::RightPanel => self
                 .right_panel
-                .view(screens::room_list::any_unread(self.room_list.rooms()))
+                .view(self.room_list.any_unread())
                 .map(Message::RightPanel),
             Screen::Thread => self.thread_view(),
             Screen::Spaces => self.spaces.view().map(Message::Spaces),
