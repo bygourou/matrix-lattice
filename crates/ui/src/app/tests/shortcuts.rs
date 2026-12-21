@@ -754,6 +754,16 @@ fn tab_press(modifiers: keyboard::Modifiers) -> iced::Event {
 }
 
 #[test]
+fn base_shortcuts_stop_while_an_overlay_owns_the_keys() {
+    let mut app = App::new(None);
+    assert!(app.base_shortcuts_active());
+    app.overlay = Some(Overlay::UserSettings);
+    assert!(!app.base_shortcuts_active());
+    app.overlay = None;
+    assert!(app.base_shortcuts_active());
+}
+
+#[test]
 fn tab_moves_focus_unless_a_widget_captured_it() {
     let window = iced::window::Id::unique();
     assert!(matches!(

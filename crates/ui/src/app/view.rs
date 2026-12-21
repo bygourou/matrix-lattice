@@ -1,5 +1,14 @@
 use super::*;
 
+/// A filling widget for an unused slot of the shell's root stack. Fill, not a void element:
+/// `Stack::push` skips void children, which would shift the slots after it.
+fn unfilled<'a, M: 'a>() -> Element<'a, M> {
+    iced::widget::Space::new()
+        .width(iced::Length::Fill)
+        .height(iced::Length::Fill)
+        .into()
+}
+
 impl App {
     /// The shell with its panes, and the open dialog over it.
     pub(super) fn shell_view(&self) -> Element<'_, Message> {
@@ -58,48 +67,55 @@ impl App {
             right_panel: self.shell.right_panel_shown().then(|| self.right_side()),
         };
         let base = self.shell.view(panes);
+        // One root stack with fixed slots: a slot never disappears, so the base keeps its
+        // widget tree (and the timeline its scroll offset) when a background, PiP card,
+        // dialog or overlay opens or closes. Fill Space placeholders keep every slot: a void
+        // child would be skipped by `Stack::push` and shift the ones after it.
         // A gradient of the Themes mod is painted behind the shell.
-        let base = match self.extras.theme_background::<Message>() {
-            Some(background) => iced::widget::stack(vec![background, base]).into(),
-            None => base,
+        let background: Element<'_, Message> = match self.extras.theme_background::<Message>() {
+            Some(background) => background,
+            None => unfilled(),
         };
         // The picture-in-picture card of a joined call whose room is not open: over the shell, in its
         // bottom-right corner. The full-window overlays below still cover it.
-        let base = match self.pip_screen() {
+        let pip: Element<'_, Message> = match self.pip_screen() {
             Some((room, screen)) => {
                 let name = self.room_name(room);
                 let card = screens::call::pip::pip(screen, &name)
                     .map(|m| Message::CallView(room.clone(), m));
-                let corner = iced::widget::container(card)
+                iced::widget::container(card)
                     .width(iced::Length::Fill)
                     .height(iced::Length::Fill)
                     .align_x(iced::alignment::Horizontal::Right)
                     .align_y(iced::alignment::Vertical::Bottom)
-                    .padding(theme::active().space.x4);
-                iced::widget::stack(vec![base, corner.into()]).into()
+                    .padding(theme::active().space.x4)
+                    .into()
             }
-            None => base,
+            None => unfilled(),
         };
         // The space's leave confirmation: over the whole window, not in the 68 px rail.
-        let base = match self.spaces.leave_dialog() {
-            Some(dialog) => modal::modal(
-                base,
+        let leave: Element<'_, Message> = match self.spaces.leave_dialog() {
+            Some(dialog) => modal::layer(
                 dialog,
                 Some(Message::Spaces(screens::spaces::Message::CancelLeave)),
             ),
-            None => base,
+            None => unfilled(),
         };
-        match self.overlay {
-            None => base,
+        let overlay: Element<'_, Message> = match self.overlay {
+            None => unfilled(),
             // Full-window: the lightbox covers the shell (it draws its own background).
             Some(Overlay::Lightbox) => match &self.lightbox {
-                Some(lightbox) => lightbox.view().map(Message::Lightbox),
-                None => base,
+                Some(lightbox) => {
+                    crate::widgets::input_shield::shield(lightbox.view().map(Message::Lightbox))
+                }
+                None => unfilled(),
             },
             // Full-window too: the video view draws its own scrim.
             Some(Overlay::Video) => match &self.video {
-                Some(video) => video.view().map(Message::Video),
-                None => base,
+                Some(video) => {
+                    crate::widgets::input_shield::shield(video.view().map(Message::Video))
+                }
+                None => unfilled(),
             },
             // The close X is off while the dialog works: its own button is then the way out.
             Some(Overlay::CreateRoom) => {
@@ -108,7 +124,7 @@ impl App {
                     .dialogs
                     .create_room
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::CreateRoom(m)));
-                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+                modal::layer(dialog, (!busy).then_some(Message::CloseOverlay))
             }
             Some(Overlay::StartDm) => {
                 let busy = self.dialogs.start_dm.busy();
@@ -116,7 +132,7 @@ impl App {
                     .dialogs
                     .start_dm
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::StartDm(m)));
-                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+                modal::layer(dialog, (!busy).then_some(Message::CloseOverlay))
             }
             Some(Overlay::ExploreRooms) => {
                 let busy = self.dialogs.explore_rooms.busy();
@@ -124,7 +140,7 @@ impl App {
                     .dialogs
                     .explore_rooms
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::ExploreRooms(m)));
-                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+                modal::layer(dialog, (!busy).then_some(Message::CloseOverlay))
             }
             Some(Overlay::RoomPreview) => {
                 let busy = self.dialogs.room_preview.busy();
@@ -132,27 +148,27 @@ impl App {
                     .dialogs
                     .room_preview
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::RoomPreview(m)));
-                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+                modal::layer(dialog, (!busy).then_some(Message::CloseOverlay))
             }
             Some(Overlay::ShareRoom) => {
                 let dialog = self
                     .dialogs
                     .share_room
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::ShareRoom(m)));
-                modal::modal(base, dialog, Some(Message::CloseOverlay))
+                modal::layer(dialog, Some(Message::CloseOverlay))
             }
             Some(Overlay::Schedule) => {
                 let dialog = self
                     .dialogs
                     .schedule
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::Schedule(m)));
-                modal::modal(base, dialog, Some(Message::CloseOverlay))
+                modal::layer(dialog, Some(Message::CloseOverlay))
             }
             Some(Overlay::ScheduledList) => {
                 let dialog = self.dialogs.scheduled_list.dialog(&self.scheduled, |m| {
                     Message::Dialogs(screens::dialogs::Message::ScheduledList(m))
                 });
-                modal::modal(base, dialog, Some(Message::CloseOverlay))
+                modal::layer(dialog, Some(Message::CloseOverlay))
             }
             Some(Overlay::ExportChat) => {
                 // Refused while the export runs: the scrim and the close button do nothing then.
@@ -161,35 +177,35 @@ impl App {
                     .dialogs
                     .export_chat
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::ExportChat(m)));
-                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+                modal::layer(dialog, (!busy).then_some(Message::CloseOverlay))
             }
             Some(Overlay::Rageshake) => {
                 let dialog = self
                     .dialogs
                     .rageshake
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::Rageshake(m)));
-                modal::modal(base, dialog, Some(Message::CloseOverlay))
+                modal::layer(dialog, Some(Message::CloseOverlay))
             }
             Some(Overlay::Devtools) => {
                 let dialog = self
                     .dialogs
                     .devtools
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::Devtools(m)));
-                modal::modal(base, dialog, Some(Message::CloseOverlay))
+                modal::layer(dialog, Some(Message::CloseOverlay))
             }
             Some(Overlay::Feedback) => {
                 let dialog = self
                     .dialogs
                     .feedback
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::Feedback(m)));
-                modal::modal(base, dialog, Some(Message::CloseOverlay))
+                modal::layer(dialog, Some(Message::CloseOverlay))
             }
             Some(Overlay::InviteUnknown) => {
                 let dialog = self
                     .dialogs
                     .invite_unknown
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::InviteUnknown(m)));
-                modal::modal(base, dialog, Some(Message::CloseOverlay))
+                modal::layer(dialog, Some(Message::CloseOverlay))
             }
             Some(Overlay::SignOut) => {
                 let busy = self.dialogs.sign_out.busy();
@@ -198,7 +214,7 @@ impl App {
                     .sign_out
                     .dialog(|m| Message::Dialogs(screens::dialogs::Message::SignOut(m)));
                 // Refused while signing out: the scrim and the close button do nothing then.
-                modal::modal(base, dialog, (!busy).then_some(Message::CloseOverlay))
+                modal::layer(dialog, (!busy).then_some(Message::CloseOverlay))
             }
             Some(overlay) => {
                 let (title, body): (String, Element<'_, Message>) = match overlay {
@@ -267,9 +283,13 @@ impl App {
                     }
                     _ => {}
                 }
-                modal::modal(base, dialog, Some(Message::CloseOverlay))
+                modal::layer(dialog, Some(Message::CloseOverlay))
             }
-        }
+        };
+        iced::widget::stack([background, base, pip, leave, overlay])
+            .width(iced::Length::Fill)
+            .height(iced::Length::Fill)
+            .into()
     }
 
     /// The right pane: the open thread in place of the right panel while a thread is open.
@@ -367,6 +387,15 @@ impl App {
         }
     }
 
+    /// Whether the shell base's keyboard shortcuts and focus moves are live: no overlay,
+    /// help dialog or modal leave confirmation owns the keys. Escape keeps its own subscription
+    /// so an overlay still closes.
+    pub(super) fn base_shortcuts_active(&self) -> bool {
+        self.overlay.is_none()
+            && !self.message_dialogs.help_is_open()
+            && self.spaces.leave_dialog().is_none()
+    }
+
     /// Host events and window events, then core events and core shutdown when there is a core.
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
@@ -411,11 +440,12 @@ impl App {
             // The GIF picker is a popover of the composer, not an overlay: its frame clock runs
             // whatever the overlay.
             subs.push(self.extras.subscription().map(Message::Extras));
-            // The global shortcuts stop while an overlay or the help dialog owns the keys.
-            if self.overlay.is_none() && !self.message_dialogs.help_is_open() {
+            // The base shortcuts and focus moves stop while an overlay, the help dialog or a
+            // modal leave confirmation owns the keys.
+            if self.base_shortcuts_active() {
                 subs.push(iced::event::listen_with(global_shortcut));
+                subs.push(iced::event::listen_with(focus_shortcut));
             }
-            subs.push(iced::event::listen_with(focus_shortcut));
             subs.push(iced::event::listen_with(user_activity));
             subs.push(iced::time::every(PRESENCE_TICK).map(|_| Message::PresenceTick));
             // The position beacons run only while the user shares a live location.
