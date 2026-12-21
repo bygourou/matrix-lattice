@@ -331,7 +331,10 @@ async fn backfill_stops_when_cancelled() {
 async fn run_ends_when_the_backend_is_replaced() {
     let server = MatrixMockServer::new().await;
     let client = alice(&server).await;
-    let (_tx, synced_rx) = watch::channel(true);
+    let (_tx, synced_rx) = watch::channel(super::super::Synced {
+        answered: true,
+        generation: 1,
+    });
     let (gone_tx, gone_rx) = watch::channel(false);
     let task = tokio::spawn(run(client, synced_rx, async move {
         let mut rx = gone_rx;

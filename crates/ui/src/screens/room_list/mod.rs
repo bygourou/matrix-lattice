@@ -405,6 +405,13 @@ impl State {
         }
     }
 
+    /// Clears every per-account field of the screen: the list (loaded again from the new
+    /// account), the query, the selection, the unread-thread marks and the open menus or
+    /// dialogs. The app calls it when the shown account changes.
+    pub fn reset_for_account(&mut self) {
+        *self = Self::default();
+    }
+
     /// Queues the commands that start the list (its first query) and clears the selection and
     /// the load-more mark. The app calls it when the shell is entered, again for each session.
     pub fn init(&mut self) {
@@ -678,6 +685,12 @@ impl State {
     #[cfg(test)]
     pub fn private_receipts(&self) -> bool {
         self.private_receipts
+    }
+
+    /// The query the list shows.
+    #[cfg(test)]
+    pub fn query(&self) -> &RoomListQuery {
+        &self.query
     }
 
     /// The selected room, `None` when nothing is selected. The app opens it in the room view.

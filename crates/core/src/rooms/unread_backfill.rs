@@ -59,7 +59,7 @@ type Attempted = Arc<Mutex<HashSet<(OwnedRoomId, OwnedEventId)>>>;
 /// room-info update says its unread state may have changed. Ends when `gone`
 /// resolves (the sync backend was replaced, i.e. logout or a client change;
 /// `stop` also aborts this task outright).
-pub(super) async fn run<F>(client: Client, mut synced: watch::Receiver<bool>, gone: F)
+pub(super) async fn run<F>(client: Client, mut synced: watch::Receiver<super::Synced>, gone: F)
 where
     F: Future<Output = ()> + Send + 'static,
 {
@@ -72,7 +72,7 @@ where
 
     // Until the first sync response there is no receipt or slice to judge.
     loop {
-        if *synced.borrow_and_update() {
+        if synced.borrow_and_update().answered {
             break;
         }
         tokio::select! {
@@ -97,7 +97,7 @@ where
     backfill_pass(&client, &attempted, &stop).await;
 
     loop {
-        if stop.is_stopped() || !*synced.borrow() {
+        if stop.is_stopped() || !synced.borrow().answered {
             break;
         }
         tokio::select! {

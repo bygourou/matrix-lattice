@@ -452,6 +452,15 @@ impl State {
         *self = Self::default();
     }
 
+    /// Sends the scope the screen shows to the core, unconditionally: called when a session
+    /// starts, so a core that kept another scope from an earlier activation comes back to the
+    /// one the screen reset to.
+    pub fn init(&mut self) {
+        self.outbox.push(Command::Rooms(RoomsCmd::SetSpaceScope {
+            scope: self.scope.clone(),
+        }));
+    }
+
     /// The scope the core shows.
     pub fn scope(&self) -> &SpaceScope {
         &self.scope

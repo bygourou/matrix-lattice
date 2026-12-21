@@ -16,17 +16,21 @@ impl Hash for CoreSource {
     }
 }
 
-/// The core of an account as the input of its room list subscription. Its identity is the account.
+/// The core of an account as the input of its room list subscription. Its identity is the
+/// account and its session generation: a login, restore or logout rebuilds the stream for the
+/// new client instead of keeping the producer of the old session.
 #[derive(Clone)]
 pub(super) struct RoomListSource {
     pub(super) key: AccountKey,
     pub(super) core: CoreHandle,
+    pub(super) session_generation: u64,
 }
 
 impl Hash for RoomListSource {
     fn hash<H: Hasher>(&self, state: &mut H) {
         "lattice-room-list".hash(state);
         self.key.hash(state);
+        self.session_generation.hash(state);
     }
 }
 

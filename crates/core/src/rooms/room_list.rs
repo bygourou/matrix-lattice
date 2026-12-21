@@ -55,14 +55,14 @@ pub(super) fn subscribe(sub: ListSubscription, state: &RoomsState, ctx: &CoreCtx
 
 /// The room list producer: waits for a logged-in client, then pushes the room list
 /// built by [`RoomFeed`] over that client into `sink`, until the sink closes, the
-/// client changes (logout, login, restore: a new subscription then spawns a new
-/// producer, as the old backend replacement did) or a query stream ends. Which sync
+/// client changes (logout, login, restore: the UI re-subscribes the slot for its new
+/// session generation and a new producer starts) or a query stream ends. Which sync
 /// backend feeds the client, and when its first response lands (`synced`, source of
 /// `RoomListLoaded`), is the lifecycle's business, not the producer's.
 async fn produce(
     mut sink: ListSink<RoomSummary>,
     mut clients_rx: watch::Receiver<Option<Client>>,
-    mut synced_rx: watch::Receiver<bool>,
+    mut synced_rx: watch::Receiver<super::Synced>,
     mut query_rx: watch::Receiver<RoomListQuery>,
     mut scope_rx: watch::Receiver<SpaceScope>,
     more_rooms: Arc<Notify>,
@@ -116,9 +116,11 @@ async fn produce(
     let mut sent: Vec<RoomSummary> = Vec::new();
     let mut sort = query_rx.borrow().sort;
     // Already answered by the time priming finished: loaded without waiting for a
-    // change that may never come. A later reset of the flag re-arms the event below.
-    let mut loaded_done = *synced_rx.borrow_and_update();
-    if loaded_done {
+    // change that may never come. The generation tells a later reset from this one even
+    // when the flag went false and true again between two polls.
+    let mut synced = *synced_rx.borrow_and_update();
+    let mut loaded_generation = synced.answered.then_some(synced.generation);
+    if synced.answered {
         ctx.emit(Event::Rooms(RoomsEvt::RoomListLoaded));
     }
     loop {
@@ -240,12 +242,12 @@ async fn produce(
                 if changed.is_err() {
                     return;
                 }
-                let answered = *synced_rx.borrow_and_update();
-                if answered && !loaded_done {
-                    loaded_done = true;
+                synced = *synced_rx.borrow_and_update();
+                if !synced.answered {
+                    loaded_generation = None;
+                } else if loaded_generation != Some(synced.generation) {
+                    loaded_generation = Some(synced.generation);
                     ctx.emit(Event::Rooms(RoomsEvt::RoomListLoaded));
-                } else if !answered {
-                    loaded_done = false;
                 }
             }
             () = sink.closed() => return,

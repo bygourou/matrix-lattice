@@ -134,6 +134,126 @@ fn switch_clears_view_and_restores_target() {
     assert_eq!(app.own_user(), Some(&UserId::from("@bob:example.org")));
 }
 
+/// A space for the switcher's reset test.
+fn test_space(id: &str) -> lattice_core::api::rooms::SpaceSummary {
+    lattice_core::api::rooms::SpaceSummary {
+        id: RoomId::from(id),
+        name: "Test Space".to_owned(),
+        avatar: None,
+        topic: None,
+        parents: Vec::new(),
+        children_count: 0,
+        unread_count: 0,
+        highlight_count: 0,
+        order: None,
+        invited: false,
+    }
+}
+
+/// Switching accounts clears every per-account state of the room list, the spaces and the open
+/// room, not only the rooms; and the room list subscription is rebuilt for the new session.
+#[test]
+fn switch_resets_room_list_query_threads_spaces_and_open_room() {
+    use lattice_core::api::rooms::{RoomListFilter, SpaceScope, ThreadLevel, UnreadThreadRoom};
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    fn hash_of(source: &subscriptions::RoomListSource) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        source.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    let (mut app, mut endpoint_a, mut endpoint_b, _key_a, key_b) = two_accounts(Host::default());
+    let _ = app.update(room_list_diff(ListDiff::Reset(vec![room_summary(
+        "!a:x",
+        Membership::Joined,
+    )])));
+    let _ = app.update(Message::RoomListDiff(
+        key_b,
+        ListDiff::Reset(vec![room_summary("!b:x", Membership::Joined)]),
+    ));
+    app.screen = Screen::Shell;
+    let _ = app.update(Message::RoomList(screens::room_list::Message::Filter(
+        RoomListFilter::Unread,
+    )));
+    assert_eq!(app.room_list.query().filter, RoomListFilter::Unread);
+    let _ = app.update(Message::UnreadThreadsDiff(ListDiff::Reset(vec![
+        UnreadThreadRoom {
+            room: RoomId::from("!a:x"),
+            name: "Design".to_owned(),
+            avatar: None,
+            level: ThreadLevel::Activity,
+            unread_threads: 1,
+        },
+    ])));
+    assert!(app.room_list.has_unread_threads(&RoomId::from("!a:x")));
+    let _ = app.update(Message::SpacesDiff(ListDiff::Reset(vec![test_space(
+        "!space:x",
+    )])));
+    let _ = app.update(Message::Spaces(screens::spaces::Message::SelectSpace(
+        RoomId::from("!space:x"),
+    )));
+    assert_eq!(
+        app.spaces.scope(),
+        &SpaceScope::Space(RoomId::from("!space:x"))
+    );
+    let _ = app.open_room(&RoomId::from("!a:x"));
+    let _ = app.flush();
+    assert_eq!(app.room.current(), Some(&RoomId::from("!a:x")));
+    let _ = sent(&mut endpoint_a);
+    let _ = sent(&mut endpoint_b);
+    let before_b = app.accounts.slots[&key_b].session_generation;
+
+    let _ = app.update(Message::SwitchAccount(key_b));
+
+    assert_eq!(app.accounts.active, Some(key_b));
+    assert_eq!(listed(&app), vec!["!b:x".to_owned()]);
+    assert_eq!(
+        app.room_list.query(),
+        &lattice_core::api::rooms::RoomListQuery::default()
+    );
+    assert!(!app.room_list.has_unread_threads(&RoomId::from("!a:x")));
+    assert!(matches!(
+        app.spaces.scope(),
+        SpaceScope::Home {
+            show_all_rooms: false
+        }
+    ));
+    assert_eq!(
+        app.room.current(),
+        None,
+        "the open room of the old account closes"
+    );
+    assert_eq!(app.screen, Screen::Auth, "the target is restored first");
+    let request = restore_request(&mut endpoint_b);
+    let _ = app.update(Message::Core(
+        key_b,
+        Event::Session(SessionEvt::Restored {
+            request,
+            account: bob(),
+        }),
+    ));
+    assert_eq!(app.accounts.slots[&key_b].session_generation, before_b + 1);
+    let commands = sent(&mut endpoint_b);
+    assert!(
+        commands
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Rooms(RoomsCmd::SetSpaceScope { scope }) if *scope == SpaceScope::Home { show_all_rooms: false })),
+        "the new account's core gets the reset home scope: {commands:?}"
+    );
+    let source = |generation| subscriptions::RoomListSource {
+        key: key_b,
+        core: app.accounts.slots[&key_b].core.clone().expect("core"),
+        session_generation: generation,
+    };
+    assert_ne!(
+        hash_of(&source(1)),
+        hash_of(&source(2)),
+        "a new session generation rebuilds the room list subscription"
+    );
+}
+
 #[test]
 fn background_notification_shown_with_label_even_when_focused() {
     let (host, seen) = host_with_notifications();
