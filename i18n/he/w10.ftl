@@ -3,6 +3,7 @@ w10-settings-room-list = רשימת חדרים
 w10-section-people = אנשים
 w10-section-rooms = חדרים
 w10-saved-remove = הסר
+w10-gif-search-button = חפש
 w10-gif-key-save = שמירה
 w10-gif-key-cancel = ביטול
 w10-status-online = מקוון

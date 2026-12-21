@@ -4,6 +4,7 @@ w10-settings-room-list = Oda listesi
 w10-section-people = Kişiler
 w10-section-rooms = Odalar
 w10-saved-remove = Kaldır
+w10-gif-search-button = Ara
 w10-gif-key-save = Kaydet
 w10-gif-key-cancel = İptal
 w10-status-online = Çevrimiçi

@@ -3,6 +3,7 @@ w10-settings-room-list = Ĉambrolisto
 w10-section-people = Personoj
 w10-section-rooms = Ĉambroj
 w10-saved-remove = Forigi
+w10-gif-search-button = Serĉi
 w10-gif-key-save = Konservi
 w10-gif-key-cancel = Nuligi
 w10-status-online = Enreta

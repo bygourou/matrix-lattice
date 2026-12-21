@@ -4,6 +4,7 @@ w10-settings-room-list = Daftar ruangan
 w10-section-people = Orang
 w10-section-rooms = Ruangan
 w10-saved-remove = Hapus
+w10-gif-search-button = Cari
 w10-gif-key-save = Simpan
 w10-gif-key-cancel = Batalkan
 w10-status-online = Daring

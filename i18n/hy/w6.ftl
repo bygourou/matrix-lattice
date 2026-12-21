@@ -81,6 +81,7 @@ w6-verify-close = Փակել
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = Նրանք համապատասխանում են
 w6-verify-mismatch = Նրանք չեն համապատասխանում
+w6-verify-try-again = Կրկին փորձել
 w6-recovery-enter-title = Մուտքագրեք վերականգնման բանալին
 w6-recovery-key-placeholder = Վերականգնման բանալի
 w6-recovery-continue = Շարունակել

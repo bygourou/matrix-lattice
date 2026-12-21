@@ -70,6 +70,7 @@ w6-verify-cancel = Atšaukti
 w6-verify-close = Uždaryti
 w6-verify-match = Jie sutampa
 w6-verify-mismatch = Jie nesutampa
+w6-verify-try-again = Bandykite vėl
 w6-recovery-continue = Tęsti
 w6-recovery-copy = Kopijuoti
 w6-recovery-save = Išsaugoti

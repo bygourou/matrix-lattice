@@ -81,6 +81,7 @@ w6-verify-close = Kapat
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = Eşleşiyorlar
 w6-verify-mismatch = Eşleşmiyorlar
+w6-verify-try-again = Yeniden deneyin
 w6-recovery-enter-title = Kurtarma anahtarını girin
 w6-recovery-key-placeholder = Kurtarma anahtarı
 w6-recovery-continue = Devam Et

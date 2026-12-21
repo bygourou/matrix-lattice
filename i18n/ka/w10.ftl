@@ -4,6 +4,7 @@ w10-settings-room-list = ოთახის სია
 w10-section-people = ხალხი
 w10-section-rooms = ოთახები
 w10-saved-remove = წაშლა
+w10-gif-search-button = ძიება
 w10-gif-key-save = შენახვა
 w10-gif-key-cancel = გაუქმება
 w10-status-online = ონლაინ

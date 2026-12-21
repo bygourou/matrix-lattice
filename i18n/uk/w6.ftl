@@ -81,6 +81,7 @@ w6-verify-close = Закрити
 w6-verify-from-device = { $user }({ $device })
 w6-verify-match = Вони збігаються
 w6-verify-mismatch = Вони не збігаються
+w6-verify-try-again = Спробувати ще раз
 w6-recovery-enter-title = Введіть ключ відновлення
 w6-recovery-key-placeholder = Ключ відновлення
 w6-recovery-continue = Продовжити

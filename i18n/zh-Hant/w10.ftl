@@ -4,6 +4,7 @@ w10-settings-room-list = 聊天室清單
 w10-section-people = 聯絡人
 w10-section-rooms = 聊天室
 w10-saved-remove = 移除
+w10-gif-search-button = 搜尋
 w10-gif-key-save = 儲存
 w10-gif-key-cancel = 取消
 w10-status-online = 線上

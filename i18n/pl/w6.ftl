@@ -81,6 +81,7 @@ w6-verify-close = Zamknij
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = Pasują do siebie
 w6-verify-mismatch = Nie pasują do siebie
+w6-verify-try-again = Spróbuj ponownie
 w6-recovery-enter-title = Wprowadź klucz przywracania
 w6-recovery-key-placeholder = Klucz przywracania
 w6-recovery-continue = Kontynuuj

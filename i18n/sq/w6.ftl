@@ -76,6 +76,7 @@ w6-verify-cancel = Anuloje
 w6-verify-close = Mbylle
 w6-verify-match = Përputhen
 w6-verify-mismatch = S’përputhen
+w6-verify-try-again = Riprovoni
 w6-recovery-continue = Vazhdo
 w6-recovery-copy = Kopjoje
 w6-recovery-save = Ruaje

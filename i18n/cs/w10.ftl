@@ -5,6 +5,7 @@ w10-settings-room-list = Seznam místností
 w10-section-people = Lidé
 w10-section-rooms = Místnosti
 w10-saved-remove = Smazat
+w10-gif-search-button = Hledání
 w10-gif-key-save = Uložit
 w10-gif-key-cancel = Storno
 w10-status-online = Online

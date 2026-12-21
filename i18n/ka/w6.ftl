@@ -73,6 +73,7 @@ w6-verify-close = დახურვა
 w6-verify-from-device = { $user }({ $device } )
 w6-verify-match = ისინი ემთხვევა
 w6-verify-mismatch = ისინი არ ემთხვევა
+w6-verify-try-again = სცადეთ კიდევ ერთხელ
 w6-recovery-continue = განაგრძეთ
 w6-recovery-copy = კოპირება
 w6-recovery-save = შენახვა

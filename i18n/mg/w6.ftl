@@ -77,6 +77,7 @@ w6-verify-close = Akatona
 w6-verify-from-device = { $user }({ $device } )
 w6-verify-match = Mifanaraka izy ireo
 w6-verify-mismatch = Tsy mifanentana izy ireo
+w6-verify-try-again = Andramo indray
 w6-recovery-continue = Tohizo
 w6-recovery-copy = Kopia
 w6-recovery-save = Hitahiry

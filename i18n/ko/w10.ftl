@@ -5,6 +5,7 @@ w10-settings-room-list = 채팅방 목록
 w10-section-people = 사람들
 w10-section-rooms = 방
 w10-saved-remove = 제거
+w10-gif-search-button = 찾기
 w10-gif-key-save = 저장
 w10-gif-key-cancel = 취소
 w10-status-online = 접속 중

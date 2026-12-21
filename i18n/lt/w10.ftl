@@ -3,6 +3,7 @@ w10-settings-room-list = Kambarių sąrašas
 w10-section-people = Žmonės
 w10-section-rooms = Kambariai
 w10-saved-remove = Pašalinti
+w10-gif-search-button = Ieškoti
 w10-gif-key-save = Išsaugoti
 w10-gif-key-cancel = Atšaukti
 w10-status-online = Prisijungęs

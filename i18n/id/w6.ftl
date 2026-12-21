@@ -83,6 +83,7 @@ w6-verify-close = Tutup
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = Mereka cocok
 w6-verify-mismatch = Mereka tidak cocok
+w6-verify-try-again = Coba lagi
 w6-recovery-enter-title = Masukkan kunci pemulihan
 w6-recovery-key-placeholder = Kunci pemulihan
 w6-recovery-continue = Lanjut

@@ -7,6 +7,7 @@ w10-section-people = 人员
 w10-section-rooms = 房间
 w10-section-invites = 邀请
 w10-saved-remove = 移除
+w10-gif-search-button = 搜索
 w10-gif-key-save = 保存
 w10-gif-key-cancel = 取消
 w10-status-online = 在线

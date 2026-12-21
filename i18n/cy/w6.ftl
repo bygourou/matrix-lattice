@@ -77,6 +77,7 @@ w6-verify-cancel = Canslo
 w6-verify-close = Cau
 w6-verify-match = Maen nhw'n cyfateb
 w6-verify-mismatch = D'yn nhw ddim yn cyfateb
+w6-verify-try-again = Ceisiwch eto
 w6-recovery-enter-title = Rhowch allwedd adfer
 w6-recovery-key-placeholder = Allwedd adfer
 w6-recovery-continue = Parhau

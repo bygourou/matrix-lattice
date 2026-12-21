@@ -4,6 +4,7 @@ w10-settings-room-list = Kamerslijst
 w10-section-people = Personen
 w10-section-rooms = Kamers
 w10-saved-remove = Verwijderen
+w10-gif-search-button = Zoeken
 w10-gif-key-save = Opslaan
 w10-gif-key-cancel = Annuleer
 w10-status-away = Afwezig

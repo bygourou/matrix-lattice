@@ -73,6 +73,7 @@ w6-verify-cancel = Cancelar
 w6-verify-close = Pechar
 w6-verify-match = Concordan
 w6-verify-mismatch = Non concordan
+w6-verify-try-again = Intentar outra vez
 w6-recovery-continue = Continuar
 w6-recovery-copy = Copiar
 w6-recovery-save = Gardar

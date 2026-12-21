@@ -7,6 +7,7 @@ w10-section-people = Люди
 w10-section-rooms = Кімнати
 w10-section-invites = Запрошення
 w10-saved-remove = Прибрати
+w10-gif-search-button = Пошук
 w10-gif-key-save = Зберегти
 w10-gif-key-cancel = Скасувати
 w10-status-online = У мережі

@@ -73,6 +73,7 @@ w6-verify-cancel = Hætta við
 w6-verify-close = Loka
 w6-verify-match = Þau samsvara
 w6-verify-mismatch = Þau samsvara ekki
+w6-verify-try-again = Reyna aftur
 w6-recovery-continue = Halda áfram
 w6-recovery-copy = Afrita
 w6-recovery-save = Vista

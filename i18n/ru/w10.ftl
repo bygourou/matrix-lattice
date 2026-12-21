@@ -7,6 +7,7 @@ w10-section-people = Пользователи
 w10-section-rooms = Чаты
 w10-section-invites = Приглашения
 w10-saved-remove = Удалить
+w10-gif-search-button = Поиск
 w10-gif-key-save = Сохранить
 w10-gif-key-cancel = Отмена
 w10-status-online = Онлайн

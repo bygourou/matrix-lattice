@@ -82,6 +82,7 @@ w6-verify-close = 닫기
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = 일치합니다
 w6-verify-mismatch = 일치하지 않습니다
+w6-verify-try-again = 다시 시도
 w6-recovery-enter-title = 복구 키 확인
 w6-recovery-key-placeholder = 복구 키
 w6-recovery-continue = 계속하기

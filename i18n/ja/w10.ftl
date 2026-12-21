@@ -4,6 +4,7 @@ w10-settings-room-list = ルーム一覧
 w10-section-people = 連絡先
 w10-section-rooms = ルーム
 w10-saved-remove = 削除
+w10-gif-search-button = 検索
 w10-gif-key-save = 保存
 w10-gif-key-cancel = キャンセル
 w10-status-online = オンライン

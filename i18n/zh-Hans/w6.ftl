@@ -86,6 +86,7 @@ w6-verify-close = 关闭
 w6-verify-from-device = { $user }（{ $device }）
 w6-verify-match = 匹配
 w6-verify-mismatch = 不匹配
+w6-verify-try-again = 重试
 w6-recovery-enter-title = 输入恢复密钥
 w6-recovery-key-placeholder = 恢复密钥
 w6-recovery-continue = 继续

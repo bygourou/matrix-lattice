@@ -63,6 +63,7 @@ w6-verify-cancel = لغو
 w6-verify-close = بستن
 w6-verify-match = مطابقت دارند
 w6-verify-mismatch = مطابقت ندارند
+w6-verify-try-again = دوباره امتحان کنید
 w6-recovery-continue = ادامه
 w6-recovery-copy = رونوشت
 w6-recovery-save = ذخیره

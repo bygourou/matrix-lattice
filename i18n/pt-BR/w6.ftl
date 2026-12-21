@@ -83,6 +83,7 @@ w6-verify-close = Fechar
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = São coincidentes
 w6-verify-mismatch = Elas não são correspondentes
+w6-verify-try-again = Tente novamente
 w6-recovery-enter-title = Insira a chave de recuperação
 w6-recovery-key-placeholder = Chave de recuperação
 w6-recovery-continue = Continuar

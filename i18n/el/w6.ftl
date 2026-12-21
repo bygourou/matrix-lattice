@@ -75,6 +75,7 @@ w6-verify-cancel = Ακύρωση
 w6-verify-close = Κλείσιμο
 w6-verify-match = Ταιριάζουν
 w6-verify-mismatch = Δεν ταιριάζουν
+w6-verify-try-again = Προσπαθήστε ξανά
 w6-recovery-continue = Συνέχεια
 w6-recovery-copy = Αντιγραφή
 w6-recovery-save = Αποθήκευση

@@ -7,6 +7,7 @@ w10-section-people = Personer
 w10-section-rooms = Rum
 w10-section-invites = Inbjudningar
 w10-saved-remove = Ta bort
+w10-gif-search-button = Sök
 w10-gif-key-save = Spara
 w10-gif-key-cancel = Avbryt
 w10-status-online = Online

@@ -86,6 +86,7 @@ w6-verify-close = Stäng
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = De matchar
 w6-verify-mismatch = De matchar inte
+w6-verify-try-again = Försök igen
 w6-recovery-enter-title = Ange återställningsnyckel
 w6-recovery-key-placeholder = Återställningsnyckel
 w6-recovery-continue = Fortsätt

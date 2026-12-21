@@ -80,6 +80,7 @@ w6-verify-close = Закрыть
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = Они совпадают
 w6-verify-mismatch = Они не совпадают
+w6-verify-try-again = Попробовать ещё раз
 w6-recovery-enter-title = Введите ключ восстановления
 w6-recovery-key-placeholder = Ключ восстановления
 w6-recovery-continue = Продолжить

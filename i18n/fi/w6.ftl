@@ -79,6 +79,7 @@ w6-verify-close = Sulje
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = Ne täsmäävät
 w6-verify-mismatch = Ne eivät täsmää
+w6-verify-try-again = Yritä uudelleen
 w6-recovery-enter-title = Kirjoita palautusavain
 w6-recovery-key-placeholder = Palautusavain
 w6-recovery-continue = Jatka

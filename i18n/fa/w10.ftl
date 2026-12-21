@@ -3,6 +3,7 @@ w10-settings-room-list = لیست اتاق‌ها
 w10-section-people = افراد
 w10-section-rooms = اتاق‌ها
 w10-saved-remove = حذف کن
+w10-gif-search-button = جستجو
 w10-gif-key-save = ذخیره
 w10-gif-key-cancel = لغو
 w10-status-online = آنلاین

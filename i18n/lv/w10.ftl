@@ -4,6 +4,7 @@ w10-settings-room-list = Istabu saraksts
 w10-section-people = Cilvēki
 w10-section-rooms = Istabas
 w10-saved-remove = Dzēst
+w10-gif-search-button = Meklēt
 w10-gif-key-save = Saglabāt
 w10-gif-key-cancel = Atcelt
 w10-status-online = Tiešsaistē

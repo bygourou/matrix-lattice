@@ -3,6 +3,7 @@ w10-settings-room-list = ລາຍຊື່ຫ້ອງ
 w10-section-people = ຄົນ
 w10-section-rooms = ຫ້ອງ
 w10-saved-remove = ເອົາອອກ
+w10-gif-search-button = ຊອກຫາ
 w10-gif-key-save = ບັນທຶກ
 w10-gif-key-cancel = ຍົກເລີກ
 w10-status-online = ອອນລາຍ

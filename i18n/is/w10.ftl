@@ -3,6 +3,7 @@ w10-settings-room-list = Spjallrásalisti
 w10-section-people = Fólk
 w10-section-rooms = Spjallrásir
 w10-saved-remove = Fjarlægja
+w10-gif-search-button = Leita
 w10-gif-key-save = Vista
 w10-gif-key-cancel = Hætta við
 w10-status-online = Nettengt

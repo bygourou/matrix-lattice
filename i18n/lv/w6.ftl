@@ -77,6 +77,7 @@ w6-verify-close = Aizvērt
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = Tās sakrīt
 w6-verify-mismatch = Tās nesakrīt
+w6-verify-try-again = Mēģiniet vēlreiz
 w6-recovery-continue = Turpināt
 w6-recovery-copy = Kopēt
 w6-recovery-save = Saglabāt

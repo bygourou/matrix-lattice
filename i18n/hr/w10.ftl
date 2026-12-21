@@ -7,6 +7,7 @@ w10-section-people = Osobe
 w10-section-rooms = Sobe
 w10-section-invites = Pozivnice
 w10-saved-remove = Ukloni
+w10-gif-search-button = Pretraži
 w10-gif-key-save = Spremi
 w10-gif-key-cancel = Otkazati
 w10-status-online = Na mreži

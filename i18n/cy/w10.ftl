@@ -4,6 +4,7 @@ w10-settings-room-list = Rhestr ystafelloedd
 w10-section-people = Pobl
 w10-section-rooms = Ystafelloedd
 w10-saved-remove = Tynnu
+w10-gif-search-button = Chwilio
 w10-gif-key-save = Cadw
 w10-gif-key-cancel = Canslo
 w10-status-online = Ar-lein

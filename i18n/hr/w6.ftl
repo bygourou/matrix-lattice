@@ -86,6 +86,7 @@ w6-verify-close = Zatvori
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = Podudaraju se
 w6-verify-mismatch = Ne podudaraju se
+w6-verify-try-again = Pokušaj ponovo
 w6-recovery-enter-title = Unesi ključ za oporavak
 w6-recovery-key-placeholder = Ključ za oporavak
 w6-recovery-continue = Nastavi

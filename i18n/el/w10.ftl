@@ -4,6 +4,7 @@ w10-settings-room-list = Λίστα δωματίων
 w10-section-people = Άτομα
 w10-section-rooms = Αίθουσες
 w10-saved-remove = Αφαίρεση
+w10-gif-search-button = Αναζήτηση
 w10-gif-key-save = Αποθήκευση
 w10-gif-key-cancel = Ακύρωση
 w10-status-online = Σε σύνδεση

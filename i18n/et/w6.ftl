@@ -84,6 +84,7 @@ w6-verify-close = Sulge
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = Nad klapivad
 w6-verify-mismatch = Nad ei klapi
+w6-verify-try-again = Proovi uuesti
 w6-recovery-enter-title = Sisesta taastevõti
 w6-recovery-key-placeholder = Taastevõti
 w6-recovery-continue = Jätka

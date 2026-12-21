@@ -5,6 +5,7 @@ w10-settings-room-list = Jututubade loend
 w10-section-people = Osalejad
 w10-section-rooms = Jututoad
 w10-saved-remove = Eemalda
+w10-gif-search-button = Otsing
 w10-gif-key-save = Salvesta
 w10-gif-key-cancel = Loobu
 w10-status-online = Võrgus

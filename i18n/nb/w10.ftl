@@ -4,6 +4,7 @@ w10-settings-room-list = Romliste
 w10-section-people = Folk
 w10-section-rooms = Rom
 w10-saved-remove = Fjern
+w10-gif-search-button = Søk
 w10-gif-key-save = Lagre
 w10-gif-key-cancel = Avbryt
 w10-status-online = Tilkoblet

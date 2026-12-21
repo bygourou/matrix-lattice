@@ -68,6 +68,7 @@ w6-verify-cancel = Nuligi
 w6-verify-close = Fermi
 w6-verify-match = Ili akordas
 w6-verify-mismatch = Ili ne akordas
+w6-verify-try-again = Reprovu
 w6-recovery-continue = Daŭrigi
 w6-recovery-copy = Kopii
 w6-recovery-save = Konservi

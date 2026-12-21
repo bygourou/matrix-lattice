@@ -80,6 +80,7 @@ w6-verify-close = Bezárás
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = Egyeznek
 w6-verify-mismatch = Nem egyeznek
+w6-verify-try-again = Újrapróbálkozás
 w6-recovery-enter-title = Adja meg a helyreállítási kulcsot
 w6-recovery-key-placeholder = Helyreállítási kulcs
 w6-recovery-continue = Folytatás

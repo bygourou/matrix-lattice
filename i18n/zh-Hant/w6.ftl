@@ -77,6 +77,7 @@ w6-verify-cancel = 取消
 w6-verify-close = 關閉
 w6-verify-match = 它們相符
 w6-verify-mismatch = 它們不相符
+w6-verify-try-again = 再試一次
 w6-recovery-enter-title = 輸入復原金鑰
 w6-recovery-key-placeholder = 復原金鑰
 w6-recovery-continue = 繼續

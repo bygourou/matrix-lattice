@@ -7,6 +7,7 @@ w10-section-people = Personen
 w10-section-rooms = Chats
 w10-section-invites = Einladungen
 w10-saved-remove = Entfernen
+w10-gif-search-button = Suchen
 w10-gif-key-save = Speichern
 w10-gif-key-cancel = Abbrechen
 w10-status-online = Online

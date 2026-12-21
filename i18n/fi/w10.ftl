@@ -4,6 +4,7 @@ w10-settings-room-list = Huoneluettelo
 w10-section-people = Ihmiset
 w10-section-rooms = Huoneet
 w10-saved-remove = Poista
+w10-gif-search-button = Haku
 w10-gif-key-save = Tallenna
 w10-gif-key-cancel = Peruuta
 w10-status-online = Paikalla

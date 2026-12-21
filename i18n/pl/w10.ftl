@@ -7,6 +7,7 @@ w10-section-people = Osoby
 w10-section-rooms = Pokoje
 w10-section-invites = Zaproszenia
 w10-saved-remove = Usuń
+w10-gif-search-button = Szukaj
 w10-gif-key-save = Zapisz
 w10-gif-key-cancel = Anuluj
 w10-status-online = Dostępny

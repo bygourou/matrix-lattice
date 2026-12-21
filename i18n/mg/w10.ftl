@@ -4,6 +4,7 @@ w10-settings-room-list = Lisitry ny efitrano
 w10-section-people = Olona
 w10-section-rooms = Efitrano
 w10-saved-remove = Esorina
+w10-gif-search-button = Karohina
 w10-gif-key-save = Hitahiry
 w10-gif-key-cancel = Hanafoana
 w10-status-online = Miserasera

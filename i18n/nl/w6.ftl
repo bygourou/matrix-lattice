@@ -74,6 +74,7 @@ w6-verify-cancel = Annuleer
 w6-verify-close = Sluiten
 w6-verify-match = Ze komen overeen
 w6-verify-mismatch = Ze komen niet overeen
+w6-verify-try-again = Probeer opnieuw
 w6-recovery-continue = Doorgaan
 w6-recovery-copy = Kopiëren
 w6-recovery-save = Opslaan

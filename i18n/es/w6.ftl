@@ -76,6 +76,7 @@ w6-verify-cancel = Cancelar
 w6-verify-close = Cerrar
 w6-verify-match = Coinciden
 w6-verify-mismatch = No coinciden
+w6-verify-try-again = Intentarlo de nuevo
 w6-recovery-continue = Continuar
 w6-recovery-copy = Copiar
 w6-recovery-save = Guardar

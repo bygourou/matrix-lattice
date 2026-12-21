@@ -62,6 +62,7 @@ w6-verify-close = סגור
 w6-verify-from-device = { $device } { $user }
 w6-verify-match = הם זהים
 w6-verify-mismatch = הם לא זהים
+w6-verify-try-again = נסה שוב
 w6-recovery-continue = המשך
 w6-recovery-copy = העתק
 w6-recovery-save = שמירה

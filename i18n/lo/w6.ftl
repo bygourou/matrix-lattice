@@ -73,6 +73,7 @@ w6-verify-close = ປິດ
 w6-verify-from-device = { $user }({ $device })
 w6-verify-match = ກົງກັນ
 w6-verify-mismatch = ບໍ່ກົງກັນ
+w6-verify-try-again = ລອງໃໝ່ອີກຄັ້ງ
 w6-recovery-continue = ສືບຕໍ່
 w6-recovery-copy = ສຳເນົາ
 w6-recovery-save = ບັນທຶກ

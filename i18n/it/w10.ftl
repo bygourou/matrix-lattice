@@ -4,6 +4,7 @@ w10-settings-room-list = Elenco stanze
 w10-section-people = Persone
 w10-section-rooms = Stanze
 w10-saved-remove = Rimuovi
+w10-gif-search-button = Cerca
 w10-gif-key-save = Salva
 w10-gif-key-cancel = Annulla
 w10-status-online = Online

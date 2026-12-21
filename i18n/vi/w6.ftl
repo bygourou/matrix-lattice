@@ -76,6 +76,7 @@ w6-verify-cancel = Huỷ bỏ
 w6-verify-close = Đóng
 w6-verify-match = Chúng khớp với nhau
 w6-verify-mismatch = Chúng không khớp nhau
+w6-verify-try-again = Thử lại
 w6-recovery-continue = Tiếp tục
 w6-recovery-copy = Sao chép
 w6-recovery-save = Lưu

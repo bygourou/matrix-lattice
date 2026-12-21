@@ -83,6 +83,7 @@ w6-verify-close = Lukk
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = De samsvarer
 w6-verify-mismatch = De samsvarer ikke
+w6-verify-try-again = Prøv igjen
 w6-recovery-enter-title = Skriv inn gjenopprettingsnøkkel
 w6-recovery-key-placeholder = Gjenopprettingsnøkkel
 w6-recovery-continue = Fortsett

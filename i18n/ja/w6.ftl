@@ -77,6 +77,7 @@ w6-verify-close = 閉じる
 w6-verify-from-device = { $user }（{ $device }）
 w6-verify-match = 一致しています
 w6-verify-mismatch = 一致していません
+w6-verify-try-again = もう一度試す
 w6-recovery-continue = 続行
 w6-recovery-copy = コピー
 w6-recovery-save = 保存

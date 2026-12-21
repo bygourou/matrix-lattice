@@ -4,6 +4,7 @@ w10-settings-room-list = Lista de salas
 w10-section-people = Pessoas
 w10-section-rooms = Salas
 w10-saved-remove = Apagar
+w10-gif-search-button = Buscar
 w10-gif-key-save = Salvar
 w10-gif-key-cancel = Cancelar
 w10-status-online = Disponível

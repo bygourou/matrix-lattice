@@ -4,6 +4,7 @@ w10-settings-room-list = Danh sách phòng
 w10-section-people = Danh bạ
 w10-section-rooms = Phòng
 w10-saved-remove = Xoá
+w10-gif-search-button = Tìm kiếm
 w10-gif-key-save = Lưu
 w10-gif-key-cancel = Huỷ bỏ
 w10-status-online = Trực tuyến

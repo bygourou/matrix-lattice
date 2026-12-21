@@ -77,6 +77,7 @@ w6-verify-close = Chiudi
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = Corrispondono
 w6-verify-mismatch = Non corrispondono
+w6-verify-try-again = Riprova
 w6-recovery-continue = Continua
 w6-recovery-copy = Copia
 w6-recovery-save = Salva

@@ -4,6 +4,7 @@ w10-settings-room-list = Սենյակների ցանկ
 w10-section-people = Մարդիկ
 w10-section-rooms = Սենյակներ
 w10-saved-remove = Հեռացնել
+w10-gif-search-button = Որոնել
 w10-gif-key-save = Պահպանել
 w10-gif-key-cancel = Չեղարկել
 w10-status-online = Առցանց

@@ -7,6 +7,7 @@ w10-section-people = Emberek
 w10-section-rooms = Szobák
 w10-section-invites = Meghívások
 w10-saved-remove = Eltávolítás
+w10-gif-search-button = Keresés
 w10-gif-key-save = Mentés
 w10-gif-key-cancel = Mégse
 w10-status-online = Elérhető

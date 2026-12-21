@@ -4,6 +4,7 @@ w10-settings-room-list = Oversigt over rum
 w10-section-people = Brugere
 w10-section-rooms = Rum
 w10-saved-remove = Fjern
+w10-gif-search-button = Søg
 w10-gif-key-save = Gem
 w10-gif-key-cancel = Afbryd
 w10-status-online = Online

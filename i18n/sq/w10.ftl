@@ -4,6 +4,7 @@ w10-settings-room-list = Listë dhomash
 w10-section-people = Persona
 w10-section-rooms = Dhoma
 w10-saved-remove = Hiqe
+w10-gif-search-button = Kërkoni
 w10-gif-key-save = Ruaje
 w10-gif-key-cancel = Anuloje
 w10-status-online = Në linjë

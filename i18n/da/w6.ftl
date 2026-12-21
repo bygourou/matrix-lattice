@@ -76,6 +76,7 @@ w6-verify-close = Luk
 w6-verify-from-device = { $user } ({ $device })
 w6-verify-match = De matcher
 w6-verify-mismatch = De matcher ikke
+w6-verify-try-again = Prøv igen
 w6-recovery-continue = Fortsæt
 w6-recovery-copy = Kopiér
 w6-recovery-save = Gem
