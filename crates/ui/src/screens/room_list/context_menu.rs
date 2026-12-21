@@ -73,15 +73,28 @@ fn notification_group(room: &RoomSummary, notify: Option<NotifyMode>) -> Vec<Ite
 /// The menu of `room`, `None` when the room has no entries (see [`offers_menu`]). The developer
 /// tools entry is listed when `developer_mode` is on (the Developer mode switch). `notify` is the
 /// room's notification mode once the core answered (see [`notification_group`]).
+#[cfg(test)]
 pub(super) fn items(
     room: &RoomSummary,
+    developer_mode: bool,
+    notify: Option<NotifyMode>,
+) -> Option<Menu<Message>> {
+    items_with_threads(room, false, developer_mode, notify)
+}
+
+/// The menu of `room`, with `threads_unread` when the room has unread threads: its row
+/// shows the unread dot then, so the menu must offer "Mark as read" as well.
+pub(super) fn items_with_threads(
+    room: &RoomSummary,
+    threads_unread: bool,
     developer_mode: bool,
     notify: Option<NotifyMode>,
 ) -> Option<Menu<Message>> {
     if !offers_menu(room) {
         return None;
     }
-    let unread = room.unread_count > 0 || room.highlight_count > 0 || room.marked_unread;
+    let unread =
+        room.unread_count > 0 || room.highlight_count > 0 || room.marked_unread || threads_unread;
     let (read_label, read_action) = if unread {
         (t!("w6-room-list-menu-mark-read"), Action::SetUnread(false))
     } else {

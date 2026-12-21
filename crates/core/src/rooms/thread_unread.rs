@@ -10,11 +10,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use matrix_sdk::deserialized_responses::TimelineEvent;
+use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::ruma::push::Action;
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId};
 use matrix_sdk::sync::RoomUpdates;
 use matrix_sdk::{Client, RoomState};
+use matrix_sdk_base::RoomInfoNotableUpdateReasons;
 use serde_json::Value;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
@@ -210,6 +212,12 @@ async fn scan_room(client: &Client, board: &mut Board, id: &OwnedRoomId) {
         board.forget(id);
         return;
     };
+    // A muted room shows no unread badge, nor do its threads (as in Element's
+    // RoomNotifs/Unread rules).
+    if room.cached_user_defined_notification_mode() == Some(RoomNotificationMode::Mute) {
+        board.forget(id);
+        return;
+    }
     match scan_threads(&room).await {
         Ok(roots) => {
             let name = room
@@ -245,6 +253,10 @@ async fn produce(mut sink: ListSink<UnreadThreadRoom>, ctx: CoreCtx) {
 
     // Subscribed before the first scan, so an update that arrives meanwhile is not lost.
     let mut updates = client.subscribe_to_all_room_updates();
+    // A room whose unread counts or read receipts changed in Lattice itself (for example
+    // mark as read, or a thread read receipt recorded locally) is announced here too.
+    let mut notable = client.room_info_notable_update_receiver();
+    let mut notable_open = true;
     let mut board = Board::default();
     let mut dirty = joined_rooms(&client);
     let mut snapshot: Vec<UnreadThreadRoom> = Vec::new();
@@ -274,6 +286,17 @@ async fn produce(mut sink: ListSink<UnreadThreadRoom>, ctx: CoreCtx) {
                         Err(TryRecvError::Empty) => break,
                         Err(TryRecvError::Closed) => return,
                     }
+                }
+            }
+            update = notable.recv(), if notable_open => {
+                match update {
+                    Ok(update) => {
+                        if update.reasons != RoomInfoNotableUpdateReasons::RECENCY_STAMP {
+                            dirty.insert(update.room_id);
+                        }
+                    }
+                    Err(RecvError::Lagged(_)) => dirty.extend(joined_rooms(&client)),
+                    Err(RecvError::Closed) => notable_open = false,
                 }
             }
             _ = changes.changed() => {
@@ -463,6 +486,143 @@ mod tests {
             "a room with nothing unread is dropped"
         );
         assert!(board.levels.is_empty());
+    }
+
+    #[tokio::test]
+    async fn marking_room_read_clears_its_unread_threads() {
+        use std::time::Duration;
+
+        use matrix_sdk::config::SyncSettings;
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use tokio::sync::broadcast;
+        use wiremock::matchers::{method, path, path_regex};
+        use wiremock::{Mock, ResponseTemplate};
+
+        use crate::api::{ListKey, ListSubscription, RequestId, RoomId, list_channel};
+        use crate::ctx::CoreCtx;
+        use crate::test_util;
+
+        const ROOM_ID: &str = "!room:localhost";
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch": "s1",
+                "rooms": { "join": { ROOM_ID: {
+                    "state": { "events": [] },
+                    "timeline": {
+                        "limited": false,
+                        "prev_batch": "p",
+                        "events": [{
+                            "type": "m.room.message",
+                            "event_id": "$main:localhost",
+                            "sender": "@bob:localhost",
+                            "origin_server_ts": 1000,
+                            "content": { "msgtype": "m.text", "body": "hi" }
+                        }]
+                    },
+                    "unread_notifications": { "notification_count": 1, "highlight_count": 0 }
+                } } }
+            })))
+            .mount(server.server())
+            .await;
+        client.event_cache().subscribe().unwrap();
+        client.sync_once(SyncSettings::default()).await.unwrap();
+        // Wait for the event cache to include the synced main event (it runs behind sync).
+        let room_id = OwnedRoomId::try_from(ROOM_ID).unwrap();
+        let loaded = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(room) = client.get_room(&room_id)
+                    && let Ok((cache, _handles)) = room.event_cache().await
+                    && cache.events().await.is_ok_and(|events| !events.is_empty())
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(loaded.is_ok(), "the event cache loaded the main event");
+
+        // One unread thread whose latest reply is older than the main event.
+        Mock::given(method("GET"))
+            .and(path_regex(r"/rooms/(!|%21)room(:|%3A)localhost/threads$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "chunk": [{
+                    "event_id": "$root:localhost",
+                    "type": "m.room.message",
+                    "sender": "@bob:localhost",
+                    "origin_server_ts": 400,
+                    "room_id": ROOM_ID,
+                    "content": { "msgtype": "m.text", "body": "root" },
+                    "unsigned": { "m.relations": { "m.thread": {
+                        "count": 1,
+                        "latest_event": {
+                            "event_id": "$reply:localhost",
+                            "type": "m.room.message",
+                            "sender": "@carol:localhost",
+                            "origin_server_ts": 500,
+                            "content": { "msgtype": "m.text", "body": "reply" }
+                        }
+                    } } }
+                }]
+            })))
+            .mount(server.server())
+            .await;
+        Mock::given(method("POST"))
+            .and(path_regex(r"/rooms/.*/receipt/m\.read/.*$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(server.server())
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, mut events) = broadcast::channel(16);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), tx);
+        ctx.set_client(Some(client));
+        let (sink, mut stream) = list_channel::<UnreadThreadRoom>(16);
+        subscribe(ListSubscription::new(ListKey::UnreadThreads, sink), &ctx);
+
+        async fn wait_rows(
+            stream: &mut crate::api::ListStream<UnreadThreadRoom>,
+            done: impl Fn(&[UnreadThreadRoom]) -> bool,
+        ) -> Vec<UnreadThreadRoom> {
+            let mut rows = Vec::new();
+            loop {
+                let diff = stream
+                    .next()
+                    .await
+                    .expect("the unread threads stream ends too soon");
+                diff.apply(&mut rows).expect("the diff applies");
+                if done(&rows) {
+                    return rows;
+                }
+            }
+        }
+        let rows = tokio::time::timeout(
+            Duration::from_secs(5),
+            wait_rows(&mut stream, |rows| {
+                rows.len() == 1 && rows[0].unread_threads == 1
+            }),
+        )
+        .await
+        .expect("the unread thread arrives within 5s");
+        assert_eq!(rows[0].room, RoomId::from(ROOM_ID));
+
+        let request = RequestId::next();
+        crate::rooms::actions::set_unread(request, RoomId::from(ROOM_ID), false, false, &ctx).await;
+        let answered = test_util::await_event(&mut events, Duration::from_secs(5), |evt| {
+            matches!(evt, crate::api::Event::Rooms(crate::api::RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert!(answered.is_some(), "marking read answered");
+        let rows = tokio::time::timeout(
+            Duration::from_secs(5),
+            wait_rows(&mut stream, |rows| rows.is_empty()),
+        )
+        .await
+        .expect("marking the room read clears its unread threads within 5s");
+        assert!(rows.is_empty());
     }
 
     #[test]

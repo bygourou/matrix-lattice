@@ -143,51 +143,48 @@ async fn thread_unread(room: &Room, root: &ThreadRoot) -> bool {
     let Ok(thread) = OwnedEventId::try_from(root.event.as_str()) else {
         return false;
     };
-    let receipt = match thread_receipt(room, &thread).await {
-        Ok(receipt) => receipt,
+    let receipts = match thread_receipts(room, &thread).await {
+        Ok(receipts) => receipts,
         Err(err) => {
             tracing::warn!(error = ?err, "thread receipt lookup failed");
             return false;
         }
     };
-    let receipt = receipt.as_ref().map(|(event, ts)| (event.as_str(), *ts));
-    unread_from(
+    let receipts: Vec<(&str, Option<u64>)> = receipts
+        .iter()
+        .map(|(event, ts)| (event.as_str(), *ts))
+        .collect();
+    unread_from_receipts(
         Some(latest.as_str()),
         root.latest_timestamp_ms,
         latest_sender_is_own,
         Some(replies),
-        receipt,
+        &receipts,
     )
 }
 
-/// The own receipt of the thread `thread`: its own one, else the unthreaded one.
-async fn thread_receipt(
+/// The own receipts that apply to the thread `thread`: its threaded receipts and the
+/// room's unthreaded receipts. An unthreaded receipt reads every thread up to its
+/// position, so a newer one clears an older thread receipt; a main-threaded receipt
+/// only covers the main timeline and does not appear here.
+async fn thread_receipts(
     room: &Room,
     thread: &OwnedEventId,
-) -> matrix_sdk::Result<Option<(OwnedEventId, Option<u64>)>> {
-    match own_receipt(room, &ReceiptThread::Thread(thread.clone())).await? {
-        Some(receipt) => Ok(Some(receipt)),
-        None => own_receipt(room, &ReceiptThread::Unthreaded).await,
-    }
-}
-
-/// The newer of the own public and private read receipts in `thread`, with its timestamp.
-async fn own_receipt(
-    room: &Room,
-    thread: &ReceiptThread,
-) -> matrix_sdk::Result<Option<(OwnedEventId, Option<u64>)>> {
-    let own = room.own_user_id().to_owned();
-    let mut newest: Option<(OwnedEventId, Option<u64>)> = None;
-    for kind in [ReceiptType::Read, ReceiptType::ReadPrivate] {
-        let Some((event, receipt)) = room.load_user_receipt(kind, thread, &own).await? else {
-            continue;
-        };
-        let ts = receipt_ts(&receipt);
-        if newest.as_ref().is_none_or(|(_, old)| ts > *old) {
-            newest = Some((event, ts));
+) -> matrix_sdk::Result<Vec<(OwnedEventId, Option<u64>)>> {
+    let own = room.own_user_id();
+    let mut receipts = Vec::new();
+    for scope in [
+        ReceiptThread::Thread(thread.clone()),
+        ReceiptThread::Unthreaded,
+    ] {
+        for kind in [ReceiptType::Read, ReceiptType::ReadPrivate] {
+            let Some((event, receipt)) = room.load_user_receipt(kind, &scope, own).await? else {
+                continue;
+            };
+            receipts.push((event, receipt_ts(&receipt)));
         }
     }
-    Ok(newest)
+    Ok(receipts)
 }
 
 /// The timestamp of `receipt` in milliseconds, when it has one.
@@ -195,10 +192,9 @@ fn receipt_ts(receipt: &Receipt) -> Option<u64> {
     receipt.ts.map(|ts| u64::from(ts.0))
 }
 
-/// The unread decision for a thread root. Read when the root has no replies, the latest reply
-/// is the user's own, or the server sent no latest reply. Otherwise unread, unless the receipt
-/// is on the latest reply, or is at or after its timestamp. Without a receipt, unread. When
-/// either timestamp is missing and the IDs differ, unread.
+/// The unread decision for a thread root against one receipt, see
+/// [`unread_from_receipts`].
+#[cfg(test)]
 fn unread_from(
     latest_event: Option<&str>,
     latest_ts: Option<u64>,
@@ -206,20 +202,43 @@ fn unread_from(
     replies: Option<u32>,
     receipt: Option<(&str, Option<u64>)>,
 ) -> bool {
+    let receipts: Vec<(&str, Option<u64>)> = receipt.into_iter().collect();
+    unread_from_receipts(
+        latest_event,
+        latest_ts,
+        latest_sender_is_own,
+        replies,
+        &receipts,
+    )
+}
+
+/// The unread decision for a thread root. Read when the root has no replies, the latest reply
+/// is the user's own, or the server sent no latest reply. Otherwise it is read when any
+/// applicable receipt is on the latest reply or is at or after its timestamp; unread when
+/// none does. When a receipt's timestamp is missing and its event is not the latest, it does
+/// not make the thread read.
+fn unread_from_receipts(
+    latest_event: Option<&str>,
+    latest_ts: Option<u64>,
+    latest_sender_is_own: bool,
+    replies: Option<u32>,
+    receipts: &[(&str, Option<u64>)],
+) -> bool {
     let Some(latest) = latest_event else {
         return false;
     };
     if latest_sender_is_own || replies.unwrap_or(0) == 0 {
         return false;
     }
-    match receipt {
-        None => true,
-        Some((event, _)) if event == latest => false,
-        Some((_, ts)) => match (ts, latest_ts) {
-            (Some(ts), Some(latest_ts)) => ts < latest_ts,
-            _ => true,
-        },
-    }
+    !receipts.iter().any(|(event, ts)| {
+        if *event == latest {
+            return true;
+        }
+        match (ts, latest_ts) {
+            (Some(ts), Some(latest_ts)) => *ts >= latest_ts,
+            _ => false,
+        }
+    })
 }
 
 /// Files of one command, and the token of the next page. Unencrypted rooms are read in one server

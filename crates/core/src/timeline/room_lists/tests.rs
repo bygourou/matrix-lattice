@@ -384,6 +384,126 @@ async fn scan_threads_marks_a_root_without_receipt_unread() {
     assert_eq!(roots[0].latest_timestamp_ms, Some(2500));
 }
 
+/// Answers one `/sync` for `ROOM` with the ephemeral `m.receipt` events of `content`.
+async fn sync_receipts(h: &Harness, content: Value) {
+    Mock::given(method("GET"))
+        .and(path_regex(r"/_matrix/client/v3/sync$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "next_batch": "s-receipts",
+            "rooms": { "join": { ROOM: {
+                "ephemeral": { "events": [{ "type": "m.receipt", "content": content }] }
+            } } }
+        })))
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(h.server.server())
+        .await;
+    h.ctx
+        .client()
+        .expect("the harness logs in")
+        .sync_once(SyncSettings::default())
+        .await
+        .expect("receipt sync succeeds");
+}
+
+/// Mounts one thread of `ROOM` whose latest reply is `$last:localhost` at `ts`, by
+/// `@carol:localhost`.
+async fn mount_unread_thread(h: &Harness, ts: u64) {
+    mount_threads(
+        &h.server,
+        json!({
+            "chunk": [root(
+                "$root:localhost",
+                "@bob:localhost",
+                "hi",
+                1000,
+                Some(json!({
+                    "count": 1,
+                    "latest_event": {
+                        "event_id": "$last:localhost",
+                        "type": "m.room.message",
+                        "sender": "@carol:localhost",
+                        "origin_server_ts": ts,
+                        "content": { "msgtype": "m.text", "body": "last" },
+                    },
+                })),
+            )],
+        }),
+    )
+    .await;
+}
+
+/// A thread receipt older than the latest reply does not hide a newer unthreaded receipt:
+/// marking the room read clears the thread even after the user had read an earlier reply.
+#[tokio::test]
+async fn newer_unthreaded_receipt_clears_a_stale_thread_receipt() {
+    let h = harness().await;
+    let own = h
+        .ctx
+        .client()
+        .expect("the harness logs in")
+        .user_id()
+        .expect("logged in")
+        .to_string();
+    sync_receipts(
+        &h,
+        json!({
+            "$old:localhost": {
+                "m.read": { (own.clone()): { "ts": 1500, "thread_id": "$root:localhost" } }
+            },
+            "$main:localhost": {
+                "m.read": { (own): { "ts": 3000 } }
+            },
+        }),
+    )
+    .await;
+    mount_unread_thread(&h, 2500).await;
+    let client = h.ctx.client().expect("the harness logs in");
+    let room = client
+        .get_room(matrix_sdk::ruma::room_id!("!room:localhost"))
+        .expect("the room is synced");
+
+    let roots = scan_threads(&room).await.expect("the scan answers");
+
+    assert_eq!(roots.len(), 1);
+    assert!(
+        !roots[0].unread,
+        "the newer unthreaded receipt marks the thread read"
+    );
+}
+
+/// A main-threaded receipt only covers the main timeline and leaves thread replies unread.
+#[tokio::test]
+async fn main_receipt_does_not_clear_a_thread() {
+    let h = harness().await;
+    let own = h
+        .ctx
+        .client()
+        .expect("the harness logs in")
+        .user_id()
+        .expect("logged in")
+        .to_string();
+    sync_receipts(
+        &h,
+        json!({
+            "$main:localhost": {
+                "m.read": { (own): { "ts": 3000, "thread_id": "main" } }
+            },
+        }),
+    )
+    .await;
+    mount_unread_thread(&h, 2500).await;
+    let client = h.ctx.client().expect("the harness logs in");
+    let room = client
+        .get_room(matrix_sdk::ruma::room_id!("!room:localhost"))
+        .expect("the room is synced");
+
+    let roots = scan_threads(&room).await.expect("the scan answers");
+
+    assert_eq!(roots.len(), 1);
+    assert!(roots[0].unread, "a main receipt is not a thread receipt");
+}
+
 #[tokio::test]
 async fn list_threads_reads_latest_event_id_and_ts() {
     let mut h = harness().await;

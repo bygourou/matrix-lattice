@@ -435,6 +435,15 @@ fn context_menu_unread_room_offers_mark_as_read() {
 }
 
 #[test]
+fn context_menu_thread_only_unread_offers_mark_as_read() {
+    let room = room("!threads:x");
+    let labels =
+        labels(&context_menu::items_with_threads(&room, true, false, None).expect("a menu"));
+    assert!(labels.contains(&"Mark as read".to_owned()), "{labels:?}");
+    assert!(!labels.contains(&"Mark as unread".to_owned()), "{labels:?}");
+}
+
+#[test]
 fn favourite_toggle_queues_set_favourite() {
     let mut state = with_rooms(&["!a:x"]);
     let _task = state.update(Message::MenuAction(
@@ -871,7 +880,7 @@ fn room_list_menu_appends_extension_items_after_separator() {
     let mut expected = entry_labels(&own);
     expected.extend(["---".to_owned(), "Extra".to_owned()]);
     assert_eq!(
-        entry_labels(&menu_entries(&target, false, None, &ext, &ctx)),
+        entry_labels(&menu_entries(&target, false, false, None, &ext, &ctx)),
         expected
     );
 }
@@ -889,7 +898,7 @@ fn room_list_menu_without_extension_items_has_no_separator() {
     let own = context_menu::items(&target, false, None)
         .map(context_menu::to_app)
         .unwrap_or_default();
-    let entries = menu_entries(&target, false, None, &ext, &ctx);
+    let entries = menu_entries(&target, false, false, None, &ext, &ctx);
     assert_eq!(entry_labels(&entries), entry_labels(&own));
     assert!(!matches!(entries.last(), Some(Item::Separator)));
 }

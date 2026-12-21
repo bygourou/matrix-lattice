@@ -5,16 +5,17 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use futures_util::stream;
 use matrix_sdk::Room;
-use matrix_sdk::ruma::OwnedRoomId;
+use matrix_sdk::deserialized_responses::TimelineEvent;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use matrix_sdk::ruma::events::receipt::ReceiptThread;
+use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId};
 
 use crate::api::rooms::SpaceScope;
 use crate::api::{Event, RequestId, RoomId, RoomsEvt};
 use crate::ctx::CoreCtx;
 
 use super::spaces::{SpaceChildren, scope_filter, space_children};
-use super::{RoomsError, report};
+use super::{RoomsError, mark_room_read_locally, report};
 
 /// How many rooms `mark_all_read` marks at once.
 const MARK_ALL_CONCURRENCY: usize = 4;
@@ -126,7 +127,7 @@ async fn mark_all(scope: SpaceScope, private: bool, ctx: &CoreCtx) -> Result<(),
 /// messages or notifications but no latest event has nothing to send a receipt on: that is a
 /// failure, it is not silently left unread.
 async fn mark_one(room: &Room, public: bool) -> Result<(), RoomsError> {
-    if room.latest_event().event_id().is_none() && has_counts(room) {
+    if latest_target(room).await.is_none() && has_counts(room) {
         return Err(RoomsError::NoReceiptTarget);
     }
     match tokio::time::timeout(MARK_ONE_TIMEOUT, mark_read(room, public)).await {
@@ -173,20 +174,94 @@ fn find(room: &RoomId, ctx: &CoreCtx) -> Result<Room, RoomsError> {
     client.get_room(&id).ok_or(RoomsError::RoomNotFound)
 }
 
-/// Marks a room read: a read receipt on the latest event (public, or private when `public` is
-/// false), which the SDK also uses to clear the unread flag. Without a known latest event, only
-/// the flag is cleared.
+/// Where marking a room read sends its receipt and what the local read-receipt state
+/// records: the latest event of the room (a thread reply included, so the unthreaded
+/// receipt clears every thread server-side too), its timestamp, and the latest event of
+/// the main timeline (the only one the SDK's client-side unread count can match).
+struct ReadTarget {
+    event: OwnedEventId,
+    timestamp: Option<MilliSecondsSinceUnixEpoch>,
+    main: OwnedEventId,
+}
+
+/// The events of `room` to target when marking it read. Reads the room's event cache,
+/// which keeps every synced event including undecryptable ones the latest-event preview
+/// filters out, and falls back to the preview when the cache is empty.
+async fn latest_target(room: &Room) -> Option<ReadTarget> {
+    let mut latest: Option<(OwnedEventId, Option<MilliSecondsSinceUnixEpoch>)> = None;
+    let mut main_event = None;
+    if let Ok((cache, _handles)) = room.event_cache().await
+        && let Ok(events) = cache.events().await
+    {
+        for event in events.iter().rev() {
+            let Some(event_id) = event.event_id() else {
+                continue;
+            };
+            if latest.is_none() {
+                latest = Some((event_id.to_owned(), event.timestamp()));
+            }
+            if main_event.is_none() && !in_thread(event) {
+                main_event = Some(event_id.to_owned());
+            }
+            if latest.is_some() && main_event.is_some() {
+                break;
+            }
+        }
+    }
+    let (event, timestamp) = match latest {
+        Some((event, timestamp)) => (event, timestamp),
+        None => (room.latest_event().event_id()?, None),
+    };
+    let main = main_event.unwrap_or_else(|| event.clone());
+    Some(ReadTarget {
+        event,
+        timestamp,
+        main,
+    })
+}
+
+/// Whether `event` is a thread reply (its relation is `m.thread`).
+fn in_thread(event: &TimelineEvent) -> bool {
+    event
+        .raw()
+        .deserialize_as::<serde_json::Value>()
+        .ok()
+        .and_then(|json| {
+            json.pointer("/content/m.relates_to")
+                .and_then(|relates| relates.get("rel_type"))
+                .and_then(serde_json::Value::as_str)
+                .map(|kind| kind == "m.thread")
+        })
+        .unwrap_or(false)
+}
+
+/// Marks a room read: an unthreaded read receipt on the latest event (public, or private
+/// when `public` is false), which clears the unread flag and all notifications including
+/// the threads server-side, then the same local state so it stays clear while sync echoes
+/// or when the server does not echo receipts for the room. Without a known latest event,
+/// only the flag is cleared.
 async fn mark_read(room: &Room, public: bool) -> Result<(), RoomsError> {
     let receipt = if public {
         ReceiptType::Read
     } else {
         ReceiptType::ReadPrivate
     };
-    match room.latest_event().event_id() {
-        Some(event) => room
-            .send_single_receipt(receipt, ReceiptThread::Unthreaded, event)
-            .await
-            .map_err(RoomsError::from_sdk),
+    match latest_target(room).await {
+        Some(target) => {
+            let sent = room
+                .send_single_receipt(
+                    receipt.clone(),
+                    ReceiptThread::Unthreaded,
+                    target.event.clone(),
+                )
+                .await
+                .map_err(RoomsError::from_sdk);
+            if sent.is_ok() {
+                mark_room_read_locally(room, target.event, target.main, target.timestamp, receipt)
+                    .await;
+            }
+            sent
+        }
         None => room
             .set_unread_flag(false)
             .await
@@ -468,6 +543,122 @@ mod tests {
         .await;
         assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
         server.verify().await;
+        let requests = server
+            .server()
+            .received_requests()
+            .await
+            .unwrap_or_default();
+        let receipt = requests
+            .iter()
+            .find(|req| req.url.path().contains("/receipt/"))
+            .expect("a receipt request");
+        assert!(
+            receipt
+                .url
+                .path()
+                .ends_with("/receipt/m.read/$last:localhost")
+                || receipt
+                    .url
+                    .path()
+                    .ends_with("/receipt/m.read.private/$last:localhost"),
+            "unexpected receipt path: {}",
+            receipt.url.path()
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(&receipt.body).expect("receipt body is JSON");
+        assert!(
+            body.get("thread_id").is_none(),
+            "mark as read must send an unthreaded receipt: {body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn mark_read_clears_local_unread_and_records_the_receipt() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = server.client_builder().build().await;
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch": "s1",
+                "rooms": { "join": { ROOM: {
+                    "state": { "events": [] },
+                    "timeline": {
+                        "limited": false,
+                        "prev_batch": "p",
+                        "events": [{
+                            "type": "m.room.message",
+                            "event_id": "$last:localhost",
+                            "sender": "@bob:localhost",
+                            "origin_server_ts": 42,
+                            "content": { "msgtype": "m.text", "body": "hi" }
+                        }]
+                    },
+                    "unread_notifications": { "notification_count": 3, "highlight_count": 1 }
+                } } }
+            })))
+            .mount(server.server())
+            .await;
+        let room_id = matrix_sdk::ruma::RoomId::parse(ROOM).unwrap();
+        client.event_cache().subscribe().unwrap();
+        let mut updates = client.room_info_notable_update_receiver();
+        client.sync_once(SyncSettings::default()).await.unwrap();
+        client
+            .latest_events()
+            .await
+            .listen_to_room(&room_id)
+            .await
+            .unwrap();
+        let _ = tokio::time::timeout(TIMEOUT, async {
+            loop {
+                if client
+                    .get_room(&room_id)
+                    .is_some_and(|room| room.latest_event().event_id().is_some())
+                {
+                    return;
+                }
+                match updates.recv().await {
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        })
+        .await;
+        let (tx, mut rx) = broadcast::channel(16);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), tx);
+        ctx.set_client(Some(client));
+        server
+            .mock_send_receipt(ReceiptType::Read)
+            .ok()
+            .mock_once()
+            .mount()
+            .await;
+        let request = RequestId::next();
+
+        set_unread(request, RoomId::from(ROOM), false, false, &ctx).await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::ActionDone { request: got }) if *got == request)
+        })
+        .await;
+        assert_eq!(got, Some(Event::Rooms(RoomsEvt::ActionDone { request })));
+        let room = ctx.client().unwrap().get_room(&room_id).expect("the room");
+        assert_eq!(super::super::unread_messages(&room), 0);
+        assert_eq!(super::super::unread_mentions(&room), 0);
+        let receipt = room
+            .load_user_receipt(
+                matrix_sdk::ruma::events::receipt::ReceiptType::Read,
+                &ReceiptThread::Unthreaded,
+                room.own_user_id(),
+            )
+            .await
+            .expect("receipt lookup")
+            .expect("the own unthreaded receipt is stored");
+        assert_eq!(
+            receipt.0,
+            matrix_sdk::ruma::OwnedEventId::try_from("$last:localhost").unwrap()
+        );
+        assert_eq!(receipt.1.ts.map(|ts| u64::from(ts.0)), Some(42));
     }
 
     #[tokio::test]

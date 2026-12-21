@@ -1,5 +1,6 @@
 //! Read receipts, fully-read marker, typing (W3.5).
 
+use matrix_sdk::Room;
 use matrix_sdk::room::Receipts;
 use matrix_sdk::ruma::OwnedEventId;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
@@ -8,6 +9,7 @@ use tokio::sync::broadcast;
 
 use crate::api::{Area, ErrorKind, Event, EventId, RoomId, TimelineEvt, UserId};
 use crate::ctx::CoreCtx;
+use crate::rooms::record_own_receipt;
 
 use super::error::TimelineError;
 use super::registry::{self, Registry};
@@ -50,8 +52,11 @@ pub(super) async fn mark_read(
     }
 }
 
-/// Sends `read` and the fully-read marker on `target` in one `/read_markers` request. With
-/// `target` `None`, both go on the latest event of the live timeline.
+/// Sends the fully-read marker and the read receipt on `target`. With `target` `None`,
+/// both go on the latest event of the live timeline. The marker is unthreaded, while the
+/// read receipt uses the timeline focus's thread: the main timeline (which hides thread
+/// replies) sends a `main`-threaded receipt, so reading the main timeline does not clear
+/// the thread notifications.
 async fn send_read(
     reg: &Registry,
     ctx: &CoreCtx,
@@ -68,13 +73,39 @@ async fn send_read(
         Some(event) => Some(event),
         None => timeline.latest_event_id().await,
     };
-    let receipts = Receipts::new().fully_read_marker(event.clone());
-    let receipts = match read {
-        ReceiptType::ReadPrivate => receipts.private_read_receipt(event),
-        _ => receipts.public_read_receipt(event),
+    let Some(event) = event else {
+        timeline.send_multiple_receipts(Receipts::new()).await?;
+        return Ok(());
     };
-    timeline.send_multiple_receipts(receipts).await?;
+    timeline
+        .send_multiple_receipts(Receipts::new().fully_read_marker(event.clone()))
+        .await?;
+    let sent = timeline
+        .send_single_receipt(read.clone(), event.clone())
+        .await?;
+    if sent {
+        let sdk_room = timeline.room();
+        let timestamp = event_timestamp(sdk_room, &event).await;
+        record_own_receipt(
+            sdk_room,
+            event,
+            timestamp,
+            read,
+            matrix_sdk::ruma::events::receipt::ReceiptThread::Main,
+        )
+        .await;
+    }
     Ok(())
+}
+
+/// The timestamp of `event` in `room`'s event cache, when it is loaded.
+async fn event_timestamp(
+    room: &Room,
+    event: &matrix_sdk::ruma::OwnedEventId,
+) -> Option<matrix_sdk::ruma::MilliSecondsSinceUnixEpoch> {
+    let (cache, _handles) = room.event_cache().await.ok()?;
+    let found = cache.find_event(event).await.ok()??;
+    found.timestamp()
 }
 
 /// Handles `TimelineCmd::MarkThreadRead`. Sends a read receipt (public, or private when
@@ -105,9 +136,22 @@ pub(super) async fn mark_thread_read(
     };
     let result = async {
         let room = room_of(ctx, &room)?;
-        room.send_single_receipt(receipt, ReceiptThread::Thread(root), event)
-            .await
-            .map_err(TimelineError::from)
+        room.send_single_receipt(
+            receipt.clone(),
+            ReceiptThread::Thread(root.clone()),
+            event.clone(),
+        )
+        .await
+        .map_err(TimelineError::from)?;
+        record_own_receipt(
+            &room,
+            event.clone(),
+            event_timestamp(&room, &event).await,
+            receipt,
+            ReceiptThread::Thread(root),
+        )
+        .await;
+        Ok::<(), TimelineError>(())
     }
     .await;
     if let Err(err) = result {
@@ -291,6 +335,24 @@ mod tests {
         body
     }
 
+    /// The path and body of the one `/receipt/<kind>/<event>` request the server received.
+    async fn receipt_request(server: &MatrixMockServer) -> (String, Value) {
+        let requests = server
+            .server()
+            .received_requests()
+            .await
+            .unwrap_or_default();
+        let mut requests = requests.iter().filter(|req| {
+            let path = req.url.path();
+            path.contains("/rooms/") && path.contains("/receipt/")
+        });
+        let request = requests.next().expect("one receipt request");
+        assert!(requests.next().is_none(), "more than one receipt request");
+        let body = serde_json::from_slice::<Value>(&request.body)
+            .unwrap_or_else(|_| Value::Object(Default::default()));
+        (request.url.path().to_owned(), body)
+    }
+
     /// The error event without a request, within `TIMEOUT`.
     async fn error_without_request(rx: &mut broadcast::Receiver<Event>) -> ErrorKind {
         let got = await_event(rx, TIMEOUT, |evt| {
@@ -346,11 +408,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mark_read_sends_public_receipt_and_fully_read() {
+    async fn mark_read_sends_public_main_receipt_and_fully_read() {
         let (server, client) = logged_in_room().await;
         let (_dir, ctx, mut rx) = context(&client);
         let reg = Registry::default();
         server.mock_send_read_markers().ok().expect(1).mount().await;
+        server
+            .mock_send_receipt(ReceiptType::Read)
+            .ok()
+            .expect(1)
+            .mount()
+            .await;
 
         mark_read(
             &reg,
@@ -362,10 +430,13 @@ mod tests {
         .await;
 
         server.server().verify().await;
-        let body = read_markers_body(&server).await;
-        assert_eq!(body["m.fully_read"], "$read:localhost");
-        assert_eq!(body["m.read"], "$read:localhost");
-        assert!(body.get("m.read.private").is_none(), "{body}");
+        let markers = read_markers_body(&server).await;
+        assert_eq!(markers["m.fully_read"], "$read:localhost");
+        assert!(markers.get("m.read").is_none(), "{markers}");
+        assert!(markers.get("m.read.private").is_none(), "{markers}");
+        let (path, body) = receipt_request(&server).await;
+        assert!(path.ends_with("/receipt/m.read/$read:localhost"), "{path}");
+        assert_eq!(body["thread_id"], "main");
         assert!(
             rx.try_recv().is_err(),
             "mark_read reported an error or event"
@@ -378,6 +449,12 @@ mod tests {
         let (_dir, ctx, _rx) = context(&client);
         let reg = Registry::default();
         server.mock_send_read_markers().ok().expect(1).mount().await;
+        server
+            .mock_send_receipt(ReceiptType::ReadPrivate)
+            .ok()
+            .expect(1)
+            .mount()
+            .await;
 
         mark_read(
             &reg,
@@ -389,10 +466,16 @@ mod tests {
         .await;
 
         server.server().verify().await;
-        let body = read_markers_body(&server).await;
-        assert_eq!(body["m.fully_read"], "$read:localhost");
-        assert_eq!(body["m.read.private"], "$read:localhost");
-        assert!(body.get("m.read").is_none(), "{body}");
+        let markers = read_markers_body(&server).await;
+        assert_eq!(markers["m.fully_read"], "$read:localhost");
+        assert!(markers.get("m.read").is_none(), "{markers}");
+        assert!(markers.get("m.read.private").is_none(), "{markers}");
+        let (path, body) = receipt_request(&server).await;
+        assert!(
+            path.ends_with("/receipt/m.read.private/$read:localhost"),
+            "{path}"
+        );
+        assert_eq!(body["thread_id"], "main");
     }
 
     #[tokio::test]
@@ -441,12 +524,24 @@ mod tests {
         assert!(focused.is_some(), "focus failed");
 
         server.mock_send_read_markers().ok().expect(1).mount().await;
+        server
+            .mock_send_receipt(ReceiptType::Read)
+            .ok()
+            .expect(1)
+            .mount()
+            .await;
         mark_read(&reg, room, None, false, &ctx).await;
 
         server.server().verify().await;
-        let body = read_markers_body(&server).await;
-        assert_eq!(body["m.fully_read"], "$latest:localhost");
-        assert_eq!(body["m.read"], "$latest:localhost");
+        let markers = read_markers_body(&server).await;
+        assert_eq!(markers["m.fully_read"], "$latest:localhost");
+        assert!(markers.get("m.read").is_none(), "{markers}");
+        let (path, body) = receipt_request(&server).await;
+        assert!(
+            path.ends_with("/receipt/m.read/$latest:localhost"),
+            "{path}"
+        );
+        assert_eq!(body["thread_id"], "main");
     }
 
     #[tokio::test]
