@@ -736,7 +736,16 @@ impl State {
         let notify = self.menu_notify.as_ref().and_then(|menu| menu.mode);
         let open_entries = context_room
             .and_then(|id| self.list.items().iter().find(|room| &room.id == id))
-            .map(|room| menu_entries(room, developer_mode, notify, ext, ctx))
+            .map(|room| {
+                menu_entries(
+                    room,
+                    has_thread(&self.unread_threads, &room.id),
+                    developer_mode,
+                    notify,
+                    ext,
+                    ctx,
+                )
+            })
             .unwrap_or_default();
         let threads = &self.unread_threads;
         let rows = virtual_list::virtual_list(
@@ -860,14 +869,16 @@ impl State {
 /// the room menu extensions after a separator (none when there are no extension entries).
 fn menu_entries(
     room: &RoomSummary,
+    threads_unread: bool,
     developer_mode: bool,
     notify: Option<NotifyMode>,
     ext: &Extensions,
     ctx: &ExtCtx<'_>,
 ) -> Vec<MenuItem> {
-    let mut entries = context_menu::items(room, developer_mode, notify)
-        .map(context_menu::to_app)
-        .unwrap_or_default();
+    let mut entries =
+        context_menu::items_with_threads(room, threads_unread, developer_mode, notify)
+            .map(context_menu::to_app)
+            .unwrap_or_default();
     let extra = ext.room_menu.menu_items(
         ctx,
         &RoomTarget {
