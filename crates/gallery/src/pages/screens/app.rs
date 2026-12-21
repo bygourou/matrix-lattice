@@ -62,7 +62,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
 }
 
 /// [`build`] in a window `window` big: the side panes fit it.
-fn build_in(fixture: &str, window: iced::Size) -> Box<dyn PageView> {
+fn app_in(fixture: &str, window: iced::Size) -> AppPage {
     // Building the app writes the process-wide streamer flag (its updates sync it), so the build
     // holds the render lock too: no render of another test sees the flag mid-way.
     let _serial = crate::harness::serial();
@@ -153,11 +153,16 @@ fn build_in(fixture: &str, window: iced::Size) -> Box<dyn PageView> {
         }
         _ => {}
     }
-    Box::new(AppPage {
+    AppPage {
         app,
         // Kept alive, so that the commands of the app are queued, not refused.
         _endpoint: endpoint,
-    })
+    }
+}
+
+/// [`build`] in a window `window` big, boxed as a gallery page.
+fn build_in(fixture: &str, window: iced::Size) -> Box<dyn PageView> {
+    Box::new(app_in(fixture, window))
 }
 
 /// The page: the composed app. Its own messages are the app's messages.
@@ -243,5 +248,167 @@ mod tests {
         let out = dump("settings");
         assert!(out.contains(SETTINGS_ONLY), "{out}");
         assert!(out.contains("Deactivate account"), "{out}");
+    }
+
+    /// An image event of the fixture room, for the lightbox test.
+    fn image_item() -> lattice_core::api::timeline::TimelineItem {
+        use lattice_core::api::media::MediaRef;
+        use lattice_core::api::timeline::{
+            EventItem, EventKey, ImageInfo, MessageContent, MessageKind, TimelineContent,
+            TimelineItem, TimelineItemId, TimelineItemKind,
+        };
+        use lattice_core::api::{EventId, MxcUri, UserId};
+        TimelineItem {
+            id: TimelineItemId("image".to_owned()),
+            kind: TimelineItemKind::Event(Box::new(EventItem {
+                key: EventKey::Remote(EventId::from("$image")),
+                sender: UserId::from("@alice:lattice.test"),
+                sender_name: Some("Alice".to_owned()),
+                sender_avatar: None,
+                timestamp_ms: 1_800_000_000_000,
+                is_own: false,
+                content: TimelineContent::Message(MessageContent {
+                    mentions_room: false,
+                    body: "photo.png".to_owned(),
+                    formatted_html: None,
+                    kind: MessageKind::Image(ImageInfo {
+                        source: MediaRef {
+                            uri: MxcUri::from("mxc://example.org/photo"),
+                            source_json: "{}".to_owned(),
+                        },
+                        thumbnail: None,
+                        width: Some(640),
+                        height: Some(480),
+                        blurhash: None,
+                        mimetype: Some("image/png".to_owned()),
+                    }),
+                }),
+                reactions: Vec::new(),
+                read_by: Vec::new(),
+                send_state: None,
+                edited: false,
+                in_reply_to: None,
+                thread_root: None,
+                thread_summary: None,
+                shield: None,
+                can_edit: false,
+                can_reply: true,
+                redaction_pending: false,
+                redaction: None,
+            })),
+        }
+    }
+
+    /// The scrollable at `bounds`, and its vertical offset, in the current widget tree.
+    fn timeline_offset(
+        session: &mut harness::TestSession,
+        page: &mut AppPage,
+        bounds: iced::Rectangle,
+    ) -> f32 {
+        session
+            .nodes(page)
+            .into_iter()
+            .find(|node| node.kind == ui::drive::dump::Kind::Scrollable && node.bounds == bounds)
+            .and_then(|node| node.offset)
+            .map(|offset| offset.y)
+            .expect("the timeline scrollable is in the tree")
+    }
+
+    #[test]
+    fn opening_overlays_keeps_the_timeline_scroll_offset() {
+        let size = iced::Size::new(800.0, 600.0);
+        let mut page = app_in("default", size);
+        let mut session = harness::TestSession::new(size).expect("session");
+        // The image at the end of the timeline, so the lightbox can be opened from its tile.
+        let _ = page.app.update(Message::TimelineDiff(
+            RoomId::from(room::ROOM_ID),
+            ListDiff::PushBack(image_item()),
+        ));
+        // Point at the room pane and scroll its timeline away from its initial offset.
+        let centre = iced::Point::new(600.0, 300.0);
+        for message in session.dispatch(
+            &page,
+            iced::Event::Mouse(iced::mouse::Event::CursorMoved { position: centre }),
+        ) {
+            page.update(&message);
+        }
+        for message in session.dispatch(
+            &page,
+            iced::Event::Mouse(iced::mouse::Event::WheelScrolled {
+                delta: iced::mouse::ScrollDelta::Lines { x: 0.0, y: -10.0 },
+            }),
+        ) {
+            page.update(&message);
+        }
+        let scrollable = session
+            .nodes(&mut page)
+            .into_iter()
+            .find(|node| {
+                node.kind == ui::drive::dump::Kind::Scrollable
+                    && node.offset.is_some_and(|offset| offset.y > 0.0)
+            })
+            .expect("the room timeline is scrollable and scrolled");
+        let bounds = scrollable.bounds;
+        let before = scrollable.offset.expect("offset").y;
+        assert!(before > 0.0, "timeline offset is {before}");
+
+        // Opening Settings and closing it keeps the timeline where it was.
+        page.update(&PageMsg::new(Message::Shell(ShellMessage::OpenSettings)));
+        let opened = timeline_offset(&mut session, &mut page, bounds);
+        assert_eq!(opened, before, "timeline moved when Settings opened");
+        // A wheel on the modal scrim, outside the dialog box, does not reach the timeline.
+        let scrim_point = iced::Point::new(780.0, 300.0);
+        for message in session.dispatch(
+            &page,
+            iced::Event::Mouse(iced::mouse::Event::CursorMoved {
+                position: scrim_point,
+            }),
+        ) {
+            page.update(&message);
+        }
+        for message in session.dispatch(
+            &page,
+            iced::Event::Mouse(iced::mouse::Event::WheelScrolled {
+                delta: iced::mouse::ScrollDelta::Lines { x: 0.0, y: 10.0 },
+            }),
+        ) {
+            page.update(&message);
+        }
+        let wheeled = timeline_offset(&mut session, &mut page, bounds);
+        assert_eq!(
+            wheeled, before,
+            "a wheel on the modal scrim scrolled the timeline"
+        );
+        page.update(&PageMsg::new(Message::CloseOverlay));
+        let closed = timeline_offset(&mut session, &mut page, bounds);
+        assert_eq!(closed, before, "timeline moved when Settings closed");
+
+        // The lightbox, opened from the image tile, does the same; a wheel over it does not
+        // scroll the timeline behind it.
+        page.update(&PageMsg::new(Message::Room(
+            ui::screens::room::Message::Tile(ui::screens::room::tiles::Message::OpenImage(
+                lattice_core::api::timeline::EventKey::Remote(lattice_core::api::EventId::from(
+                    "$image",
+                )),
+            )),
+        )));
+        let opened = timeline_offset(&mut session, &mut page, bounds);
+        assert_eq!(opened, before, "timeline moved when the lightbox opened");
+        for message in session.dispatch(
+            &page,
+            iced::Event::Mouse(iced::mouse::Event::WheelScrolled {
+                delta: iced::mouse::ScrollDelta::Lines { x: 0.0, y: 10.0 },
+            }),
+        ) {
+            page.update(&message);
+        }
+        let wheeled = timeline_offset(&mut session, &mut page, bounds);
+        assert_eq!(
+            wheeled, before,
+            "a wheel over the lightbox scrolled the timeline"
+        );
+        page.update(&PageMsg::new(Message::CloseOverlay));
+        let closed = timeline_offset(&mut session, &mut page, bounds);
+        assert_eq!(closed, before, "timeline moved when the lightbox closed");
     }
 }

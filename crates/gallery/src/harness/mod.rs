@@ -376,6 +376,32 @@ fn run_events(page: &mut dyn PageView, events: &[Event]) -> anyhow::Result<(Vec<
     Ok((logged, session))
 }
 
+/// A test session over the gallery harness: keeps the widget state between builds, so a test
+/// can check what survives an overlay's opening and closing, and deliver events to the page.
+#[cfg(test)]
+pub(crate) struct TestSession(Session);
+
+#[cfg(test)]
+impl TestSession {
+    pub(crate) fn new(size: Size) -> anyhow::Result<Self> {
+        Ok(Self(Session::new(size)?))
+    }
+
+    /// The laid-out widget tree of `page`, reusing the session's widget state.
+    pub(crate) fn nodes(&mut self, page: &mut dyn PageView) -> Vec<dump::Node> {
+        let mut ui = self.0.build(page.view());
+        let nodes = dump::collect(&mut ui, &self.0.renderer);
+        self.0.keep(ui);
+        nodes
+    }
+
+    /// Delivers one event to `page`'s view, reusing the session's state.
+    pub(crate) fn dispatch(&mut self, page: &dyn PageView, event: Event) -> Vec<PageMsg> {
+        self.0.follow(&event);
+        self.0.dispatch(page, std::slice::from_ref(&event))
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod fake {
     //! A page that exists only in the tests: a button `Save` (sends `Saved`), a text

@@ -1,8 +1,9 @@
 //! Modal dialogs (W5.3c): a box over a dimmed scrim, stacked over the screen it belongs to.
 //!
 //! [`modal`] takes the screen (`base`), a [`Dialog`] and the message of a dismissal. The scrim
-//! covers `base` and takes every click, so nothing under it reacts while the dialog is open.
-//! The box is opaque too: a click on its background does not reach the scrim.
+//! covers `base` and takes every click, and the layer's input shield captures the mouse and
+//! wheel input the dialog leaves, so nothing under it reacts while the dialog is open. The box
+//! is opaque too: a click on its background does not reach the scrim.
 //!
 //! - A click on the scrim, or on the close button, sends `on_dismiss`. `None` makes the scrim
 //!   block clicks without dismissing, and the close button is disabled.
@@ -150,10 +151,13 @@ pub fn layer<'a, M: Clone + 'a>(dialog: Dialog<'a, M>, on_dismiss: Option<M>) ->
         .align_x(Horizontal::Center)
         .align_y(Vertical::Center);
     // Tagged as an overlay layer for the drive (no drawing, no layout change).
-    accessible::tagged(
+    // The shield captures mouse and wheel input the dialog leaves, so the base under the
+    // scrim cannot scroll or react while the dialog is open.
+    let layer = accessible::tagged(
         stack([scrim(on_dismiss), centred.into()]),
         accessible::OverlayLayer,
-    )
+    );
+    super::input_shield::shield(layer)
 }
 
 /// What a click on the scrim does.
