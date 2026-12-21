@@ -979,3 +979,66 @@ async fn account_commands_without_client_fail_with_auth() {
         );
     }
 }
+
+#[tokio::test]
+async fn own_member_event_emits_the_changed_own_profile() {
+    use matrix_sdk::ruma::events::AnySyncStateEvent;
+    use matrix_sdk::ruma::{OwnedRoomId, serde::Raw};
+    use matrix_sdk::sync::{JoinedRoomUpdate, RoomUpdates, State};
+
+    let server = server_with_login().await;
+    let client = server.client_builder().build().await;
+    mock_profile(
+        &server,
+        json!({"displayname": "Joe New"}),
+        json!({"avatar_url": "mxc://example.org/new"}),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut rx) = ctx_in(dir.path());
+    let own = client
+        .user_id()
+        .expect("the mock client is logged in")
+        .to_string();
+    let event: Raw<AnySyncStateEvent> = Raw::new(&json!({
+        "type": "m.room.member",
+        "state_key": own,
+        "content": { "membership": "join", "displayname": "Joe New" },
+    }))
+    .unwrap()
+    .cast_unchecked();
+    let joined = JoinedRoomUpdate {
+        state: State::After(vec![event]),
+        ..Default::default()
+    };
+    let mut room_updates = RoomUpdates::default();
+    room_updates
+        .joined
+        .insert(OwnedRoomId::try_from("!room:example.org").unwrap(), joined);
+    let (updates_tx, updates_rx) = broadcast::channel(8);
+    let (_client_tx, changes) = tokio::sync::watch::channel(Some(client.clone()));
+    let task = tokio::spawn(follow_client_profile(
+        ctx.clone(),
+        client,
+        updates_rx,
+        changes,
+    ));
+
+    updates_tx.send(room_updates).unwrap();
+
+    let got = await_event(&mut rx, TIMEOUT, |evt| {
+        matches!(evt, Event::Session(SessionEvt::OwnProfile { display_name: Some(name), .. }) if name == "Joe New")
+    })
+    .await;
+    let Some(Event::Session(SessionEvt::OwnProfile {
+        display_name,
+        avatar,
+        ..
+    })) = got
+    else {
+        panic!("expected OwnProfile, got {got:?}");
+    };
+    assert_eq!(display_name.as_deref(), Some("Joe New"));
+    assert_eq!(avatar, Some(MxcUri::from("mxc://example.org/new")));
+    task.abort();
+}

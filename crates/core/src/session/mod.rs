@@ -61,6 +61,10 @@ pub struct SessionHandler {
 impl AreaHandler for SessionHandler {
     type Cmd = SessionCmd;
 
+    fn start(&self, ctx: &CoreCtx) {
+        account::watch_own_profile(ctx);
+    }
+
     async fn handle(&self, cmd: SessionCmd, ctx: &CoreCtx) {
         match cmd {
             SessionCmd::Ping { request } => ctx.emit(Event::Session(SessionEvt::Pong { request })),
