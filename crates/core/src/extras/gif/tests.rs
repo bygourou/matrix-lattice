@@ -82,6 +82,35 @@ async fn enable_picker(
     assert!(answer.is_some(), "the feature was not set");
 }
 
+/// Turns the GIF picker off for the logged-in account.
+async fn disable_picker(
+    handler: &ExtrasHandler,
+    ctx: &CoreCtx,
+    rx: &mut broadcast::Receiver<Event>,
+) {
+    let set = RequestId::next();
+    handler
+        .handle(
+            ExtrasCmd::SetFeature {
+                request: set,
+                feature: FeatureId::GifPicker,
+                enabled: false,
+            },
+            ctx,
+        )
+        .await;
+    let answer = await_event(rx, Duration::from_secs(5), move |evt| {
+        matches!(
+            evt,
+            Event::Extras(ExtrasEvt::Features {
+                request: Some(r), ..
+            }) if *r == set
+        )
+    })
+    .await;
+    assert!(answer.is_some(), "the feature was not turned off");
+}
+
 /// A GIF of Giphy with the ID `id`.
 fn sample(id: &str) -> Gif {
     let image = |name: &str| GifImage {
@@ -413,11 +442,13 @@ async fn search_refuses_when_picker_is_off() {
     let dir = tempfile::tempdir().unwrap();
     let (ctx, mut rx) = new_ctx(dir.path());
     ctx.set_client(Some(server.client_builder().build().await));
+    let handler = ExtrasHandler::default();
+    disable_picker(&handler, &ctx, &mut rx).await;
     let search = RequestId::next();
 
     // No mock is mounted: a request would fail with a network error, not with FeatureOff.
     let answer = send(
-        &ExtrasHandler::default(),
+        &handler,
         &ctx,
         &mut rx,
         ExtrasCmd::SearchGifs {
@@ -537,10 +568,12 @@ async fn preview_refuses_when_picker_is_off() {
     let dir = tempfile::tempdir().unwrap();
     let (ctx, mut rx) = new_ctx(dir.path());
     ctx.set_client(Some(server.client_builder().build().await));
+    let handler = ExtrasHandler::default();
+    disable_picker(&handler, &ctx, &mut rx).await;
     let fetch = RequestId::next();
 
     let answer = send(
-        &ExtrasHandler::default(),
+        &handler,
         &ctx,
         &mut rx,
         ExtrasCmd::FetchGifPreview {
@@ -1000,10 +1033,12 @@ async fn download_refuses_when_picker_is_off() {
     let dir = tempfile::tempdir().unwrap();
     let (ctx, mut rx) = new_ctx(dir.path());
     ctx.set_client(Some(server.client_builder().build().await));
+    let handler = ExtrasHandler::default();
+    disable_picker(&handler, &ctx, &mut rx).await;
     let download = RequestId::next();
 
     let answer = send(
-        &ExtrasHandler::default(),
+        &handler,
         &ctx,
         &mut rx,
         ExtrasCmd::DownloadGif {

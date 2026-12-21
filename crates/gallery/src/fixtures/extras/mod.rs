@@ -12,9 +12,23 @@ use lattice_core::api::extras::{
 };
 use lattice_core::api::{EventId, FeatureId, RoomId, UserId};
 
-/// No feature on: the account as it is after login.
+/// No feature on: an explicit off state (the user turned every default-on mod off).
 pub fn none() -> BTreeSet<FeatureId> {
     BTreeSet::new()
+}
+
+/// The features on by default for a fresh account: Pinned rooms, room list sections, status
+/// control, GIF picker and preload on hover.
+pub fn default_on() -> BTreeSet<FeatureId> {
+    [
+        FeatureId::PinRooms,
+        FeatureId::RoomListSections,
+        FeatureId::StatusControl,
+        FeatureId::GifPicker,
+        FeatureId::PreloadOnHover,
+    ]
+    .into_iter()
+    .collect()
 }
 
 /// Nine features on: hide rooms, pinned rooms, custom themes, clean URLs, anonymised uploads,

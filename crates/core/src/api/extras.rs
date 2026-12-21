@@ -1,4 +1,5 @@
-//! Extras contract: native mods, off by default (W10). Owned by one workstream; append-only.
+//! Extras contract: native mods (W10). Some default on (see [`FeatureId::default_enabled`]).
+//! Owned by one workstream; append-only.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -7,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{EventId, MxcUri, RequestId, RoomId, UserId};
 
-/// A native mod of the extras. Each one is off by default and persisted per account.
+/// A native mod of the extras, persisted per account. A feature without a stored choice uses
+/// [`FeatureId::default_enabled`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum FeatureId {
     /// Hide a room from the room list.
@@ -109,6 +111,18 @@ impl FeatureId {
     /// The feature with this key, `None` for an unknown key.
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|feature| feature.key() == key)
+    }
+
+    /// Whether the feature is on when the account has no stored choice for it.
+    pub fn default_enabled(self) -> bool {
+        matches!(
+            self,
+            Self::PinRooms
+                | Self::RoomListSections
+                | Self::StatusControl
+                | Self::GifPicker
+                | Self::PreloadOnHover
+        )
     }
 }
 

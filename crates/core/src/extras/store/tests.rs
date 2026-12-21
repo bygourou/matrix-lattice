@@ -11,6 +11,14 @@ fn schema_version(store: &ExtrasStore) -> i64 {
         .unwrap()
 }
 
+/// The features on by default, in [`FeatureId::ALL`] order.
+fn defaults() -> Vec<FeatureId> {
+    FeatureId::ALL
+        .into_iter()
+        .filter(|feature| feature.default_enabled())
+        .collect()
+}
+
 #[test]
 fn open_migrates_new_store() {
     let dir = tempfile::tempdir().unwrap();
@@ -81,10 +89,27 @@ fn set_feature_round_trips_after_reopen() {
 
     let reopened = ExtrasStore::open(&path, KEY).unwrap();
 
-    assert_eq!(
-        reopened.enabled_features().unwrap(),
-        vec![FeatureId::PinRooms]
+    assert_eq!(reopened.enabled_features().unwrap(), defaults());
+}
+
+#[test]
+fn explicit_choice_overrides_the_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+
+    assert!(
+        store
+            .enabled_features()
+            .unwrap()
+            .contains(&FeatureId::GifPicker)
     );
+    store.set_feature(FeatureId::GifPicker, false).unwrap();
+    store.set_feature(FeatureId::HideRoom, true).unwrap();
+
+    let enabled = store.enabled_features().unwrap();
+    assert!(!enabled.contains(&FeatureId::GifPicker));
+    assert!(enabled.contains(&FeatureId::HideRoom));
+    assert!(enabled.contains(&FeatureId::PinRooms));
 }
 
 #[test]
@@ -106,7 +131,15 @@ fn enabled_features_ignores_unknown_keys() {
     let enabled = store.enabled_features().unwrap();
 
     // Known keys only, in ALL order (GifPicker comes before Themes).
-    assert_eq!(enabled, vec![FeatureId::GifPicker, FeatureId::Themes]);
+    let mut expected = defaults();
+    expected.insert(
+        expected
+            .iter()
+            .position(|feature| *feature == FeatureId::PreloadOnHover)
+            .unwrap_or(expected.len()),
+        FeatureId::Themes,
+    );
+    assert_eq!(enabled, expected);
 }
 
 #[test]
@@ -176,7 +209,7 @@ fn migration_v1_to_v2_keeps_features() {
     let store = ExtrasStore::open(&path, KEY).unwrap();
 
     assert_eq!(schema_version(&store), 15);
-    assert_eq!(store.enabled_features().unwrap(), vec![FeatureId::PinRooms]);
+    assert_eq!(store.enabled_features().unwrap(), defaults());
     let room = RoomId::from("!general:example.org");
     store.hide_room(&room, "General").unwrap();
     assert_eq!(store.hidden_rooms().unwrap().len(), 1);
@@ -531,10 +564,9 @@ fn migration_v8_to_v9_keeps_settings_and_status() {
 
     assert_eq!(schema_version(&store), 15);
     assert_eq!(store.status_mode().unwrap(), StatusMode::Away);
-    assert_eq!(
-        store.enabled_features().unwrap(),
-        vec![FeatureId::MessageLogger]
-    );
+    let mut expected = defaults();
+    expected.insert(3, FeatureId::MessageLogger);
+    assert_eq!(store.enabled_features().unwrap(), expected);
     assert!(store.deleted_logged_messages().unwrap().is_empty());
 }
 

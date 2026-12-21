@@ -2,7 +2,7 @@ w10-placeholder = W10
 
 ## Onglet Fonctionnalités (10.2)
 w10-settings-features = Fonctionnalités
-w10-features-intro = Fonctionnalités facultatives, désactivées par défaut. Les modifications prennent effet immédiatement.
+w10-features-intro = Fonctionnalités facultatives. Les modifications prennent effet immédiatement.
 w10-features-failed = Impossible d’enregistrer la modification. Réessayez.
 w10-feature-hide-room = Masquer des salons
 w10-feature-hide-room-description = Faites un clic droit sur un salon et choisissez « Masquer le salon » pour le retirer de la liste des salons. Affichez-le de nouveau depuis l’onglet « Salons masqués ».
