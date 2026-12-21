@@ -849,6 +849,7 @@ fn entry_labels(items: &[MenuItem]) -> Vec<String> {
             Item::Account { label, .. } => label.clone(),
             Item::Separator => "---".to_owned(),
             Item::Header(label) => label.clone(),
+            Item::UserId(label) => label.clone(),
         })
         .collect()
 }

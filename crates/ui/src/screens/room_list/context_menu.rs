@@ -177,6 +177,7 @@ pub(super) fn to_app(menu: Menu<Message>) -> Vec<MenuItem> {
             },
             Item::Separator => Item::Separator,
             Item::Header(label) => Item::Header(label),
+            Item::UserId(label) => Item::UserId(label),
         })
         .collect()
 }

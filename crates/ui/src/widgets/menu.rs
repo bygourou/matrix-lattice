@@ -24,6 +24,7 @@ use std::time::Duration;
 
 use crate::theme::fonts::text;
 use iced::advanced::layout::{self, Layout};
+use iced::advanced::text::Wrapping;
 use iced::advanced::widget::{Operation, Tree};
 use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
 use iced::keyboard::{self, Key, key::Named};
@@ -38,6 +39,7 @@ use lattice_core::api::MxcUri;
 
 use super::avatar::Avatar;
 use super::badge;
+use super::ellipsis::ellipsis;
 use super::icon::{self, Icon};
 use super::motion;
 use super::rich_text::emoji;
@@ -104,6 +106,9 @@ pub enum Item<M> {
     Separator,
     /// A non-interactive heading above a group of actions.
     Header(String),
+    /// A single-line identifier under a heading (the own user ID): ellipsized at the right
+    /// edge, unlike the descriptive labels that wrap.
+    UserId(String),
 }
 
 /// The entries of a menu, in order.
@@ -158,7 +163,7 @@ pub fn item_enabled<M>(item: &Item<M>) -> bool {
         Item::Account {
             enabled, on_select, ..
         } => *enabled && on_select.is_some(),
-        Item::Separator | Item::Header(_) => false,
+        Item::Separator | Item::Header(_) | Item::UserId(_) => false,
     }
 }
 
@@ -219,17 +224,31 @@ fn account_row<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let tokens = theme::active();
     let c = &tokens.colors;
+    let has_name = avatar.name.as_deref().is_some_and(|name| !name.is_empty());
     let face: Element<'a, M> = Avatar::new(&avatar.user_id, avatar.name.as_deref())
         .mxc(avatar.mxc.as_ref())
         .size(ACCOUNT_AVATAR_SIZE)
         .view();
-    let mut lines: Vec<Element<'a, M>> =
-        vec![emoji::text(&label).size(tokens.font.size_body_md).into()];
+    // A display name is descriptive and wraps; a user ID shown in its place is ellipsized.
+    let main: Element<'a, M> = if has_name {
+        emoji::text(&label)
+            .size(tokens.font.size_body_md)
+            .width(Length::Fill)
+            .wrapping(Wrapping::WordOrGlyph)
+            .into()
+    } else {
+        ellipsis(label)
+            .size(tokens.font.size_body_md)
+            .width(Length::Fill)
+            .into()
+    };
+    let mut lines: Vec<Element<'a, M>> = vec![main];
     if !sub.is_empty() {
         lines.push(
-            text(sub)
+            ellipsis(sub)
                 .size(tokens.font.size_body_sm)
                 .color(c.text_secondary)
+                .width(Length::Fill)
                 .into(),
         );
     }
@@ -535,7 +554,13 @@ fn list<'a, M: Clone + 'a>(menu: Menu<M>) -> Element<'a, M> {
                 if let Some(glyph) = glyph {
                     parts.push(icon::icon(glyph, ICON_SIZE, icon_tint));
                 }
-                parts.push(text(label).size(tokens.font.size_body_md).into());
+                parts.push(
+                    text(label)
+                        .size(tokens.font.size_body_md)
+                        .width(Length::Fill)
+                        .wrapping(Wrapping::WordOrGlyph)
+                        .into(),
+                );
                 let style_tokens = tokens.clone();
                 let padding = Padding {
                     top: 0.0,
@@ -585,10 +610,33 @@ fn list<'a, M: Clone + 'a>(menu: Menu<M>) -> Element<'a, M> {
                 emoji::text(&label)
                     .size(tokens.font.size_body_sm)
                     .font(fonts::weight(tokens.font.weight_semibold))
-                    .color(tokens.colors.text_secondary),
+                    .color(tokens.colors.text_secondary)
+                    .width(Length::Fill)
+                    .wrapping(Wrapping::WordOrGlyph),
             )
             .padding([tokens.space.x2, tokens.space.x3])
             .into(),
+            Item::UserId(label) => {
+                let padding = Padding {
+                    top: 0.0,
+                    right: tokens.space.x4,
+                    bottom: 0.0,
+                    left: tokens.space.x3,
+                };
+                let content = row![
+                    ellipsis(label)
+                        .size(tokens.font.size_body_md)
+                        .color(c.text_secondary)
+                        .width(Length::Fill),
+                    Space::new().height(ITEM_HEIGHT),
+                ]
+                .width(Length::Fill)
+                .align_y(Alignment::Center);
+                container(content)
+                    .width(Length::Fill)
+                    .padding(padding)
+                    .into()
+            }
         })
         .collect();
     let panel = tokens.clone();

@@ -16,18 +16,13 @@ use ui::widgets::toast::{self, Toast};
 use crate::fixtures::screens::shell as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
-/// The gallery's own user, in the user menu.
-const OWN_USER: &str = "@em:example.org";
-/// The gallery's own display name, in the user menu.
-const OWN_NAME: &str = "Em";
-
 /// The page, with fixtures `default` (running, every crypto step done), `offline` (the sync
 /// is offline), `error` (the sync failed), `stalled` (the server stopped answering: same bar),
 /// `connecting` (waiting for the first answer: no bar), `verify` (this device is not verified), `recovery`
 /// (recovery is not set up), `right_panel_open` (the right panel is open), `toasts` (three
-/// toasts), `user_menu_open` (the user menu is open) and `user_menu_accounts` (the user menu open
+/// toasts), `user_menu_open` (the user menu is open), `user_menu_accounts` (the user menu open
 /// over three accounts: the one shown, one with unread messages, one with a highlight; "Add account"
-/// offered).
+/// offered) and `user_menu_long` (very long user IDs, display names and status text).
 pub fn page() -> Page {
     Page {
         name: "shell",
@@ -43,6 +38,7 @@ pub fn page() -> Page {
             "toasts",
             "user_menu_open",
             "user_menu_accounts",
+            "user_menu_long",
         ],
         build,
     }
@@ -77,13 +73,28 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         state.push_toast(Toast::new(2, toast::Kind::Success, "Backup is up to date"));
         state.push_toast(Toast::new(3, toast::Kind::Error, "Could not load the room"));
     }
-    if fixture == "user_menu_open" || fixture == "user_menu_accounts" {
+    if fixture == "user_menu_open" || fixture == "user_menu_accounts" || fixture == "user_menu_long"
+    {
         let _ = state.update(Message::UserMenu(true));
     }
+    let (own_user, own_name) = fixtures::own(fixture);
+    let extra_items = if fixture == "user_menu_long" {
+        vec![ui::widgets::menu::Item::Action {
+            label: fixtures::LONG_STATUS.to_owned(),
+            icon: Some(ui::widgets::icon::Icon::Shield),
+            on_select: Some(app::Message::Shell(Message::OpenFeedback)),
+            destructive: false,
+        }]
+    } else {
+        Vec::new()
+    };
     Box::new(ShellPage {
         state,
+        own_user: own_user.to_owned(),
+        own_name: own_name.map(str::to_owned),
         accounts: fixtures::accounts(fixture),
-        can_add: fixture == "user_menu_accounts",
+        can_add: fixture == "user_menu_accounts" || fixture == "user_menu_long",
+        extra_items,
         log: Vec::new(),
     })
 }
@@ -91,10 +102,15 @@ fn build(fixture: &str) -> Box<dyn PageView> {
 /// The page: the screen, its messages wrapped as [`PageMsg`], and the log of its commands.
 struct ShellPage {
     state: State,
+    /// The own user and display name shown in the user menu.
+    own_user: String,
+    own_name: Option<String>,
     /// The accounts of the user menu (see [`fixtures::accounts`]).
     accounts: Vec<AccountSummary>,
     /// Whether the user menu offers "Add account".
     can_add: bool,
+    /// Extra entries of the user menu, after the built-in ones.
+    extra_items: Vec<ui::widgets::menu::Item<app::Message>>,
     /// Commands and intents queued since the last [`PageView::take_log`].
     log: Vec<String>,
 }
@@ -104,15 +120,15 @@ impl PageView for ShellPage {
         let panes = Panes {
             space_bar_slots: Vec::new(),
             user_menu: self.state.user_menu(
-                OWN_USER,
-                Some(OWN_NAME),
+                &self.own_user,
+                self.own_name.as_deref(),
                 None,
                 AccountsMenu {
                     list: &self.accounts,
                     can_add: self.can_add,
                     blocked: false,
                 },
-                Vec::new(),
+                self.extra_items.clone(),
                 Vec::new(),
             ),
             room_list: text("room list").into(),
@@ -150,6 +166,9 @@ impl PageView for ShellPage {
 mod tests {
     use super::*;
     use crate::harness;
+
+    /// The gallery's own user, in the user menu.
+    const OWN_USER: &str = "@em:example.org";
 
     fn dump(fixture: &str) -> String {
         let mut page = build(fixture);
@@ -259,5 +278,62 @@ mod tests {
         ] {
             assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
         }
+    }
+
+    /// The bounds `[x,y WxH]` at the end of a dumped line, when it has one.
+    fn line_bounds(line: &str) -> Option<(f32, f32, f32, f32)> {
+        let start = line.rfind('[')?;
+        let end = line[start..].find(']')? + start;
+        let (xy, wh) = line[start + 1..end].split_once(' ')?;
+        let (x, y) = xy.split_once(',')?;
+        let (w, h) = wh.split_once('x')?;
+        Some((
+            x.parse().ok()?,
+            y.parse().ok()?,
+            w.parse().ok()?,
+            h.parse().ok()?,
+        ))
+    }
+
+    /// The user menu with very long IDs, display names and status text fits a narrow window at
+    /// 1.5 text scale: no text runs past the right edge (ids are ellipsized, labels wrap).
+    #[test]
+    fn user_menu_long_fits_the_narrow_window_at_large_text() {
+        use ui::theme::{Tokens, set_active};
+
+        let _serial = crate::harness::serial();
+        set_active(Tokens::default().scaled(1.5));
+        let mut page = build("user_menu_long");
+        let window = iced::Size::new(420.0, 720.0);
+        let out = harness::transcript_in(page.as_mut(), window).expect("dump");
+        for wanted in [
+            fixtures::LONG_USER_ID,
+            fixtures::LONG_NAME,
+            fixtures::LONG_SERVER_ID,
+            fixtures::LONG_STATUS,
+        ] {
+            assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
+        }
+        // Only the menu overlay spans: the shell placeholders behind it are not this menu's.
+        let overlay = out
+            .lines()
+            .position(|line| line.trim_start().starts_with("overlay "))
+            .expect("the open menu is an overlay");
+        let mut texts = 0;
+        for line in out.lines().skip(overlay) {
+            let line = line.trim_start();
+            let Some(rest) = line.strip_prefix("text ") else {
+                continue;
+            };
+            let (x, y, width, height) = line_bounds(rest).expect("text bounds");
+            assert!(x >= 0.0 && y >= 0.0, "{line}");
+            assert!(
+                x + width <= window.width,
+                "menu text overflows the right edge: {line}"
+            );
+            assert!(width > 0.0 && height > 0.0, "empty text box: {line}");
+            texts += 1;
+        }
+        assert!(texts > 0, "no text in the menu overlay:\n{out}");
     }
 }
