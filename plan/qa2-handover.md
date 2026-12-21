@@ -410,3 +410,8 @@ Lanes: rc-unread(5) rc-acct(1,3) rc-gif(7,8,9); explorers for 2+4 and 6+10.
 - 12-21 merged rc-q2 (069d9949,b19db007: shared ThreadUnread state, scanner always on, Unread filter/mark-all/next-unread). core/ui/gallery --ship OK.
 - 12-21 merged rc-q3: A3 was a DRIVE HARNESS bug (drive host started only FirstSaved core; main.rs already starts one per account) → real app fine; A7 FocusEditor on gif close; E2 ErrorKind::AccountOpen; E7 own profile watcher. core/ui/gallery OK on branch; app touched → app check at end. Waiting rc-q1.
 - 12-21 merged rc-q1 (a868fd17 search edit dedupe, 09c11a9f placeholder ellipsis). i18n regen. Running integrated checks core/ui/gallery/app + drive build (/tmp/rcint2).
+
+### 12-21 evening — rq5/rq6 retest, rc3
+- rq5 (verification) all ok; E1 (toast click while modal open closes modal first) = Element parity, not fixed.
+- rq6 ok except R6 search (server hits kept old words / redacted messages) → ws/rc-s: resolve.rs rechecks only edited text (prefix match), drops redacted, concurrent; E2/E3 narrow composer → ws/rc-c: "More options" overflow below 600 px bar width.
+- Integrated checks at 17c31fc8+: core 2243, ui 4113, gallery 926, app 27, all green. rc3 built: ~/Desktop/lattice-rc/lattice-1.0-rc3.
