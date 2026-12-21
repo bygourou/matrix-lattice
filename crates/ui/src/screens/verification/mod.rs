@@ -66,6 +66,9 @@ pub enum Intent {
         /// Who asks (user and device, as shown).
         from: String,
     },
+    /// An incoming request is no longer offered (accepted, declined, or ended): the app
+    /// dismisses its toast.
+    DismissIncoming(VerificationFlow),
     /// Save the recovery key shown: the app asks where to save it, and reads the key with
     /// [`State::recovery_key`]. The key is not carried by the intent.
     SaveRecoveryKey,
@@ -84,6 +87,9 @@ pub struct State {
     we_started: bool,
     /// We already accepted the SAS.
     sas_accepted: bool,
+    /// The user asked to end the flow in progress (Cancel, Close, or "They don't match"),
+    /// so a cancel by our side is theirs, not an automatic one (e.g. both sides starting).
+    ended_by_user: bool,
     /// Requests from other devices or users, waiting for the toast's answer, by flow. A
     /// request that is cancelled before the answer leaves the map.
     incoming: HashMap<VerificationFlow, bool>,
@@ -137,6 +143,9 @@ enum Step {
         code: String,
         /// `true`: we cancelled.
         by_us: bool,
+        /// `true`: our side cancelled because the user asked (Cancel, Close, mismatch),
+        /// not because the SDK cancelled both requests on its own.
+        by_user: bool,
     },
     /// The flow ended before the step could go on (`ErrorKind::NotFound`).
     Ended,
@@ -340,6 +349,7 @@ impl State {
             }
             Message::SasMismatch => {
                 if matches!(self.step, Step::Sas { .. }) {
+                    self.ended_by_user = true;
                     self.queue_on_flow(|flow| CryptoCmd::SasMismatch { flow });
                     self.step = Step::Working;
                 }
@@ -418,8 +428,9 @@ impl State {
                     VerificationPhase::Done
                         | VerificationPhase::Mismatched
                         | VerificationPhase::Cancelled { .. }
-                ) {
-                    self.incoming.remove(flow);
+                ) && self.incoming.remove(flow).is_some()
+                {
+                    self.intents.push(Intent::DismissIncoming(flow.clone()));
                 }
                 if self.is_flow(flow) {
                     self.on_phase(phase);
@@ -549,10 +560,12 @@ impl State {
                 code,
                 by_us,
             } => {
+                let by_user = self.ended_by_user;
                 self.step = Step::Cancelled {
                     reason: reason.clone(),
                     code: code.clone(),
                     by_us: *by_us,
+                    by_user,
                 };
             }
             // QR verification is not offered by this dialog.
@@ -600,10 +613,13 @@ impl State {
     /// cancelled first. Refused while a recovery key is shown or created, and ignored when the
     /// request is not waiting (its toast is stale).
     fn accept_incoming(&mut self, flow: &VerificationFlow) {
-        if self.locked() || !self.incoming.contains_key(flow) {
+        if self.locked() {
             return;
         }
-        let self_verification = self.incoming.remove(flow).unwrap_or(false);
+        let Some(self_verification) = self.incoming.remove(flow) else {
+            return;
+        };
+        self.intents.push(Intent::DismissIncoming(flow.clone()));
         self.abandon();
         // Another user's request is a user verification (its title and done line name them);
         // a request from our own other device is the device flow.
@@ -618,6 +634,7 @@ impl State {
             }));
         self.flow = Some(flow.clone());
         self.step = Step::Working;
+        self.ended_by_user = false;
         self.intents.push(Intent::Open);
     }
 
@@ -628,6 +645,7 @@ impl State {
                 .push(Command::Crypto(CryptoCmd::CancelVerification {
                     flow: flow.clone(),
                 }));
+            self.intents.push(Intent::DismissIncoming(flow.clone()));
         }
     }
 
@@ -636,6 +654,7 @@ impl State {
     /// sets must survive this request.
     fn request_verification(&mut self, user: Option<UserId>, device: Option<DeviceId>) {
         self.we_started = true;
+        self.ended_by_user = false;
         self.request(
             |request| CryptoCmd::RequestVerification {
                 request,
@@ -689,6 +708,7 @@ impl State {
     /// answer is cancelled when the answer comes.
     fn abandon(&mut self) {
         if self.flow_open() {
+            self.ended_by_user = true;
             self.queue_on_flow(|flow| CryptoCmd::CancelVerification { flow });
         }
         if let Some(request) = self.pending {
@@ -759,6 +779,7 @@ impl State {
         self.flow = None;
         self.we_started = false;
         self.sas_accepted = false;
+        self.ended_by_user = false;
         self.pending = None;
         self.progress = None;
         self.recovery_key = None;

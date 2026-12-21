@@ -237,6 +237,7 @@ w6-verify-decimals = { $first } { $second } { $third }
 w6-verify-done = Cette session est vérifiée.
 w6-verify-mismatched = Les emojis ne correspondent pas. Quelqu’un tente peut-être d’intercepter la vérification. Ne poursuivez pas et vérifiez à nouveau l’autre appareil.
 w6-verify-cancelled-by-us = Vous avez annulé la vérification.
+w6-verify-cancelled-simultaneous = Les deux appareils ont lancé une vérification en même temps. Relancez-la depuis un seul appareil.
 w6-verify-cancelled-by-them = L’autre partie a annulé la vérification.
 w6-verify-cancelled-timeout = La vérification a expiré.
 w6-verify-cancelled-unknown-transaction = L’autre appareil n’a pas reconnu cette vérification.

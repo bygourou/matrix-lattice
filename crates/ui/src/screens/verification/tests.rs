@@ -396,7 +396,10 @@ fn accept_incoming_opens_dialog() {
     let mut state = with_incoming();
     state.take_intents();
     let _ = state.update(Message::AcceptIncoming(flow()));
-    assert_eq!(state.take_intents(), vec![Intent::Open]);
+    assert_eq!(
+        state.take_intents(),
+        vec![Intent::DismissIncoming(flow()), Intent::Open,]
+    );
     let outbox = state.take_outbox();
     assert!(
         matches!(
@@ -452,7 +455,10 @@ fn accept_incoming_cancels_the_open_flow_first() {
         ),
         "{outbox:?}"
     );
-    assert_eq!(state.take_intents(), vec![Intent::Open]);
+    assert_eq!(
+        state.take_intents(),
+        vec![Intent::DismissIncoming(other_flow()), Intent::Open]
+    );
 }
 
 #[test]
@@ -483,6 +489,7 @@ fn accept_of_a_cancelled_request_does_nothing() {
             by_us: false,
         },
     }));
+    assert_eq!(state.take_intents(), vec![Intent::DismissIncoming(flow())]);
     let _ = state.update(Message::AcceptIncoming(flow()));
     assert!(state.take_outbox().is_empty());
     assert!(state.take_intents().is_empty());
@@ -499,8 +506,40 @@ fn decline_incoming_sends_cancel() {
             flow: flow()
         })]
     );
+    assert_eq!(state.take_intents(), vec![Intent::DismissIncoming(flow())]);
     let _ = state.update(Message::DeclineIncoming(flow()));
     assert!(state.take_outbox().is_empty(), "declined once");
+    assert!(state.take_intents().is_empty(), "dismissed once");
+}
+
+#[test]
+fn incoming_request_ending_dismisses_it_once() {
+    for phase in [
+        VerificationPhase::Done,
+        VerificationPhase::Mismatched,
+        VerificationPhase::Cancelled {
+            reason: "The user cancelled the verification.".to_owned(),
+            code: "m.user".to_owned(),
+            by_us: false,
+        },
+    ] {
+        let mut state = with_incoming();
+        state.take_intents();
+        state.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+            flow: flow(),
+            phase: phase.clone(),
+        }));
+        assert_eq!(
+            state.take_intents(),
+            vec![Intent::DismissIncoming(flow())],
+            "{phase:?}"
+        );
+        state.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+            flow: flow(),
+            phase,
+        }));
+        assert!(state.take_intents().is_empty(), "dismissed once");
+    }
 }
 
 #[test]
@@ -686,22 +725,85 @@ fn cancelled_keeps_the_reason_and_code() {
     }));
     assert!(matches!(
         &state.step,
-        Step::Cancelled { reason, code, by_us }
+        Step::Cancelled { reason, code, by_us, by_user }
             if reason == "The verification process timed out."
                 && code == "m.timeout"
                 && !*by_us
+                && !*by_user
     ));
     assert_eq!(
-        device::cancelled_text("The verification process timed out.", "m.timeout", false),
+        device::cancelled_text(
+            "The verification process timed out.",
+            "m.timeout",
+            false,
+            false
+        ),
         t!("w6-verify-cancelled-timeout")
     );
     assert_eq!(
-        device::cancelled_text("A custom reason", "io.example.custom", false),
+        device::cancelled_text("A custom reason", "io.example.custom", false, false),
         "A custom reason"
     );
     assert_eq!(
-        device::cancelled_text("", "io.example.custom", false),
+        device::cancelled_text("", "io.example.custom", false, false),
         t!("w6-verify-ended")
+    );
+}
+
+#[test]
+fn automatic_cancel_by_our_side_when_both_started_says_so() {
+    let mut state = in_sas();
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+        flow: flow(),
+        phase: VerificationPhase::Cancelled {
+            reason: "The user cancelled the verification.".to_owned(),
+            code: "m.user".to_owned(),
+            by_us: true,
+        },
+    }));
+    assert!(matches!(
+        &state.step,
+        Step::Cancelled {
+            by_us: true,
+            by_user: false,
+            ..
+        }
+    ));
+    assert_eq!(
+        device::cancelled_text(
+            "The user cancelled the verification.",
+            "m.user",
+            true,
+            false
+        ),
+        t!("w6-verify-cancelled-simultaneous")
+    );
+}
+
+#[test]
+fn user_action_makes_our_cancel_the_users_own() {
+    let mut state = in_sas();
+    let _ = state.update(Message::SasMismatch);
+    let _ = state.take_outbox();
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+        flow: flow(),
+        phase: VerificationPhase::Cancelled {
+            reason: "The user cancelled the verification.".to_owned(),
+            code: "m.user".to_owned(),
+            by_us: true,
+        },
+    }));
+    assert!(matches!(
+        &state.step,
+        Step::Cancelled {
+            by_us: true,
+            by_user: true,
+            ..
+        }
+    ));
+    assert_eq!(
+        device::cancelled_text("The user cancelled the verification.", "m.user", true, true),
+        t!("w6-verify-cancelled-by-us")
     );
 }
 

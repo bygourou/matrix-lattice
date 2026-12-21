@@ -486,6 +486,12 @@ impl App {
                 self.push_incoming_request(flow, &from);
                 Task::none()
             }
+            Intent::DismissIncoming(flow) => {
+                if let Some(id) = self.incoming_toasts.remove(&flow) {
+                    self.shell.dismiss_toast(id);
+                }
+                Task::none()
+            }
             Intent::SaveRecoveryKey => self.save_recovery_key(),
         }
     }

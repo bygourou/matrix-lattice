@@ -329,6 +329,7 @@ w6-verify-mismatch = They don't match
 w6-verify-done = This session is verified.
 w6-verify-mismatched = The emoji did not match. Someone may be trying to intercept the verification. Don't continue, and check the other device again.
 w6-verify-cancelled-by-us = You cancelled the verification.
+w6-verify-cancelled-simultaneous = Both devices started a verification at the same time. Start it again from one device only.
 w6-verify-cancelled-by-them = The other side cancelled the verification.
 w6-verify-cancelled-timeout = The verification timed out.
 w6-verify-cancelled-unknown-transaction = The other device did not recognise this verification.

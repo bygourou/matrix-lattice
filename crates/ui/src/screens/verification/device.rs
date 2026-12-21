@@ -79,8 +79,9 @@ pub fn view(state: &State) -> Element<'_, Message> {
             reason,
             code,
             by_us,
+            by_user,
         } => vec![
-            hint(cancelled_text(reason, code, *by_us)),
+            hint(cancelled_text(reason, code, *by_us, *by_user)),
             actions(vec![
                 button::primary(&t!("w6-verify-try-again"), Some(Message::TryAgain)).into(),
                 close(false),
@@ -115,13 +116,15 @@ pub fn view(state: &State) -> Element<'_, Message> {
 }
 
 /// Human wording of a cancelled flow: the SDK cancel code when known, else the SDK reason.
-pub(super) fn cancelled_text(reason: &str, code: &str, by_us: bool) -> String {
+pub(super) fn cancelled_text(reason: &str, code: &str, by_us: bool, by_user: bool) -> String {
     match code {
         "m.user" => {
-            if by_us {
+            if !by_us {
+                t!("w6-verify-cancelled-by-them")
+            } else if by_user {
                 t!("w6-verify-cancelled-by-us")
             } else {
-                t!("w6-verify-cancelled-by-them")
+                t!("w6-verify-cancelled-simultaneous")
             }
         }
         "m.timeout" => t!("w6-verify-cancelled-timeout"),

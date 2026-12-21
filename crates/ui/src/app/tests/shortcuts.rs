@@ -668,6 +668,96 @@ fn ctrl_end_jumps_to_the_latest_message_unless_a_widget_took_it() {
 }
 
 #[test]
+fn incoming_request_toast_is_dismissed_when_the_request_ends() {
+    use lattice_core::api::crypto::VerificationPhase;
+
+    for phase in [
+        VerificationPhase::Done,
+        VerificationPhase::Mismatched,
+        VerificationPhase::Cancelled {
+            reason: "The user cancelled the verification.".to_owned(),
+            code: "m.user".to_owned(),
+            by_us: false,
+        },
+    ] {
+        let mut app = App::new(None);
+        let _ = app.update(core_event(Event::Crypto(
+            CryptoEvt::VerificationRequested {
+                flow: incoming_flow(),
+                we_started: false,
+                self_verification: false,
+                other_device: None,
+            },
+        )));
+        assert_eq!(app.shell.toast_count(), 1, "{phase:?}");
+        let _ = app.update(core_event(Event::Crypto(CryptoEvt::VerificationState {
+            flow: incoming_flow(),
+            phase: phase.clone(),
+        })));
+        assert_eq!(app.shell.toast_count(), 0, "{phase:?}");
+    }
+}
+
+#[test]
+fn accepting_or_declining_an_incoming_request_dismisses_its_toast() {
+    for accept in [true, false] {
+        let mut app = App::new(None);
+        let _ = app.update(core_event(Event::Crypto(
+            CryptoEvt::VerificationRequested {
+                flow: incoming_flow(),
+                we_started: false,
+                self_verification: false,
+                other_device: None,
+            },
+        )));
+        assert_eq!(app.shell.toast_count(), 1);
+        let message = if accept {
+            screens::verification::Message::AcceptIncoming(incoming_flow())
+        } else {
+            screens::verification::Message::DeclineIncoming(incoming_flow())
+        };
+        let _ = app.update(Message::Verification(message));
+        assert_eq!(app.shell.toast_count(), 0, "accept={accept}");
+        if accept {
+            assert_eq!(app.overlay, Some(Overlay::Verification));
+        } else {
+            assert_eq!(app.overlay, None);
+        }
+    }
+}
+
+#[test]
+fn stale_verify_action_after_the_request_ended_does_nothing() {
+    let mut app = App::new(None);
+    let _ = app.update(core_event(Event::Crypto(
+        CryptoEvt::VerificationRequested {
+            flow: incoming_flow(),
+            we_started: false,
+            self_verification: false,
+            other_device: None,
+        },
+    )));
+    let id = app.next_toast_id.wrapping_sub(1);
+    let _ = app.update(core_event(Event::Crypto(CryptoEvt::VerificationState {
+        flow: incoming_flow(),
+        phase: lattice_core::api::crypto::VerificationPhase::Cancelled {
+            reason: "The user cancelled the verification.".to_owned(),
+            code: "m.user".to_owned(),
+            by_us: false,
+        },
+    })));
+    assert_eq!(app.shell.toast_count(), 0);
+    let _ = app.update(Message::ToastAction(
+        id,
+        Box::new(Message::Verification(
+            screens::verification::Message::AcceptIncoming(incoming_flow()),
+        )),
+    ));
+    assert_eq!(app.overlay, None);
+    assert_eq!(app.shell.toast_count(), 0);
+}
+
+#[test]
 fn incoming_request_intent_does_not_open_the_dialog() {
     let mut app = App::new(None);
     let _ = app.verification_intent(screens::verification::Intent::IncomingRequest {
