@@ -218,6 +218,29 @@ impl App {
         Task::batch(tasks)
     }
 
+    /// Focuses the composer the GIF picker was opened for: its thread composer or the main one.
+    fn focus_gif_composer(
+        &mut self,
+        target: &screens::extras::gif_picker::GifTarget,
+    ) -> Task<Message> {
+        if target.thread.is_some() {
+            self.thread_composer
+                .update(screens::composer::Message::FocusEditor)
+                .map(Message::ThreadComposer)
+        } else {
+            self.composer
+                .update(screens::composer::Message::FocusEditor)
+                .map(Message::Composer)
+        }
+    }
+
+    /// Closes the GIF picker and returns the focus to the composer it was opened for.
+    pub(super) fn close_gif_picker_and_focus(&mut self) -> Task<Message> {
+        let target = self.extras.gif_target().cloned();
+        self.extras.close_gif_picker();
+        target.map_or(Task::none(), |target| self.focus_gif_composer(&target))
+    }
+
     /// Attaches a GIF the picker downloaded to the composer it was opened for: the main composer
     /// of its room, or the thread composer of its thread. The GIF is dropped when that composer
     /// is no longer showing that room (and thread).
@@ -226,26 +249,30 @@ impl App {
         target: screens::extras::gif_picker::GifTarget,
         attachment: Attachment,
     ) -> Task<Message> {
-        match target.thread {
+        match &target.thread {
             Some(thread) => {
                 if self.thread_composer.room() != Some(&target.room)
-                    || self.thread_composer.thread() != Some(&thread)
+                    || self.thread_composer.thread() != Some(thread)
                 {
                     tracing::debug!("a downloaded GIF has no thread composer to go to");
                     return Task::none();
                 }
-                self.thread_composer
+                let added = self
+                    .thread_composer
                     .add_attachment(attachment)
-                    .map(Message::ThreadComposer)
+                    .map(Message::ThreadComposer);
+                Task::batch([added, self.focus_gif_composer(&target)])
             }
             None => {
                 if self.composer.room() != Some(&target.room) {
                     tracing::debug!("a downloaded GIF has no main composer of its room to go to");
                     return Task::none();
                 }
-                self.composer
+                let added = self
+                    .composer
                     .add_attachment(attachment)
-                    .map(Message::Composer)
+                    .map(Message::Composer);
+                Task::batch([added, self.focus_gif_composer(&target)])
             }
         }
     }

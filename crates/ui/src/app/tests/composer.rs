@@ -229,16 +229,41 @@ fn the_gif_picker_opens_as_a_popover_without_an_overlay() {
 #[test]
 fn escape_closes_the_gif_picker() {
     let (mut app, _endpoint) = app_with_gif_picker("!design:lattice.test", None);
-    let _ = app.update(Message::Escape { captured: false });
+    let task = app.update(Message::Escape { captured: false });
     assert!(!app.extras.gif_picker_open());
+    assert!(task.units() > 0, "the composer gets the focus back");
 }
 
 #[test]
 fn the_gif_picker_closes_on_its_own_close_message() {
     let (mut app, _endpoint) = app_with_gif_picker("!design:lattice.test", None);
-    let _ = app.update(Message::Extras(screens::extras::Message::CloseGifPicker));
+    let task = app.update(Message::Extras(screens::extras::Message::CloseGifPicker));
     assert!(!app.extras.gif_picker_open());
     assert_eq!(app.overlay, None);
+    assert!(task.units() > 0, "the composer gets the focus back");
+}
+
+#[test]
+fn closing_the_thread_gif_picker_focuses_the_thread_composer() {
+    let thread = EventId::from("$root:lattice.test");
+    let (mut app, _endpoint) = app_with_gif_picker("!design:lattice.test", Some(thread));
+    let task = app.update(Message::Escape { captured: false });
+    assert!(!app.extras.gif_picker_open());
+    assert!(task.units() > 0, "the thread composer gets the focus back");
+}
+
+#[test]
+fn a_picked_gif_returns_the_focus_to_its_composer() {
+    let target = screens::extras::gif_picker::GifTarget {
+        room: RoomId::from("!design:lattice.test"),
+        thread: None,
+    };
+    let (mut app, _endpoint) = app_with_gif_picker("!design:lattice.test", None);
+    let task = app.attach_gif(
+        target,
+        crate::widgets::composer::Attachment::new("a.gif", "image/gif", vec![1]),
+    );
+    assert!(task.units() > 0, "attaching the GIF focuses the composer");
 }
 
 #[test]

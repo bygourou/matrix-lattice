@@ -510,6 +510,8 @@ pub enum Message {
     /// The emoji picker's popover closes: a press outside it, or Escape. The focus does not move
     /// (a press on another field keeps its focus); see [`State::picker_update`] for Escape.
     PickerClose,
+    /// Focuses the editor of this composer (for a popover closing back to it).
+    FocusEditor,
     /// The attach button: opens the attach menu, or closes it when it is open.
     ToggleAttachMenu,
     /// The attach menu asks to be opened (`true`) or closed (`false`): by its trigger, or by a

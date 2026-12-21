@@ -467,8 +467,7 @@ impl App {
                     return self.route(Message::CloseOverlay);
                 }
                 if self.extras.gif_picker_open() {
-                    self.extras.close_gif_picker();
-                    return Task::none();
+                    return self.close_gif_picker_and_focus();
                 }
                 if self.search.is_open() {
                     self.search.close();
@@ -671,7 +670,15 @@ impl App {
                 Task::none()
             }
             Message::IncomingCall(action) => self.incoming_action(action),
-            Message::Extras(m) => self.extras.update(m).map(Message::Extras),
+            Message::Extras(m) => {
+                let closes_gif = matches!(m, screens::extras::Message::CloseGifPicker);
+                let task = self.extras.update(m).map(Message::Extras);
+                if closes_gif {
+                    Task::batch([task, self.close_gif_picker_and_focus()])
+                } else {
+                    task
+                }
+            }
         }
     }
 }

@@ -70,6 +70,7 @@ impl State {
                 self.picker = None;
                 Task::none()
             }
+            Message::FocusEditor => self.focus_editor(),
             Message::ToggleAttachMenu => self.toggle_attach_menu(),
             Message::AttachMenu(open) => {
                 if open == self.attach_open {
