@@ -6,9 +6,10 @@ use matrix_sdk::{Client, Room, RoomState};
 use matrix_sdk_search::error::IndexError;
 use serde_json::Value;
 
+use super::resolve::{latest_message, message_body, still_matches, text_of};
 use super::{LocalPage, SearchError};
 use crate::api::search::{HitSource, SearchHit, SearchLine, SearchScope};
-use crate::api::{EventId, RoomId, UserId};
+use crate::api::{EventId, RoomId};
 use crate::ctx::CoreCtx;
 
 /// Most messages of context the UI can ask around a hit.
@@ -41,7 +42,7 @@ pub(super) async fn search(
             let next_offset = next_offset(offset, raw.len(), limit);
             let mut hits = Vec::with_capacity(raw.len());
             for (score, event_id) in raw {
-                if let Some(hit) = load_hit(&room, score, &event_id, context).await {
+                if let Some(hit) = load_hit(&room, score, &event_id, query, context).await {
                     hits.push(hit);
                 }
             }
@@ -65,7 +66,7 @@ pub(super) async fn search(
                 let Some(room) = client.get_room(&room_id) else {
                     continue;
                 };
-                if let Some(hit) = load_hit(&room, score, &event_id, context).await {
+                if let Some(hit) = load_hit(&room, score, &event_id, query, context).await {
                     hits.push(hit);
                 }
             }
@@ -152,49 +153,13 @@ fn original_of(value: &Value) -> Option<OwnedEventId> {
     OwnedEventId::try_from(relates.get("event_id")?.as_str()?).ok()
 }
 
-/// The event id a hit jumps to and the text it shows: an edit hit maps to its original event,
-/// keeping the edit's latest text with the original's sender and time.
-async fn resolve_edit(
-    room: &Room,
-    value: &Value,
-    event_id: &OwnedEventId,
-    text: Text,
-) -> (OwnedEventId, Text) {
-    let Some(original_id) = original_of(value) else {
-        return (event_id.to_owned(), text);
-    };
-    let original = match room.load_or_fetch_event(&original_id, None).await {
-        Ok(event) => serde_json::from_str::<Value>(event.raw().json().get())
-            .ok()
-            .and_then(|value| text_of(&value)),
-        Err(err) => {
-            tracing::warn!(
-                room = %room.room_id(),
-                event = %original_id,
-                error = %err,
-                "edited hit: original event not loaded"
-            );
-            None
-        }
-    };
-    match original {
-        Some(original) => (
-            original_id,
-            Text {
-                sender: original.sender,
-                ts_ms: original.ts_ms,
-                body: text.body,
-            },
-        ),
-        None => (original_id, text),
-    }
-}
-
-/// One hit, or `None` when its event cannot be loaded or has no text to show.
+/// One hit, or `None` when its event cannot be loaded, is redacted, or its latest text no
+/// longer matches the query.
 async fn load_hit(
     room: &Room,
     score: f32,
     event_id: &OwnedEventId,
+    query: &str,
     context: u8,
 ) -> Option<SearchHit> {
     let event = match room.load_or_fetch_event(event_id, None).await {
@@ -205,11 +170,23 @@ async fn load_hit(
         }
     };
     let value: Value = serde_json::from_str(event.raw().json().get()).ok()?;
-    let Some(text) = text_of(&value) else {
-        tracing::warn!(room = %room.room_id(), event = %event_id, "search hit dropped: event has no text (still encrypted?)");
-        return None;
+    let target_id = original_of(&value).unwrap_or_else(|| event_id.to_owned());
+    let text = match latest_message(room, &target_id).await {
+        Ok(Some(text)) => text,
+        Ok(None) => {
+            tracing::warn!(room = %room.room_id(), event = %event_id, target = %target_id, "search hit dropped: message is redacted or has no text");
+            return None;
+        }
+        Err(err) => {
+            tracing::warn!(room = %room.room_id(), event = %event_id, target = %target_id, error = %err, "search hit dropped: event not loaded");
+            return None;
+        }
     };
-    let (target_id, text) = resolve_edit(room, &value, event_id, text).await;
+    let indexed = message_body(&value);
+    if !still_matches(indexed.as_deref(), &text.body, query) {
+        tracing::debug!(room = %room.room_id(), event = %event_id, target = %target_id, "search hit dropped: latest text does not match the query");
+        return None;
+    }
     let (before, after) = if context > 0 {
         context_of(room, &target_id, context).await
     } else {
@@ -266,72 +243,6 @@ fn line_of(raw_json: &str) -> Option<SearchLine> {
     })
 }
 
-/// What a hit shows of its event.
-#[derive(Debug, PartialEq)]
-pub(super) struct Text {
-    /// Who sent it.
-    pub sender: UserId,
-    /// `origin_server_ts`, 0 when missing.
-    pub ts_ms: u64,
-    /// The plain text.
-    pub body: String,
-}
-
-/// The sender, time and text of a raw event. `None` without a sender or without text.
-pub(super) fn text_of(event: &Value) -> Option<Text> {
-    let sender = event.get("sender")?.as_str()?;
-    let body = message_body(event)?;
-    let ts_ms = event
-        .get("origin_server_ts")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    Some(Text {
-        sender: UserId::from(sender),
-        ts_ms,
-        body,
-    })
-}
-
-/// The text of a message event (`m.room.message`, `m.sticker`), from its raw JSON. An edit shows
-/// its new text (`m.new_content`). Media shows its caption, or its file name. `None` when there
-/// is no text (redacted, encrypted, empty).
-pub(super) fn message_body(event: &Value) -> Option<String> {
-    let event_type = event.get("type")?.as_str()?;
-    if !matches!(event_type, "m.room.message" | "m.sticker") {
-        return None;
-    }
-    let content = event.get("content")?;
-    let content = content
-        .get("m.new_content")
-        .filter(|new| new.is_object())
-        .unwrap_or(content);
-    let msgtype = content
-        .get("msgtype")
-        .and_then(Value::as_str)
-        .unwrap_or("m.text");
-    let text = match msgtype {
-        "m.image" | "m.video" | "m.audio" | "m.file" => media_text(content),
-        _ => text_field(content, "body"),
-    };
-    text.filter(|text| !text.trim().is_empty())
-}
-
-/// Media: per the spec `body` is the caption when `filename` is set, and the file name otherwise.
-fn media_text(content: &Value) -> Option<String> {
-    let body = text_field(content, "body");
-    let filename = text_field(content, "filename").filter(|name| !name.trim().is_empty());
-    match filename {
-        Some(filename) => body
-            .filter(|caption| *caption != filename)
-            .or(Some(filename)),
-        None => body,
-    }
-}
-
-fn text_field(content: &Value, key: &str) -> Option<String> {
-    content.get(key)?.as_str().map(str::to_owned)
-}
-
 #[cfg(test)]
 mod tests {
     use futures_util::stream;
@@ -340,7 +251,9 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};
 
+    use super::super::resolve::{Text, message_body};
     use super::*;
+    use crate::api::UserId;
     use crate::test_util::test_config;
 
     // --- Query -----------------------------------------------------------------------------
@@ -762,6 +675,53 @@ mod tests {
         })
     }
 
+    /// A plain text message as the homeserver returns it in a `/search` result.
+    fn server_text_event(id: &str, body: &str, ts: u64) -> Value {
+        json!({
+            "type": "m.room.message",
+            "event_id": id,
+            "room_id": ROOM,
+            "sender": "@bob:localhost",
+            "origin_server_ts": ts,
+            "content": { "msgtype": "m.text", "body": body },
+        })
+    }
+
+    /// An edit of the message `original` as the homeserver returns it in a `/search` result.
+    fn server_edit_event(id: &str, original: &str, body: &str, ts: u64) -> Value {
+        json!({
+            "type": "m.room.message",
+            "event_id": id,
+            "room_id": ROOM,
+            "sender": "@bob:localhost",
+            "origin_server_ts": ts,
+            "content": {
+                "msgtype": "m.text",
+                "body": format!("* {body}"),
+                "m.new_content": { "msgtype": "m.text", "body": body },
+                "m.relates_to": { "rel_type": "m.replace", "event_id": original },
+            },
+        })
+    }
+
+    /// Mounts a `/search` answer with `results` as the matching events.
+    async fn mock_server_search(server: &MatrixMockServer, results: Vec<Value>) {
+        server.server().reset().await;
+        let count = results.len();
+        let results: Vec<Value> = results
+            .into_iter()
+            .map(|event| json!({ "rank": 1.0, "result": event, "context": {} }))
+            .collect();
+        let body = json!({
+            "search_categories": { "room_events": { "count": count, "results": results } }
+        });
+        Mock::given(method("POST"))
+            .and(path("/_matrix/client/v3/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server.server())
+            .await;
+    }
+
     /// Syncs once with `events` as the timeline of the joined `ROOM`.
     async fn sync_timeline(server: &MatrixMockServer, client: &Client, events: Vec<Value>) {
         sync_timeline_batch(server, client, "s1", events).await;
@@ -888,6 +848,215 @@ mod tests {
 
         let hits = local_hits(dir.path(), client, "rescfind").await;
         assert!(hits.is_empty(), "{hits:?}");
+    }
+
+    #[tokio::test]
+    async fn edited_message_old_word_dropped_from_server_hits() {
+        let (server, client) = mock_client().await;
+        client.event_cache().subscribe().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        sync_timeline(
+            &server,
+            &client,
+            vec![text_event(1, "rq6-30 oldword-alpha")],
+        )
+        .await;
+        sync_timeline_batch(
+            &server,
+            &client,
+            "s2",
+            vec![edit_event(
+                "$edit:localhost",
+                "$e1:localhost",
+                "rq6-30 newword-beta",
+                1_700_100_000_000,
+            )],
+        )
+        .await;
+
+        // The server still returns the original event for the old word after the edit.
+        mock_server_search(
+            &server,
+            vec![server_text_event(
+                "$e1:localhost",
+                "rq6-30 oldword-alpha",
+                1_700_000_000_001,
+            )],
+        )
+        .await;
+        let ctx = ctx_with(dir.path(), Some(client.clone()));
+        let scope = SearchScope::Room(RoomId::from(ROOM));
+        let old = super::super::server::search(&ctx, "oldword-alpha", &scope, None, 0)
+            .await
+            .unwrap()
+            .hits;
+        assert!(
+            old.is_empty(),
+            "the old word still matched a server hit after edit: {old:?}"
+        );
+
+        // The same stale server hit for the new word is kept, with the latest text.
+        mock_server_search(
+            &server,
+            vec![server_text_event(
+                "$e1:localhost",
+                "rq6-30 oldword-alpha",
+                1_700_000_000_001,
+            )],
+        )
+        .await;
+        let hits = super::super::server::search(&ctx, "newword-beta", &scope, None, 0)
+            .await
+            .unwrap()
+            .hits;
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].event, EventId::from("$e1:localhost"));
+        assert_eq!(hits[0].body, "rq6-30 newword-beta");
+
+        let local_old = local_hits(dir.path(), client.clone(), "oldword-alpha").await;
+        assert!(local_old.is_empty(), "{local_old:?}");
+        let local_new = local_hits(dir.path(), client, "newword-beta").await;
+        assert_eq!(local_new.len(), 1, "{local_new:?}");
+        assert_eq!(local_new[0].event, EventId::from("$e1:localhost"));
+        assert_eq!(local_new[0].body, "rq6-30 newword-beta");
+    }
+
+    #[tokio::test]
+    async fn redacted_original_drops_edited_message_for_both_words() {
+        let (server, client) = mock_client().await;
+        client.event_cache().subscribe().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        sync_timeline(
+            &server,
+            &client,
+            vec![text_event(1, "rq6-30 oldword-alpha")],
+        )
+        .await;
+        sync_timeline_batch(
+            &server,
+            &client,
+            "s2",
+            vec![edit_event(
+                "$edit:localhost",
+                "$e1:localhost",
+                "rq6-30 newword-beta",
+                1_700_100_000_000,
+            )],
+        )
+        .await;
+        sync_timeline_batch(
+            &server,
+            &client,
+            "s3",
+            vec![redaction_event(
+                "$red:localhost",
+                "$e1:localhost",
+                1_700_200_000_000,
+            )],
+        )
+        .await;
+
+        let ctx = ctx_with(dir.path(), Some(client.clone()));
+        let scope = SearchScope::Room(RoomId::from(ROOM));
+        mock_server_search(
+            &server,
+            vec![server_text_event(
+                "$e1:localhost",
+                "rq6-30 oldword-alpha",
+                1_700_000_000_001,
+            )],
+        )
+        .await;
+        let old = super::super::server::search(&ctx, "oldword-alpha", &scope, None, 0)
+            .await
+            .unwrap()
+            .hits;
+        assert!(old.is_empty(), "redacted message matched old word: {old:?}");
+
+        mock_server_search(
+            &server,
+            vec![server_edit_event(
+                "$edit:localhost",
+                "$e1:localhost",
+                "rq6-30 newword-beta",
+                1_700_100_000_000,
+            )],
+        )
+        .await;
+        let new = super::super::server::search(&ctx, "newword-beta", &scope, None, 0)
+            .await
+            .unwrap()
+            .hits;
+        assert!(new.is_empty(), "redacted message matched new word: {new:?}");
+
+        let local_old = local_hits(dir.path(), client.clone(), "oldword-alpha").await;
+        assert!(local_old.is_empty(), "{local_old:?}");
+        let local_new = local_hits(dir.path(), client, "newword-beta").await;
+        assert!(local_new.is_empty(), "{local_new:?}");
+    }
+
+    #[tokio::test]
+    async fn redacted_edit_falls_back_to_the_previous_text() {
+        let (server, client) = mock_client().await;
+        client.event_cache().subscribe().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        sync_timeline(
+            &server,
+            &client,
+            vec![text_event(1, "rq6-30 oldword-alpha")],
+        )
+        .await;
+        sync_timeline_batch(
+            &server,
+            &client,
+            "s2",
+            vec![edit_event(
+                "$edit:localhost",
+                "$e1:localhost",
+                "rq6-30 newword-beta",
+                1_700_100_000_000,
+            )],
+        )
+        .await;
+        sync_timeline_batch(
+            &server,
+            &client,
+            "s3",
+            vec![redaction_event(
+                "$red:localhost",
+                "$edit:localhost",
+                1_700_200_000_000,
+            )],
+        )
+        .await;
+
+        // A stale server hit on the edit no longer matches the new word, and searching the
+        // previous word shows the previous text again.
+        mock_server_search(
+            &server,
+            vec![server_edit_event(
+                "$edit:localhost",
+                "$e1:localhost",
+                "rq6-30 newword-beta",
+                1_700_100_000_000,
+            )],
+        )
+        .await;
+        let ctx = ctx_with(dir.path(), Some(client.clone()));
+        let scope = SearchScope::Room(RoomId::from(ROOM));
+        let new = super::super::server::search(&ctx, "newword-beta", &scope, None, 0)
+            .await
+            .unwrap()
+            .hits;
+        assert!(new.is_empty(), "redacted edit still matched: {new:?}");
+
+        let old = super::super::server::search(&ctx, "oldword-alpha", &scope, None, 0)
+            .await
+            .unwrap()
+            .hits;
+        assert_eq!(old.len(), 1, "{old:?}");
+        assert_eq!(old[0].event, EventId::from("$e1:localhost"));
+        assert_eq!(old[0].body, "rq6-30 oldword-alpha");
     }
 
     #[tokio::test]
