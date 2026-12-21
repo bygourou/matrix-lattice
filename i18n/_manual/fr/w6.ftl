@@ -293,6 +293,7 @@ w6-deco-shield-sent-in-clear = Envoyé en clair.
 w6-composer-replying-to = Réponse à { $name }
 w6-composer-editing = Modification du message
 w6-composer-attach-voice = Message vocal
+w6-composer-more-options = Plus d’options
 w6-composer-thread-no-files = Les fichiers ne peuvent pas encore être envoyés dans un fil de discussion.
 
 ## 6.5b composer extras (autocomplete, emoji picker, attach menu)

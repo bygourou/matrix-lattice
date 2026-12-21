@@ -411,6 +411,21 @@ impl Extension<ComposerTarget> for GifButton {
             crate::app::Message::Extras(Message::CloseGifPicker),
         ))
     }
+
+    fn menu_items(&self, ctx: &ExtCtx<'_>, target: &ComposerTarget) -> Vec<MenuItem> {
+        if !ctx.extras.is_enabled(FeatureId::GifPicker) {
+            return Vec::new();
+        }
+        let open = ctx
+            .extras
+            .gif_picker_open_for(&target.room, target.thread.as_ref());
+        vec![Item::Action {
+            label: t!("w10-gif-button").to_string(),
+            icon: None,
+            on_select: Some(gif_button_message(target, open)),
+            destructive: false,
+        }]
+    }
 }
 
 /// The message of the GIF button: it closes the GIF picker while `open`, else opens it for the

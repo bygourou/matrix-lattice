@@ -152,6 +152,7 @@ impl State {
         self.link_form = None;
         self.mode = Mode::Normal;
         self.attach_open = false;
+        self.more_open = false;
         self.command_error = None;
         self.stop_typing();
     }

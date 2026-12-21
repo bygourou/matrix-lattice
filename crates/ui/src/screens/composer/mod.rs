@@ -139,6 +139,8 @@ pub struct State {
     attach_open: bool,
     /// The schedule menu, while it is open (a column panel above the bar, beside Send).
     schedule_open: bool,
+    /// The overflow menu of a narrow composer, while it is open (a column panel above the bar).
+    more_open: bool,
     /// How many messages the room has scheduled: the banner shows it (set by the app).
     scheduled: usize,
     /// The format bar, while it is shown above the editor. Not saved: it starts hidden.
@@ -430,6 +432,7 @@ impl State {
             picker_field,
             attach_open: false,
             schedule_open: false,
+            more_open: false,
             scheduled: 0,
             show_formatting: false,
             link_form: None,
@@ -521,6 +524,8 @@ pub enum Message {
     ToggleScheduleMenu,
     /// The schedule menu asks to be opened (`true`) or closed (`false`), as the attach menu does.
     ScheduleMenu(bool),
+    /// The overflow menu of a narrow composer asks to be opened (`true`) or closed (`false`).
+    MoreMenu(bool),
     /// "Schedule message" in the schedule menu: closes the menu and asks the app to open the
     /// schedule dialog for the composer's text. The text stays until the message is scheduled.
     ScheduleMessage,
@@ -684,6 +689,7 @@ impl State {
         self.editor.set_autocomplete(autocomplete::Routing::Closed);
         self.picker = None;
         self.attach_open = false;
+        self.more_open = false;
         // The custom emoji and the packs belong to the room: they are listed again.
         self.packs = Vec::new();
         self.packs_request = None;
@@ -819,6 +825,7 @@ impl State {
         // Escape finds no popover left behind and cancels the reply as usual.
         if recording.is_some() && self.recording.is_none() {
             self.picker = None;
+            self.more_open = false;
         }
         self.recording = recording;
     }
