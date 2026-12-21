@@ -40,6 +40,7 @@ fn error_message(kind: &ErrorKind) -> String {
         ErrorKind::Network => t!("w11-devtools-error-network"),
         ErrorKind::Auth => t!("w11-devtools-error-auth"),
         ErrorKind::Forbidden => t!("w11-devtools-error-forbidden"),
+        ErrorKind::AccountOpen => t!("auth-error-account-open"),
         ErrorKind::NotFound => t!("w11-devtools-error-not-found"),
         ErrorKind::RateLimited { .. } => t!("w11-devtools-error-rate-limited"),
         ErrorKind::Crypto => t!("w11-devtools-error-crypto"),

@@ -21,6 +21,7 @@ auth-error-credentials = Incorrect username and/or password.
 auth-error-password = Incorrect password.
 auth-error-network = Can't reach the server.
 auth-error-rate-limit = Too many attempts in a short time. Wait some time before trying again.
+auth-error-account-open = This account is already signed in.
 auth-error-other = Something went wrong. Please try again.
 auth-picker-title = Choose a server
 auth-picker-hint = Enter a server name such as matrix.org, or the address of a homeserver.

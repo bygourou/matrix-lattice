@@ -7,8 +7,12 @@ use std::future::Future;
 use matrix_sdk::Client;
 use matrix_sdk::ruma::api::client::uiaa::{AuthData, AuthType, Password as UiaaPassword};
 use matrix_sdk::ruma::api::error::ErrorKind as MatrixErrorKind;
+use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::thirdparty::{Medium, ThirdPartyIdentifier};
 use matrix_sdk::ruma::{ClientSecret, OwnedUserId, SessionId, UserId, uint};
+use matrix_sdk::sync::{RoomUpdates, State, Timeline};
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{broadcast, watch};
 
 use crate::api::session::{AvatarImage, EmailValidation, Password, Threepid, ThreepidMedium};
 use crate::api::{Area, Event, MxcUri, RequestId, SessionEvt};
@@ -17,6 +21,148 @@ use crate::ctx::CoreCtx;
 use super::SessionError;
 use super::login;
 use super::store;
+
+/// Key of the task that watches our own profile changes, in the core's task registry.
+const PROFILE_WATCH_TASK: &str = "session.profile_watch";
+
+/// Starts the watcher of our own profile changes: sync delivers another client's change as an
+/// own `m.room.member` event; the global profile is read again and emitted as `OwnProfile`.
+pub(super) fn watch_own_profile(ctx: &CoreCtx) {
+    let task = tokio::spawn(run_profile_watch(ctx.clone()));
+    ctx.replace_task(PROFILE_WATCH_TASK, task.abort_handle());
+}
+
+/// Follows the client, re-reading our own profile on each sync that carries our member event.
+async fn run_profile_watch(ctx: CoreCtx) {
+    let mut changes = ctx.client_changes();
+    loop {
+        let client = loop {
+            let current = changes.borrow_and_update().clone();
+            if let Some(client) = current {
+                break client;
+            }
+            if changes.changed().await.is_err() {
+                return;
+            }
+        };
+        let updates = client.subscribe_to_all_room_updates();
+        let followed = changes.clone();
+        follow_client_profile(ctx.clone(), client, updates, followed).await;
+    }
+}
+
+/// Follows one client's room updates until the client changes. A sync that carries our own member
+/// event with a display name or avatar reads our global profile again and emits it when it
+/// changed. Public for the tests of this module.
+pub(super) async fn follow_client_profile(
+    ctx: CoreCtx,
+    client: Client,
+    mut updates: broadcast::Receiver<RoomUpdates>,
+    mut changes: watch::Receiver<Option<Client>>,
+) {
+    let own = client.user_id().map(ToString::to_string);
+    let mut last: Option<(Option<String>, Option<MxcUri>)> = None;
+    loop {
+        let changed = tokio::select! {
+            update = updates.recv() => match update {
+                Ok(room_updates) => {
+                    own_member_profile_changed(&room_updates, own.as_deref())
+                }
+                // A lagged receiver may have missed the member event: re-read the profile.
+                Err(RecvError::Lagged(_)) => true,
+                Err(RecvError::Closed) => return,
+            },
+            _ = changes.changed() => return,
+        };
+        if !changed {
+            continue;
+        }
+        let request = RequestId::next();
+        match profile_event(request, &client).await {
+            Ok(SessionEvt::OwnProfile {
+                display_name,
+                avatar,
+                ..
+            }) => {
+                let current = (display_name, avatar);
+                if last.as_ref() == Some(&current) {
+                    continue;
+                }
+                last = Some(current.clone());
+                ctx.emit(Event::Session(SessionEvt::OwnProfile {
+                    request,
+                    display_name: current.0,
+                    avatar: current.1,
+                }));
+            }
+            Ok(_) => {}
+            Err(err) => tracing::debug!(error = %err, "own profile refresh failed"),
+        }
+    }
+}
+
+/// Whether a sync response carries one of our own member events with a display name or avatar.
+fn own_member_profile_changed(updates: &RoomUpdates, own: Option<&str>) -> bool {
+    let Some(own) = own else {
+        return false;
+    };
+    let changed = |state: &State, timeline: &Timeline| {
+        state_has_own_member(state, own) || timeline_has_own_member(timeline, own)
+    };
+    updates
+        .joined
+        .values()
+        .any(|update| changed(&update.state, &update.timeline))
+        || updates
+            .left
+            .values()
+            .any(|update| changed(&update.state, &update.timeline))
+}
+
+/// Whether a room state carries our own member profile event.
+fn state_has_own_member(state: &State, own: &str) -> bool {
+    let events = match state {
+        State::Before(events) | State::After(events) => events,
+    };
+    any_own_member_profile_event(events.iter(), own)
+}
+
+/// Whether a room timeline carries our own member profile event.
+fn timeline_has_own_member(timeline: &Timeline, own: &str) -> bool {
+    any_own_member_profile_event(timeline.events.iter().map(|event| event.raw()), own)
+}
+
+/// Whether any of `events` is our own member event with a display name or avatar.
+fn any_own_member_profile_event<'a, T: 'a>(
+    events: impl Iterator<Item = &'a Raw<T>>,
+    own: &str,
+) -> bool {
+    events
+        .into_iter()
+        .any(|event| is_own_member_profile_event(event, own))
+}
+
+/// Whether `event` is our own member event with a display name or avatar.
+fn is_own_member_profile_event<T>(event: &Raw<T>, own: &str) -> bool {
+    if event.get_field::<String>("type").ok().flatten().as_deref() != Some("m.room.member") {
+        return false;
+    }
+    if event
+        .get_field::<String>("state_key")
+        .ok()
+        .flatten()
+        .as_deref()
+        != Some(own)
+    {
+        return false;
+    }
+    match event.get_field::<serde_json::Value>("content") {
+        Ok(Some(content)) => {
+            content.get("displayname").is_some() || content.get("avatar_url").is_some()
+        }
+        _ => false,
+    }
+}
 
 /// Handles `SessionCmd::GetOwnProfile`: answers `OwnProfile`.
 pub(super) async fn get_own_profile(request: RequestId, ctx: &CoreCtx) {

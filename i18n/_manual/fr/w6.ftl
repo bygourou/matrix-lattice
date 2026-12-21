@@ -6,6 +6,7 @@ auth-homeserver = Serveur d’accueil
 auth-no-flows = Le serveur ne propose aucune méthode de connexion.
 auth-error-password = Mot de passe incorrect.
 auth-error-network = Impossible de joindre le serveur.
+auth-error-account-open = Ce compte est déjà connecté.
 auth-error-other = Une erreur est survenue. Veuillez réessayer.
 auth-picker-title = Choisissez un serveur
 auth-picker-hint = Saisissez un nom de serveur, comme matrix.org, ou l’adresse d’un serveur d’accueil.

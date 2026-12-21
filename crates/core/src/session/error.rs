@@ -132,7 +132,7 @@ impl SessionError {
             }
             Self::Login(err) | Self::Sdk(err) => sdk_kind(err),
             Self::AlreadyLoggedIn => ErrorKind::Other("already logged in".to_owned()),
-            Self::AccountOpen => ErrorKind::Other("account already open".to_owned()),
+            Self::AccountOpen => ErrorKind::AccountOpen,
             Self::PasswordAuthUnsupported => {
                 ErrorKind::Other("password auth not offered".to_owned())
             }
@@ -270,11 +270,8 @@ mod tests {
     }
 
     #[test]
-    fn account_open_maps_to_other() {
-        assert_eq!(
-            SessionError::AccountOpen.kind(),
-            ErrorKind::Other("account already open".to_owned())
-        );
+    fn account_open_maps_to_account_open() {
+        assert_eq!(SessionError::AccountOpen.kind(), ErrorKind::AccountOpen);
     }
 
     #[test]

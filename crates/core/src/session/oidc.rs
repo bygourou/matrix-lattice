@@ -964,7 +964,7 @@ mod tests {
             Some(Event::Error {
                 area: Area::Session,
                 request: Some(request),
-                kind: ErrorKind::Other("account already open".to_owned()),
+                kind: ErrorKind::AccountOpen,
             })
         );
         assert!(ctx.client().is_none());
