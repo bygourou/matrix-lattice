@@ -5,9 +5,11 @@ use matrix_sdk::ruma::api::client::search::search_events::v3::{
 };
 use matrix_sdk::ruma::events::AnyTimelineEvent;
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::ruma::{OwnedRoomId, UInt};
+use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, UInt};
+use matrix_sdk::{Client, Room};
 use serde_json::Value;
 
+use super::resolve::{body_matches_query, latest_message};
 use super::{SearchError, ServerPage};
 use crate::api::search::{HitSource, SearchHit, SearchLine, SearchScope};
 use crate::api::{EventId, RoomId, UserId};
@@ -28,7 +30,7 @@ pub(super) async fn search(
     let request = request_of(query, scope, token, context)?;
     let response = client.send(request).await?;
     let room_events = response.search_categories.room_events;
-    let hits = room_events
+    let hits: Vec<SearchHit> = room_events
         .results
         .iter()
         .filter_map(|result| {
@@ -38,10 +40,52 @@ pub(super) async fn search(
             hit_of(&event, result.rank, &before, &after)
         })
         .collect();
+    let hits = keep_latest_hits(&client, query, hits).await;
     Ok(ServerPage {
         hits,
         next_token: room_events.next_batch,
     })
+}
+
+/// Drops server hits whose message is redacted or whose latest edit no longer matches the
+/// query, and refreshes the others with the latest text. The server indexes raw events (the
+/// original text stays matched after an edit, and an edit survives the redaction of its
+/// original), so the hit is checked against the room's current state when the room is known.
+async fn keep_latest_hits(client: &Client, query: &str, hits: Vec<SearchHit>) -> Vec<SearchHit> {
+    let mut kept = Vec::with_capacity(hits.len());
+    for mut hit in hits {
+        let Some(room) = room_of(client, &hit.room) else {
+            kept.push(hit);
+            continue;
+        };
+        let Ok(event_id) = OwnedEventId::try_from(hit.event.as_str()) else {
+            continue;
+        };
+        match latest_message(&room, &event_id).await {
+            Ok(Some(text)) if body_matches_query(&text.body, query) => {
+                hit.sender = text.sender;
+                hit.ts_ms = text.ts_ms;
+                hit.body = text.body;
+                kept.push(hit);
+            }
+            Ok(Some(_)) => {
+                tracing::debug!(room = %room.room_id(), event = %event_id, "server hit dropped: latest text does not match the query");
+            }
+            Ok(None) => {
+                tracing::debug!(room = %room.room_id(), event = %event_id, "server hit dropped: event is redacted");
+            }
+            Err(err) => {
+                tracing::warn!(room = %room.room_id(), event = %event_id, error = %err, "server hit dropped: event not loaded");
+            }
+        }
+    }
+    kept
+}
+
+/// The room of a hit when the client knows it.
+fn room_of(client: &Client, room_id: &RoomId) -> Option<Room> {
+    let room_id = matrix_sdk::ruma::RoomId::parse(room_id.as_str()).ok()?;
+    client.get_room(&room_id)
 }
 
 /// Builds the `/search` request: plain-text bodies, newest first, in one room when the scope
