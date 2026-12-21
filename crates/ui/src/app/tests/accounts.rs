@@ -648,6 +648,85 @@ fn logged_out_clears_the_parked_rooms_and_unread() {
 }
 
 #[test]
+fn startup_restores_every_saved_account_and_keeps_them_switchable() {
+    fn carol() -> Account {
+        Account {
+            user_id: UserId::from("@carol:example.org"),
+            device_id: DeviceId::from("CAROL"),
+            homeserver_url: "https://matrix.example.org".to_owned(),
+        }
+    }
+
+    let (handle_a, mut endpoint_a) = CoreHandle::channel();
+    let (handle_b, mut endpoint_b) = CoreHandle::channel();
+    let (handle_c, mut endpoint_c) = CoreHandle::channel();
+    let mut app = App::with_cores(vec![handle_a, handle_b, handle_c], Host::default());
+    let keys: Vec<AccountKey> = app.accounts.slots.keys().copied().collect();
+    let (key_a, key_b, key_c) = (keys[0], keys[1], keys[2]);
+
+    // The shown account restores first; the next one is asked only after it answered.
+    let request = restore_request(&mut endpoint_a);
+    assert!(sent(&mut endpoint_b).is_empty());
+    assert!(sent(&mut endpoint_c).is_empty());
+    let _ = app.update(Message::Core(
+        key_a,
+        Event::Session(SessionEvt::Restored {
+            request,
+            account: account(),
+        }),
+    ));
+
+    let request = restore_request(&mut endpoint_b);
+    assert!(sent(&mut endpoint_c).is_empty());
+    let _ = app.update(Message::Core(
+        key_b,
+        Event::Session(SessionEvt::Restored {
+            request,
+            account: bob(),
+        }),
+    ));
+
+    let request = restore_request(&mut endpoint_c);
+    let _ = app.update(Message::Core(
+        key_c,
+        Event::Session(SessionEvt::Restored {
+            request,
+            account: carol(),
+        }),
+    ));
+
+    let rows = app.accounts_summary();
+    let users: Vec<String> = rows
+        .iter()
+        .filter_map(|row| row.user.as_ref().map(ToString::to_string))
+        .collect();
+    assert_eq!(
+        users,
+        [
+            "@alice:example.org".to_owned(),
+            "@bob:example.org".to_owned(),
+            "@carol:example.org".to_owned()
+        ],
+        "all saved accounts stay in the menu after the staggered restore"
+    );
+    assert_eq!(rows.len(), 3);
+    assert!(rows[1].switch_allowed && rows[2].switch_allowed);
+
+    // Switching to another restored account still works after the startup restore.
+    let _ = app.update(Message::SwitchAccount(key_b));
+    assert_eq!(app.accounts.active, Some(key_b));
+    let request = restore_request(&mut endpoint_b);
+    let _ = app.update(Message::Core(
+        key_b,
+        Event::Session(SessionEvt::Restored {
+            request,
+            account: bob(),
+        }),
+    ));
+    assert_eq!(app.accounts_summary().len(), 3);
+}
+
+#[test]
 fn stopped_background_core_does_not_block_the_next_restore() {
     let (handle_a, mut endpoint_a) = CoreHandle::channel();
     let (handle_b, mut endpoint_b) = CoreHandle::channel();

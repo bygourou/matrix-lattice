@@ -43,13 +43,24 @@ pub struct Fakes {
     pub picks: Arc<Mutex<VecDeque<Vec<std::path::PathBuf>>>>,
 }
 
-/// The host and the first core.
+/// The host and one core per saved account (or one fresh core to sign in).
 pub struct Built {
     pub host: Host,
-    pub first: CoreHandle,
+    pub cores: Vec<CoreHandle>,
 }
 
-/// Builds the host of a drive instance and starts its first (fresh, signed-out) core.
+/// The account slot of every core to start at launch: each saved account of the data dir, or a
+/// fresh core to sign in when there is none, as the app does.
+fn account_slots(data_dir: &Path) -> Vec<AccountSlot> {
+    let saved = saved_accounts(data_dir);
+    if saved.is_empty() {
+        vec![AccountSlot::Fresh]
+    } else {
+        saved.into_iter().map(AccountSlot::Saved).collect()
+    }
+}
+
+/// Builds the host of a drive instance and starts a core per saved account (or one fresh core).
 pub fn build(
     dir: &Path,
     size: Size,
@@ -87,13 +98,11 @@ pub fn build(
             core
         }
     };
-    // As the app does: restore the saved account when there is one, else a fresh core signs in.
-    let slot = if saved_accounts(&data_dir).is_empty() {
-        AccountSlot::Fresh
-    } else {
-        AccountSlot::FirstSaved
-    };
-    let first = start(&template, slot);
+    // As the app does: one core per saved account, else a fresh core signs in.
+    let cores: Vec<CoreHandle> = account_slots(&data_dir)
+        .into_iter()
+        .map(|slot| start(&template, slot))
+        .collect();
     let accounts = {
         let stopping = Arc::clone(registry);
         let template = template.clone();
@@ -159,7 +168,7 @@ pub fn build(
             }),
         ..Host::default()
     };
-    Built { host, first }
+    Built { host, cores }
 }
 
 /// The device position the drive host gives now, from the environment (see [`POSITION_VAR`] and
@@ -256,6 +265,38 @@ mod tests {
         let position = position_from(None, Some("48.8566,2.3522")).expect("a position");
         assert_eq!(position.latitude, 48.8566);
         assert_eq!(position.longitude, 2.3522);
+    }
+
+    #[test]
+    fn saved_accounts_get_one_slot_each() {
+        let dir = std::env::temp_dir().join(format!(
+            "lattice-drive-account-slots-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).expect("create the data dir");
+        let slots = account_slots(&data);
+        assert!(
+            matches!(slots.as_slice(), [AccountSlot::Fresh]),
+            "no saved account starts a fresh core"
+        );
+        std::fs::write(
+            data.join("accounts.json"),
+            r#"[{"user_id":"@a:example.org","homeserver_url":"https://example.org","store_dir":"accounts/a"},{"user_id":"@b:example.org","homeserver_url":"https://example.org","store_dir":"accounts/b"},{"user_id":"@c:example.org","homeserver_url":"https://example.org","store_dir":"accounts/c"}]"#,
+        )
+        .expect("write the account index");
+        let slots = account_slots(&data);
+        let ids: Vec<&str> = slots
+            .iter()
+            .filter_map(|slot| match slot {
+                AccountSlot::Saved(id) => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, ["@a:example.org", "@b:example.org", "@c:example.org"]);
+        assert_eq!(slots.len(), 3, "one core per saved account");
+        std::fs::remove_dir_all(&dir).expect("remove the temp dir");
     }
 
     #[test]

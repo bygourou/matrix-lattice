@@ -63,8 +63,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
     let fakes = host::Fakes::default();
     let registry = Arc::new(glue::CoreRegistry::new(runtime.handle().clone()));
     let built = host::build(&dir, size, &registry, &fakes, host_rx);
-    let cores = vec![built.first.clone()];
-    let program = ui::app::application(cores, built.host);
+    let program = ui::app::application(built.cores, built.host);
 
     // The emulator creates its renderer with a blocking call: not inside the runtime's block_on.
     let (sender, events) = fmpsc::channel(4096);
