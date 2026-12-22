@@ -621,3 +621,10 @@ w11-spaces-add-title = Ajouter des salons existants
 w11-spaces-add-dms = Messages directs
 w11-spaces-create-name-required = Saisissez un nom pour l’espace.
 w11-create-room-alias-invalid = Utilisez uniquement des lettres minuscules, des chiffres et . _ - = /
+
+w11-explore-rooms-title = Explorer les salons
+w11-explore-rooms-title-spaces = Explorer les espaces
+
+w11-action-copy-image = Copier l’image
+w11-action-save-image = Enregistrer l’image
+w11-image-copy-failed = Impossible de copier l’image. Réessayez.

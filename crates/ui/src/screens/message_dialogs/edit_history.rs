@@ -17,7 +17,7 @@ use crate::t;
 use crate::theme;
 use crate::widgets::button;
 use crate::widgets::error_text::error_text;
-use crate::widgets::rich_text::{Doc, Target, parse, rich_text};
+use crate::widgets::rich_text::{Doc, Target, parse_mentions, rich_text};
 use crate::widgets::scroll;
 use crate::widgets::spinner;
 use crate::widgets::time::{ClockFormat, date_separator, local_zone, now_ms, timeline_time};
@@ -202,21 +202,22 @@ enum History {
 
 /// One version of the message, as shown.
 ///
-/// A formatted version (one with a `rich` doc) is shown with its formatting (bold, italic, links,
-/// clickable), so it has no `changes`. Only a plain version after the oldest one is shown as its
-/// word diff against the version before, so a formatted version is never diffed.
+/// A version with a `rich` doc (a formatted body, or a plain body with a URL or a whole-word
+/// `@room` mention) is shown with the timeline's rich renderer (bold, italic, links, pills), so it
+/// has no `changes`. The other versions after the oldest are shown as their word diff against the
+/// version before.
 #[derive(Debug)]
 struct Version {
     /// When the version was sent, ms since the epoch.
     timestamp_ms: u64,
     /// The plain body, shown when there is no rich one.
     body: String,
-    /// The formatted body, parsed when the answer arrives.
+    /// The parsed body (see the type doc), parsed when the answer arrives.
     rich: Option<Doc>,
     /// Whether this is the first version of the message.
     original: bool,
     /// The word diff against the version before, built when the answer arrives. `None` for the
-    /// original and for a formatted version (see the type doc).
+    /// original and for a version with a rich doc (see the type doc).
     changes: Option<Vec<Change>>,
 }
 
@@ -351,7 +352,12 @@ fn versions(revisions: &[EditRevision]) -> History {
         .iter()
         .enumerate()
         .map(|(index, revision)| {
-            let rich = revision.formatted_html.as_deref().map(parse);
+            let rich = crate::screens::room::tiles::rich_text_source(
+                &revision.body,
+                revision.formatted_html.as_deref(),
+                revision.mentions_room,
+            )
+            .map(|source| parse_mentions(&source.html, source.room_mention));
             let changes = match (&rich, index.checked_sub(1).and_then(|p| revisions.get(p))) {
                 (None, Some(before)) => Some(changes_between(&before.body, &revision.body)),
                 _ => None,
@@ -438,6 +444,7 @@ mod tests {
         EditRevision {
             body: body.to_owned(),
             formatted_html: None,
+            mentions_room: false,
             timestamp_ms,
         }
     }
@@ -542,6 +549,55 @@ mod tests {
         };
         assert!(versions[0].rich.is_none());
         assert!(versions[1].rich.is_some());
+    }
+
+    #[test]
+    fn room_mentions_are_pills_like_the_timeline() {
+        use crate::widgets::rich_text::{Block, Inline, PillKind};
+
+        let has_room_pill = |doc: &Doc| {
+            doc.blocks.iter().any(|block| match block {
+                Block::Paragraph(inlines) => inlines.iter().any(|inline| {
+                    matches!(
+                        inline,
+                        Inline::Pill {
+                            kind: PillKind::RoomMention,
+                            ..
+                        }
+                    )
+                }),
+                _ => false,
+            })
+        };
+        let mut state = State::default();
+        state.open(message(), false);
+        let request = asked(&mut state);
+        answer(
+            &mut state,
+            request,
+            vec![
+                EditRevision {
+                    mentions_room: true,
+                    ..revision("hi @room", 1_000)
+                },
+                EditRevision {
+                    formatted_html: Some("<p>hi @room</p>".to_owned()),
+                    mentions_room: true,
+                    ..revision("hi @room", 2_000)
+                },
+            ],
+        );
+        let History::Loaded(versions) = &state.history else {
+            panic!("loaded versions expected");
+        };
+        assert!(
+            versions[0].rich.as_ref().is_some_and(has_room_pill),
+            "the formatted version draws @room as a pill"
+        );
+        assert!(
+            versions[1].rich.as_ref().is_some_and(has_room_pill),
+            "the plain version draws @room as a pill too"
+        );
     }
 
     #[test]

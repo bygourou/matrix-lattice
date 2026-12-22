@@ -244,6 +244,8 @@ pub struct DirectoryRoom {
     pub guest_can_join: bool,
     /// History readable without joining.
     pub world_readable: bool,
+    /// Room type from `m.room.create` (`m.space` for a space), if any.
+    pub room_type: Option<String>,
 }
 
 /// A user found by [`RoomsCmd::SearchUsers`].

@@ -94,6 +94,7 @@ fn public(id: &str, alias: Option<&str>) -> DirectoryRoom {
         member_count: 3,
         guest_can_join: false,
         world_readable: true,
+        room_type: None,
     }
 }
 
@@ -909,7 +910,7 @@ fn search_for_entries_route_with_the_query() {
     let _ = state.update(Message::Activate(Choice::SearchPublicSpaces));
     assert_eq!(
         state.take_outcome(),
-        Some(Outcome::SearchDirectory("gael".to_owned()))
+        Some(Outcome::SearchSpaces("gael".to_owned()))
     );
     let mut state = typed(&[], "gael");
     let _ = state.update(Message::Activate(Choice::SearchPublicRooms));

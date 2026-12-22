@@ -107,6 +107,7 @@ impl App {
                 Task::none()
             }
             SwitcherOutcome::SearchDirectory(query) => self.open_explore_rooms_with_query(query),
+            SwitcherOutcome::SearchSpaces(query) => self.open_explore_spaces_with_query(query),
             SwitcherOutcome::SearchPeople(query) => self.open_start_dm_with_query(query),
             SwitcherOutcome::Closed => Task::none(),
         }
@@ -377,6 +378,16 @@ impl App {
         let joined = self.joined_rooms();
         self.open_dialog(Overlay::ExploreRooms, |dialogs| {
             dialogs.explore_rooms.open_with_query(joined, query);
+            screens::dialogs::explore_rooms::State::focus_task()
+                .map(screens::dialogs::Message::ExploreRooms)
+        })
+    }
+
+    /// Opens the explore-rooms dialog listing spaces only, with `query` prefilled.
+    pub(super) fn open_explore_spaces_with_query(&mut self, query: String) -> Task<Message> {
+        let joined = self.joined_rooms();
+        self.open_dialog(Overlay::ExploreRooms, |dialogs| {
+            dialogs.explore_rooms.open_spaces_with_query(joined, query);
             screens::dialogs::explore_rooms::State::focus_task()
                 .map(screens::dialogs::Message::ExploreRooms)
         })

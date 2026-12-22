@@ -13,12 +13,20 @@ use crate::fixtures::screens::edit_history_dialog as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `loading` (the history request is not answered yet), `three_versions`
-/// (the original and two edits), `rich` (the newest version is formatted), `error` (the core
-/// refuses the request, and Retry asks again) and `long` (twelve versions, which scroll).
+/// (the original and two edits), `rich` (the newest version is formatted), `mentions` (both
+/// versions mention the room), `error` (the core refuses the request, and Retry asks again) and
+/// `long` (twelve versions, which scroll).
 pub fn page() -> Page {
     Page {
         name: "edit_history_dialog",
-        fixtures: &["loading", "three_versions", "rich", "error", "long"],
+        fixtures: &[
+            "loading",
+            "three_versions",
+            "rich",
+            "mentions",
+            "error",
+            "long",
+        ],
         build,
     }
 }
@@ -35,6 +43,7 @@ enum Answer {
 fn build(fixture: &str) -> Box<dyn PageView> {
     let answer = match fixture {
         "rich" => Answer::Versions(fixtures::rich_versions()),
+        "mentions" => Answer::Versions(fixtures::mention_versions()),
         "error" => Answer::Refused,
         "long" => Answer::Versions(fixtures::long_versions()),
         _ => Answer::Versions(fixtures::three_versions()),
@@ -181,6 +190,13 @@ mod tests {
         let diff = word_diff(&versions[0].body, &versions[1].body);
         assert!(diff.contains(&DiffOp::Insert("Ramen")), "{diff:?}");
         assert!(diff.contains(&DiffOp::Insert("team.")), "{diff:?}");
+    }
+
+    #[test]
+    fn mentions_fixture_shows_room_mentions() {
+        let out = dump("mentions");
+        assert!(out.contains("@room lunch at the usual place?"), "{out}");
+        assert!(out.contains("Ramen Ya"), "{out}");
     }
 
     #[test]

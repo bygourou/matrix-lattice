@@ -35,6 +35,7 @@ impl App {
                 let alias = self.alias_answer(&event);
                 let link = self.link_answer(&event);
                 let lightbox = self.lightbox_answer(&event);
+                let copy_image = self.copy_image_answer(&event);
                 let video = self.video_answer(&event);
                 let voice = self.voice_answer(&event);
                 self.apply_appearance(&event);
@@ -172,6 +173,7 @@ impl App {
                     alias,
                     link,
                     lightbox,
+                    copy_image,
                     video,
                     voice,
                     avatar,
@@ -254,6 +256,7 @@ impl App {
                 tracing::debug!("the clipboard has no image");
                 Task::none()
             }
+            Message::ImageCopied(result) => self.image_copied(result),
             Message::FilesPicked(paths) if paths.is_empty() => Task::none(),
             Message::FilesPicked(paths) => read_files(paths),
             Message::Lightbox(message) => self.lightbox_message(message),

@@ -152,6 +152,8 @@ pub enum RoomsCmd {
         since: Option<String>,
         /// Page size.
         limit: u32,
+        /// Only rooms of this type (`m.space` for spaces); `None` for every type.
+        room_type: Option<String>,
     },
     /// Invites a user to a room.
     InviteUser {

@@ -687,6 +687,58 @@ fn local_echo_forward_queues_nothing() {
 }
 
 #[test]
+fn image_message_offers_copy_and_save_image() {
+    let image = remote(
+        "$image",
+        TimelineContent::Message(MessageContent {
+            mentions_room: false,
+            body: "photo.png".to_owned(),
+            formatted_html: None,
+            kind: MessageKind::Image(ImageInfo {
+                source: MediaRef {
+                    uri: MxcUri::from("mxc://example.org/photo"),
+                    source_json: "{}".to_owned(),
+                },
+                thumbnail: None,
+                width: Some(640),
+                height: Some(480),
+                blurhash: None,
+                mimetype: Some("image/png".to_owned()),
+            }),
+        }),
+        false,
+    );
+    let actions = actions_for(&image);
+    assert!(actions.menu.contains(&MenuEntry::CopyImage));
+    assert!(actions.menu.contains(&MenuEntry::SaveImage));
+    let menu = menu_items(&target(&image), &actions.menu, &image);
+    let labels = labels(&menu);
+    assert!(labels.contains(&"Copy image".to_owned()), "{labels:?}");
+    assert!(labels.contains(&"Save image".to_owned()), "{labels:?}");
+
+    let source = MediaRef {
+        uri: MxcUri::from("mxc://example.org/photo"),
+        source_json: "{}".to_owned(),
+    };
+    let mut state = State::default();
+    state.update(Message::CopyImage(source.clone()));
+    state.update(Message::SaveImage {
+        source: source.clone(),
+        name: "photo.png".to_owned(),
+    });
+    assert_eq!(
+        state.take_intents(),
+        vec![
+            Intent::CopyImage(source.clone()),
+            Intent::SaveMedia {
+                source,
+                name: "photo.png".to_owned(),
+            },
+        ]
+    );
+}
+
+#[test]
 fn forward_offered_for_media_sticker_poll() {
     let image = remote(
         "$image",

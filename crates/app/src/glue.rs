@@ -619,6 +619,19 @@ pub fn clipboard_reader() -> Arc<dyn Fn() -> Option<ClipboardImage> + Send + Syn
     })
 }
 
+/// The clipboard image writer: the system clipboard, written when the UI asks.
+pub fn clipboard_writer() -> Arc<dyn Fn(ClipboardImage) -> Result<(), String> + Send + Sync> {
+    let clipboard = SystemClipboard::new();
+    Arc::new(move |image| {
+        let image = platform::clipboard::ClipboardImage {
+            width: image.width as usize,
+            height: image.height as usize,
+            rgba: image.rgba,
+        };
+        clipboard.set_image(&image).map_err(|err| err.to_string())
+    })
+}
+
 /// The Host's listing of the microphones, speakers or cameras, from the OS. Blocking: it asks the
 /// OS, the UI calls it off the UI thread. The devices come in the order of
 /// [`devices::sorted`].

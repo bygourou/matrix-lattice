@@ -231,6 +231,8 @@ pub enum Outcome {
     SearchMessages(String),
     /// Open the room directory with this query prefilled.
     SearchDirectory(String),
+    /// Open the room directory with this query prefilled, listing spaces only.
+    SearchSpaces(String),
     /// Open the start-chat dialog with this query prefilled.
     SearchPeople(String),
     /// Closed without a choice (Escape).
@@ -738,6 +740,7 @@ impl State {
                 term,
                 since: None,
                 limit: DIRECTORY_LIMIT,
+                room_type: None,
             }));
             self.users_search = Search::Waiting(users);
             self.directory_search = Search::Waiting(directory);
@@ -785,7 +788,11 @@ impl State {
             Choice::RecentlyViewed(room) | Choice::RecentSearch(room) => {
                 self.finish(Outcome::OpenRoom(room));
             }
-            Choice::SearchPublicSpaces | Choice::SearchPublicRooms => {
+            Choice::SearchPublicSpaces => {
+                let query = self.query.trim().to_owned();
+                self.finish(Outcome::SearchSpaces(query));
+            }
+            Choice::SearchPublicRooms => {
                 let query = self.query.trim().to_owned();
                 self.finish(Outcome::SearchDirectory(query));
             }

@@ -138,6 +138,8 @@ pub enum Intent {
         /// The name it is saved under.
         name: String,
     },
+    /// Copy an image of the thread to the clipboard.
+    CopyImage(MediaRef),
     /// Open a picture or a sticker of the thread in the lightbox (the app fetches the file).
     OpenImage(Picture),
     /// Open a video of the thread in the video view (the app fetches the file).
@@ -360,6 +362,10 @@ impl State {
                     room::actions::Intent::EditHistory(message) => {
                         Some(Intent::EditHistory(message))
                     }
+                    room::actions::Intent::SaveMedia { source, name } => {
+                        Some(Intent::SaveMedia { source, name })
+                    }
+                    room::actions::Intent::CopyImage(source) => Some(Intent::CopyImage(source)),
                     room::actions::Intent::Report { message, sender } => {
                         Some(Intent::Report { message, sender })
                     }

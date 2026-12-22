@@ -350,6 +350,10 @@ impl State {
                     actions::Intent::Forward(message) => Intent::Forward(message),
                     actions::Intent::ViewSource(message) => Intent::ViewSource(message),
                     actions::Intent::EditHistory(message) => Intent::EditHistory(message),
+                    actions::Intent::SaveMedia { source, name } => {
+                        Intent::SaveMedia { source, name }
+                    }
+                    actions::Intent::CopyImage(source) => Intent::CopyImage(source),
                     actions::Intent::Report { message, sender } => {
                         Intent::Report { message, sender }
                     }

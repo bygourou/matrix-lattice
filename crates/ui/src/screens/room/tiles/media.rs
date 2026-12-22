@@ -58,10 +58,11 @@ pub struct Media {
     max_offscreen: Option<usize>,
     /// The message each fetch in flight is for.
     requests: HashMap<RequestId, TimelineItemId>,
-    /// The GIFs of the timeline: the full file to play while hovered (or always, with
-    /// autoplay), and where its download stands. The still frame is in `views`.
+    /// The animated pictures of the timeline (GIF, WebP, APNG): the full file to play while
+    /// hovered (or always, with autoplay), and where its download stands. The still frame is in
+    /// `views`.
     gifs: HashMap<TimelineItemId, Gif>,
-    /// The message each full-GIF fetch in flight is for.
+    /// The message each full-animation fetch in flight is for.
     gif_requests: HashMap<RequestId, TimelineItemId>,
     /// Whether the animated pictures on screen play without a hover (the AUTOPLAY_GIFS setting).
     autoplay: bool,
@@ -76,7 +77,7 @@ pub struct Media {
     inline: HashMap<TimelineItemId, Inline>,
 }
 
-/// One GIF image message: the full file to play, and where its download stands.
+/// One animated image message: the full file to play, and where its download stands.
 struct Gif {
     /// The full image.
     source: MediaRef,
@@ -84,7 +85,7 @@ struct Gif {
     load: GifLoad,
 }
 
-/// Where the download of a GIF's full file stands.
+/// Where the download of an animated picture's full file stands.
 enum GifLoad {
     /// Not asked yet: the still frame is shown.
     Pending,
@@ -495,8 +496,8 @@ impl Media {
 
     /// Brings the motion of every picture in line: an animation plays while the pointer is on
     /// its message, and, with autoplay, while its message is on screen. A view that starts
-    /// playing begins at its first frame. The others show their first frame. A GIF that should
-    /// play gets its full file fetched once (the answer holds the animation).
+    /// playing begins at its first frame. The others show their first frame. An animated picture
+    /// that should play gets its full file fetched once (the answer holds the animation).
     pub fn set_motion(&mut self, hovered: Option<&TimelineItemId>) -> Vec<Command> {
         for (id, view) in self.views.iter_mut() {
             let play = hovered == Some(id) || (self.autoplay && self.on_screen.contains(id));
@@ -531,8 +532,8 @@ impl Media {
         commands
     }
 
-    /// Marks the full file of GIF `id` as loaded, and makes reloads after an eviction fetch the
-    /// full file (the animation) rather than the still thumbnail.
+    /// Marks the full file of animated picture `id` as loaded, and makes reloads after an
+    /// eviction fetch the full file (the animation) rather than the still thumbnail.
     fn gif_loaded(&mut self, id: &TimelineItemId) {
         let Some(gif) = self.gifs.get_mut(id) else {
             return;
@@ -541,7 +542,7 @@ impl Media {
         self.sources.insert(id.clone(), (gif.source.clone(), false));
     }
 
-    /// Whether the view of `id` holds the decoded full animation of a GIF.
+    /// Whether the view of `id` holds the decoded full animation.
     fn gif_is_loaded(&self, id: &TimelineItemId) -> bool {
         self.gifs
             .get(id)
@@ -549,8 +550,9 @@ impl Media {
     }
 
     /// Whether the still frame of `id` shows the "GIF" badge: an animated image whose full file
-    /// is not playing now (autoplay off, pointer not on its row). Once the full file is decoded,
-    /// a file that turned out not to be animated loses the badge.
+    /// is not playing now (autoplay off, pointer not on its row). The badge text stays "GIF" for
+    /// every animated format, as Element draws it. Once the full file is decoded, a file that
+    /// turned out not to be animated loses the badge.
     pub fn shows_gif_badge(&self, id: &TimelineItemId, hovered: Option<&TimelineItemId>) -> bool {
         if self.autoplay || hovered == Some(id) || !self.gifs.contains_key(id) {
             return false;
@@ -677,7 +679,9 @@ fn need_of(item: &TimelineItem) -> Option<Need<'_>> {
     }
 }
 
-/// The full file of a GIF image message, when `item` is one.
+/// The full file of an animated image message (GIF, WebP, APNG), when `item` may be one. A
+/// still PNG or WebP is decoded once its full file is fetched and loses the badge (see
+/// [`Media::shows_gif_badge`]).
 fn gif_of(item: &TimelineItem) -> Option<MediaRef> {
     let TimelineItemKind::Event(event) = &item.kind else {
         return None;
@@ -688,13 +692,19 @@ fn gif_of(item: &TimelineItem) -> Option<MediaRef> {
     let MessageKind::Image(info) = &message.kind else {
         return None;
     };
-    let mime_gif = info
-        .mimetype
-        .as_deref()
-        .is_some_and(|mime| mime.eq_ignore_ascii_case("image/gif"));
-    let named_gif =
-        info.mimetype.is_none() && message.body.trim().to_ascii_lowercase().ends_with(".gif");
-    (mime_gif || named_gif).then(|| info.source.clone())
+    let mime_animated = info.mimetype.as_deref().is_some_and(|mime| {
+        matches!(
+            mime.to_ascii_lowercase().as_str(),
+            "image/gif" | "image/webp" | "image/png" | "image/apng"
+        )
+    });
+    let named_animated = info.mimetype.is_none() && {
+        let body = message.body.trim().to_ascii_lowercase();
+        [".gif", ".webp", ".png", ".apng"]
+            .iter()
+            .any(|extension| body.ends_with(extension))
+    };
+    (mime_animated || named_animated).then(|| info.source.clone())
 }
 
 /// The declared size, when both sides are known.

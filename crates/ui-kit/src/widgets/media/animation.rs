@@ -1,16 +1,17 @@
-//! Animated GIF and WebP (W5.10): the frames, and the player that picks the one to show.
+//! Animated GIF, WebP and APNG (W5.10): the frames, and the player that picks the one to show.
 //!
 //! [`Player`] is plain state: the frames, where each one starts in the loop, and the time
 //! played so far. The caller feeds it the elapsed time with [`Player::advance`]. It never reads
 //! a clock, so it is tested without time. The decode runs off the UI thread, in
 //! [`super::image`]; this module holds the limits and the frame list, and [`decode_animation`]
-//! reads the frames of a GIF or an animated WebP.
+//! reads the frames of a GIF, an animated WebP or an APNG.
 
 use std::io::Cursor;
 use std::time::Duration;
 
 use iced::widget::image::Handle;
 use image::codecs::gif::GifDecoder;
+use image::codecs::png::PngDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::{AnimationDecoder, Frames, ImageDecoder, ImageFormat, Limits};
 
@@ -148,8 +149,8 @@ pub fn within_limits(frames: usize, bytes: usize) -> bool {
     frames <= MAX_FRAMES && bytes <= MAX_BYTES
 }
 
-/// The frames of the GIF or animated WebP in `bytes`. `None` when it does not decode, or when
-/// it is not an animation (a still image takes the still path). Over [`MAX_FRAMES`] or
+/// The frames of the GIF, animated WebP or APNG in `bytes`. `None` when it does not decode, or
+/// when it is not an animation (a still image takes the still path). Over [`MAX_FRAMES`] or
 /// [`MAX_BYTES`], only the first frame is kept, so the image shows as a still.
 pub(super) fn decode_animation(format: ImageFormat, bytes: &[u8]) -> Option<Vec<Frame>> {
     match format {
@@ -169,6 +170,16 @@ pub(super) fn decode_animation(format: ImageFormat, bytes: &[u8]) -> Option<Vec<
                 return None;
             }
             collect(decoder.into_frames())
+        }
+        ImageFormat::Png => {
+            let mut decoder = PngDecoder::new(Cursor::new(bytes)).ok()?;
+            if !decoder.is_apng().ok()? {
+                return None;
+            }
+            let mut limits = Limits::default();
+            limits.max_alloc = Some(MAX_ALLOC);
+            decoder.set_limits(limits).ok()?;
+            collect(decoder.apng().ok()?.into_frames())
         }
         _ => None,
     }

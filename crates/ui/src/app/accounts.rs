@@ -583,6 +583,7 @@ impl App {
         self.autocorrect_revisions = [None, None];
         self.text_rules_revision = None;
         self.saves.clear();
+        self.copy_image = None;
         self.scheduled.clear();
         self.slash_sends.clear();
         self.leave_forgets.clear();

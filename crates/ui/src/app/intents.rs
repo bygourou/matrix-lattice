@@ -92,6 +92,7 @@ impl App {
                 Task::none()
             }
             Intent::SaveMedia { source, name } => self.save_media(source, name),
+            Intent::CopyImage(source) => self.copy_image(source),
             Intent::OpenImage(picture) => self.open_lightbox(picture),
             Intent::OpenVideo(clip) => self.open_video(clip),
             Intent::JumpTo(event) => match self.room.current().cloned() {

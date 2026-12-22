@@ -319,6 +319,95 @@ impl App {
         self.voice_fetch = None;
     }
 
+    /// Fetches the full file of `source` to copy it to the clipboard. The answer decodes it and
+    /// hands it to the host (see [`App::copy_image_answer`]).
+    pub(super) fn copy_image(&mut self, source: MediaRef) -> Task<Message> {
+        let request = RequestId::next();
+        if !self.send(Command::Media(MediaCmd::Fetch {
+            request,
+            source,
+            thumbnail: None,
+        })) {
+            self.error_toast(t!("w11-image-copy-failed"));
+            return Task::none();
+        }
+        self.copy_image = Some(request);
+        Task::none()
+    }
+
+    /// Applies the answer to the copy of an image to the clipboard: the full file is decoded to
+    /// RGBA and written through the host's clipboard writer, off the UI thread.
+    pub(super) fn copy_image_answer(&mut self, event: &Event) -> Task<Message> {
+        let Some(request) = self.copy_image else {
+            return Task::none();
+        };
+        match event {
+            Event::Media(MediaEvt::Fetched {
+                request: answer,
+                path,
+            }) if *answer == request => {
+                self.copy_image = None;
+                let path = path.clone();
+                let write = self.host.write_clipboard_image.clone();
+                Task::perform(
+                    async move {
+                        let bytes = tokio::fs::read(path).await.map_err(|err| err.to_string())?;
+                        tokio::task::spawn_blocking(move || {
+                            let image = clipboard_image_of(&bytes)?;
+                            write(image)
+                        })
+                        .await
+                        .map_err(|err| err.to_string())?
+                    },
+                    Message::ImageCopied,
+                )
+            }
+            Event::Media(MediaEvt::FetchedBytes {
+                request: answer,
+                bytes,
+            }) if *answer == request => {
+                self.copy_image = None;
+                let bytes = bytes.clone();
+                let write = self.host.write_clipboard_image.clone();
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            let image = clipboard_image_of(&bytes)?;
+                            write(image)
+                        })
+                        .await
+                        .map_err(|err| err.to_string())?
+                    },
+                    Message::ImageCopied,
+                )
+            }
+            Event::Error {
+                request: Some(answer),
+                ..
+            } if *answer == request => {
+                self.copy_image = None;
+                Task::done(Message::ImageCopied(Err(
+                    "the image could not be fetched".to_owned()
+                )))
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// Applies the end of a copy of an image to the clipboard: a confirmation or an error toast.
+    pub(super) fn image_copied(&mut self, result: Result<(), String>) -> Task<Message> {
+        match result {
+            Ok(()) => {
+                self.success_toast(t!("w11-copied"));
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "cannot copy the image");
+                self.error_toast(t!("w11-image-copy-failed"));
+            }
+        }
+        Task::none()
+    }
+
     /// Applies the answers to the full file of the open lightbox. The bytes or the cache file are
     /// decoded in a task, off the UI thread; a failed fetch shows the failure.
     pub(super) fn lightbox_answer(&mut self, event: &Event) -> Task<Message> {
@@ -554,4 +643,18 @@ pub(super) fn playback_task(
         async move { job.await.unwrap_or_else(|err| Err(err.to_string())) },
         move |result| Message::VoicePlaying(key, generation, result),
     )
+}
+
+/// Decodes an image file to the RGBA pixels the clipboard takes (the first frame of an
+/// animation). `Err` carries the reason it could not be decoded.
+pub(super) fn clipboard_image_of(bytes: &[u8]) -> Result<ClipboardImage, String> {
+    let image = image::load_from_memory(bytes)
+        .map_err(|err| err.to_string())?
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    Ok(ClipboardImage {
+        width,
+        height,
+        rgba: image.into_raw(),
+    })
 }

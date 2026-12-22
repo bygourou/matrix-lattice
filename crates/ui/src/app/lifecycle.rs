@@ -92,6 +92,7 @@ impl App {
             text_rules_revision: None,
             ghost_applied: false,
             saves: HashSet::new(),
+            copy_image: None,
             lightbox: None,
             video: None,
             recording: None,

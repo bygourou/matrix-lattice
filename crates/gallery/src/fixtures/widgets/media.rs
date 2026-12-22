@@ -170,6 +170,28 @@ pub fn animated_gif() -> Vec<u8> {
     gif(WIDTH as u16, HEIGHT as u16, &[0, 1, 2])
 }
 
+/// An APNG of two solid frames of `WIDTH` by `HEIGHT`, 100 ms each.
+pub fn animated_apng() -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, WIDTH, HEIGHT);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    if encoder.set_animated(2, 0).is_err() {
+        return Vec::new();
+    }
+    let Ok(mut writer) = encoder.write_header() else {
+        return Vec::new();
+    };
+    for colour in [[200, 60, 20, 255], [40, 70, 200, 255]] {
+        let pixels = colour.repeat((WIDTH * HEIGHT) as usize);
+        if writer.write_image_data(&pixels).is_err() {
+            return Vec::new();
+        }
+    }
+    let _ = writer.finish();
+    out
+}
+
 /// A GIF of the given width and height, one solid frame per palette index in `frames`, 100 ms
 /// each. Each pixel is written as `clear, index` in 3-bit codes: the LZW table never grows past
 /// the first codes, so the code width stays at 3 bits and the writer needs no dictionary.

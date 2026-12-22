@@ -77,6 +77,8 @@ pub struct State {
     search_failed: bool,
     /// Whether rooms named or topiced with "nsfw" are listed (the Show NSFW public rooms switch).
     show_nsfw: bool,
+    /// Whether the dialog lists spaces only (opened from the quick switcher's "Public spaces").
+    spaces_only: bool,
     /// Commands waiting for the app to send them.
     outbox: Vec<Command>,
     /// How the dialog ended, until the app takes it.
@@ -98,10 +100,16 @@ impl Default for State {
             failed: None,
             search_failed: false,
             show_nsfw: false,
+            spaces_only: false,
             outbox: Vec::new(),
             outcome: None,
         }
     }
+}
+
+/// Whether a directory room is a space.
+fn is_space(room: &DirectoryRoom) -> bool {
+    room.room_type.as_deref() == Some("m.space")
 }
 
 /// Whether a directory room is marked NSFW: its name or its topic has "nsfw", in any case.
@@ -276,16 +284,31 @@ impl State {
     /// Opens the dialog: the first page of the directory is asked with an empty term. `joined`
     /// are the rooms we are in, whose rows say View.
     pub fn open(&mut self, joined: HashSet<RoomId>) {
-        self.open_with_query(joined, String::new());
+        self.open_mode(joined, String::new(), false);
+    }
+
+    /// Opens the dialog listing spaces only, as the quick switcher's "Public spaces" does.
+    pub fn open_spaces(&mut self, joined: HashSet<RoomId>) {
+        self.open_mode(joined, String::new(), true);
     }
 
     /// Opens the dialog with `query` prefilled, and sends its search at once (an empty query
     /// lists the first page of the directory). `joined` are the rooms we are in.
     pub fn open_with_query(&mut self, joined: HashSet<RoomId>, query: String) {
+        self.open_mode(joined, query, false);
+    }
+
+    /// Opens the dialog listing spaces only, with `query` prefilled.
+    pub fn open_spaces_with_query(&mut self, joined: HashSet<RoomId>, query: String) {
+        self.open_mode(joined, query, true);
+    }
+
+    fn open_mode(&mut self, joined: HashSet<RoomId>, query: String, spaces_only: bool) {
         self.reset();
         self.joined = joined;
         self.open = true;
         self.outcome = None;
+        self.spaces_only = spaces_only;
         if !query.trim().is_empty() {
             self.query = query;
         }
@@ -442,7 +465,12 @@ impl State {
         &'a self,
         wrap: impl Fn(Message) -> M + Copy + 'a,
     ) -> Dialog<'a, M> {
-        Dialog::new(t!("w11-explore-rooms-title"), self.body().map(wrap))
+        let title = if self.spaces_only {
+            t!("w11-explore-rooms-title-spaces")
+        } else {
+            t!("w11-explore-rooms-title")
+        };
+        Dialog::new(title, self.body().map(wrap))
             .close_button(true)
             .width(DIALOG_WIDTH)
     }
@@ -510,6 +538,7 @@ impl State {
             term: self.term().to_owned(),
             since,
             limit: PAGE_SIZE,
+            room_type: self.spaces_only.then(|| "m.space".to_owned()),
         }));
         self.search = Search::Waiting(Wait {
             request,
@@ -574,6 +603,7 @@ impl State {
         let entries: Vec<Entry> = self
             .rooms
             .iter()
+            .filter(|room| !self.spaces_only || is_space(room))
             .filter(|room| show_nsfw || !is_nsfw(room))
             .map(|room| Entry::new(room, self.joined.contains(&room.room)))
             .collect();
@@ -589,6 +619,7 @@ impl State {
         self.generation = self.generation.wrapping_add(1);
         self.search = Search::Idle;
         self.search_failed = false;
+        self.spaces_only = false;
         self.rooms.clear();
         self.next_batch = None;
         self.rows = virtual_list::State::new(Vec::new());
@@ -785,6 +816,15 @@ mod tests {
             member_count: members,
             guest_can_join: false,
             world_readable: false,
+            room_type: None,
+        }
+    }
+
+    /// A space of the directory, named `name`.
+    fn space(id: &str, name: &str) -> DirectoryRoom {
+        DirectoryRoom {
+            room_type: Some("m.space".to_owned()),
+            ..room(id, Some(name), 3)
         }
     }
 
@@ -1109,6 +1149,54 @@ mod tests {
         assert!(!state.busy());
         assert_eq!(state.failed, None);
         assert!(state.rows.items().is_empty());
+    }
+
+    #[test]
+    fn spaces_mode_asks_for_spaces_and_lists_only_them() {
+        let mut state = State::default();
+        state.open_spaces_with_query(HashSet::new(), "design".to_owned());
+        let commands = state.take_outbox();
+        let [
+            Command::Rooms(RoomsCmd::SearchDirectory {
+                request,
+                term,
+                room_type,
+                ..
+            }),
+        ] = commands.as_slice()
+        else {
+            panic!("one directory search expected: {commands:?}");
+        };
+        assert_eq!(term, "design");
+        assert_eq!(room_type.as_deref(), Some("m.space"));
+        state.on_event(&page(
+            *request,
+            vec![
+                space("!s:lattice.test", "Design space"),
+                room("!r:lattice.test", Some("Design room"), 2),
+            ],
+            None,
+        ));
+        assert_eq!(shown(&state), ["!s:lattice.test"]);
+    }
+
+    #[test]
+    fn spaces_mode_keeps_the_space_filter_across_pages() {
+        let mut state = State::default();
+        state.open_spaces(HashSet::new());
+        let (request, _, _) = searches(&mut state).remove(0);
+        state.on_event(&page(
+            request,
+            vec![space("!s:lattice.test", "Design space")],
+            Some("next"),
+        ));
+        let _ = state.update(Message::LoadMore);
+        let commands = state.take_outbox();
+        assert!(matches!(
+            commands.as_slice(),
+            [Command::Rooms(RoomsCmd::SearchDirectory { room_type, since: Some(since), .. })]
+                if room_type.as_deref() == Some("m.space") && since == "next"
+        ));
     }
 
     #[test]

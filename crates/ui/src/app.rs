@@ -255,6 +255,8 @@ pub struct App {
     ghost_applied: bool,
     /// The media saves asked of the core and not answered yet.
     saves: HashSet<RequestId>,
+    /// The copy of an image to the clipboard asked of the core and not answered yet.
+    copy_image: Option<RequestId>,
     /// The picture of the lightbox, while it is open (`Overlay::Lightbox`).
     lightbox: Option<Lightbox>,
     /// The video of the video view, while it is open (`Overlay::Video`).

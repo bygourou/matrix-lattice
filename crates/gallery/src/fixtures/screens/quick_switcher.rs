@@ -120,6 +120,7 @@ fn all_public_rooms() -> Vec<DirectoryRoom> {
             member_count: 5,
             guest_can_join: false,
             world_readable: true,
+            room_type: Some("m.space".to_owned()),
         },
         DirectoryRoom {
             room: RoomId::from("!lattice:example.org"),
@@ -130,6 +131,7 @@ fn all_public_rooms() -> Vec<DirectoryRoom> {
             member_count: 42,
             guest_can_join: false,
             world_readable: true,
+            room_type: None,
         },
         DirectoryRoom {
             room: RoomId::from("!review:example.org"),
@@ -140,6 +142,7 @@ fn all_public_rooms() -> Vec<DirectoryRoom> {
             member_count: 9,
             guest_can_join: false,
             world_readable: true,
+            room_type: None,
         },
         DirectoryRoom {
             room: RoomId::from("!alps:example.org"),
@@ -150,6 +153,7 @@ fn all_public_rooms() -> Vec<DirectoryRoom> {
             member_count: 120,
             guest_can_join: true,
             world_readable: true,
+            room_type: None,
         },
     ]
 }
