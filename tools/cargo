@@ -132,7 +132,9 @@ fi
 if [ $exec_mode -eq 1 ]; then inner=("$@"); else inner=(cargo "$@"); fi
 # A hung test must not hold the machine-wide lock for hours (exit 124 = timed out).
 # --exec runs a whole tools/check (fmt, clippy, tests): it gets a longer default.
-build_timeout=${LATTICE_BUILD_TIMEOUT:-$([ $exec_mode -eq 1 ] && echo 3600 || echo 1800)}
+# A release build (thin LTO, one codegen unit for dependencies) takes over 30 min under the caps.
+case " $* " in *" --release "*) default_timeout=7200 ;; *) default_timeout=$([ $exec_mode -eq 1 ] && echo 3600 || echo 1800) ;; esac
+build_timeout=${LATTICE_BUILD_TIMEOUT:-$default_timeout}
 cmd=(timeout "$build_timeout" nice -n 19 ionice -c 3 "${inner[@]}")
 if command -v systemd-run >/dev/null && systemd-run --user --scope -q true 2>/dev/null; then
   total=${LATTICE_BUILD_TOTAL_MEM:-7G}
