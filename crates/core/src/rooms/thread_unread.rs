@@ -363,6 +363,7 @@ async fn scan_client(
 
 #[cfg(test)]
 mod tests {
+    use crate::event_cache_ext::RoomEventCacheExt as _;
     use matrix_sdk::ruma::events::AnySyncTimelineEvent;
     use matrix_sdk::ruma::push::{HighlightTweakValue, Tweak};
     use serde_json::json;
@@ -579,7 +580,6 @@ mod tests {
             })))
             .mount(server.server())
             .await;
-        client.event_cache().subscribe().unwrap();
         client.sync_once(SyncSettings::default()).await.unwrap();
         // Wait for the event cache to include the synced main event (it runs behind sync).
         let room_id = OwnedRoomId::try_from(ROOM_ID).unwrap();

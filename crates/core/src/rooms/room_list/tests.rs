@@ -1026,7 +1026,6 @@ async fn counted_mention_is_the_badge_highlight() {
         .build()
         .await;
     // The SDK counts unread messages and mentions in its event cache, so it must be subscribed.
-    client.event_cache().subscribe().unwrap();
     let state = vec![
         json!({
             "type": "m.room.create", "event_id": "$create:b.c", "sender": "@bob:localhost",
@@ -1094,7 +1093,6 @@ async fn burst_with_a_mention_is_a_red_badge() {
         .logged_in_with_token("1234".to_owned(), user, device)
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     let state = vec![
         json!({
             "type": "m.room.create", "event_id": "$create:b.c", "sender": "@bob:localhost",
@@ -1180,7 +1178,6 @@ async fn event_cache_alice(server: &MatrixMockServer) -> Client {
         .logged_in_with_token("1234".to_owned(), user, device)
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     client
 }
 

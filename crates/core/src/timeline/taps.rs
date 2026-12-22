@@ -7,6 +7,7 @@
 //! (they are `m.room.encrypted` then). A key that arrives later is tapped once the SDK
 //! decrypts the event: see [`late_taps`].
 
+use crate::event_cache_ext::RoomEventCacheExt as _;
 use std::collections::BTreeSet;
 use std::fmt::Display;
 
@@ -111,15 +112,18 @@ pub(crate) fn attach(client: &Client, ctx: &CoreCtx) -> Attachment {
 /// the task first runs would be missed; the redecryptor only reports after a sync response, which
 /// comes later than the task's start.
 fn spawn_late_taps(client: &Client, ctx: &CoreCtx, account: UserId) -> Option<AbortHandle> {
-    // Subscribing starts the SDK's redecryptor, room-wide. Idempotent.
-    if let Err(err) = client.event_cache().subscribe() {
-        tracing::warn!(error = %err, "event cache unavailable, late decryptions are not tapped");
+    // The SDK's redecryptor runs with the event cache, which matrix-sdk 0.20 always starts.
+    if client.event_cache().is_none() {
+        tracing::warn!("event cache unavailable, late decryptions are not tapped");
         return None;
     }
     let client = client.clone();
     let ctx = ctx.clone();
     let task = tokio::spawn(async move {
-        let reports = client.event_cache().subscribe_to_decryption_reports();
+        let Some(cache) = client.event_cache() else {
+            return;
+        };
+        let reports = cache.subscribe_to_decryption_reports();
         late_taps(&client, &ctx, &account, reports).await;
     });
     Some(task.abort_handle())

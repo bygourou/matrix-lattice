@@ -83,7 +83,6 @@ impl Feed {
         let client = server.client_builder().build().await;
         // The event cache is what feeds the rooms' latest events during a sync,
         // as the app's neutral setup subscribes it before any backend starts.
-        client.event_cache().subscribe().unwrap();
         let (controller, stream) = RoomFeed::new(&client);
         Self {
             server,

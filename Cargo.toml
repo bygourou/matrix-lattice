@@ -21,13 +21,13 @@ ui = { path = "crates/ui" }
 platform = { path = "crates/platform" }
 hack = { path = "crates/hack" }
 
-# Matrix (D2). OAuth/OIDC is always on in 0.19 (no feature); QR login = `qrcode`.
-matrix-sdk = { version = "=0.19.1", features = ["e2e-encryption", "sqlite", "sso-login", "qrcode"] }
-matrix-sdk-ui = "=0.19.1"
+# Matrix (D2). OAuth/OIDC is always on since 0.19 (no feature); QR login = `qrcode`.
+matrix-sdk = { version = "=0.20.1", features = ["e2e-encryption", "sqlite", "sso-login", "qrcode"] }
+matrix-sdk-ui = "=0.20.1"
 # Types matrix-sdk does not re-export: `matrix_sdk_base::crypto::{TrustRequirement,
 # DecryptionSettings, UtdCause, …}` (W4) and the search index errors (W4.11).
-matrix-sdk-base = "=0.19.1"
-matrix-sdk-search = "=0.19.1"
+matrix-sdk-base = "=0.20.1"
+matrix-sdk-search = "=0.20.1"
 eyeball-im = "0.9.1"
 eyeball-im-util = "=0.11.0"
 
@@ -45,7 +45,7 @@ url = { version = "2.5.8", features = ["serde"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "json", "multipart", "stream", "socks", "system-proxy"] }
 rustls-platform-verifier = "0.7.1"
 # Must match matrix-sdk-sqlite's rusqlite (one libsqlite3-sys per graph, `links`).
-rusqlite = { version = "0.40.2", features = ["bundled-sqlcipher"] }
+rusqlite = { version = "0.41.1", features = ["bundled-sqlcipher"] }
 
 # Text / rich content
 pulldown-cmark = "0.13.6"

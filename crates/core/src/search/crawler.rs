@@ -1,6 +1,7 @@
 //! History crawler and index status (4.11a): back-paginates joined rooms so old messages get
 //! indexed; live events are indexed by the SDK once the event cache is subscribed.
 
+use crate::event_cache_ext::RoomEventCacheExt as _;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,9 +58,11 @@ pub(super) async fn set_indexing(state: &State, enabled: bool, ctx: &CoreCtx) {
         ctx.error(Area::Search, None, SearchError::NoClient.kind());
         return;
     };
-    if let Err(err) = client.event_cache().subscribe() {
-        tracing::warn!(error = %err, "event cache unavailable, the search index will not fill");
-        ctx.error(Area::Search, None, SearchError::Sdk(err.into()).kind());
+    // matrix-sdk 0.20 runs the event cache from the client's creation; it is only missing on a
+    // client built without it, which Lattice never does.
+    if client.event_cache().is_none() {
+        tracing::warn!("event cache unavailable, the search index will not fill");
+        ctx.error(Area::Search, None, SearchError::NoClient.kind());
         return;
     }
     let task = tokio::spawn(run(client, Arc::clone(&state.status), changes));

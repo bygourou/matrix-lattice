@@ -37,12 +37,16 @@ async fn start_with(state: &RoomsState, ctx: &CoreCtx, client: Client) {
         return;
     }
     let stops_before_build = state.stops.load(Ordering::SeqCst);
-    // Backend-neutral setup, before any backend starts: subscribing the event cache is
-    // what the classic backend will rely on for latest events, and the sliding backend
-    // subscribes it again while building (its room list service does), which is a no-op.
-    if let Err(err) = client.event_cache().subscribe() {
+    // Both backends rely on the event cache for latest events, unread counts and search. Since
+    // matrix-sdk 0.20 it runs from the client's creation (no subscribe step); it is only missing
+    // if the client was built without it, which Lattice never does.
+    if client.event_cache().is_none() {
         reset_synced(state);
-        ctx.error(Area::Rooms, None, RoomsError::Sdk(err.to_string()).kind());
+        ctx.error(
+            Area::Rooms,
+            None,
+            RoomsError::Sdk("event cache disabled".to_owned()).kind(),
+        );
         return;
     }
     // The transport is chosen at every start (see `mode::detect`): sliding sync

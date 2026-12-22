@@ -160,9 +160,8 @@ mod tests {
             return false;
         };
         let mine = event
-            .content()
             .reactions()
-            .and_then(|reactions| reactions.get("👍"))
+            .get("👍")
             .and_then(|by_sender| by_sender.get(own));
         match mine {
             None => !present,

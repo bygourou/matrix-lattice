@@ -70,7 +70,6 @@ async fn alice(server: &MatrixMockServer) -> Client {
         .logged_in_with_token("1234".to_owned(), user, device)
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     client
 }
 
@@ -290,10 +289,10 @@ async fn backfill_stops_when_cancelled() {
     server
         .mock_room_messages()
         .match_from("pb1")
+        .with_delay(Duration::from_millis(1500))
         .ok(RoomMessagesResponseTemplate::default()
             .events(raw)
-            .end_token("pb2")
-            .with_delay(Duration::from_millis(1500)))
+            .end_token("pb2"))
         .mount()
         .await;
 

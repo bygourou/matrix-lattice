@@ -130,7 +130,8 @@ mod tests {
         // The answer is delayed so the local echo is still pending when we look.
         server
             .mock_room_send()
-            .ok_with_delay(event_id!("$sent:localhost"), Duration::from_millis(300))
+            .with_delay(Duration::from_millis(300))
+            .ok(event_id!("$sent:localhost"))
             .expect(1)
             .mount()
             .await;

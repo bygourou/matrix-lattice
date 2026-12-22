@@ -36,7 +36,8 @@ impl UnableToDecryptHook for UtdHook {
 /// Maps the SDK cause to the reason the UI words.
 pub fn classify(cause: &UtdCause) -> UtdReason {
     match cause {
-        UtdCause::Unknown => UtdReason::Unknown,
+        // A malformed event (new in matrix-sdk 0.20) has no dedicated wording.
+        UtdCause::Unknown | UtdCause::Malformed => UtdReason::Unknown,
         UtdCause::SentBeforeWeJoined => UtdReason::SentBeforeJoined,
         UtdCause::VerificationViolation => UtdReason::SenderIdentityChanged,
         UtdCause::UnsignedDevice => UtdReason::SenderDeviceUnsigned,

@@ -689,7 +689,7 @@ mod tests {
     async fn spaces_list_drops_a_declined_invite() {
         let (server, client, mut stream, _ctx, _dir) = invited_club().await;
         let club = room(CLUB);
-        server.mock_room_leave().ok(&club).mount().await;
+        server.mock_room_leave().ok(&*club).mount().await;
 
         client.get_room(&club).unwrap().leave().await.unwrap();
 

@@ -1,5 +1,6 @@
 //! 2.4 Room actions: favourite, low priority, read/unread, leave, forget.
 
+use crate::event_cache_ext::RoomEventCacheExt as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -357,7 +358,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (ctx, mut rx) = joined_ctx(&server, dir.path()).await;
         let room_id = matrix_sdk::ruma::RoomId::parse(ROOM).unwrap();
-        server.mock_room_leave().ok(&room_id).mount().await;
+        server.mock_room_leave().ok(&*room_id).mount().await;
         let request = RequestId::next();
 
         leave(request, RoomId::from(ROOM), &ctx).await;
@@ -509,12 +510,12 @@ mod tests {
         // it listens to and only once the event cache is subscribed. Wait until
         // the room reports one, so the receipt path is taken.
         let room_id = matrix_sdk::ruma::RoomId::parse(ROOM).unwrap();
-        client.event_cache().subscribe().unwrap();
         let mut updates = client.room_info_notable_update_receiver();
         client.sync_once(SyncSettings::default()).await.unwrap();
         client
             .latest_events()
             .await
+            .unwrap()
             .listen_to_room(&room_id)
             .await
             .unwrap();
@@ -612,12 +613,12 @@ mod tests {
             .mount(server.server())
             .await;
         let room_id = matrix_sdk::ruma::RoomId::parse(ROOM).unwrap();
-        client.event_cache().subscribe().unwrap();
         let mut updates = client.room_info_notable_update_receiver();
         client.sync_once(SyncSettings::default()).await.unwrap();
         client
             .latest_events()
             .await
+            .unwrap()
             .listen_to_room(&room_id)
             .await
             .unwrap();
@@ -796,12 +797,12 @@ mod tests {
             })))
             .mount(server.server())
             .await;
-        client.event_cache().subscribe().unwrap();
         client.sync_once(SyncSettings::default()).await.unwrap();
         for room_id in &ids {
             client
                 .latest_events()
                 .await
+                .unwrap()
                 .listen_to_room(room_id)
                 .await
                 .unwrap();

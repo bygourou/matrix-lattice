@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
 use matrix_sdk::test_utils::mocks::MatrixMockServer;
 use tokio::sync::broadcast;
 use wiremock::matchers::{method, path_regex};

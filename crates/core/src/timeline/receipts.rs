@@ -1,5 +1,6 @@
 //! Read receipts, fully-read marker, typing (W3.5).
 
+use crate::event_cache_ext::RoomEventCacheExt as _;
 use matrix_sdk::Room;
 use matrix_sdk::room::Receipts;
 use matrix_sdk::ruma::OwnedEventId;

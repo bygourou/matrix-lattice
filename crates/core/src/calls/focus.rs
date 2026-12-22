@@ -108,7 +108,7 @@ pub async fn service_url(client: &Client) -> Result<String, CallsError> {
 /// The URL of the first LiveKit transport in `transports`.
 fn livekit_url(transports: &[RtcTransport]) -> Option<String> {
     transports.iter().find_map(|transport| match transport {
-        RtcTransport::LiveKit(livekit) => Some(livekit.service_url.clone()),
+        RtcTransport::LiveKit(livekit) => Some(livekit.url.clone()),
         _ => None,
     })
 }

@@ -13,8 +13,8 @@ use matrix_sdk::HttpError;
 use matrix_sdk::Room;
 use matrix_sdk::config::RequestConfig;
 use matrix_sdk::ruma::api::client::delayed_events::{
-    DelayParameters, delayed_state_event::unstable as create, update_delayed_event::UpdateAction,
-    update_delayed_event::unstable_v2 as act,
+    DelayParameters, delayed_state_event::msc4140 as create, update_delayed_event::UpdateAction,
+    update_delayed_event::msc4140_v2 as act,
 };
 use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk::ruma::events::StateEventType;
