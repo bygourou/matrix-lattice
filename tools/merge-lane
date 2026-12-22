@@ -96,12 +96,13 @@ if [ -z "$crates" ]; then
   git diff --quiet "$start" HEAD -- crates/ui-extras || crates="ui-extras $crates"
   git diff --quiet "$start" HEAD -- crates/ui-screens-misc || crates="ui-screens-misc $crates"
   git diff --quiet "$start" HEAD -- crates/ui-screens-settings || crates="ui-screens-settings $crates"
+  git diff --quiet "$start" HEAD -- crates/ui-screens-room || crates="ui-screens-room $crates"
   git diff --quiet "$start" HEAD -- crates/app || crates="$crates app"
   git diff --quiet "$start" HEAD -- crates/platform || crates="$crates platform"
 fi
 rc=0
 for c in $crates; do
-  args=(-p "$c"); { [ "$c" = core ] || [ "$c" = ui ] || [ "$c" = ui-kit ] || [ "$c" = ui-screens-settings ]; } && args+=(--ship)
+  args=(-p "$c"); { [ "$c" = core ] || [ "$c" = ui ] || [ "$c" = ui-kit ] || [ "$c" = ui-screens-settings ] || [ "$c" = ui-screens-room ]; } && args+=(--ship)
   for _ in 1 2 3; do out=$(tools/check "${args[@]}" 2>&1); r=$?; [ $r -ne 75 ] && break; done
   echo "$out" | tail -3; [ $r -eq 0 ] || rc=1
 done

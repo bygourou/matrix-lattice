@@ -375,7 +375,7 @@ impl State {
     }
 
     /// The byte ranges underlined as misspelled, in the order they were set. For tests.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn spelled_ranges(&self) -> Vec<Range<usize>> {
         self.editor
             .decorations(SPELLING)
@@ -385,13 +385,13 @@ impl State {
     }
 
     /// Replaces the text without checking it, as a draft load or an edit does. For tests.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn set_text_unchecked(&mut self, text: &str) {
         self.editor.set_text(text);
     }
 
     /// Enables the editor without a room, which the view does once a room is open. For tests.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn enable_for_test(&mut self) {
         self.editor.set_enabled(true);
     }

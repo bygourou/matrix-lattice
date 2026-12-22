@@ -280,7 +280,7 @@ pub(super) fn request_of(command: &Command) -> Option<RequestId> {
 
 /// The toast for a slash command the core refused. The core sends the server's message only with
 /// `ErrorKind::Other`; a refusal or a missing target gets a plain reason.
-pub(crate) fn failure_text(kind: &ErrorKind) -> String {
+pub fn failure_text(kind: &ErrorKind) -> String {
     let reason = match kind {
         ErrorKind::Other(message) => message.clone(),
         ErrorKind::Forbidden => t!("w11-composer-command-forbidden"),

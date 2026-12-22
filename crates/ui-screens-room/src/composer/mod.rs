@@ -4,7 +4,7 @@
 //! what needs the app (clipboard, the file picker, the last editable event) goes out as intents.
 
 mod banner;
-pub(crate) mod commands;
+pub mod commands;
 mod drafts;
 mod emoticons;
 mod popups;
@@ -743,7 +743,7 @@ impl State {
     }
 
     /// The account display settings the composer holds (the app's display prefs tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn prefs(&self) -> DisplayPrefs {
         self.prefs
     }

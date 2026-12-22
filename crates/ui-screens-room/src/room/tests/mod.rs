@@ -75,7 +75,7 @@ impl crate::model::extensions::Extension<crate::model::extensions::MessageTarget
 }
 
 /// The extension registries with a message menu entry (see [`TestSaveMessage`]).
-pub(in crate::screens::room) fn ext_with_save_message() -> Extensions {
+pub(in crate::room) fn ext_with_save_message() -> Extensions {
     let mut ext = Extensions::default();
     ext.message_menu.register(Box::new(TestSaveMessage));
     ext

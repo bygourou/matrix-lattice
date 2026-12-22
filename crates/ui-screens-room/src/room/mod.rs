@@ -6,8 +6,8 @@
 mod header;
 pub mod home;
 mod invite;
-#[cfg(test)]
-pub(crate) use invite::Message as InviteMessage;
+#[cfg(any(test, feature = "test-util"))]
+pub use invite::Message as InviteMessage;
 
 pub mod actions;
 mod events;
@@ -1216,7 +1216,7 @@ impl State {
     }
 
     /// The greeting of the home page, for the tests.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn greeting(&self) -> String {
         home::greeting(self.me.as_ref())
     }
