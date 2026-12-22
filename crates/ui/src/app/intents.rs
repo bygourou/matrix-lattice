@@ -371,10 +371,15 @@ impl App {
     /// (the PreloadOnHover mod), and which room is open, so the open room is never preloaded.
     pub(super) fn sync_preload_on_hover(&mut self) {
         let on = self.extras.preload_on_hover_on();
+        let aggressiveness = self.extras.preload_aggressiveness();
         let open = self.room.current().cloned();
         self.room_list.set_preload_on_hover(on);
+        self.room_list.set_preload_aggressiveness(aggressiveness);
         self.room_list.set_open_room(open.clone());
         self.dialogs.quick_switcher.set_preload_on_hover(on);
+        self.dialogs
+            .quick_switcher
+            .set_preload_aggressiveness(aggressiveness);
         self.dialogs.quick_switcher.set_open_room(open);
     }
 

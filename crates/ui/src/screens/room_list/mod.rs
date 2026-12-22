@@ -24,6 +24,7 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{Row, column, container};
 use iced::{Element, Length, Point, Subscription, Task};
+use lattice_core::api::extras::PreloadAggressiveness;
 use lattice_core::api::rooms::{
     Membership, NotifyMode, RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd,
     SyncStatus, UnreadThreadRoom,
@@ -52,8 +53,10 @@ pub use header::chip;
 const LOAD_MORE_MARGIN: usize = 20;
 
 /// How long the pointer must rest on a room row before the room is preloaded (the
-/// PreloadOnHover mod). Leaving the row earlier cancels.
+/// PreloadOnHover mod, Balanced). Leaving the row earlier cancels.
 const PRELOAD_DWELL: Duration = Duration::from_millis(150);
+/// The longer hover delay of the Light PreloadOnHover level.
+const PRELOAD_DWELL_LIGHT: Duration = Duration::from_millis(400);
 
 /// How often the dwell clock ticks while a row is hovered.
 const PRELOAD_TICK: Duration = Duration::from_millis(50);
@@ -117,6 +120,8 @@ pub struct State {
     syncing: bool,
     /// Whether the PreloadOnHover mod is on (set by the app from the extras).
     preload_on_hover: bool,
+    /// How eagerly the PreloadOnHover mod preloads (set by the app from the extras).
+    preload_aggressiveness: PreloadAggressiveness,
     /// The room open in the room pane, set by the app: it is never preloaded.
     open_room: Option<RoomId>,
     /// The row the pointer rests on, while its preload dwell runs.
@@ -147,6 +152,7 @@ impl Default for State {
             unread_threads: Vec::new(),
             syncing: false,
             preload_on_hover: false,
+            preload_aggressiveness: PreloadAggressiveness::Balanced,
             open_room: None,
             hover: None,
         }
@@ -247,6 +253,11 @@ impl State {
         if !on {
             self.hover = None;
         }
+    }
+
+    /// Sets how eagerly the PreloadOnHover mod preloads (its aggressiveness level).
+    pub fn set_preload_aggressiveness(&mut self, level: PreloadAggressiveness) {
+        self.preload_aggressiveness = level;
     }
 
     /// Sets the room open in the room pane: it is never preloaded, and a dwell resting on
@@ -528,24 +539,56 @@ impl State {
         }
     }
 
-    /// Starts the preload dwell of `room` when it may be preloaded: the mod is on, the room
-    /// is not the open (or selected, about to be open) one, and it is a joined room still in
-    /// the list. Otherwise no dwell runs.
-    fn hover_enter(&mut self, room: RoomId) {
-        self.hover = self.preloadable(&room).then(|| Hover {
-            room,
-            since: Instant::now(),
-        });
+    /// How long the pointer must rest before a hovered room is preloaded at the current level.
+    fn preload_dwell(&self) -> Duration {
+        match self.preload_aggressiveness {
+            PreloadAggressiveness::Light => PRELOAD_DWELL_LIGHT,
+            PreloadAggressiveness::Balanced => PRELOAD_DWELL,
+            PreloadAggressiveness::Aggressive => Duration::ZERO,
+        }
     }
 
-    /// Whether `room` may be preloaded now (see [`State::hover_enter`]).
+    /// Queues the preload of `room` at the current aggressiveness level.
+    fn queue_preload(&mut self, room: RoomId) {
+        self.outbox.push(Command::Timeline(TimelineCmd::Preload {
+            room,
+            aggressiveness: self.preload_aggressiveness,
+        }));
+    }
+
+    /// Starts the preload dwell of `room` when it may be preloaded: the mod is on, the room
+    /// is not the open (or selected, about to be open) one, and it is a joined room still in
+    /// the list. Otherwise no dwell runs. The Aggressive level preloads at once, without a dwell.
+    fn hover_enter(&mut self, room: RoomId) {
+        if !self.hover_preloadable(&room) {
+            self.hover = None;
+            return;
+        }
+        if self.preload_dwell().is_zero() {
+            self.hover = None;
+            self.queue_preload(room);
+        } else {
+            self.hover = Some(Hover {
+                room,
+                since: Instant::now(),
+            });
+        }
+    }
+
+    /// Whether `room` may be preloaded (the mod is on, it is not the open room, and it is a
+    /// joined room still in the list), whether selected or not.
     fn preloadable(&self, room: &RoomId) -> bool {
         self.preload_on_hover
             && self.open_room.as_ref() != Some(room)
-            && self.selected.as_ref() != Some(room)
             && self.list.items().iter().any(|candidate| {
                 &candidate.id == room && candidate.membership == Membership::Joined
             })
+    }
+
+    /// Whether hovering `room` may start a preload: as [`State::preloadable`], and not the
+    /// selected room (about to be opened by a click).
+    fn hover_preloadable(&self, room: &RoomId) -> bool {
+        self.preloadable(room) && self.selected.as_ref() != Some(room)
     }
 
     /// Advances the preload dwell to `now`: once the dwell has passed on the same row, the
@@ -555,14 +598,13 @@ impl State {
         let Some(hover) = &self.hover else {
             return;
         };
-        if now.saturating_duration_since(hover.since) < PRELOAD_DWELL {
+        if now.saturating_duration_since(hover.since) < self.preload_dwell() {
             return;
         }
         let room = hover.room.clone();
         self.hover = None;
-        if self.preloadable(&room) {
-            self.outbox
-                .push(Command::Timeline(TimelineCmd::Preload { room }));
+        if self.hover_preloadable(&room) {
+            self.queue_preload(room);
         }
     }
 
@@ -869,7 +911,17 @@ impl State {
             (Some(index), true) => (index + 1).min(len - 1),
             (Some(index), false) => index.saturating_sub(1),
         };
-        self.selected = self.list.items().get(next).map(|room| room.id.clone());
+        let next_room = self.list.items().get(next).map(|room| room.id.clone());
+        let moved = next_room != self.selected;
+        self.selected = next_room;
+        // Aggressive also preloads the room a keyboard selection move lands on.
+        if moved
+            && self.preload_aggressiveness == PreloadAggressiveness::Aggressive
+            && let Some(room) = self.selected.clone()
+            && self.preloadable(&room)
+        {
+            self.queue_preload(room);
+        }
         self.list.scroll_to(next).map(Message::List)
     }
 

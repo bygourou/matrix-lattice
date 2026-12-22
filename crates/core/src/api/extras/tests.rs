@@ -229,6 +229,23 @@ fn mod_choice_keys_and_values() {
 }
 
 #[test]
+fn preload_aggressiveness_keys_round_trip() {
+    assert_eq!(
+        PreloadAggressiveness::default(),
+        PreloadAggressiveness::Balanced
+    );
+    for level in PreloadAggressiveness::ALL {
+        assert_eq!(PreloadAggressiveness::from_key(level.key()), Some(level));
+        assert!(
+            ModChoice::PreloadOnHoverAggressiveness
+                .values()
+                .contains(&level.key())
+        );
+    }
+    assert_eq!(PreloadAggressiveness::from_key("turbo"), None);
+}
+
+#[test]
 fn status_mode_keys_round_trip() {
     assert_eq!(StatusMode::default(), StatusMode::Automatic);
     for mode in StatusMode::ALL {

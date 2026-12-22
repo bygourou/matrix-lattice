@@ -1,6 +1,7 @@
 //! Timeline commands (the UI to core).
 
 use super::*;
+use crate::api::extras::PreloadAggressiveness;
 
 /// Commands for the timeline area.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -24,6 +25,8 @@ pub enum TimelineCmd {
     Preload {
         /// The room.
         room: RoomId,
+        /// How many events to load and rooms to keep, from the mod's setting.
+        aggressiveness: PreloadAggressiveness,
     },
     /// Loads older events; answers [`TimelineEvt::Paginated`].
     PaginateBackwards {

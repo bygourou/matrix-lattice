@@ -27,6 +27,19 @@ pub struct ReplyDetails {
     pub preview: Option<ReplyPreview>,
 }
 
+/// The kind of media of a message, for the prefix of its excerpt (`Image: name.png`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReplyMediaKind {
+    /// An image (`m.image`).
+    Image,
+    /// A video (`m.video`).
+    Video,
+    /// An audio file or voice message (`m.audio`).
+    Audio,
+    /// A file (`m.file`).
+    File,
+}
+
 /// Enough of the replied-to event to draw the quote.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReplyPreview {
@@ -38,6 +51,8 @@ pub struct ReplyPreview {
     pub sender_avatar: Option<MediaRef>,
     /// Plain-text excerpt.
     pub body: String,
+    /// Media kind, when the event is a media message.
+    pub media: Option<ReplyMediaKind>,
 }
 
 /// The message a link points to, as a quote card shows it. Its `Debug` hides the text and the

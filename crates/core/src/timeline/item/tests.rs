@@ -783,6 +783,48 @@ async fn reply_keeps_a_preview_of_the_replied_event() {
         .expect("the replied event is loaded");
     assert_eq!(preview.sender, UserId::from("@alice:localhost"));
     assert_eq!(preview.body, "hello");
+    assert_eq!(preview.media, None);
+}
+
+#[tokio::test]
+async fn reply_preview_keeps_the_kind_of_a_media_message() {
+    let (_server, client, timeline) = timeline_with(vec![
+        message(
+            "$image:localhost",
+            "@alice:localhost",
+            json!({
+                "msgtype": "m.image",
+                "body": "photo.png",
+                "url": "mxc://localhost/plain",
+                "info": { "w": 640, "h": 480, "mimetype": "image/png" }
+            }),
+        ),
+        message(
+            "$reply:localhost",
+            "@bob:localhost",
+            json!({
+                "msgtype": "m.text",
+                "body": "nice",
+                "m.relates_to": { "m.in_reply_to": { "event_id": "$image:localhost" } }
+            }),
+        ),
+    ])
+    .await;
+    let own = client.user_id().expect("logged in").to_owned();
+
+    let events = event_items(&timeline, &own).await;
+
+    let reply = events
+        .iter()
+        .find(|event| remote(event, "$reply:localhost"))
+        .expect("the reply is in the timeline");
+    let preview = reply
+        .in_reply_to
+        .as_ref()
+        .and_then(|details| details.preview.as_ref())
+        .expect("the replied image is loaded");
+    assert_eq!(preview.body, "photo.png");
+    assert_eq!(preview.media, Some(ReplyMediaKind::Image));
 }
 
 #[tokio::test]

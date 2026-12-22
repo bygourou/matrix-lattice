@@ -10,6 +10,7 @@ use iced::widget::column;
 use lattice_core::api::RoomId;
 use lattice_core::api::timeline::TimelineItem;
 use ui::app;
+use ui::display_prefs::{DisplayPrefs, MessageLayout};
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::call;
 use ui::screens::extras;
@@ -23,7 +24,9 @@ use crate::registry::{Page, PageMsg, PageView};
 /// replied-to event is not loaded), `edited`, `reactions` (two reactions, one of them the
 /// user's), `sending` (own, being sent), `failed` (own, failed: Retry and Cancel), `receipts`
 /// (five readers: three avatars and "+2"), `shield_warning` (a red shield), `uploading` (own,
-/// being sent, 40% uploaded) and `thread_summary` (a root with three replies).
+/// being sent, 40% uploaded), `thread_summary` (a root with three replies),
+/// `thread_summary_media` (one reply, an image with its type prefix) and
+/// `thread_summary_bubble` (the thread summary in the bubble layout).
 pub fn page() -> Page {
     Page {
         name: "room_decorations",
@@ -37,6 +40,8 @@ pub fn page() -> Page {
             "uploading",
             "failed",
             "thread_summary",
+            "thread_summary_media",
+            "thread_summary_bubble",
             "receipts",
             "shield_warning",
         ],
@@ -53,6 +58,15 @@ fn decorations_page(fixture: &str) -> DecorationsPage {
     let items = fixtures::items(fixture);
     let mut state = tiles::State::default();
     state.regroup(&items);
+    if fixture == "thread_summary_bubble" {
+        state.set_prefs(
+            DisplayPrefs {
+                layout: MessageLayout::Bubble,
+                ..DisplayPrefs::default()
+            },
+            &items,
+        );
+    }
     if let Some((key, sent, total)) = fixtures::upload(fixture) {
         state.set_upload(key, sent, total);
     }
@@ -193,6 +207,21 @@ mod tests {
     #[test]
     fn thread_summary_shows_the_replies() {
         let out = dump("thread_summary");
+        assert!(out.contains("3 replies"), "{out}");
+        assert!(out.contains("Bob"), "{out}");
+        assert!(out.contains("Agreed, the smaller avatars"), "{out}");
+    }
+
+    #[test]
+    fn thread_summary_media_shows_the_type_prefix() {
+        let out = dump("thread_summary_media");
+        assert!(out.contains("1 reply"), "{out}");
+        assert!(out.contains("Image: les-nuls-cite-de-la-peur.gif"), "{out}");
+    }
+
+    #[test]
+    fn thread_summary_renders_in_the_bubble_layout() {
+        let out = dump("thread_summary_bubble");
         assert!(out.contains("3 replies"), "{out}");
     }
 

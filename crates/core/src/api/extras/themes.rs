@@ -7,22 +7,70 @@ pub const BLUR_SCOPE_EVERYWHERE: &str = "everywhere";
 /// The scope of BlurMedia: every room, but not the direct messages.
 pub const BLUR_SCOPE_NON_DM: &str = "non-dm";
 
+/// The stored value of the Light PreloadOnHover level.
+pub const PRELOAD_AGGRESSIVENESS_LIGHT: &str = "light";
+/// The stored value of the Balanced PreloadOnHover level (the default).
+pub const PRELOAD_AGGRESSIVENESS_BALANCED: &str = "balanced";
+/// The stored value of the Aggressive PreloadOnHover level.
+pub const PRELOAD_AGGRESSIVENESS_AGGRESSIVE: &str = "aggressive";
+
+/// How eagerly the PreloadOnHover mod preloads a room's timeline (W10).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PreloadAggressiveness {
+    /// Longer hover delay, one room kept, the first page only.
+    Light,
+    /// The default: today's hover delay, two rooms kept, the first page.
+    #[default]
+    Balanced,
+    /// Immediate preload, also on keyboard selection moves, twice the first page, four rooms kept.
+    Aggressive,
+}
+
+impl PreloadAggressiveness {
+    /// Every level, in the order the UI lists them.
+    pub const ALL: [PreloadAggressiveness; 3] = [
+        PreloadAggressiveness::Light,
+        PreloadAggressiveness::Balanced,
+        PreloadAggressiveness::Aggressive,
+    ];
+
+    /// The stable key of the level, as stored on disk.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Light => PRELOAD_AGGRESSIVENESS_LIGHT,
+            Self::Balanced => PRELOAD_AGGRESSIVENESS_BALANCED,
+            Self::Aggressive => PRELOAD_AGGRESSIVENESS_AGGRESSIVE,
+        }
+    }
+
+    /// The level with this key, `None` for an unknown key.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| level.key() == key)
+    }
+}
+
 /// A choice of a mod that is not a feature: a value among a few, stored per account. The
 /// feature the choice belongs to may be off: the value is kept anyway.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ModChoice {
     /// Which images and videos are blurred by the BlurMedia feature: `everywhere` or `non-dm`.
     BlurMediaScope,
+    /// How eagerly the PreloadOnHover feature preloads rooms: `light`, `balanced` or `aggressive`.
+    PreloadOnHoverAggressiveness,
 }
 
 impl ModChoice {
     /// Every choice, in the order the UI lists them.
-    pub const ALL: [ModChoice; 1] = [ModChoice::BlurMediaScope];
+    pub const ALL: [ModChoice; 2] = [
+        ModChoice::BlurMediaScope,
+        ModChoice::PreloadOnHoverAggressiveness,
+    ];
 
     /// The stable key of the choice, as stored on disk (under `choice.<key>`).
     pub fn key(self) -> &'static str {
         match self {
             Self::BlurMediaScope => "blur-media-scope",
+            Self::PreloadOnHoverAggressiveness => "preload-on-hover-aggressiveness",
         }
     }
 
@@ -35,6 +83,7 @@ impl ModChoice {
     pub fn default_value(self) -> &'static str {
         match self {
             Self::BlurMediaScope => BLUR_SCOPE_EVERYWHERE,
+            Self::PreloadOnHoverAggressiveness => PRELOAD_AGGRESSIVENESS_BALANCED,
         }
     }
 
@@ -42,6 +91,11 @@ impl ModChoice {
     pub fn values(self) -> &'static [&'static str] {
         match self {
             Self::BlurMediaScope => &[BLUR_SCOPE_EVERYWHERE, BLUR_SCOPE_NON_DM],
+            Self::PreloadOnHoverAggressiveness => &[
+                PRELOAD_AGGRESSIVENESS_BALANCED,
+                PRELOAD_AGGRESSIVENESS_LIGHT,
+                PRELOAD_AGGRESSIVENESS_AGGRESSIVE,
+            ],
         }
     }
 }

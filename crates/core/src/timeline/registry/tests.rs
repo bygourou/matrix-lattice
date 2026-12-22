@@ -11,6 +11,7 @@ use wiremock::{Mock, ResponseTemplate};
 
 use super::super::TimelineHandler;
 use super::*;
+use crate::api::extras::PreloadAggressiveness;
 use crate::api::timeline::{
     EventKey, TextFormat, TextKind, TimelineCmd, TimelineContent, TimelineItemKind,
 };
@@ -2644,7 +2645,7 @@ async fn preload_then_open_reuses_the_preloaded_timeline() {
         .mount()
         .await;
 
-    preload(&reg, &ctx, &room).await;
+    preload(&reg, &ctx, &room, PreloadAggressiveness::Balanced).await;
     let warmed = reg
         .preloaded_timeline(&room)
         .expect("the room is preloaded");
@@ -2669,6 +2670,96 @@ async fn preload_then_open_reuses_the_preloaded_timeline() {
     );
 }
 
+/// Serves `events` on `/messages` only when the first page asks for `limit` events, `expected`
+/// times, for the preload profiles.
+async fn mount_messages_with_limit(
+    server: &MatrixMockServer,
+    events: Vec<Value>,
+    limit: &str,
+    expected: u64,
+) {
+    use wiremock::matchers::query_param;
+    Mock::given(method("GET"))
+        .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/messages$"))
+        .and(query_param("limit", limit))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "chunk": events,
+            "start": "t1",
+            "end": "t2",
+        })))
+        .expect(expected)
+        .mount(server.server())
+        .await;
+}
+
+#[tokio::test]
+async fn preload_light_loads_the_first_page_and_keeps_one_room() {
+    let (server, client) = joined_rooms(&["!a:localhost", "!b:localhost"]).await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    mount_messages_with_limit(&server, vec![text("$msg:localhost", "hi")], "50", 2).await;
+
+    for id in ["!a:localhost", "!b:localhost"] {
+        preload(&reg, &ctx, &RoomId::from(id), PreloadAggressiveness::Light).await;
+    }
+
+    assert_eq!(reg.preloaded_rooms(), vec![RoomId::from("!b:localhost")]);
+}
+
+#[tokio::test]
+async fn preload_balanced_loads_the_first_page() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    mount_messages_with_limit(&server, vec![text("$msg:localhost", "hi")], "50", 1).await;
+
+    preload(&reg, &ctx, &room, PreloadAggressiveness::Balanced).await;
+
+    assert!(reg.preloaded_timeline(&room).is_some());
+}
+
+#[tokio::test]
+async fn preload_aggressive_loads_two_pages_and_keeps_four_rooms() {
+    let (server, client) = joined_rooms(&[
+        "!a:localhost",
+        "!b:localhost",
+        "!c:localhost",
+        "!d:localhost",
+        "!e:localhost",
+    ])
+    .await;
+    let (_dir, ctx, _rx) = context(&client);
+    let reg = Registry::default();
+    mount_messages_with_limit(&server, vec![text("$msg:localhost", "hi")], "100", 5).await;
+
+    for id in [
+        "!a:localhost",
+        "!b:localhost",
+        "!c:localhost",
+        "!d:localhost",
+        "!e:localhost",
+    ] {
+        preload(
+            &reg,
+            &ctx,
+            &RoomId::from(id),
+            PreloadAggressiveness::Aggressive,
+        )
+        .await;
+    }
+
+    assert_eq!(
+        reg.preloaded_rooms(),
+        vec![
+            RoomId::from("!e:localhost"),
+            RoomId::from("!d:localhost"),
+            RoomId::from("!c:localhost"),
+            RoomId::from("!b:localhost"),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn preload_never_evicts_warm_rooms_and_caps_slots_at_two() {
     let (server, client) = joined_rooms(&[
@@ -2689,7 +2780,13 @@ async fn preload_never_evicts_warm_rooms_and_caps_slots_at_two() {
     mount_messages(&server, vec![raw_event("$msg:localhost", "hi")]).await;
 
     for id in ["!d:localhost", "!e:localhost", "!f:localhost"] {
-        preload(&reg, &ctx, &RoomId::from(id)).await;
+        preload(
+            &reg,
+            &ctx,
+            &RoomId::from(id),
+            PreloadAggressiveness::Balanced,
+        )
+        .await;
     }
 
     // The three warm rooms are untouched by the preloads.
@@ -2727,7 +2824,7 @@ async fn preload_of_an_open_room_does_nothing() {
         .mount()
         .await;
 
-    preload(&reg, &ctx, &room).await;
+    preload(&reg, &ctx, &room, PreloadAggressiveness::Balanced).await;
 
     assert!(reg.preloaded_timeline(&room).is_none(), "a slot was taken");
     let cached = reg.cached(&room).expect("still open");
@@ -2750,11 +2847,11 @@ async fn preload_of_a_preloaded_room_does_nothing() {
         .mount()
         .await;
 
-    preload(&reg, &ctx, &room).await;
+    preload(&reg, &ctx, &room, PreloadAggressiveness::Balanced).await;
     let warmed = reg
         .preloaded_timeline(&room)
         .expect("the room is preloaded");
-    preload(&reg, &ctx, &room).await;
+    preload(&reg, &ctx, &room, PreloadAggressiveness::Balanced).await;
 
     assert!(Arc::ptr_eq(
         &warmed,
@@ -2770,7 +2867,7 @@ async fn preloaded_timeline_expires_after_its_ttl() {
     lock(&reg.state).preload_ttl = Duration::from_millis(30);
     let room = RoomId::from(ROOM);
     mount_messages(&server, vec![raw_event("$msg:localhost", "hi")]).await;
-    preload(&reg, &ctx, &room).await;
+    preload(&reg, &ctx, &room, PreloadAggressiveness::Balanced).await;
     let warmed = reg
         .preloaded_timeline(&room)
         .expect("the room is preloaded");
@@ -2810,7 +2907,9 @@ async fn second_preload_abandons_the_first_in_flight_one() {
         .await;
     let building = {
         let (reg, ctx, room_a) = (reg.clone(), ctx.clone(), room_a.clone());
-        tokio::spawn(async move { preload(&reg, &ctx, &room_a).await })
+        tokio::spawn(
+            async move { preload(&reg, &ctx, &room_a, PreloadAggressiveness::Balanced).await },
+        )
     };
     // Wait until the first preload has claimed its flight.
     tokio::time::timeout(TIMEOUT, async {
@@ -2821,7 +2920,7 @@ async fn second_preload_abandons_the_first_in_flight_one() {
     .await
     .expect("the first preload starts");
 
-    preload(&reg, &ctx, &room_b).await;
+    preload(&reg, &ctx, &room_b, PreloadAggressiveness::Balanced).await;
     tokio::time::timeout(TIMEOUT, building)
         .await
         .expect("the first preload ends")
@@ -2844,7 +2943,7 @@ async fn logout_drops_preloaded_timelines() {
     let reg = Registry::default();
     let room = RoomId::from(ROOM);
     mount_messages(&server, vec![raw_event("$msg:localhost", "hi")]).await;
-    preload(&reg, &ctx, &room).await;
+    preload(&reg, &ctx, &room, PreloadAggressiveness::Balanced).await;
     assert!(reg.preloaded_timeline(&room).is_some());
 
     ctx.set_client(None);

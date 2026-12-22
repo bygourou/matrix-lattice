@@ -421,10 +421,12 @@ impl Registry {
 
     /// Claims the one preload flight for `room` and returns its id. `None` when `room` is
     /// already open, preloaded or being preloaded. A flight building another room is
-    /// superseded: its result will be discarded instead of stored.
-    fn claim_preload(&self, room: &RoomId) -> Option<u64> {
+    /// superseded: its result will be discarded instead of stored. `slots` is the number of
+    /// preloaded rooms the level keeps: the stored ones are trimmed to it at once.
+    fn claim_preload(&self, room: &RoomId, slots: usize) -> Option<u64> {
         self.purge_expired_preloads();
         let mut state = lock(&self.state);
+        state.preloaded.resize(slots);
         if state.open.contains(room) || state.preloaded.contains(room) {
             return None;
         }
@@ -468,6 +470,7 @@ impl Registry {
         show_hidden: bool,
         id: u64,
         generation: u64,
+        slots: usize,
     ) -> bool {
         let mut state = lock(&self.state);
         let current = state.preload_flight.as_ref() == Some(&(id, room.clone()));
@@ -480,6 +483,7 @@ impl Registry {
         if state.open.contains(room) || state.preloaded.contains(room) {
             return false;
         }
+        state.preloaded.resize(slots);
         let ttl = state.preload_ttl;
         state.preloaded.insert(
             room.clone(),
@@ -1098,6 +1102,12 @@ impl<K: PartialEq + Clone, V: Clone> Lru<K, V> {
         let value = entry.1.clone();
         self.entries.push_front(entry);
         Some(value)
+    }
+
+    /// Changes the capacity, dropping the least recent entries beyond it.
+    fn resize(&mut self, capacity: usize) {
+        self.capacity = capacity;
+        self.entries.truncate(capacity);
     }
 
     /// Stores `value` under `key` as the most recent. When that makes the cache too big,
