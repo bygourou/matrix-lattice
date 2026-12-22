@@ -87,6 +87,14 @@ def retarget(path):
         run("install_name_tool", *changes, str(path))
 
 
+def remove(item):
+    # The framework's lib/gstreamer-1.0 also holds directories (include/), which unlink() refuses.
+    if item.is_dir() and not item.is_symlink():
+        shutil.rmtree(item)
+    else:
+        item.unlink()
+
+
 def stage_macos(out, exe):
     root = Path(CONFIG["macos"]["root"])
     target = out / "GStreamer.framework" / "Versions" / "1.0"
@@ -97,10 +105,10 @@ def stage_macos(out, exe):
     # D36: drop the plugins and libraries that are not in the allow-list (gstreamer.json).
     for item in (target / "lib").iterdir():
         if DENY_LIBS.match(item.name):
-            item.unlink()
+            remove(item)
     for item in (target / "lib" / "gstreamer-1.0").iterdir():
         if not plugin_wanted(item.name, "macos"):
-            item.unlink()
+            remove(item)
     (out / "GStreamer.framework" / "Versions" / "Current").symlink_to("1.0")
     touched = []
     for item in sorted(target.rglob("*")):

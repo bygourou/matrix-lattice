@@ -147,7 +147,8 @@ jobs:
         shell: pwsh
         run: |
           choco install cmake --installargs 'ADD_CMAKE_TO_PATH=System' --no-progress -y
-          choco install llvm --no-progress -y
+          # The runner image ships an older LLVM; upgrade (installs when missing) instead of install.
+          choco upgrade llvm --no-progress -y
           $bin = 'C:\Program Files\LLVM\bin'
           $major = [int]((& "$bin\clang.exe" -dumpversion).Split('.')[0])
           if ($major -lt 21) { throw "clang $major is older than 21" }
