@@ -9,12 +9,14 @@ use iced::widget::column;
 use iced::widget::scrollable::{self, Scrollable};
 use iced::{Element, Length};
 use lattice_core::api::FeatureId;
+use lattice_core::api::extras::PreloadAggressiveness;
 
 use super::{
     Message, SettingsPage, State, blur_media, hidden_rooms, message_logger, sections, subscriptions,
 };
 use crate::t;
 use crate::theme::{self, Tokens};
+use crate::widgets::radio::radio_group_disabled;
 use crate::widgets::scroll;
 use crate::widgets::tabs::{self, Tab};
 use crate::widgets::toggle::toggle;
@@ -121,7 +123,8 @@ fn features_page<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
     .into()
 }
 
-/// One feature: its switch, labelled with the name, and the description below it.
+/// One feature: its switch, labelled with the name, and the description below it. The
+/// PreloadOnHover mod also shows its three aggressiveness levels under the description.
 fn feature_block<'a>(state: &State, tokens: &Tokens, feature: FeatureId) -> Element<'a, Message> {
     let loaded = state.features.is_some();
     let on_toggle = loaded.then_some(move |enabled: bool| Message::Toggle(feature, enabled));
@@ -130,10 +133,53 @@ fn feature_block<'a>(state: &State, tokens: &Tokens, feature: FeatureId) -> Elem
         .size(tokens.font.size_body_sm)
         .color(tokens.colors.text_secondary)
         .width(Length::Fill);
-    column![switch, description]
+    let mut block = column![switch, description]
         .spacing(tokens.space.x1)
-        .width(Length::Fill)
-        .into()
+        .width(Length::Fill);
+    if feature == FeatureId::PreloadOnHover {
+        let light = t!("w10-preload-level-light");
+        let balanced = t!("w10-preload-level-balanced");
+        let aggressive = t!("w10-preload-level-aggressive");
+        let options = [
+            (PreloadAggressiveness::Light, light.as_str()),
+            (PreloadAggressiveness::Balanced, balanced.as_str()),
+            (PreloadAggressiveness::Aggressive, aggressive.as_str()),
+        ];
+        let disabled =
+            !state.preload_on_hover_on() || !state.preload_aggressiveness_loaded();
+        block = block.push(
+            text(t!("w10-preload-aggressiveness"))
+                .size(tokens.font.size_body_sm)
+                .color(tokens.colors.text_primary),
+        );
+        block = block.push(radio_group_disabled(
+            &options,
+            Some(state.preload_aggressiveness()),
+            Message::SetPreloadAggressiveness,
+            disabled,
+        ));
+        block = block.push(
+            text(t!("w10-preload-aggressiveness-hint"))
+                .size(tokens.font.size_body_xs)
+                .color(tokens.colors.text_secondary)
+                .width(Length::Fill),
+        );
+        if state.preload_on_hover_on() && !state.preload_aggressiveness_loaded() {
+            block = block.push(
+                text(t!("w10-features-loading"))
+                    .size(tokens.font.size_body_sm)
+                    .color(tokens.colors.text_secondary),
+            );
+        }
+        if state.preload_aggressiveness_failed() {
+            block = block.push(
+                text(t!("w10-preload-aggressiveness-failed"))
+                    .size(tokens.font.size_body_sm)
+                    .color(tokens.colors.text_critical_primary),
+            );
+        }
+    }
+    block.into()
 }
 
 /// The name of a feature, as shown on its switch.

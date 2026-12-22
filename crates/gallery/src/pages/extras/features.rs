@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use iced::Element;
+use lattice_core::api::extras::{ModChoice, PreloadAggressiveness};
 use lattice_core::api::{
     Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId,
 };
@@ -14,8 +15,9 @@ use ui::screens::extras::{Message, State};
 use crate::fixtures::extras as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
-/// The page, with fixtures `default` (the five mods on by default), `loading`, `some_enabled`, `error` and
-/// `preload_on_hover` (the PreloadOnHover mod on, so its toggle shows on).
+/// The page, with fixtures `default` (the five mods on by default), `loading`, `some_enabled`, `error`,
+/// `preload_on_hover` (the PreloadOnHover mod on, so its toggle shows on) and
+/// `preload_aggressiveness` (that mod on with the Aggressive level chosen).
 pub fn page() -> Page {
     Page {
         name: "extras_features",
@@ -25,6 +27,7 @@ pub fn page() -> Page {
             "some_enabled",
             "error",
             "preload_on_hover",
+            "preload_aggressiveness",
         ],
         build,
     }
@@ -34,6 +37,13 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     let mut page = FeaturesPage {
         state: State::default(),
         stored: BTreeSet::new(),
+        choices: vec![
+            (ModChoice::BlurMediaScope, "everywhere".to_owned()),
+            (
+                ModChoice::PreloadOnHoverAggressiveness,
+                "balanced".to_owned(),
+            ),
+        ],
         log: Vec::new(),
     };
     page.state.init();
@@ -49,6 +59,11 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         }
         "preload_on_hover" => {
             page.stored = fixtures::preload_on_hover_on();
+            page.answer_outbox();
+        }
+        "preload_aggressiveness" => {
+            page.stored = fixtures::preload_on_hover_on();
+            page.set_choice(ModChoice::PreloadOnHoverAggressiveness, "aggressive");
             page.answer_outbox();
         }
         "error" => {
@@ -88,6 +103,8 @@ struct FeaturesPage {
     state: State,
     /// The enabled features the fake core stores for the account.
     stored: BTreeSet<FeatureId>,
+    /// The mod choices the fake core stores for the account.
+    choices: Vec<(ModChoice, String)>,
     /// Commands queued since the last [`PageView::take_log`].
     log: Vec<String>,
 }
@@ -114,6 +131,17 @@ impl FeaturesPage {
                     }
                     self.answer(request);
                 }
+                Command::Extras(ExtrasCmd::GetChoices { request }) => {
+                    self.answer_choices(request);
+                }
+                Command::Extras(ExtrasCmd::SetChoice {
+                    request,
+                    choice,
+                    value,
+                }) => {
+                    self.set_choice(choice, &value);
+                    self.answer_choices(request);
+                }
                 _ => {}
             }
         }
@@ -124,6 +152,27 @@ impl FeaturesPage {
         let event = Event::Extras(ExtrasEvt::Features {
             request: Some(request),
             enabled: self.stored.iter().copied().collect(),
+        });
+        self.state.on_event(&event);
+    }
+
+    /// Stores `value` for `choice`.
+    fn set_choice(&mut self, choice: ModChoice, value: &str) {
+        match self
+            .choices
+            .iter_mut()
+            .find(|(stored, _)| *stored == choice)
+        {
+            Some((_, stored)) => *stored = value.to_owned(),
+            None => self.choices.push((choice, value.to_owned())),
+        }
+    }
+
+    /// Sends the stored choices to the screen as the answer to `request`.
+    fn answer_choices(&mut self, request: RequestId) {
+        let event = Event::Extras(ExtrasEvt::Choices {
+            request: Some(request),
+            choices: self.choices.clone(),
         });
         self.state.on_event(&event);
     }
@@ -219,6 +268,32 @@ mod tests {
             "{out}"
         );
         assert!(!out.contains("Loading…"), "{out}");
+    }
+
+    #[test]
+    fn preload_aggressiveness_fixture_shows_the_setting() {
+        let out = dump("preload_aggressiveness");
+        assert!(out.contains("Aggressiveness"), "{out}");
+        assert!(out.contains("Light waits longer"), "{out}");
+        assert!(!out.contains("Could not save the choice"), "{out}");
+    }
+
+    #[test]
+    fn preload_aggressiveness_choice_is_sent_to_the_core() {
+        let mut page = build("preload_aggressiveness");
+        let msg = PageMsg::new(Message::SetPreloadAggressiveness(
+            PreloadAggressiveness::Light,
+        ));
+        page.update(&msg);
+        let log = page.take_log();
+        assert!(
+            log.iter().any(|line| {
+                line.contains("SetChoice")
+                    && line.contains("PreloadOnHoverAggressiveness")
+                    && line.contains("light")
+            }),
+            "{log:?}"
+        );
     }
 
     #[test]

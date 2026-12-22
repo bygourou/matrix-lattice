@@ -16,6 +16,7 @@ use iced::widget::button::{self, Status};
 use iced::widget::text::Wrapping;
 use iced::widget::{Space, button as button_widget, column, container, operation, row};
 use iced::{Element, Length, Subscription, Task, widget};
+use lattice_core::api::extras::PreloadAggressiveness;
 use lattice_core::api::rooms::{
     DirectoryRoom, Membership, RoomSummary, RoomsCmd, RoomsEvt, SpaceSummary, UserHit,
 };
@@ -50,8 +51,10 @@ const MIN_SEARCH_CHARS: usize = 2;
 const SPINNER_SIZE: f32 = 16.0;
 
 /// How long a result must stay highlighted before its room is preloaded (the
-/// PreloadOnHover mod).
+/// PreloadOnHover mod, Balanced).
 const PRELOAD_DWELL: Duration = Duration::from_millis(150);
+/// The longer hover delay of the Light PreloadOnHover level.
+const PRELOAD_DWELL_LIGHT: Duration = Duration::from_millis(400);
 
 /// How often the dwell clock ticks while a highlighted room waits.
 const PRELOAD_TICK: Duration = Duration::from_millis(50);
@@ -101,6 +104,8 @@ pub struct State {
     outcome: Option<Outcome>,
     /// Whether the PreloadOnHover mod is on (set by the app from the extras).
     preload_on_hover: bool,
+    /// How eagerly the PreloadOnHover mod preloads (set by the app from the extras).
+    preload_aggressiveness: PreloadAggressiveness,
     /// The room open behind the dialog, set by the app: it is never preloaded.
     open_room: Option<RoomId>,
     /// The highlighted room waiting out its preload dwell, if any.
@@ -478,6 +483,11 @@ impl State {
         }
     }
 
+    /// Sets how eagerly the PreloadOnHover mod preloads (its aggressiveness level).
+    pub fn set_preload_aggressiveness(&mut self, level: PreloadAggressiveness) {
+        self.preload_aggressiveness = level;
+    }
+
     /// Sets the room open behind the dialog: it is never preloaded.
     pub fn set_open_room(&mut self, room: Option<RoomId>) {
         self.open_room = room;
@@ -509,12 +519,38 @@ impl State {
             .map(|candidate| candidate.id.clone())
     }
 
-    /// (Re)starts the preload dwell for the room highlighted now, if any.
-    fn arm_dwell(&mut self) {
-        self.dwell = self.preloadable_room().map(|room| Dwell {
+    /// How long a highlighted result waits before its room is preloaded at the current level.
+    fn preload_dwell(&self) -> Duration {
+        match self.preload_aggressiveness {
+            PreloadAggressiveness::Light => PRELOAD_DWELL_LIGHT,
+            PreloadAggressiveness::Balanced => PRELOAD_DWELL,
+            PreloadAggressiveness::Aggressive => Duration::ZERO,
+        }
+    }
+
+    /// Queues the preload of `room` at the current aggressiveness level.
+    fn queue_preload(&mut self, room: RoomId) {
+        self.outbox.push(Command::Timeline(TimelineCmd::Preload {
             room,
-            since: Instant::now(),
-        });
+            aggressiveness: self.preload_aggressiveness,
+        }));
+    }
+
+    /// (Re)starts the preload dwell for the room highlighted now, if any. The Aggressive
+    /// level preloads it at once, without a dwell.
+    fn arm_dwell(&mut self) {
+        self.dwell = None;
+        let Some(room) = self.preloadable_room() else {
+            return;
+        };
+        if self.preload_dwell().is_zero() {
+            self.queue_preload(room);
+        } else {
+            self.dwell = Some(Dwell {
+                room,
+                since: Instant::now(),
+            });
+        }
     }
 
     /// Advances the preload dwell to `now`: once the dwell has passed on the same
@@ -524,14 +560,13 @@ impl State {
         let Some(dwell) = &self.dwell else {
             return;
         };
-        if now.saturating_duration_since(dwell.since) < PRELOAD_DWELL {
+        if now.saturating_duration_since(dwell.since) < self.preload_dwell() {
             return;
         }
         let room = dwell.room.clone();
         self.dwell = None;
         if self.preloadable_room().as_ref() == Some(&room) {
-            self.outbox
-                .push(Command::Timeline(TimelineCmd::Preload { room }));
+            self.queue_preload(room);
         }
     }
 

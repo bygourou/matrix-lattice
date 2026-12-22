@@ -349,6 +349,76 @@ fn failed_blur_change_reverts_via_one_refetch() {
     assert!(state.blur_scope_failed());
 }
 
+/// A state whose features were read with PreloadOnHover on, and the preload aggressiveness
+/// read as `level`.
+fn preload_loaded(level: &str) -> State {
+    let mut state = State::default();
+    state.on_event(&features(&[FeatureId::PreloadOnHover]));
+    state.take_intents();
+    state.on_event(&Event::Extras(ExtrasEvt::Choices {
+        request: None,
+        choices: vec![
+            (ModChoice::BlurMediaScope, "everywhere".to_owned()),
+            (ModChoice::PreloadOnHoverAggressiveness, level.to_owned()),
+        ],
+    }));
+    state
+}
+
+#[test]
+fn preload_aggressiveness_defaults_to_balanced_until_read() {
+    let state = State::default();
+    assert_eq!(
+        state.preload_aggressiveness(),
+        PreloadAggressiveness::Balanced
+    );
+    assert!(!state.preload_aggressiveness_loaded());
+}
+
+#[test]
+fn preload_aggressiveness_change_queues_set_choice() {
+    let mut state = preload_loaded("balanced");
+    let _ = state.update(Message::SetPreloadAggressiveness(
+        PreloadAggressiveness::Aggressive,
+    ));
+    assert_eq!(
+        state.preload_aggressiveness(),
+        PreloadAggressiveness::Aggressive
+    );
+    match state.take_outbox().as_slice() {
+        [Command::Extras(ExtrasCmd::SetChoice {
+            choice,
+            value,
+            ..
+        })] => {
+            assert_eq!(*choice, ModChoice::PreloadOnHoverAggressiveness);
+            assert_eq!(value.as_str(), "aggressive");
+        }
+        other => panic!("expected one SetChoice, got {other:?}"),
+    }
+}
+
+#[test]
+fn preload_aggressiveness_change_ignored_while_feature_off() {
+    let mut state = State::default();
+    state.on_event(&features(&[]));
+    state.on_event(&Event::Extras(ExtrasEvt::Choices {
+        request: None,
+        choices: vec![(
+            ModChoice::PreloadOnHoverAggressiveness,
+            "balanced".to_owned(),
+        )],
+    }));
+    let _ = state.update(Message::SetPreloadAggressiveness(
+        PreloadAggressiveness::Light,
+    ));
+    assert_eq!(
+        state.preload_aggressiveness(),
+        PreloadAggressiveness::Balanced
+    );
+    assert!(state.take_outbox().is_empty());
+}
+
 #[test]
 fn logout_resets_blur_scope() {
     let mut state = blur_loaded("non-dm");

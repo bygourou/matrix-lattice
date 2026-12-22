@@ -32,8 +32,9 @@ use iced::{Element, Task};
 use lattice_core::api::extras::{
     ComposerText, DeletedMessage, GifProvider, HiddenRoom, LOGGER_DEFAULT_BODY,
     LOGGER_DEFAULT_ENTRIES, LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN, ModChoice, MuteDuration,
-    PinnedRoom, RoomListSection, SUBSCRIPTION_DEFAULT_DAYS, SUBSCRIPTION_WORD_MAX_CHARS,
-    SavedMessage, Secret, StatusMode, Subscription, SubscriptionMatch, SubscriptionWord, TimedMute,
+    PinnedRoom, PreloadAggressiveness, RoomListSection, SUBSCRIPTION_DEFAULT_DAYS,
+    SUBSCRIPTION_WORD_MAX_CHARS, SavedMessage, Secret, StatusMode, Subscription, SubscriptionMatch,
+    SubscriptionWord, TimedMute,
 };
 use lattice_core::api::rooms::RoomListFilter;
 use lattice_core::api::session::PresenceState;
@@ -470,6 +471,8 @@ pub enum Message {
     SetStatusMode(StatusMode),
     /// The user chose a scope on the Blur media settings page.
     SetBlurMediaScope(blur_media::BlurScope),
+    /// The user chose a PreloadOnHover aggressiveness level on the Features page.
+    SetPreloadAggressiveness(PreloadAggressiveness),
     /// The user chose Dismiss on a deleted message shown in its tile.
     DismissDeleted(EventId),
     /// The user chose Clear log: the next Confirm clear empties the log.
@@ -683,6 +686,23 @@ impl State {
         self.is_enabled(FeatureId::BlurMedia)
     }
 
+    /// How eagerly the PreloadOnHover mod preloads: Balanced until the core has answered.
+    pub fn preload_aggressiveness(&self) -> PreloadAggressiveness {
+        self.choice_value(ModChoice::PreloadOnHoverAggressiveness)
+            .and_then(PreloadAggressiveness::from_key)
+            .unwrap_or_default()
+    }
+
+    /// Whether the preload aggressiveness was read (or changed) since the session started.
+    pub fn preload_aggressiveness_loaded(&self) -> bool {
+        self.choice_value(ModChoice::PreloadOnHoverAggressiveness).is_some()
+    }
+
+    /// Whether the last change of the preload aggressiveness failed.
+    pub fn preload_aggressiveness_failed(&self) -> bool {
+        self.choices_error
+    }
+
     /// Whether the MessageLinkPreviews feature is on: a message that links to an event of a
     /// joined room shows the quoted message under its body.
     pub fn message_link_previews_on(&self) -> bool {
@@ -812,7 +832,21 @@ impl State {
         if !self.blur_media_on() {
             return;
         }
-        self.set_choice_value(ModChoice::BlurMediaScope, scope.value());
+        self.set_choice(ModChoice::BlurMediaScope, scope.value());
+    }
+
+    /// Sets the PreloadOnHover aggressiveness at once and queues the change for the core. Ignored
+    /// while the PreloadOnHover feature is off.
+    fn set_preload_aggressiveness(&mut self, level: PreloadAggressiveness) {
+        if !self.preload_on_hover_on() {
+            return;
+        }
+        self.set_choice(ModChoice::PreloadOnHoverAggressiveness, level.key());
+    }
+
+    /// Stores a mod choice optimistically and queues the change for the core.
+    fn set_choice(&mut self, choice: ModChoice, value: &str) {
+        self.set_choice_value(choice, value);
         self.choices_error = false;
         self.choices_reverting = false;
         let request = RequestId::next();
@@ -820,8 +854,8 @@ impl State {
         self.choices_latest = Some(request);
         self.outbox.push(Command::Extras(ExtrasCmd::SetChoice {
             request,
-            choice: ModChoice::BlurMediaScope,
-            value: scope.value().to_owned(),
+            choice,
+            value: value.to_owned(),
         }));
     }
 

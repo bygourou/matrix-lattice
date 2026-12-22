@@ -118,7 +118,13 @@ mod tests {
     }
 
     fn defaults() -> Choices {
-        vec![(ModChoice::BlurMediaScope, "everywhere".to_owned())]
+        vec![
+            (ModChoice::BlurMediaScope, "everywhere".to_owned()),
+            (
+                ModChoice::PreloadOnHoverAggressiveness,
+                "balanced".to_owned(),
+            ),
+        ]
     }
 
     #[tokio::test]
@@ -173,7 +179,13 @@ mod tests {
             answer,
             Some(Event::Extras(ExtrasEvt::Choices {
                 request: Some(set),
-                choices: vec![(ModChoice::BlurMediaScope, "non-dm".to_owned())],
+                choices: vec![
+                    (ModChoice::BlurMediaScope, "non-dm".to_owned()),
+                    (
+                        ModChoice::PreloadOnHoverAggressiveness,
+                        "balanced".to_owned()
+                    ),
+                ],
             }))
         );
 
@@ -190,7 +202,13 @@ mod tests {
             answer,
             Some(Event::Extras(ExtrasEvt::Choices {
                 request: Some(get),
-                choices: vec![(ModChoice::BlurMediaScope, "non-dm".to_owned())],
+                choices: vec![
+                    (ModChoice::BlurMediaScope, "non-dm".to_owned()),
+                    (
+                        ModChoice::PreloadOnHoverAggressiveness,
+                        "balanced".to_owned()
+                    ),
+                ],
             }))
         );
     }

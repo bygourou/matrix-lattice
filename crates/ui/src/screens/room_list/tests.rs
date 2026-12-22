@@ -1247,12 +1247,63 @@ fn dwell_on_a_row_queues_one_preload() {
     assert_eq!(
         state.take_outbox(),
         [Command::Timeline(TimelineCmd::Preload {
-            room: RoomId::from("!a:x")
+            room: RoomId::from("!a:x"),
+            aggressiveness: PreloadAggressiveness::Balanced,
         })]
     );
     // Still resting on the row: no second preload goes out.
     let _task = state.update(Message::DwellTick(due(since) + Duration::from_secs(1)));
     assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn light_dwell_waits_longer_before_preloading() {
+    let mut state = preload_state();
+    state.set_preload_aggressiveness(PreloadAggressiveness::Light);
+    let _task = state.update(Message::HoverEnter(RoomId::from("!a:x")));
+    let since = state.hover.as_ref().expect("a dwell runs").since;
+
+    let _task = state.update(Message::DwellTick(since + PRELOAD_DWELL));
+    assert!(state.take_outbox().is_empty(), "the light dwell passed early");
+
+    let _task = state.update(Message::DwellTick(since + PRELOAD_DWELL_LIGHT));
+    assert_eq!(
+        state.take_outbox(),
+        [Command::Timeline(TimelineCmd::Preload {
+            room: RoomId::from("!a:x"),
+            aggressiveness: PreloadAggressiveness::Light,
+        })]
+    );
+}
+
+#[test]
+fn aggressive_hover_preloads_at_once() {
+    let mut state = preload_state();
+    state.set_preload_aggressiveness(PreloadAggressiveness::Aggressive);
+    let _task = state.update(Message::HoverEnter(RoomId::from("!a:x")));
+    assert!(state.hover.is_none(), "an aggressive hover keeps a dwell");
+    assert_eq!(
+        state.take_outbox(),
+        [Command::Timeline(TimelineCmd::Preload {
+            room: RoomId::from("!a:x"),
+            aggressiveness: PreloadAggressiveness::Aggressive,
+        })]
+    );
+}
+
+#[test]
+fn aggressive_selection_move_preloads_the_selected_room() {
+    let mut state = preload_state();
+    state.set_preload_aggressiveness(PreloadAggressiveness::Aggressive);
+    let _task = state.update(Message::SelectNext);
+    assert_eq!(selected(&state), Some("!a:x"));
+    assert_eq!(
+        state.take_outbox(),
+        [Command::Timeline(TimelineCmd::Preload {
+            room: RoomId::from("!a:x"),
+            aggressiveness: PreloadAggressiveness::Aggressive,
+        })]
+    );
 }
 
 #[test]

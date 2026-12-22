@@ -59,6 +59,7 @@ impl State {
             Message::CloseGifKeys => self.close_gif_keys(),
             Message::SetStatusMode(mode) => self.set_status_mode(mode),
             Message::SetBlurMediaScope(scope) => self.set_blur_scope(scope),
+            Message::SetPreloadAggressiveness(level) => self.set_preload_aggressiveness(level),
             Message::DismissDeleted(event) => self.dismiss_deleted(event),
             Message::AskClearLog => self.clear_confirming = true,
             Message::ConfirmClearLog => self.confirm_clear_log(),

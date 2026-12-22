@@ -606,7 +606,8 @@ fn highlighted_room_is_preloaded_after_the_dwell() {
     assert_eq!(
         state.take_outbox(),
         [Command::Timeline(TimelineCmd::Preload {
-            room: RoomId::from("!alpha:x")
+            room: RoomId::from("!alpha:x"),
+            aggressiveness: PreloadAggressiveness::Balanced,
         })]
     );
     let _ = state.update(Message::DwellTick(since + Duration::from_secs(1)));
@@ -624,7 +625,47 @@ fn moving_the_highlight_restarts_the_dwell_on_the_new_room() {
     assert_eq!(
         state.take_outbox(),
         [Command::Timeline(TimelineCmd::Preload {
-            room: RoomId::from("!beta:x")
+            room: RoomId::from("!beta:x"),
+            aggressiveness: PreloadAggressiveness::Balanced,
+        })]
+    );
+}
+
+#[test]
+fn light_dwell_waits_longer_before_preloading() {
+    let rooms = [room("!alpha:x", "Alpha")];
+    let mut state = State::default();
+    state.set_preload_on_hover(true);
+    state.set_preload_aggressiveness(PreloadAggressiveness::Light);
+    state.open(&rooms, &[]);
+    let since = state.dwell.as_ref().expect("a dwell runs").since;
+
+    let _ = state.update(Message::DwellTick(since + PRELOAD_DWELL));
+    assert!(state.take_outbox().is_empty(), "the light dwell passed early");
+
+    let _ = state.update(Message::DwellTick(since + PRELOAD_DWELL_LIGHT));
+    assert_eq!(
+        state.take_outbox(),
+        [Command::Timeline(TimelineCmd::Preload {
+            room: RoomId::from("!alpha:x"),
+            aggressiveness: PreloadAggressiveness::Light,
+        })]
+    );
+}
+
+#[test]
+fn aggressive_highlight_preloads_at_once() {
+    let rooms = [room("!alpha:x", "Alpha")];
+    let mut state = State::default();
+    state.set_preload_on_hover(true);
+    state.set_preload_aggressiveness(PreloadAggressiveness::Aggressive);
+    state.open(&rooms, &[]);
+    assert!(state.dwell.is_none(), "an aggressive highlight keeps a dwell");
+    assert_eq!(
+        state.take_outbox(),
+        [Command::Timeline(TimelineCmd::Preload {
+            room: RoomId::from("!alpha:x"),
+            aggressiveness: PreloadAggressiveness::Aggressive,
         })]
     );
 }
