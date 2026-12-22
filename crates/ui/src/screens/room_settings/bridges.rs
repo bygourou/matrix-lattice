@@ -3,12 +3,10 @@
 //! [`RoomsCmd::GetModeration`] when the dialog opens; the same answer carries the server ACL,
 //! which the Advanced tab shows. Avatars are not drawn yet.
 
+use core_api::rooms::{BridgeEntity, BridgeInfo, RoomModeration, RoomsCmd, RoomsEvt, ServerAcl};
+use core_api::{Area, Command, Event, RequestId, RoomId};
 use iced::widget::{column, container};
 use iced::{Element, Length};
-use lattice_core::api::rooms::{
-    BridgeEntity, BridgeInfo, RoomModeration, RoomsCmd, RoomsEvt, ServerAcl,
-};
-use lattice_core::api::{Area, Command, Event, RequestId, RoomId};
 
 use super::{Load, heading, line};
 use crate::screens::extras::streamer;
@@ -183,8 +181,8 @@ fn shown_entity(entity: &BridgeEntity) -> String {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::ErrorKind;
-    use lattice_core::api::UserId;
+    use core_api::ErrorKind;
+    use core_api::UserId;
 
     use super::*;
 

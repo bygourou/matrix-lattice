@@ -13,14 +13,10 @@ mod recovery;
 use std::collections::HashMap;
 
 use crate::theme::fonts::text;
+use core_api::crypto::{RecoveryStep, SasEmoji, SecretString, VerificationFlow, VerificationPhase};
+use core_api::{Command, CryptoCmd, CryptoEvt, DeviceId, ErrorKind, Event, RequestId, UserId};
 use iced::widget::{Column, row};
 use iced::{Color, Element, Task};
-use lattice_core::api::crypto::{
-    RecoveryStep, SasEmoji, SecretString, VerificationFlow, VerificationPhase,
-};
-use lattice_core::api::{
-    Command, CryptoCmd, CryptoEvt, DeviceId, ErrorKind, Event, RequestId, UserId,
-};
 
 use crate::t;
 use crate::theme::{self, Tokens};

@@ -5,10 +5,10 @@
 //! compose menu asks for. Colours and sizes come from the active tokens.
 
 use crate::theme::fonts::text;
+use core_api::{MxcUri, UserId};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{Space, column, container, image, row, stack};
 use iced::{Background, Border, Color, Element, Length};
-use lattice_core::api::{MxcUri, UserId};
 
 use crate::screens::extras::streamer;
 use crate::t;

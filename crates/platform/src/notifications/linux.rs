@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use lattice_core::ports::PortError;
+use core_api::ports::PortError;
 
 use super::watchers::Watchers;
 use super::{Dnd, Notification, Notifier, base_notification, click_payload, title_with_account};

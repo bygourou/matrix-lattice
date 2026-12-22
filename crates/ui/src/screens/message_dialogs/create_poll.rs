@@ -6,10 +6,10 @@
 //! poll, and the send replaces the poll.
 
 use crate::theme::fonts::text;
+use core_api::timeline::{EventKey, Poll, PollKind, TimelineCmd, TimelineEvt};
+use core_api::{Command, Event, EventId, RequestId, RoomId};
 use iced::widget::{Space, column, row};
 use iced::{Alignment, Element, Length};
-use lattice_core::api::timeline::{EventKey, Poll, PollKind, TimelineCmd, TimelineEvt};
-use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 
 use crate::screens::message_dialogs::MessageRef;
 use crate::t;
@@ -361,8 +361,8 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::timeline::PollAnswer;
-    use lattice_core::api::{Area, ErrorKind};
+    use core_api::timeline::PollAnswer;
+    use core_api::{Area, ErrorKind};
 
     use super::*;
 

@@ -1,13 +1,13 @@
 //! Gallery page of the message dialogs (W11, tasks F15b and F33b): the forward, view source,
 //! report, create poll and end poll dialogs. The page keeps the dialogs state: its messages are
 //! applied to it, and the commands it queues are answered by a fake core, as the app would
-//! answer them. Fixtures are plain `lattice_core::api` data; no network. The dark look is the
+//! answer them. Fixtures are plain `core_api` data; no network. The dark look is the
 //! gallery's `--dark` flag.
 
+use core_api::rooms::{RoomsCmd, RoomsEvt};
+use core_api::timeline::{TimelineCmd, TimelineEvt};
+use core_api::{Area, Command, ErrorKind, Event, RoomId};
 use iced::Element;
-use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
-use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
-use lattice_core::api::{Area, Command, ErrorKind, Event, RoomId};
 use ui::screens::message_dialogs::create_poll::Message as CreatePollMessage;
 use ui::screens::message_dialogs::end_poll::Message as EndPollMessage;
 use ui::screens::message_dialogs::forward::Message as ForwardMessage;

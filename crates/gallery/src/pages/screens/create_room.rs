@@ -3,10 +3,10 @@
 //! is answered by a fake core, as the app would answer it. Fixtures are plain text typed into
 //! the dialog; no network.
 
+use core_api::rooms::RoomsCmd;
+use core_api::{Area, Command, ErrorKind, Event};
 use iced::widget::Space;
 use iced::{Element, Length};
-use lattice_core::api::rooms::RoomsCmd;
-use lattice_core::api::{Area, Command, ErrorKind, Event};
 use ui::screens::dialogs::create_room::{Message, Rule, State};
 use ui::widgets::modal;
 

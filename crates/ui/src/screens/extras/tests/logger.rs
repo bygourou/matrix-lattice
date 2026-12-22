@@ -19,7 +19,7 @@ pub(super) fn logger_error(request: RequestId) -> Event {
     Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     }
 }
 

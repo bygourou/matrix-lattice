@@ -2,14 +2,14 @@
 //! its messages (Unpin, a click on a pinned room) are applied to it, and the commands the screen
 //! queues are answered by a fake core that keeps the pinned rooms, as the app would answer them.
 //! The page shows the space bar's column of pinned rooms in the bar's width. Fixtures are plain
-//! `lattice_core::api` data; no network.
+//! `core_api` data; no network.
 
 use std::collections::BTreeSet;
 
+use core_api::extras::PinnedRoom;
+use core_api::{Command, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId};
 use iced::widget::{column, container};
 use iced::{Element, Length};
-use lattice_core::api::extras::PinnedRoom;
-use lattice_core::api::{Command, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId};
 use ui::screens::extras::{Message, State, pinned_rooms};
 
 use crate::fixtures::extras as fixtures;
@@ -149,7 +149,7 @@ impl PageView for PinnedRoomsPage {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::RoomId;
+    use core_api::RoomId;
 
     use super::*;
     use crate::harness;

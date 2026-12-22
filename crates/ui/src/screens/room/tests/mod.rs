@@ -1,8 +1,8 @@
 use super::*;
 use chrono::Utc;
-use lattice_core::api::rooms::{PinnedEvent, RoomSuccessor};
-use lattice_core::api::timeline::Emoticon;
-use lattice_core::api::{Area, ErrorKind, EventId, MxcUri, RoomsCmd};
+use core_api::rooms::{PinnedEvent, RoomSuccessor};
+use core_api::timeline::Emoticon;
+use core_api::{Area, ErrorKind, EventId, MxcUri, RoomsCmd};
 
 mod context_menu;
 mod dates;

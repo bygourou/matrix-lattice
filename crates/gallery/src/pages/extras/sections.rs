@@ -1,15 +1,13 @@
 //! Gallery page of the Room list settings page (W10.5b1). The page keeps the screen state: its
 //! messages (switches, page tabs) are applied to it, and the commands the screen queues are
 //! answered by a fake core that keeps the features and the hidden sections, as the app would
-//! answer them. Fixtures are plain `lattice_core::api` data; no network.
+//! answer them. Fixtures are plain `core_api` data; no network.
 
 use std::collections::BTreeSet;
 
+use core_api::extras::RoomListSection;
+use core_api::{Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId};
 use iced::Element;
-use lattice_core::api::extras::RoomListSection;
-use lattice_core::api::{
-    Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId,
-};
 use ui::screens::extras::{Message, SettingsPage, State};
 
 use crate::fixtures::extras as fixtures;

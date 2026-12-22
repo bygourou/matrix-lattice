@@ -1,10 +1,10 @@
 //! "Allow users to invite you to rooms" (W16.2): Element's invite rules switch, in the Security
 //! & Privacy tab. The core reads and writes the account data; the server enforces the block.
 
+use core_api::settings::{SettingsCmd, SettingsEvt};
+use core_api::{Command, Event, RequestId};
 use iced::widget::column;
 use iced::{Element, Length};
-use lattice_core::api::settings::{SettingsCmd, SettingsEvt};
-use lattice_core::api::{Command, Event, RequestId};
 
 use super::{heading, line};
 use crate::t;
@@ -309,9 +309,9 @@ mod tests {
         let (request, _) = write_of(&out);
 
         state.on_event(&Event::Error {
-            area: lattice_core::api::Area::Settings,
+            area: core_api::Area::Settings,
             request: Some(request),
-            kind: lattice_core::api::ErrorKind::Network,
+            kind: core_api::ErrorKind::Network,
         });
 
         assert!(state.save_failed);
@@ -347,9 +347,9 @@ mod tests {
         state.load(&mut out);
         let request = read_request(&out);
         state.on_event(&Event::Error {
-            area: lattice_core::api::Area::Settings,
+            area: core_api::Area::Settings,
             request: Some(request),
-            kind: lattice_core::api::ErrorKind::Network,
+            kind: core_api::ErrorKind::Network,
         });
         assert_eq!(state.status, Status::Failed);
 

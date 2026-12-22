@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use lattice_core::api::timeline::{CallNotice, TimelineContent};
+use core_api::timeline::{CallNotice, TimelineContent};
 
 use super::{EventItem, TimelineItem, TimelineItemId, TimelineItemKind, call_line};
 use crate::t;

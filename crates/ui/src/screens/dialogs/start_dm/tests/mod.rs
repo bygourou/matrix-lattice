@@ -3,7 +3,7 @@ mod lookup;
 mod search;
 
 use super::*;
-use lattice_core::api::{Area, ErrorKind};
+use core_api::{Area, ErrorKind};
 
 /// The profile lookups queued since the last call: their requests and people.
 fn lookups(state: &mut State) -> Vec<(RequestId, UserId)> {

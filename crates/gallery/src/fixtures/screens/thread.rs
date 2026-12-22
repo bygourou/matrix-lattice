@@ -1,11 +1,11 @@
 //! Fixtures for the thread page (W6, task 6.8): a root message and three replies. Plain
-//! `lattice_core::api` rows, no network.
+//! `core_api` rows, no network.
 
-use lattice_core::api::timeline::{
+use core_api::timeline::{
     EventItem, EventKey, MessageContent, MessageKind, Poll, PollAnswer, PollKind, TimelineContent,
     TimelineItem, TimelineItemId, TimelineItemKind,
 };
-use lattice_core::api::{EventId, RoomId, UserId};
+use core_api::{EventId, RoomId, UserId};
 
 /// The room of the thread.
 pub const ROOM_ID: &str = "!design:example.org";

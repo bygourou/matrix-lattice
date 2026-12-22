@@ -11,7 +11,7 @@
 //! fixed clock.
 
 use chrono::{DateTime, Days, Months, NaiveDate, TimeZone};
-use lattice_core::api::{RequestId, RoomId};
+use core_api::{RequestId, RoomId};
 
 use crate::app;
 use crate::screens::room::Message as RoomMessage;

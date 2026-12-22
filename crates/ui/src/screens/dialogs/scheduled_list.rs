@@ -8,12 +8,12 @@
 //! shows the open room's.
 
 use crate::theme::fonts::text;
-use iced::widget::{Column, Row};
-use iced::{Element, Length};
-use lattice_core::api::{
+use core_api::{
     Command, ErrorKind, Event, RequestId, RoomId, ScheduledCmd, ScheduledEvt, ScheduledId,
     ScheduledMessage, ScheduledState,
 };
+use iced::widget::{Column, Row};
+use iced::{Element, Length};
 
 use crate::t;
 use crate::theme;
@@ -292,8 +292,8 @@ fn excerpt(body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::timeline::{TextFormat, TextMessage};
-    use lattice_core::api::{Area, ScheduleMode};
+    use core_api::timeline::{TextFormat, TextMessage};
+    use core_api::{Area, ScheduleMode};
 
     use super::*;
 

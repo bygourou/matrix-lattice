@@ -58,7 +58,7 @@ impl App {
     /// toast's close button leaves the request waiting until it is cancelled or expires.
     pub(super) fn push_incoming_request(
         &mut self,
-        flow: lattice_core::api::crypto::VerificationFlow,
+        flow: core_api::crypto::VerificationFlow,
         from: &str,
     ) {
         let id = self.next_toast_id;

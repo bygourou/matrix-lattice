@@ -7,7 +7,7 @@ use iced::alignment::Horizontal;
 use iced::widget::{column, container};
 use iced::{Element, Length};
 
-use lattice_core::api::crypto::UtdReason;
+use core_api::crypto::UtdReason;
 
 use crate::app;
 use crate::t;
@@ -85,7 +85,7 @@ pub fn day_label<Tz: TimeZone>(timestamp_ms: u64, now: u64, tz: &Tz) -> String {
 mod tests {
     use chrono::{TimeZone, Utc};
 
-    use lattice_core::api::crypto::UtdReason;
+    use core_api::crypto::UtdReason;
 
     use super::{day_label, detail_of, utd};
     use crate::widgets::time::fixed_zone;

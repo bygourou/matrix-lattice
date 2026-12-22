@@ -1,11 +1,11 @@
-//! Fixtures for the tile actions page (W6, task 6.4c1): plain `lattice_core::api` data, no
+//! Fixtures for the tile actions page (W6, task 6.4c1): plain `core_api` data, no
 //! network. Every fixture holds the same five tiles; the page opens the menu or the removal
 //! confirmation on one of them, or shows the hover bars.
 
-use lattice_core::api::timeline::{
+use core_api::timeline::{
     EventItem, EventKey, MessageContent, MessageKind, SendState, StateChange, TimelineContent,
 };
-use lattice_core::api::{EventId, RoomId, UserId};
+use core_api::{EventId, RoomId, UserId};
 
 /// Index of the logged-in user's own message in [`scene`].
 pub const OWN: usize = 1;

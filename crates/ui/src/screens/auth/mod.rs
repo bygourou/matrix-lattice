@@ -12,12 +12,12 @@ mod view;
 
 use std::fmt;
 
-use iced::widget::qr_code;
-use iced::{Element, Task};
-use lattice_core::api::session::{
+use core_api::session::{
     Account, LoginFlow, Password, RegisterRefusal, RegisterStage, ServerInfo, SsoProvider,
 };
-use lattice_core::api::{Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
+use core_api::{Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
+use iced::widget::qr_code;
+use iced::{Element, Task};
 
 use forgot::ForgotStage;
 use qr::QrStage;

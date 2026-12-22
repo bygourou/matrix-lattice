@@ -9,14 +9,14 @@
 //! until the core answers it; a refused write shows the stored value again and the error line.
 //! One write per switch is in flight, and a switch whose value is not read yet is disabled.
 
-use iced::Element;
-use iced::widget::column;
-use lattice_core::api::crypto::{CryptoEvt, DehydrationState};
-use lattice_core::api::settings::{
+use core_api::crypto::{CryptoEvt, DehydrationState};
+use core_api::settings::{
     BoolSetting, DEHYDRATED_DEVICES, DEVELOPER_MODE, SHOW_HIDDEN_EVENTS, SettingLevel, SettingsCmd,
     SettingsEvt,
 };
-use lattice_core::api::{Command, Event, RequestId};
+use core_api::{Command, Event, RequestId};
+use iced::Element;
+use iced::widget::column;
 use serde_json::json;
 
 use super::{heading, line};
@@ -317,7 +317,7 @@ fn dehydration_text(state: &DehydrationState) -> String {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::{Area, ErrorKind};
+    use core_api::{Area, ErrorKind};
 
     use super::*;
 

@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 use brand::APP_NAME;
 #[cfg(feature = "tray")]
-use lattice_core::ports::PortError;
+use core_api::ports::PortError;
 #[cfg(feature = "tray")]
 use muda::accelerator::Accelerator;
 

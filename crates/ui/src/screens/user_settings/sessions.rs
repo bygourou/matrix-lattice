@@ -10,13 +10,13 @@
 use std::collections::HashSet;
 
 use crate::theme::fonts::text;
+use core_api::crypto::DeviceVerification;
+use core_api::session::{OwnDevice, OwnDevices, Password};
+use core_api::{Command, DeviceId, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 use iced::alignment::Vertical;
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row};
 use iced::{Element, Length};
-use lattice_core::api::crypto::DeviceVerification;
-use lattice_core::api::session::{OwnDevice, OwnDevices, Password};
-use lattice_core::api::{Command, DeviceId, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 
 use super::qr_link::{self, CheckCode, Grant};
 use super::{Intent, heading, line};

@@ -3,16 +3,16 @@
 //! commands the screen queues are answered by a fake core that keeps the subscriptions and their
 //! matches, as the app would answer them. The page shows the part of the screen its fixture
 //! names: the space bar's buttons in the bar's width, the dialog's body, or the settings page.
-//! Fixtures are plain `lattice_core::api` data; no network.
+//! Fixtures are plain `core_api` data; no network.
 
 use std::collections::BTreeSet;
 
-use iced::widget::{column, container};
-use iced::{Element, Length};
-use lattice_core::api::extras::{Subscription, SubscriptionMatch, SubscriptionWord};
-use lattice_core::api::{
+use core_api::extras::{Subscription, SubscriptionMatch, SubscriptionWord};
+use core_api::{
     Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId, RoomId,
 };
+use iced::widget::{column, container};
+use iced::{Element, Length};
 use ui::screens::extras::{Message, SettingsPage, State, settings, subscriptions};
 
 use crate::fixtures::extras as fixtures;

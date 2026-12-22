@@ -145,9 +145,9 @@ fn failed_indexing_read_is_sent_as_on() {
     };
 
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Settings,
+        area: core_api::Area::Settings,
         request: Some(read),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     }));
 
     assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
@@ -499,7 +499,7 @@ fn device_link_previews_reach_room_prefs() {
 
 /// An app that has asked for the account display settings after login. Returns the app,
 /// its core endpoint and the request of that read.
-pub(super) fn app_reading_prefs() -> (App, lattice_core::api::CoreEndpoint, RequestId) {
+pub(super) fn app_reading_prefs() -> (App, core_api::CoreEndpoint, RequestId) {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     let request = restore_request(&mut endpoint);
@@ -544,9 +544,9 @@ fn stale_get_all_answer_is_ignored() {
 fn failed_get_all_keeps_defaults() {
     let (mut app, _endpoint, read) = app_reading_prefs();
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Settings,
+        area: core_api::Area::Settings,
         request: Some(read),
-        kind: lattice_core::api::ErrorKind::Forbidden,
+        kind: core_api::ErrorKind::Forbidden,
     }));
 
     assert_eq!(app.display_prefs, DisplayPrefs::default());
@@ -594,9 +594,9 @@ fn refused_set_keeps_app_prefs() {
     };
 
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Settings,
+        area: core_api::Area::Settings,
         request: Some(RequestId::next()),
-        kind: lattice_core::api::ErrorKind::Forbidden,
+        kind: core_api::ErrorKind::Forbidden,
     }));
 
     assert_eq!(

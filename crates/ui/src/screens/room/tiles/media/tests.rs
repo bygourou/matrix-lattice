@@ -1,4 +1,4 @@
-use lattice_core::api::timeline::{FileInfo, ImageInfo, MessageContent, VideoInfo};
+use core_api::timeline::{FileInfo, ImageInfo, MessageContent, VideoInfo};
 
 use super::*;
 
@@ -70,7 +70,7 @@ fn a_custom_emoji_is_named_by_its_pack_shortcode_while_it_is_not_loaded() {
         id: "user".to_owned(),
         name: "Zorbs".to_owned(),
         avatar: None,
-        emoticons: vec![lattice_core::api::timeline::Emoticon {
+        emoticons: vec![core_api::timeline::Emoticon {
             shortcode: "zorb".to_owned(),
             mxc: MxcUri::from("mxc://h/zorb"),
             body: None,

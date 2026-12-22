@@ -6,11 +6,11 @@
 mod results;
 
 use crate::theme::fonts::text;
+use core_api::rooms::RoomSummary;
+use core_api::search::{IndexState, SearchCmd, SearchEvt, SearchHit, SearchScope};
+use core_api::{Area, Command, Event, EventId, ListDiff, RequestId, RoomId};
 use iced::widget::{Column, container, row};
 use iced::{Element, Length, Task};
-use lattice_core::api::rooms::RoomSummary;
-use lattice_core::api::search::{IndexState, SearchCmd, SearchEvt, SearchHit, SearchScope};
-use lattice_core::api::{Area, Command, Event, EventId, ListDiff, RequestId, RoomId};
 
 use crate::display_prefs::DisplayPrefs;
 use crate::t;
@@ -616,8 +616,8 @@ fn index_line(index: Option<IndexState>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::search::HitSource;
-    use lattice_core::api::{EventId, UserId};
+    use core_api::search::HitSource;
+    use core_api::{EventId, UserId};
 
     use super::*;
 
@@ -972,7 +972,7 @@ mod tests {
         let _ = state.on_event(&Event::Error {
             area: Area::Search,
             request: Some(request),
-            kind: lattice_core::api::ErrorKind::Network,
+            kind: core_api::ErrorKind::Network,
         });
         assert_eq!(state.status(), Status::Failed);
     }

@@ -2,12 +2,12 @@
 //! state: it feeds the fixture's spaces and hierarchy, opens the menu or the explore page the
 //! fixture shows, and applies the messages of the view to it. It draws the main-pane page (the
 //! explore page or the create form) while one is open, the bar otherwise (as the app does). The
-//! commands and intents the state queues are logged. Fixtures are plain `lattice_core::api` data;
+//! commands and intents the state queues are logged. Fixtures are plain `core_api` data;
 //! no network.
 
+use core_api::rooms::{HierarchyPage, RoomAccess, RoomsCmd, RoomsEvt};
+use core_api::{Area, Command, ErrorKind, Event, ListDiff, RequestId, RoomId};
 use iced::{Element, Point};
-use lattice_core::api::rooms::{HierarchyPage, RoomAccess, RoomsCmd, RoomsEvt};
-use lattice_core::api::{Area, Command, ErrorKind, Event, ListDiff, RequestId, RoomId};
 use ui::app;
 use ui::screens::spaces::{Intent, Message, State};
 use ui::widgets::modal;

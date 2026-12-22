@@ -35,7 +35,7 @@ use iced::{
     Vector,
 };
 
-use lattice_core::api::MxcUri;
+use core_api::MxcUri;
 
 use super::avatar::Avatar;
 use super::badge;

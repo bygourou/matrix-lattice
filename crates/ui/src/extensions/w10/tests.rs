@@ -1,9 +1,9 @@
 use super::*;
 use crate::extensions::Extensions;
 use crate::screens::{call, extras};
-use lattice_core::api::extras::{RoomListSection, TimedMute};
-use lattice_core::api::rooms::RoomListQuery;
-use lattice_core::api::{Area, Command, Event, EventId, ExtrasCmd, ExtrasEvt, RoomId, UserId};
+use core_api::extras::{RoomListSection, TimedMute};
+use core_api::rooms::RoomListQuery;
+use core_api::{Area, Command, Event, EventId, ExtrasCmd, ExtrasEvt, RoomId, UserId};
 
 #[test]
 fn settings_tab_registered_for_user_scope_only() {
@@ -70,7 +70,7 @@ fn room_menu_offers_hide_only_when_enabled() {
 
     extras.on_event(&Event::Extras(ExtrasEvt::HiddenRooms {
         request: None,
-        rooms: vec![lattice_core::api::extras::HiddenRoom {
+        rooms: vec![core_api::extras::HiddenRoom {
             room: RoomId::from("!room:example.org"),
             name: "Room".to_owned(),
         }],
@@ -82,8 +82,8 @@ fn room_menu_offers_hide_only_when_enabled() {
     assert!(extensions.room_menu.menu_items(&ctx, &target).is_empty());
 }
 
-fn pinned(room: &str) -> lattice_core::api::extras::PinnedRoom {
-    lattice_core::api::extras::PinnedRoom {
+fn pinned(room: &str) -> core_api::extras::PinnedRoom {
+    core_api::extras::PinnedRoom {
         room: RoomId::from(room),
         name: "Room".to_owned(),
         avatar: None,
@@ -200,8 +200,8 @@ fn space_bar_slot_registered_and_shows_pinned_rooms_only_when_enabled() {
     assert!(extensions.space_bar.views(&ctx, &target).is_empty());
 }
 
-fn saved(room: &str, event: &str) -> lattice_core::api::extras::SavedMessage {
-    lattice_core::api::extras::SavedMessage {
+fn saved(room: &str, event: &str) -> core_api::extras::SavedMessage {
+    core_api::extras::SavedMessage {
         room: RoomId::from(room),
         event: EventId::from(event),
         room_name: "Room".to_owned(),
@@ -317,12 +317,12 @@ fn saved_messages_button_shown_only_when_the_feature_is_on() {
     assert!(extensions.space_bar.views(&ctx, &target).is_empty());
 }
 
-fn subscription(id: u64, word: &str, new: u32) -> lattice_core::api::extras::Subscription {
-    lattice_core::api::extras::Subscription {
+fn subscription(id: u64, word: &str, new: u32) -> core_api::extras::Subscription {
+    core_api::extras::Subscription {
         id,
         room: RoomId::from("!room:example.org"),
         room_name: "Room".to_owned(),
-        word: lattice_core::api::extras::SubscriptionWord(word.to_owned()),
+        word: core_api::extras::SubscriptionWord(word.to_owned()),
         days: 7,
         total: new,
         new,
@@ -726,7 +726,7 @@ fn status_menu_adds_failure_line_after_a_failed_change() {
     extras.on_event(&Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     });
     let ctx = ExtCtx {
         extras: &extras,

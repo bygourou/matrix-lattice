@@ -1,11 +1,11 @@
 //! Gallery page of the quick switcher (W6, task 6.3b). The page keeps the dialog state: its
 //! messages (typed text, arrows, Enter, clicks) are applied to it, and the commands it queues
 //! are answered by a fake core, as the app would answer them. Fixtures are plain
-//! `lattice_core::api` data; no network.
+//! `core_api` data; no network.
 
+use core_api::rooms::{RoomsCmd, RoomsEvt};
+use core_api::{Area, Command, ErrorKind, Event, UserId};
 use iced::Element;
-use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
-use lattice_core::api::{Area, Command, ErrorKind, Event, UserId};
 use ui::screens::dialogs::quick_switcher::{Choice, Message, State};
 
 use crate::fixtures::screens::quick_switcher as fixtures;

@@ -7,8 +7,8 @@ pub mod encrypted_file;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use core_api::ports::{PortError, SecretStore};
 use keyring::Entry;
-use lattice_core::ports::{PortError, SecretStore};
 
 pub use encrypted_file::{EncryptedFileSecrets, PassphraseProvider};
 

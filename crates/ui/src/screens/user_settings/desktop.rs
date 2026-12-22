@@ -14,14 +14,14 @@
 //! the app answers with [`Message::HostLoaded`]; the autostart switch asks the host with
 //! [`Intent::SetAutostart`] and the app answers with [`Message::AutostartWritten`].
 
-use iced::Element;
-use iced::widget::column;
-use lattice_core::api::settings::{
+use core_api::settings::{
     BoolSetting, HARDWARE_ACCELERATION, MINIMISE_TO_TRAY, PROXY_URL, ProxyError, SPELL_CHECK,
     SPELL_CHECK_LANGUAGES, START_MINIMISED, SettingLevel, SettingsCmd, SettingsEvt,
     check_proxy_url,
 };
-use lattice_core::api::{Command, Event, RequestId};
+use core_api::{Command, Event, RequestId};
+use iced::Element;
+use iced::widget::column;
 use serde_json::{Value, json};
 
 use super::{Intent, heading, line};

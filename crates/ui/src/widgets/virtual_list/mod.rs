@@ -22,11 +22,11 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use core_api::ListDiff;
 use iced::widget::operation;
 use iced::widget::scrollable::{AbsoluteOffset, Viewport};
 use iced::widget::{Column, Id, responsive, scrollable, sensor, space};
 use iced::{Element, Length, Size, Task};
-use lattice_core::api::ListDiff;
 
 pub use heights::Heights;
 pub use timeline::{Anchor, Edge};

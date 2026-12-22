@@ -5,10 +5,10 @@
 
 use std::collections::HashSet;
 
+use core_api::rooms::{DirectoryRoom, RoomsCmd, RoomsEvt};
+use core_api::{Area, Command, ErrorKind, Event, RoomId};
 use iced::widget::Space;
 use iced::{Element, Length};
-use lattice_core::api::rooms::{DirectoryRoom, RoomsCmd, RoomsEvt};
-use lattice_core::api::{Area, Command, ErrorKind, Event, RoomId};
 use ui::screens::dialogs::explore_rooms::{Message, State};
 use ui::widgets::modal;
 

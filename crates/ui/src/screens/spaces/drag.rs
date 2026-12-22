@@ -6,11 +6,11 @@
 //! button does not also click. The order itself is kept by the screen state, which shows it until
 //! the core sends its own (see `State::move_root`).
 
+use core_api::RoomId;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector};
-use lattice_core::api::RoomId;
 
 use super::Message;
 

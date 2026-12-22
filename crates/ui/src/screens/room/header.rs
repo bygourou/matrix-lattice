@@ -3,10 +3,10 @@
 //! buttons of a joined room, the bell, the search and the room info buttons. Colours and sizes
 //! come from the active tokens ([`theme::active`]).
 
+use core_api::rooms::{Membership, RoomSummary};
 use iced::alignment::Vertical;
 use iced::widget::{column, container, responsive, row, space};
 use iced::{Background, Element, Length, Padding};
-use lattice_core::api::rooms::{Membership, RoomSummary};
 
 use crate::screens::extras::streamer;
 use crate::t;
@@ -237,8 +237,8 @@ pub fn topic_line(topic: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::RoomId;
-    use lattice_core::api::rooms::{Membership, RoomSummary};
+    use core_api::RoomId;
+    use core_api::rooms::{Membership, RoomSummary};
 
     use super::{CALLS_MIN_WIDTH, TOPIC_MAX_CHARS, shows_call_buttons, shows_calls, topic_line};
 

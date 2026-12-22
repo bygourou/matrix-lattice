@@ -8,18 +8,18 @@
 use std::collections::HashMap;
 
 use crate::theme::fonts::text;
+use core_api::crypto::{EventShield, ShieldReason};
+use core_api::timeline::{
+    EventItem, EventKey, MessageContent, MessageKind, ReactionGroup, ReplyMediaKind, ReplyPreview,
+    SendState, ThreadSummary, TimelineCmd, TimelineContent,
+};
+use core_api::{Command, EventId, MxcUri, RequestId, RoomId, UserId};
 use iced::alignment::Vertical;
 use iced::widget::button::Status as ButtonStatus;
 use iced::widget::image::Handle;
 use iced::widget::text::{Shaping, Wrapping};
 use iced::widget::{column, container, image, progress_bar, row, space};
 use iced::{Alignment, Border, Color, Element, Length, Padding};
-use lattice_core::api::crypto::{EventShield, ShieldReason};
-use lattice_core::api::timeline::{
-    EventItem, EventKey, MessageContent, MessageKind, ReactionGroup, ReplyMediaKind, ReplyPreview,
-    SendState, ThreadSummary, TimelineCmd, TimelineContent,
-};
-use lattice_core::api::{Command, EventId, MxcUri, RequestId, RoomId, UserId};
 
 use super::Message as TileMessage;
 use super::media::Custom;
@@ -746,7 +746,7 @@ pub fn receipt_overflow(count: usize) -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::timeline::{ReplyDetails, TimelineItemKind};
+    use core_api::timeline::{ReplyDetails, TimelineItemKind};
 
     use super::super::testing::item;
     use super::*;
@@ -1057,17 +1057,17 @@ mod tests {
 
     #[test]
     fn attachment_without_progress_has_a_cancel_control() {
-        let media = || lattice_core::api::media::MediaRef {
-            uri: lattice_core::api::MxcUri::from("mxc://x/a"),
+        let media = || core_api::media::MediaRef {
+            uri: core_api::MxcUri::from("mxc://x/a"),
             source_json: "{}".to_owned(),
         };
-        let file = || lattice_core::api::timeline::FileInfo {
+        let file = || core_api::timeline::FileInfo {
             source: media(),
             filename: None,
             size: None,
             mimetype: None,
         };
-        let image = MessageKind::Image(lattice_core::api::timeline::ImageInfo {
+        let image = MessageKind::Image(core_api::timeline::ImageInfo {
             source: media(),
             thumbnail: None,
             width: None,

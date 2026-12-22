@@ -4,9 +4,9 @@
 //! `SessionCmd::Logout` for the app and waits for the core's answer.
 
 use crate::theme::fonts::text;
+use core_api::{Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 use iced::widget::column;
 use iced::{Element, Length};
-use lattice_core::api::{Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 
 use crate::t;
 use crate::theme;
@@ -241,7 +241,7 @@ fn error_text(kind: &ErrorKind) -> String {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::Area;
+    use core_api::Area;
 
     use super::*;
 

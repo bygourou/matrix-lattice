@@ -1,13 +1,11 @@
 //! Gallery page of the shell (W6, task 6.2). The page keeps the screen state: the shell
 //! messages (splitter drags, toggles, toast dismissals) are applied to it, and the commands
 //! and intents the screen queues are logged. The panes are placeholders: the room list and
-//! the room have their own pages. Fixtures are plain `lattice_core::api` data; no network.
+//! the room have their own pages. Fixtures are plain `core_api` data; no network.
 
+use core_api::{CryptoEvt, Event, RequestId, RoomsEvt, SessionEvt, SettingLevel, SettingsEvt};
 use iced::Element;
 use iced::widget::text;
-use lattice_core::api::{
-    CryptoEvt, Event, RequestId, RoomsEvt, SessionEvt, SettingLevel, SettingsEvt,
-};
 use ui::app;
 use ui::app::accounts::AccountSummary;
 use ui::screens::shell::{AccountsMenu, Message, Panes, State};

@@ -7,11 +7,11 @@
 //! the panel open and re-enables its buttons.
 
 use crate::theme::fonts::text;
+use core_api::rooms::{RoomAdvanced, RoomsCmd, RoomsEvt, ServerAcl};
+use core_api::{Area, Command, Event, RequestId, RoomId};
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row};
 use iced::{Color, Element, Length};
-use lattice_core::api::rooms::{RoomAdvanced, RoomsCmd, RoomsEvt, ServerAcl};
-use lattice_core::api::{Area, Command, Event, RequestId, RoomId};
 
 use super::{Intent, Load, heading, labelled, line};
 use crate::t;
@@ -379,7 +379,7 @@ fn server_lines(servers: &[String]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::ErrorKind;
+    use core_api::ErrorKind;
 
     use super::super::{Message as ScreenMessage, State as ScreenState};
     use super::*;

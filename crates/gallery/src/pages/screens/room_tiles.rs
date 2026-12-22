@@ -1,15 +1,15 @@
 //! Gallery page of the state, UTD and redacted tiles (W6, task 6.4b2). The page keeps the
 //! tile state: the Expand / Collapse clicks are applied to it. Fixtures are plain
-//! `lattice_core::api` rows; no network.
+//! `core_api` rows; no network.
 
 use std::sync::Arc;
 
+use core_api::media::MapTileError;
+use core_api::timeline::{TimelineCmd, TimelineEvt, TimelineItem};
+use core_api::{Area, Command, ErrorKind, Event, MediaCmd, MediaEvt, RoomId};
 use iced::Element;
 use iced::widget::image::Handle;
 use iced::widget::{column, container, text};
-use lattice_core::api::media::MapTileError;
-use lattice_core::api::timeline::{TimelineCmd, TimelineEvt, TimelineItem};
-use lattice_core::api::{Area, Command, ErrorKind, Event, MediaCmd, MediaEvt, RoomId};
 use ui::app;
 use ui::display_prefs::{DisplayPrefs, MessageLayout};
 use ui::extensions::{ExtCtx, Extensions};

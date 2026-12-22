@@ -1,11 +1,11 @@
 //! Gallery page of the room list (W6, tasks 6.3a1 and 6.3a2). The page keeps the screen state:
 //! its messages (selection moves, the list's scroll and measures, the header and the context
 //! menu) are applied to it, and the commands the screen queues are logged. Fixtures are plain
-//! `lattice_core::api` data; no network.
+//! `core_api` data; no network.
 
+use core_api::rooms::{RoomListFilter, RoomsCmd, SyncStatus};
+use core_api::{Area, Command, ErrorKind, Event, ListDiff, RoomId, RoomsEvt};
 use iced::{Element, Point};
-use lattice_core::api::rooms::{RoomListFilter, RoomsCmd, SyncStatus};
-use lattice_core::api::{Area, Command, ErrorKind, Event, ListDiff, RoomId, RoomsEvt};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::room_list::{Message, RoomAction, State};

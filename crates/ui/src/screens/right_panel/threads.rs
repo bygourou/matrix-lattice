@@ -3,11 +3,11 @@
 //! the end of the list.
 
 use crate::theme::fonts::text;
+use core_api::rooms::Member;
+use core_api::timeline::{ThreadFilter, ThreadRoot};
 use iced::alignment::Vertical;
 use iced::widget::{column, container, row};
 use iced::{Element, Length};
-use lattice_core::api::rooms::Member;
-use lattice_core::api::timeline::{ThreadFilter, ThreadRoot};
 
 use super::{Kind, Message, Paged, display_name, divided, is_last, paged_footer};
 use crate::screens::extras::streamer;
@@ -196,9 +196,9 @@ fn row_view<'a>(thread: &'a ThreadRoot, members: &'a [Member]) -> Element<'a, Me
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::rooms::{Member, MemberState};
-    use lattice_core::api::timeline::ThreadRoot;
-    use lattice_core::api::{EventId, UserId};
+    use core_api::rooms::{Member, MemberState};
+    use core_api::timeline::ThreadRoot;
+    use core_api::{EventId, UserId};
 
     use super::{latest_reply, root_text};
 

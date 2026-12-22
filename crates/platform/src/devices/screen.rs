@@ -14,8 +14,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::time::Duration;
 
-use lattice_core::api::calls::{ScreenSourceInfo, ScreenSourceKind};
-use lattice_core::ports::{CameraCapture, PortError, RgbaFrame, ScreenCapture, ScreenSource};
+use core_api::calls::{ScreenSourceInfo, ScreenSourceKind};
+use core_api::ports::{CameraCapture, PortError, RgbaFrame, ScreenCapture, ScreenSource};
 use tokio::sync::mpsc::error::TrySendError;
 use xcap::{Frame, Monitor, VideoRecorder, Window};
 

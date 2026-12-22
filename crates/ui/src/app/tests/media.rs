@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn media_ref() -> MediaRef {
     MediaRef {
-        uri: lattice_core::api::MxcUri::from("mxc://lattice.test/notes"),
+        uri: core_api::MxcUri::from("mxc://lattice.test/notes"),
         source_json: "{}".to_owned(),
     }
 }
@@ -99,9 +99,9 @@ fn a_failed_fetch_of_the_lightbox_shows_the_failure() {
     let _ = app.room_intent(screens::room::Intent::OpenImage(picture("photo.png")));
     let request = app.lightbox.as_ref().expect("open").request();
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Media,
+        area: core_api::Area::Media,
         request: Some(RequestId::next()),
-        kind: lattice_core::api::ErrorKind::NotFound,
+        kind: core_api::ErrorKind::NotFound,
     }));
     assert_eq!(
         app.lightbox.as_ref().map(Lightbox::status),
@@ -109,9 +109,9 @@ fn a_failed_fetch_of_the_lightbox_shows_the_failure() {
         "another request's error is not this picture's"
     );
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Media,
+        area: core_api::Area::Media,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::NotFound,
+        kind: core_api::ErrorKind::NotFound,
     }));
     assert_eq!(
         app.lightbox.as_ref().map(Lightbox::status),
@@ -181,7 +181,7 @@ fn a_thread_picture_opens_the_lightbox() {
 pub(super) fn clip(name: &str) -> VideoClip {
     VideoClip {
         source: MediaRef {
-            uri: lattice_core::api::MxcUri::from("mxc://example.org/clip"),
+            uri: core_api::MxcUri::from("mxc://example.org/clip"),
             source_json: "{}".to_owned(),
         },
         name: name.to_owned(),
@@ -222,9 +222,9 @@ fn a_fetch_answer_for_another_request_is_ignored() {
         path: PathBuf::from("/clip.webm"),
     })));
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Media,
+        area: core_api::Area::Media,
         request: Some(RequestId::next()),
-        kind: lattice_core::api::ErrorKind::NotFound,
+        kind: core_api::ErrorKind::NotFound,
     }));
     let video = app.video.as_ref().expect("still open");
     assert!(!video.is_failed());
@@ -239,9 +239,9 @@ fn fetch_error_shows_failed() {
     let _ = app.room_intent(screens::room::Intent::OpenVideo(clip("clip.webm")));
     let request = app.video.as_ref().expect("open").request();
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Media,
+        area: core_api::Area::Media,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::NotFound,
+        kind: core_api::ErrorKind::NotFound,
     }));
     assert!(app.video.as_ref().is_some_and(VideoView::is_failed));
     assert_eq!(app.overlay, Some(Overlay::Video));
@@ -342,9 +342,9 @@ fn failed_save_is_reported_only_for_its_own_request() {
 
     let toasts = app.next_toast_id;
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Media,
+        area: core_api::Area::Media,
         request: Some(RequestId::next()),
-        kind: lattice_core::api::ErrorKind::NotFound,
+        kind: core_api::ErrorKind::NotFound,
     }));
     assert_eq!(
         app.next_toast_id, toasts,
@@ -352,9 +352,9 @@ fn failed_save_is_reported_only_for_its_own_request() {
     );
 
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Media,
+        area: core_api::Area::Media,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::NotFound,
+        kind: core_api::ErrorKind::NotFound,
     }));
     assert_eq!(app.next_toast_id, toasts + 1, "the failed save is reported");
 }
@@ -483,7 +483,7 @@ pub(super) fn player(progress: PlaybackProgress) -> (Shared<dyn HostPlayback>, C
 }
 
 /// The app in the shell with `room` open, and the endpoint of the core it sends to.
-pub(super) fn voice_app(room: &str) -> (App, lattice_core::api::CoreEndpoint) {
+pub(super) fn voice_app(room: &str) -> (App, core_api::CoreEndpoint) {
     let (handle, endpoint) = CoreHandle::channel();
     let mut app = App::with_host(Some(handle), Host::default());
     app.screen = Screen::Shell;
@@ -518,7 +518,7 @@ async fn recording_cancel_clears_the_bar() {
 
 #[test]
 fn recording_send_sends_the_voice_as_the_reply() {
-    use lattice_core::api::timeline::TimelineItemKind;
+    use core_api::timeline::TimelineItemKind;
     let (mut app, mut endpoint) = voice_app("!design:lattice.test");
     let _ = app.flush();
     let TimelineItemKind::Event(event) = message_item("$alice").kind else {
@@ -590,7 +590,7 @@ async fn recording_stops_when_the_room_changes() {
 
 #[tokio::test]
 async fn voice_toggle_fetches_then_plays() {
-    use lattice_core::api::MxcUri;
+    use core_api::MxcUri;
     let (mut app, mut endpoint) = voice_app("!design:lattice.test");
     let key = EventKey::Remote(EventId::from("$voice"));
     let source = MediaRef::plain(MxcUri::from("mxc://lattice.test/voice"));
@@ -706,7 +706,7 @@ async fn recording_started_after_room_change_cancels() {
 
 #[tokio::test]
 async fn fetch_error_clears_voice_fetch() {
-    use lattice_core::api::{Area, ErrorKind, MxcUri};
+    use core_api::{Area, ErrorKind, MxcUri};
     let (mut app, mut endpoint) = voice_app("!design:lattice.test");
     let _ = app.room_intent(screens::room::Intent::Voice {
         key: EventKey::Remote(EventId::from("$voice")),

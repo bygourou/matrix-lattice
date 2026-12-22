@@ -5,11 +5,11 @@
 //! shows no count at all until it ends; an ended poll highlights its winner(s).
 
 use crate::theme::fonts::text;
+use core_api::RequestId;
+use core_api::timeline::{EventKey, Poll, PollAnswer, PollKind};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{column, container, progress_bar, row};
 use iced::{Alignment, Background, Border, Element, Length, Padding, Theme};
-use lattice_core::api::RequestId;
-use lattice_core::api::timeline::{EventKey, Poll, PollAnswer, PollKind};
 
 use crate::t;
 use crate::theme::Tokens;
@@ -325,7 +325,7 @@ fn footer_text(poll: &Poll, votes: u64, not_voted: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::timeline::PollAnswer;
+    use core_api::timeline::PollAnswer;
 
     use super::*;
 

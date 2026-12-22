@@ -9,7 +9,7 @@
 //!   answered ([`State::finish_edge`]) or the list changes.
 //! - A list shorter than the viewport is bottom-aligned with a spacer above the rows.
 
-use lattice_core::api::ListDiff;
+use core_api::ListDiff;
 
 use iced::Task;
 use iced::widget::operation;

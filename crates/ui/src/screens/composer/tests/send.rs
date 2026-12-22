@@ -43,10 +43,10 @@ fn submit_cleans_urls_only_when_the_mod_is_on() {
 
 /// A plain rule of the Text replace mod, compiled as the app gives it to the composer.
 pub(super) fn text_rule(pattern: &str, replacement: &str) -> Vec<extras::text_mods::CompiledRule> {
-    let rule = lattice_core::api::extras::TextRule {
+    let rule = core_api::extras::TextRule {
         id: 1,
-        pattern: lattice_core::api::extras::RuleText(pattern.to_owned()),
-        replacement: lattice_core::api::extras::RuleText(replacement.to_owned()),
+        pattern: core_api::extras::RuleText(pattern.to_owned()),
+        replacement: core_api::extras::RuleText(replacement.to_owned()),
         regex: false,
         enabled: true,
     };

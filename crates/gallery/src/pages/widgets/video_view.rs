@@ -3,10 +3,10 @@
 //! played). The fixtures are plain data (see [`scene`]); no network and no GStreamer. A press of
 //! the Save or Close button, or of a control, is logged as the app gets it.
 
+use core_api::MxcUri;
+use core_api::RequestId;
+use core_api::media::MediaRef;
 use iced::Element;
-use lattice_core::api::MxcUri;
-use lattice_core::api::RequestId;
-use lattice_core::api::media::MediaRef;
 use ui::widgets::media::video_player::{ControlMessage, VideoClip, VideoView, VideoViewMessage};
 
 use crate::registry::{Page, PageMsg, PageView};

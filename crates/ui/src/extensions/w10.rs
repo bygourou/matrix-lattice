@@ -1,12 +1,12 @@
 //! Entries contributed by W10. Owned by W10.
 
 use crate::theme::fonts::text;
+use core_api::FeatureId;
+use core_api::extras::{DeletedMessage, MuteDuration, StatusMode};
+use core_api::rooms::{RoomListFilter, RoomSort};
 use iced::alignment::Horizontal;
 use iced::widget::{column, container, row, space};
 use iced::{Alignment, Background, Border, Color, Element, Length};
-use lattice_core::api::FeatureId;
-use lattice_core::api::extras::{DeletedMessage, MuteDuration, StatusMode};
-use lattice_core::api::rooms::{RoomListFilter, RoomSort};
 
 use super::{
     ComposerTarget, ExtCtx, Extension, MenuItem, MessageTarget, RoomListTarget, RoomTarget,

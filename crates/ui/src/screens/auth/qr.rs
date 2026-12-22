@@ -3,9 +3,9 @@
 //! [`SessionEvt::QrLoginProgress`]; the screen keeps the step it shows. Session level only: nothing
 //! is saved. Scanning another device's code with this device's camera is not built yet.
 
+use core_api::session::{QR_LOGIN_INVALID_CODE, QrLoginProgress};
+use core_api::{Command, ErrorKind, RequestId, SessionCmd};
 use iced::widget::qr_code;
-use lattice_core::api::session::{QR_LOGIN_INVALID_CODE, QrLoginProgress};
-use lattice_core::api::{Command, ErrorKind, RequestId, SessionCmd};
 
 use super::{State, Step};
 

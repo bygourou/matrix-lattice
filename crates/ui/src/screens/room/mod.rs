@@ -25,18 +25,18 @@ use std::time::Duration;
 
 use crate::theme::fonts::text;
 use chrono::TimeZone;
-use iced::widget::{self, Column, container, row, stack};
-use iced::{Element, Length, Subscription, Task, event, window};
-use lattice_core::api::calls::CallIntent;
-use lattice_core::api::media::MediaRef;
-use lattice_core::api::rooms::{Membership, RoomSummary};
-use lattice_core::api::timeline::{
+use core_api::calls::CallIntent;
+use core_api::media::MediaRef;
+use core_api::rooms::{Membership, RoomSummary};
+use core_api::timeline::{
     EventItem, EventKey, ImagePack, SendState, StateChange, TimelineCmd, TimelineContent,
     TimelineEvt, TimelineItem, TimelineItemId, TimelineItemKind, VirtualItem,
 };
-use lattice_core::api::{
+use core_api::{
     Command, ErrorKind, Event, EventId, ListDiff, RequestId, RoomId, RoomsCmd, RoomsEvt, UserId,
 };
+use iced::widget::{self, Column, container, row, stack};
+use iced::{Element, Length, Subscription, Task, event, window};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
@@ -351,7 +351,7 @@ pub enum Intent {
     /// Files were dropped on the room: upload them (the upload dialog is 6.5b).
     UploadFiles(Vec<std::path::PathBuf>),
     /// Accept an in-room verification request (its tile): the verification screen takes it.
-    AcceptVerification(lattice_core::api::crypto::VerificationFlow),
+    AcceptVerification(core_api::crypto::VerificationFlow),
     /// Reply to an event (the composer is 6.5a).
     Reply(EventKey),
     /// Edit one of the user's events (the composer is 6.5a).

@@ -1,16 +1,16 @@
-//! Fixtures (`lattice_core::api` data, and the palette of an image built from `ui` types) for the
+//! Fixtures (`core_api` data, and the palette of an image built from `ui` types) for the
 //! extras pages (W10).
 
 use std::collections::BTreeSet;
 
-use lattice_core::api::extras::{
+use core_api::extras::{
     AUTOCORRECT_DEFAULT_LANGUAGE, AUTOCORRECT_DEFAULT_SERVER, AutocorrectIgnored,
     AutocorrectSettings, ComposerText, DeletedMessage, Gif, GifImage, GifProvider, HiddenRoom,
     PinnedRoom, RoomListSection, RuleText, SavedMessage, ServerUrl, StoredTheme, Subscription,
     SubscriptionMatch, SubscriptionWord, THEME_BUNDLED, TextRule, ThemeImage, ThemeImageFormat,
     ThemeText, Username,
 };
-use lattice_core::api::{EventId, FeatureId, RoomId, UserId};
+use core_api::{EventId, FeatureId, RoomId, UserId};
 
 /// No feature on: an explicit off state (the user turned every default-on mod off).
 pub fn none() -> BTreeSet<FeatureId> {

@@ -11,14 +11,14 @@
 use std::collections::HashSet;
 
 use crate::theme::fonts::text;
+use core_api::rooms::{
+    AccountNotificationSettings, ChatCategory, NotifyMode, NotifyRule, RoomsCmd, RoomsEvt,
+};
+use core_api::session::{Threepid, ThreepidMedium};
+use core_api::{Command, Event, RequestId, SessionCmd, SessionEvt};
 use iced::alignment::Vertical;
 use iced::widget::{column, row};
 use iced::{Element, Length};
-use lattice_core::api::rooms::{
-    AccountNotificationSettings, ChatCategory, NotifyMode, NotifyRule, RoomsCmd, RoomsEvt,
-};
-use lattice_core::api::session::{Threepid, ThreepidMedium};
-use lattice_core::api::{Command, Event, RequestId, SessionCmd, SessionEvt};
 
 use super::{heading, line, loading};
 use crate::t;

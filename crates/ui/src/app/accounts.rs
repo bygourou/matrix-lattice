@@ -6,13 +6,13 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
-use iced::Task;
-use lattice_core::api::calls::CallsEvt;
-use lattice_core::api::rooms::{NotificationItem, RoomSummary, RoomsEvt};
-use lattice_core::api::{
+use core_api::calls::CallsEvt;
+use core_api::rooms::{NotificationItem, RoomSummary, RoomsEvt};
+use core_api::{
     Command, CoreHandle, DeviceId, Event, ListDiff, MxcUri, RequestId, RoomId, SessionCmd,
     SessionEvt, UserId,
 };
+use iced::Task;
 
 use super::files::unread_state;
 use super::{App, EarlyEvents, Message, Screen};

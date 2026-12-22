@@ -1,5 +1,5 @@
-use lattice_core::api::rooms::{EventPowerLevel, PowerDefaults};
-use lattice_core::api::{Area, ErrorKind};
+use core_api::rooms::{EventPowerLevel, PowerDefaults};
+use core_api::{Area, ErrorKind};
 
 use super::*;
 

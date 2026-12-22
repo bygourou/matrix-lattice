@@ -5,9 +5,9 @@
 
 mod view;
 
+use core_api::session::ServerInfo;
+use core_api::{Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 use iced::{Element, Task};
-use lattice_core::api::session::ServerInfo;
-use lattice_core::api::{Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 
 /// Screen state.
 #[derive(Debug, Default)]
@@ -108,8 +108,8 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::Area;
-    use lattice_core::api::session::{LoginFlow, ServerCapabilities, SsoProvider};
+    use core_api::Area;
+    use core_api::session::{LoginFlow, ServerCapabilities, SsoProvider};
 
     use super::*;
 

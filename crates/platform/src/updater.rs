@@ -29,7 +29,7 @@ use futures_util::StreamExt;
 use reqwest::StatusCode;
 use reqwest::header::ACCEPT;
 
-use lattice_core::api::settings::check_proxy_url;
+use core_api::settings::check_proxy_url;
 
 /// Largest manifest read from the server, in bytes.
 pub const MANIFEST_MAX_BYTES: usize = 1024 * 1024;
@@ -356,9 +356,9 @@ fn with_proxy(builder: reqwest::ClientBuilder, proxy: Option<&str>) -> reqwest::
 
 /// Parses a proxy setting: the shared rule, then the parser reqwest uses. The errors never carry
 /// the URL.
-fn check_proxy(url: &str) -> Result<reqwest::Proxy, lattice_core::api::settings::ProxyError> {
+fn check_proxy(url: &str) -> Result<reqwest::Proxy, core_api::settings::ProxyError> {
     check_proxy_url(url)?;
-    reqwest::Proxy::all(url).map_err(|_| lattice_core::api::settings::ProxyError::Invalid)
+    reqwest::Proxy::all(url).map_err(|_| core_api::settings::ProxyError::Invalid)
 }
 
 /// Asks the manifest whether a newer version exists for this OS and architecture. `Ok(None)` when

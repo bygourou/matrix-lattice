@@ -5,8 +5,8 @@
 
 use std::collections::HashMap;
 
-use lattice_core::api::crypto::{CryptoEvt, VerificationFlow, VerificationPhase};
-use lattice_core::api::timeline::{EventItem, EventKey};
+use core_api::crypto::{CryptoEvt, VerificationFlow, VerificationPhase};
+use core_api::timeline::{EventItem, EventKey};
 
 /// What a request card offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,8 +96,8 @@ impl Requests {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::UserId;
-    use lattice_core::api::timeline::{EventKey, TimelineContent, TimelineItemKind};
+    use core_api::UserId;
+    use core_api::timeline::{EventKey, TimelineContent, TimelineItemKind};
 
     use super::*;
     use crate::screens::room::tiles::testing::item_with_id;

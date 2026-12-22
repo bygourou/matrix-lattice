@@ -1,11 +1,11 @@
 //! Gallery page of the polls page of the right panel (W11, F42b). The page keeps the panel state:
 //! it opens the fixture's room, asks the poll history, answers it as the fixture says, then applies
 //! the messages of the view to it. The commands and intents the state queues are logged. Fixtures
-//! are plain `lattice_core::api` data; no network.
+//! are plain `core_api` data; no network.
 
+use core_api::timeline::{PollSummary, TimelineEvt};
+use core_api::{Area, Command, ErrorKind, Event, RequestId, TimelineCmd};
 use iced::Element;
-use lattice_core::api::timeline::{PollSummary, TimelineEvt};
-use lattice_core::api::{Area, Command, ErrorKind, Event, RequestId, TimelineCmd};
 use ui::screens::right_panel::{Intent as PanelIntent, Message as PanelMessage, State};
 
 use crate::fixtures::screens::right_panel as room_fixtures;

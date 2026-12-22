@@ -107,7 +107,7 @@ fn successor_answer_for_another_room_is_ignored() {
 
 /// A text message `id` with `body`, from the tests' message item.
 pub(super) fn text_item(id: &str, body: &str) -> TimelineItem {
-    use lattice_core::api::timeline::{MessageContent, MessageKind};
+    use core_api::timeline::{MessageContent, MessageKind};
     let mut item = message_item(id);
     if let TimelineItemKind::Event(event) = &mut item.kind {
         event.content = TimelineContent::Message(MessageContent {
@@ -493,7 +493,7 @@ fn removal_answer(command: &Command, banned: bool) -> Event {
     Event::Rooms(RoomsEvt::Removal {
         request: *request,
         room: room.clone(),
-        removal: Some(lattice_core::api::rooms::Removal {
+        removal: Some(core_api::rooms::Removal {
             banned,
             actor: UserId::from("@spra:lattice.test"),
             actor_name: "spra".to_owned(),

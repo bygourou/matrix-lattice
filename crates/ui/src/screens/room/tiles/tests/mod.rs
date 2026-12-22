@@ -1,12 +1,12 @@
-use lattice_core::api::media::MediaRef;
-use lattice_core::api::timeline::{
+use core_api::media::MediaRef;
+use core_api::timeline::{
     FileInfo, ImageInfo, MembershipChange, MembershipKind, MessageContent, MessageKind, Poll,
     PollAnswer, PollKind, ProfileChange, StateChange, TimelineContent, VirtualItem,
 };
 use std::path::PathBuf;
 
-use lattice_core::api::rooms::{Member, MemberState};
-use lattice_core::api::{Area, ErrorKind, MediaCmd, MediaEvt, MxcUri, RequestId, UserId};
+use core_api::rooms::{Member, MemberState};
+use core_api::{Area, ErrorKind, MediaCmd, MediaEvt, MxcUri, RequestId, UserId};
 
 use super::testing::{item, item_with_id};
 use super::*;
@@ -189,7 +189,7 @@ fn preview_requests(state: &mut State) -> usize {
         .filter(|command| {
             matches!(
                 command,
-                Command::Media(lattice_core::api::MediaCmd::UrlPreview { .. })
+                Command::Media(core_api::MediaCmd::UrlPreview { .. })
             )
         })
         .count()
@@ -416,7 +416,7 @@ fn notice_text_dispatches_the_non_message_contents() {
         None,
         TimelineContent::UnableToDecrypt {
             reason: "no key".to_owned(),
-            cause: lattice_core::api::crypto::UtdReason::Unknown,
+            cause: core_api::crypto::UtdReason::Unknown,
         },
     );
     let text_message = item(
@@ -448,13 +448,11 @@ fn notice_text_dispatches_the_non_message_contents() {
 fn removed(sender: &str, by: Option<(&str, Option<&str>, Option<&str>)>) -> TimelineItem {
     let mut row = item(sender, None, TimelineContent::Redacted);
     if let TimelineItemKind::Event(event) = &mut row.kind {
-        event.redaction = by.map(
-            |(by, by_name, reason)| lattice_core::api::timeline::Redaction {
-                by: UserId::from(by),
-                by_name: by_name.map(str::to_owned),
-                reason: reason.map(str::to_owned),
-            },
-        );
+        event.redaction = by.map(|(by, by_name, reason)| core_api::timeline::Redaction {
+            by: UserId::from(by),
+            by_name: by_name.map(str::to_owned),
+            reason: reason.map(str::to_owned),
+        });
     }
     row
 }

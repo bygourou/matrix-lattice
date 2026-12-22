@@ -1,9 +1,7 @@
 use super::*;
 use crate::screens::{call, extras};
-use lattice_core::api::timeline::{
-    FileInfo, MessageContent, MessageKind, TimelineContent, TimelineItemId,
-};
-use lattice_core::api::{Area, ErrorKind, MxcUri, UserId};
+use core_api::timeline::{FileInfo, MessageContent, MessageKind, TimelineContent, TimelineItemId};
+use core_api::{Area, ErrorKind, MxcUri, UserId};
 
 fn thread_room() -> RoomId {
     RoomId::from("!design:lattice.test")
@@ -243,7 +241,7 @@ fn image_reply(id: &str) -> TimelineItem {
             mentions_room: false,
             body: "photo.png".to_owned(),
             formatted_html: None,
-            kind: MessageKind::Image(lattice_core::api::timeline::ImageInfo {
+            kind: MessageKind::Image(core_api::timeline::ImageInfo {
                 source: MediaRef {
                     uri: MxcUri::from("mxc://example.org/photo"),
                     source_json: "{}".to_owned(),
@@ -417,9 +415,9 @@ fn edited_marker_in_thread_queues_edit_history_with_the_root() {
 fn permissions_event(request: RequestId, own_level: i64, redact: i64) -> Event {
     Event::Rooms(RoomsEvt::Permissions {
         request,
-        permissions: lattice_core::api::rooms::Permissions {
+        permissions: core_api::rooms::Permissions {
             room: thread_room(),
-            defaults: lattice_core::api::rooms::PowerDefaults {
+            defaults: core_api::rooms::PowerDefaults {
                 users_default: 0,
                 events_default: 0,
                 state_default: 50,
@@ -734,9 +732,9 @@ fn react_more_again_closes_the_thread_picker() {
 fn packs_answer_reaches_the_thread_picker() {
     let mut state = State::default();
     let request = open_thread_picker(&mut state);
-    let zorb = lattice_core::api::timeline::Emoticon {
+    let zorb = core_api::timeline::Emoticon {
         shortcode: "zorb".to_owned(),
-        mxc: lattice_core::api::MxcUri::from("mxc://h/zorb"),
+        mxc: core_api::MxcUri::from("mxc://h/zorb"),
         body: None,
     };
     let _ = state.on_event(&Event::Timeline(TimelineEvt::ImagePacks {

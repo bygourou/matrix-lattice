@@ -15,11 +15,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::theme::fonts::text;
+use core_api::extras::{Gif, GifImage, GifProvider, Secret};
+use core_api::{Command, EventId, ExtrasCmd, RequestId, RoomId};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{button as iced_button, column, container, mouse_area, responsive, row, stack};
 use iced::{Alignment, Background, Border, Element, Length, Subscription, Task, Theme, window};
-use lattice_core::api::extras::{Gif, GifImage, GifProvider, Secret};
-use lattice_core::api::{Command, EventId, ExtrasCmd, RequestId, RoomId};
 
 use super::{Message, State};
 use crate::t;

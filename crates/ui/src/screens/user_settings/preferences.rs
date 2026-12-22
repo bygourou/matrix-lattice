@@ -13,11 +13,9 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use iced::widget::{column, container};
-use iced::{Element, Length, Padding};
 #[cfg(feature = "video")]
-use lattice_core::api::settings::AUTOPLAY_VIDEO;
-use lattice_core::api::settings::{
+use core_api::settings::AUTOPLAY_VIDEO;
+use core_api::settings::{
     ALL_ROOMS_IN_HOME, ALWAYS_SHOW_TIMESTAMPS, AUTO_REPLACE_EMOJI, AUTOPLAY_GIFS, BIG_EMOJI,
     BoolSetting, CTRL_ENTER_TO_SEND, CTRL_F_FOR_SEARCH, EXPAND_CODE_BY_DEFAULT,
     INSERT_TRAILING_COLON, LANGUAGE, PROMPT_BEFORE_INVITE_UNKNOWN, SCROLL_TO_BOTTOM_ON_SEND,
@@ -27,8 +25,10 @@ use lattice_core::api::settings::{
     SUGGEST_EMOJI, SURROUND_WITH, SYNTAX_HIGHLIGHT_DETECTION, TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS,
     URL_PREVIEWS_E2EE, USE_MARKDOWN,
 };
-use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
-use lattice_core::api::{Command, Event, RequestId};
+use core_api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
+use core_api::{Command, Event, RequestId};
+use iced::widget::{column, container};
+use iced::{Element, Length, Padding};
 use serde_json::{Value, json};
 
 use super::{heading, line, loading};
@@ -555,8 +555,8 @@ fn sidebar_items<'a>(state: &'a State, tokens: &Tokens) -> Vec<Element<'a, Messa
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::settings::AUTOPLAY_VIDEO;
-    use lattice_core::api::{Area, ErrorKind};
+    use core_api::settings::AUTOPLAY_VIDEO;
+    use core_api::{Area, ErrorKind};
 
     use super::*;
 

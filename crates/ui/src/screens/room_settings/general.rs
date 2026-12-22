@@ -6,11 +6,11 @@
 //! address is reverted on its own: a failed change leaves the other changes alone.
 
 use crate::theme::fonts::text;
+use core_api::rooms::{RoomAliases, RoomSettings, RoomsCmd, RoomsEvt};
+use core_api::{Command, Event, MxcUri, RequestId, RoomId, UserId};
 use iced::alignment::Vertical;
 use iced::widget::{column, row};
 use iced::{Element, Length};
-use lattice_core::api::rooms::{RoomAliases, RoomSettings, RoomsCmd, RoomsEvt};
-use lattice_core::api::{Command, Event, MxcUri, RequestId, RoomId, UserId};
 
 use super::{Load, heading, labelled, line};
 use crate::t;

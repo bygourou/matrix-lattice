@@ -3,12 +3,12 @@
 //! summary and the read receipts. Each
 //! fixture is one message drawn by the tile state, which places the decorations around its
 //! body. The page keeps the tile state; the decoration clicks are logged, not sent to a core.
-//! Fixtures are plain `lattice_core::api` rows; no network.
+//! Fixtures are plain `core_api` rows; no network.
 
+use core_api::RoomId;
+use core_api::timeline::TimelineItem;
 use iced::Element;
 use iced::widget::column;
-use lattice_core::api::RoomId;
-use lattice_core::api::timeline::TimelineItem;
 use ui::app;
 use ui::display_prefs::{DisplayPrefs, MessageLayout};
 use ui::extensions::{ExtCtx, Extensions};

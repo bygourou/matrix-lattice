@@ -1,10 +1,10 @@
 //! Gallery page of the server-info screen (reference slice, W5.1). The page keeps the screen
 //! state: its messages (typed text, Continue) are applied to it, and the commands the screen
 //! queues are answered by a fake core, as the app would answer them. Fixtures are plain
-//! `lattice_core::api` data; no network.
+//! `core_api` data; no network.
 
+use core_api::{Area, Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 use iced::Element;
-use lattice_core::api::{Area, Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 use ui::screens::server_info::{Message, State};
 
 use super::fixtures;

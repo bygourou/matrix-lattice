@@ -2,13 +2,13 @@
 //! API key, native spellcheck), the key notes, the disabled rules and the ignored matches. The
 //! page keeps the screen state; a fake core answers the commands the screen queues, as the app
 //! would answer them. The composer's underlines are not drawn here. Fixtures are plain
-//! `lattice_core::api` data; no network.
+//! `core_api` data; no network.
 
 use std::collections::BTreeSet;
 
+use core_api::extras::{AutocorrectSettings, Secret};
+use core_api::{Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId};
 use iced::Element;
-use lattice_core::api::extras::{AutocorrectSettings, Secret};
-use lattice_core::api::{Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId};
 use ui::app;
 use ui::screens::extras::autocorrect;
 use ui::screens::extras::{Message, SettingsPage, State};
@@ -184,7 +184,7 @@ impl AutocorrectPage {
     }
 
     /// Sends the failure of `request` to the screen, with the kind the page was built with.
-    fn send_error(&mut self, request: lattice_core::api::RequestId) {
+    fn send_error(&mut self, request: core_api::RequestId) {
         let kind = self.fail_writes.clone().unwrap_or(ErrorKind::Network);
         self.send(Event::Error {
             area: Area::Extras,
@@ -194,7 +194,7 @@ impl AutocorrectPage {
     }
 
     /// Sends the settings the core keeps as the answer to `request`.
-    fn send_settings(&mut self, request: lattice_core::api::RequestId) {
+    fn send_settings(&mut self, request: core_api::RequestId) {
         self.send(Event::Extras(ExtrasEvt::AutocorrectSettings {
             request,
             settings: self.stored.clone(),

@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use core_api::ports::PortError;
 use directories::ProjectDirs;
-use lattice_core::ports::PortError;
 
 /// Directories used by the application.
 #[derive(Debug, Clone, PartialEq, Eq)]

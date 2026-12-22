@@ -2,7 +2,7 @@
 //! rows not measured yet, and two Fenwick trees (measured sum, measured count) so that
 //! offsets and positions are O(log n) without recomputing a prefix array per measure.
 
-use lattice_core::api::{ListDiff, ListDiffError};
+use core_api::{ListDiff, ListDiffError};
 
 /// Estimate used while no row has been measured yet, in logical pixels.
 const DEFAULT_ESTIMATE: f64 = 48.0;

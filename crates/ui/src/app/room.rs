@@ -641,7 +641,7 @@ impl App {
     pub(super) fn report_message(
         &mut self,
         message: screens::message_dialogs::MessageRef,
-        sender: lattice_core::api::UserId,
+        sender: core_api::UserId,
     ) {
         if self.overlay.is_none() {
             self.message_dialogs.open_report(message, sender);

@@ -100,7 +100,7 @@ impl Hash for UnreadThreadsSource {
 pub(super) fn scheduled_sub(source: &ScheduledSource) -> impl Stream<Item = Message> + use<> {
     source
         .core
-        .subscribe_list::<lattice_core::api::ScheduledMessage>(ListKey::Scheduled)
+        .subscribe_list::<core_api::ScheduledMessage>(ListKey::Scheduled)
         .map(Message::ScheduledDiff)
 }
 /// Builder for the unread threads subscription (`run_with` needs a fn taking the data).

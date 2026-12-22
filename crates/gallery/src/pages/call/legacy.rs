@@ -2,10 +2,8 @@
 //! and video) and ended. The screen takes the core's legacy call events; the frames of the other
 //! side and of this device come from the video subscription, as fixtures. No network, no camera.
 
-use lattice_core::api::calls::{
-    CallsEvt, LegacyCallState, LegacyCallVm, LegacyEndReason, LocalMediaVm,
-};
-use lattice_core::api::{Event, UserId};
+use core_api::calls::{CallsEvt, LegacyCallState, LegacyCallVm, LegacyEndReason, LocalMediaVm};
+use core_api::{Event, UserId};
 use ui::screens::call::{CallMessage, CallScreen};
 
 use super::in_call::{Hardware, page_with};

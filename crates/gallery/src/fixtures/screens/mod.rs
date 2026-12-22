@@ -1,4 +1,4 @@
-//! Fixtures (plain `lattice_core::api` data) for the screens pages (W6).
+//! Fixtures (plain `core_api` data) for the screens pages (W6).
 //!
 //! One `pub mod` line per screen; each task edits only its own line.
 

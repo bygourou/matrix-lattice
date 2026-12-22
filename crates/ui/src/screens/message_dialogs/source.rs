@@ -3,11 +3,11 @@
 //! event has none (a local echo, or an event that left the open timeline).
 
 use crate::theme::fonts::text;
+use core_api::timeline::{TimelineCmd, TimelineEvt};
+use core_api::{Command, Event, RequestId};
 use iced::alignment::Vertical;
 use iced::widget::{column, row};
 use iced::{Element, Font, Length};
-use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
-use lattice_core::api::{Command, Event, RequestId};
 
 use super::MessageRef;
 use crate::t;
@@ -182,7 +182,7 @@ fn json_section<'a, M: 'a>(title: &str, json: &'a str) -> Element<'a, M> {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::{Area, ErrorKind, EventId, RoomId};
+    use core_api::{Area, ErrorKind, EventId, RoomId};
 
     use super::*;
 

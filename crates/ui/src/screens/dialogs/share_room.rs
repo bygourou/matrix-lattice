@@ -11,11 +11,11 @@
 //! [`State::take_clipboard`] returns, and closes it on the [`Outcome`] it takes.
 
 use crate::theme::fonts::text;
+use core_api::rooms::{RoomsCmd, RoomsEvt};
+use core_api::{Command, Event, RequestId, RoomId};
 use iced::alignment::Vertical;
 use iced::widget::{Column, Row, container, qr_code};
 use iced::{Color, Element, Length};
-use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
-use lattice_core::api::{Command, Event, RequestId, RoomId};
 
 use crate::permalink;
 use crate::t;
@@ -306,8 +306,8 @@ fn brightness(color: Color) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::Area;
-    use lattice_core::api::rooms::RoomAliases;
+    use core_api::Area;
+    use core_api::rooms::RoomAliases;
 
     use super::*;
 
@@ -387,7 +387,7 @@ mod tests {
         state.on_event(&Event::Error {
             area: Area::Rooms,
             request: Some(request),
-            kind: lattice_core::api::ErrorKind::Network,
+            kind: core_api::ErrorKind::Network,
         });
         assert_eq!(
             state.link(),
@@ -452,7 +452,7 @@ mod tests {
         state.on_event(&Event::Error {
             area: Area::Rooms,
             request: Some(request),
-            kind: lattice_core::api::ErrorKind::Network,
+            kind: core_api::ErrorKind::Network,
         });
         assert!(state.qr.is_some(), "the ID link gets its QR code");
 

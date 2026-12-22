@@ -118,7 +118,7 @@ impl State {
 
     /// Names the custom emoji of the room's packs: a reaction whose emoji is not loaded shows its
     /// `:shortcode:`. Replaces the names of the room before.
-    pub fn set_emoji_names(&mut self, packs: &[lattice_core::api::timeline::ImagePack]) {
+    pub fn set_emoji_names(&mut self, packs: &[core_api::timeline::ImagePack]) {
         self.emoji.set_names(packs);
     }
 
@@ -290,7 +290,7 @@ impl State {
             let TimelineItemKind::Event(event) = &item.kind else {
                 continue;
             };
-            let mut learn = |user: &lattice_core::api::UserId, name: Option<&String>| {
+            let mut learn = |user: &core_api::UserId, name: Option<&String>| {
                 if let Some(name) = name.filter(|name| !name.trim().is_empty()) {
                     self.member_names
                         .entry(user.as_str().to_owned())

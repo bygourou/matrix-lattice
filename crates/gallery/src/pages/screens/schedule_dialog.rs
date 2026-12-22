@@ -3,10 +3,10 @@
 //! not answered (the fixture `refused` answers the one it makes with an error, as the core would).
 //! The times the dialog shows follow the clock, so the tests check the labels, not the times.
 
+use core_api::timeline::{TextFormat, TextMessage};
+use core_api::{Area, Command, ErrorKind, Event, RequestId, RoomId, ScheduledCmd};
 use iced::widget::Space;
 use iced::{Element, Length};
-use lattice_core::api::timeline::{TextFormat, TextMessage};
-use lattice_core::api::{Area, Command, ErrorKind, Event, RequestId, RoomId, ScheduledCmd};
 use ui::screens::dialogs::schedule::{Message, Preset, State};
 use ui::widgets::modal;
 

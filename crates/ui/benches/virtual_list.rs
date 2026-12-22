@@ -17,8 +17,8 @@
 use std::hint::black_box;
 use std::time::Duration;
 
+use core_api::ListDiff;
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use lattice_core::api::ListDiff;
 use ui::widgets::virtual_list::{Message, State};
 
 /// Rows of the timeline.

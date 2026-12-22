@@ -13,7 +13,7 @@
 use std::sync::Mutex;
 use std::sync::PoisonError;
 
-use lattice_core::ports::PortError;
+use core_api::ports::PortError;
 
 #[cfg(target_os = "linux")]
 pub mod linux;

@@ -11,7 +11,7 @@ fn an_own_avatar_is_asked_once_and_again_when_it_changes() {
             avatar: Some(MxcUri::from(format!("mxc://lattice.test/{name}").as_str())),
         })
     };
-    let fetches = |endpoint: &mut lattice_core::api::CoreEndpoint| {
+    let fetches = |endpoint: &mut core_api::CoreEndpoint| {
         sent(endpoint)
             .iter()
             .filter(|command| matches!(command, Command::Media(MediaCmd::Fetch { .. })))
@@ -55,7 +55,7 @@ pub(super) fn gif_of(id: &str) -> Gif {
 pub(super) fn app_with_gif_picker(
     room: &str,
     thread: Option<EventId>,
-) -> (App, lattice_core::api::CoreEndpoint) {
+) -> (App, core_api::CoreEndpoint) {
     let (handle, endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     app.screen = Screen::Shell;
@@ -78,10 +78,7 @@ pub(super) fn app_with_gif_picker(
 }
 
 /// Picks the first favourite of the open picker, and returns the request of its download.
-pub(super) fn pick_first_gif(
-    app: &mut App,
-    endpoint: &mut lattice_core::api::CoreEndpoint,
-) -> RequestId {
+pub(super) fn pick_first_gif(app: &mut App, endpoint: &mut core_api::CoreEndpoint) -> RequestId {
     let _ = sent(endpoint);
     let _ = app.update(Message::Extras(screens::extras::Message::PickGif(0)));
     sent(endpoint)
@@ -298,9 +295,9 @@ fn a_refused_room_avatar_is_toasted() {
 
     let toasts = app.next_toast_id;
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Rooms,
+        area: core_api::Area::Rooms,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Other("M_FORBIDDEN: nope".to_owned()),
+        kind: core_api::ErrorKind::Other("M_FORBIDDEN: nope".to_owned()),
     }));
     assert_eq!(app.next_toast_id, toasts + 1, "the refusal is reported");
 }
@@ -409,7 +406,7 @@ pub(super) fn app_with_subscriptions() -> App {
 }
 
 /// An app with the Autocorrect feature on and its settings read, and the core's endpoint.
-pub(super) fn app_with_autocorrect() -> (App, lattice_core::api::CoreEndpoint) {
+pub(super) fn app_with_autocorrect() -> (App, core_api::CoreEndpoint) {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
@@ -463,9 +460,7 @@ pub(super) fn pause_ran_out(app: &mut App) {
 }
 
 /// The checks sent to the core, with the text each one checks.
-pub(super) fn checks_sent(
-    endpoint: &mut lattice_core::api::CoreEndpoint,
-) -> Vec<(RequestId, String)> {
+pub(super) fn checks_sent(endpoint: &mut core_api::CoreEndpoint) -> Vec<(RequestId, String)> {
     sent(endpoint)
         .into_iter()
         .filter_map(|command| match command {
@@ -477,7 +472,7 @@ pub(super) fn checks_sent(
 
 /// An app whose room composer holds `hello world`, checked, with one spelling match painted
 /// on it.
-pub(super) fn app_with_a_match() -> (App, lattice_core::api::CoreEndpoint) {
+pub(super) fn app_with_a_match() -> (App, core_api::CoreEndpoint) {
     let (mut app, mut endpoint) = app_with_autocorrect();
     type_into_room(&mut app, "hello world");
     pause_ran_out(&mut app);

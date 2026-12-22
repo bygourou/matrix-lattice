@@ -14,7 +14,7 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{container, image, space, stack};
 use iced::{Background, Border, Color, ContentFit, Element, Length, widget::image::Handle};
 
-use lattice_core::api::MxcUri;
+use core_api::MxcUri;
 
 use crate::theme::{self, Tokens};
 use crate::widgets::avatar_cache;

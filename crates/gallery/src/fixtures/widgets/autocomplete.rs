@@ -2,8 +2,8 @@
 //! completions the page answers with (users, rooms, commands). Plain data, no network. Emoji
 //! come from the built-in provider and need no fixture.
 
-use lattice_core::api::MxcUri;
-use lattice_core::api::timeline::Emoticon;
+use core_api::MxcUri;
+use core_api::timeline::Emoticon;
 use ui::widgets::autocomplete::{Item, Leading};
 
 /// What the page starts with.

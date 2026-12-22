@@ -1,13 +1,13 @@
 //! Gallery page of the room settings dialog (W6, task 6.11a). The page keeps the dialog state: it
 //! opens the fixture's room, answers the loads with the fixture's data, selects the tab the
 //! fixture shows, and applies the messages of the view to it. The commands and intents the state
-//! queues are logged. Fixtures are plain `lattice_core::api` data; no network.
+//! queues are logged. Fixtures are plain `core_api` data; no network.
 
-use iced::Element;
-use lattice_core::api::rooms::{
+use core_api::rooms::{
     BannedMember, RoomAdvanced, RoomModeration, RoomsCmd, RoomsEvt, SecuritySettings,
 };
-use lattice_core::api::{Area, Command, ErrorKind, Event, RequestId};
+use core_api::{Area, Command, ErrorKind, Event, RequestId};
+use iced::Element;
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::call;
@@ -252,7 +252,7 @@ fn answer_loads(state: &mut State, own_level: i64, answers: Answers, data: &Data
             Command::Rooms(RoomsCmd::GetRoomNotificationMode { request, .. }) => {
                 Event::Rooms(RoomsEvt::RoomNotificationMode {
                     request,
-                    mode: lattice_core::api::rooms::NotifyMode::Default,
+                    mode: core_api::rooms::NotifyMode::Default,
                 })
             }
             _ => continue,
@@ -336,7 +336,7 @@ impl PageView for SettingsPage {
 mod tests {
     use super::*;
     use crate::harness;
-    use lattice_core::api::{RoomId, UserId};
+    use core_api::{RoomId, UserId};
     use ui::screens::room_settings::roles;
 
     fn dump(fixture: &str) -> String {

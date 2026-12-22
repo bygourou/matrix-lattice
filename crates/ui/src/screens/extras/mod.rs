@@ -28,19 +28,19 @@ pub mod upload_mods;
 use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
-use iced::{Element, Task};
-use lattice_core::api::extras::{
+use core_api::extras::{
     ComposerText, DeletedMessage, GifProvider, HiddenRoom, LOGGER_DEFAULT_BODY,
     LOGGER_DEFAULT_ENTRIES, LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN, ModChoice, MuteDuration,
     PinnedRoom, PreloadAggressiveness, RoomListSection, SUBSCRIPTION_DEFAULT_DAYS,
     SUBSCRIPTION_WORD_MAX_CHARS, SavedMessage, Secret, StatusMode, Subscription, SubscriptionMatch,
     SubscriptionWord, TimedMute,
 };
-use lattice_core::api::rooms::RoomListFilter;
-use lattice_core::api::session::PresenceState;
-use lattice_core::api::{
+use core_api::rooms::RoomListFilter;
+use core_api::session::PresenceState;
+use core_api::{
     Area, Command, Event, EventId, ExtrasCmd, ExtrasEvt, FeatureId, RequestId, RoomId, SessionEvt,
 };
+use iced::{Element, Task};
 
 use crate::t;
 use crate::widgets::composer::{Attachment, Decoration};

@@ -1,6 +1,6 @@
 //! Opens URLs in the system browser. Implements the `core` [`UrlOpener`] port.
 
-use lattice_core::ports::{PortError, UrlOpener};
+use core_api::ports::{PortError, UrlOpener};
 use url::Url;
 
 /// Opens URLs with the OS default handler, without waiting for it to exit.

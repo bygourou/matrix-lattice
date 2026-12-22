@@ -1,14 +1,14 @@
-//! Fixtures (plain `lattice_core::api` data) for the call pages (W8): the room, the members of its
+//! Fixtures (plain `core_api` data) for the call pages (W8): the room, the members of its
 //! call, the remote participants, and synthetic camera frames (no camera, no network).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use lattice_core::api::calls::{
+use core_api::calls::{
     AudioDeviceVm, CallIntent, CallMemberVm, CallParticipantVm, RoomCallVm, ScreenSourceInfo,
     ScreenSourceKind, VideoFrameVm, VideoFrames, VideoKey, VideoSource,
 };
-use lattice_core::api::{DeviceId, EventId, RoomId, UserId};
+use core_api::{DeviceId, EventId, RoomId, UserId};
 use ui::screens::call::IncomingCall;
 
 /// Width of the synthetic camera frames, in pixels.

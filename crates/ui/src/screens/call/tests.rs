@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use lattice_core::api::calls::{
+use core_api::calls::{
     AudioDeviceVm, AudioSettings, CallIntent, CallParticipantVm, CallsCmd, CallsEvt,
     LegacyCallState, LegacyCallVm, LegacyEndReason, LocalMediaVm, ScreenSourceInfo,
     ScreenSourceKind, VideoFrameVm, VideoFrames, VideoKey, VideoSource,
 };
-use lattice_core::api::{Area, Command, DeviceId, ErrorKind, Event, RequestId, RoomId, UserId};
+use core_api::{Area, Command, DeviceId, ErrorKind, Event, RequestId, RoomId, UserId};
 
 use super::lobby::{self, LOBBY_CHROME, PREVIEW_HEIGHT, PREVIEW_MIN_HEIGHT};
 use super::tiles::{Slot, frame_for, local_frame, order, spotlight_focus};

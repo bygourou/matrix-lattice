@@ -13,12 +13,12 @@
 use std::collections::BTreeMap;
 
 use crate::theme::fonts::text;
+use core_api::rooms::{AccountDataSource, RoomsCmd, RoomsEvt, StateEventSource};
+use core_api::{Command, ErrorKind, Event, EventId, RequestId, RoomId};
 use iced::alignment::Vertical;
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{column, row, text_editor};
 use iced::{Element, Subscription};
-use lattice_core::api::rooms::{AccountDataSource, RoomsCmd, RoomsEvt, StateEventSource};
-use lattice_core::api::{Command, ErrorKind, Event, EventId, RequestId, RoomId};
 
 use super::devtools_views::{
     account_view, form_view, home, json_view, room_state_view, state_keys_view,

@@ -3,13 +3,13 @@
 //! ([`theme::active`]).
 
 use crate::theme::fonts::text;
+use core_api::rooms::RoomSummary;
+use core_api::search::{SearchHit, SearchLine};
+use core_api::{RoomId, UserId};
 use iced::font::Weight;
 use iced::widget::text::Span;
 use iced::widget::{column, container, rich_text, space, span};
 use iced::{Element, Font, Length};
-use lattice_core::api::rooms::RoomSummary;
-use lattice_core::api::search::{SearchHit, SearchLine};
-use lattice_core::api::{RoomId, UserId};
 
 use super::Message;
 use crate::display_prefs::DisplayPrefs;
@@ -227,8 +227,8 @@ fn highlighted(body: &str, query: &str, weight: Weight) -> Vec<Span<'static, (),
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::search::{HitSource, SearchHit};
-    use lattice_core::api::{EventId, RoomId, UserId};
+    use core_api::search::{HitSource, SearchHit};
+    use core_api::{EventId, RoomId, UserId};
 
     use super::*;
 

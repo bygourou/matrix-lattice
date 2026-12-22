@@ -62,11 +62,11 @@ pub use format::FormatAction;
 use std::ops::Range;
 use std::sync::Arc;
 
+use core_api::timeline::TextFormat;
 use iced::widget::Id;
 use iced::widget::image::Handle;
 use iced::widget::text_editor::{Action, Cursor, Edit, Motion, Position};
 use iced::{Rectangle, Task};
-use lattice_core::api::timeline::TextFormat;
 
 pub use attachments::{
     AttachError, Attachment, AttachmentKind, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MAX_TOTAL_BYTES,

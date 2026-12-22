@@ -23,8 +23,8 @@ use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::atomic::AtomicBool;
 
+use core_api::ports::PortError;
 use dispatch2::DispatchQueue;
-use lattice_core::ports::PortError;
 use muda::{Menu, MenuItem, PredefinedMenuItem};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;

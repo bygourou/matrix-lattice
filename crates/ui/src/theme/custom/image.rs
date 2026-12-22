@@ -16,10 +16,10 @@ use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
 
+use core_api::extras::{THEME_IMAGE_MAX_BYTES, ThemeImage, ThemeImageFormat};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{self, FilterType};
 use image::{ExtendedColorType, ImageEncoder, ImageReader, Limits, RgbImage, Rgba, RgbaImage};
-use lattice_core::api::extras::{THEME_IMAGE_MAX_BYTES, ThemeImage, ThemeImageFormat};
 
 use super::{CustomTheme, TokenOverride};
 

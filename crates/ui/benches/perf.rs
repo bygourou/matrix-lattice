@@ -1,6 +1,6 @@
 //! Performance budgets of the whole app (W9.5a), headless with a fake core
 //! (`CoreHandle::channel`), as in `tests/smoke.rs`. Public API only: `ui::app`,
-//! `lattice_core::api` and `iced_test`. Nothing touches the network.
+//! `core_api` and `iced_test`. Nothing touches the network.
 //!
 //! Frames are made as the windowed runtime makes them ([`Frames`]): one renderer and one widget
 //! cache kept across frames; each frame builds and lays out the view, delivers the input and a
@@ -30,22 +30,22 @@
 
 use std::time::{Duration, Instant};
 
+use core_api::rooms::{Membership, RoomSummary};
+use core_api::session::{Account, LoginFlow, ServerCapabilities, ServerInfo};
+use core_api::timeline::{
+    EventItem, EventKey, MessageContent, MessageKind, TimelineContent, TimelineItem,
+    TimelineItemId, TimelineItemKind,
+};
+use core_api::{
+    Command, CoreEndpoint, CoreHandle, DeviceId, Event, EventId, ListDiff, RequestId, RoomId,
+    SessionCmd, SessionEvt, UserId,
+};
 use iced::advanced::clipboard;
 use iced::advanced::renderer::{self, Headless};
 use iced::{Point, mouse, window};
 use iced_test::Simulator;
 use iced_test::runtime::user_interface::{Cache, UserInterface};
 use iced_test::selector::{Candidate, Selector, Target};
-use lattice_core::api::rooms::{Membership, RoomSummary};
-use lattice_core::api::session::{Account, LoginFlow, ServerCapabilities, ServerInfo};
-use lattice_core::api::timeline::{
-    EventItem, EventKey, MessageContent, MessageKind, TimelineContent, TimelineItem,
-    TimelineItemId, TimelineItemKind,
-};
-use lattice_core::api::{
-    Command, CoreEndpoint, CoreHandle, DeviceId, Event, EventId, ListDiff, RequestId, RoomId,
-    SessionCmd, SessionEvt, UserId,
-};
 use ui::app::accounts::AccountKey;
 use ui::app::{App, Message, Screen};
 
@@ -358,7 +358,7 @@ fn logged_in() -> (App, CoreEndpoint) {
     // The features are read (none on): names are shown, not hidden as unknown.
     feed(
         &mut app,
-        Event::Extras(lattice_core::api::extras::ExtrasEvt::Features {
+        Event::Extras(core_api::extras::ExtrasEvt::Features {
             request: None,
             enabled: Vec::new(),
         }),

@@ -7,10 +7,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use core_api::rooms::{NotifyMode, RoomsCmd, RoomsEvt};
+use core_api::{Command, Event, RequestId, RoomId};
 use iced::widget::column;
 use iced::{Color, Element};
-use lattice_core::api::rooms::{NotifyMode, RoomsCmd, RoomsEvt};
-use lattice_core::api::{Command, Event, RequestId, RoomId};
 
 use crate::t;
 use crate::theme::{self, Tokens};
@@ -201,7 +201,7 @@ fn loaded<'a>(mode: NotifyMode, failed: bool, tokens: &Arc<Tokens>) -> Element<'
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::{Area, ErrorKind};
+    use core_api::{Area, ErrorKind};
 
     use super::*;
 

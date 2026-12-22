@@ -2,12 +2,12 @@
 //! the actions state: its messages are applied to it, and the commands and intents they queue
 //! are logged. The hover bar only shows while the pointer is over a tile, so the `bar` fixture
 //! draws the bars above the tiles (through `bar_preview`) and the other fixtures show the menus.
-//! Fixtures are plain `lattice_core::api` data; no network.
+//! Fixtures are plain `core_api` data; no network.
 
+use core_api::RoomId;
 use iced::alignment::Horizontal;
 use iced::widget::{column, container, stack, text};
 use iced::{Element, Length, Point};
-use lattice_core::api::RoomId;
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::call;

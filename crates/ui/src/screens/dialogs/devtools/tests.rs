@@ -1,4 +1,4 @@
-use lattice_core::api::{Area, ErrorKind, Event, RoomId};
+use core_api::{Area, ErrorKind, Event, RoomId};
 use serde_json::{Value, json};
 
 use super::*;

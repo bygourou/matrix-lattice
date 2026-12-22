@@ -134,9 +134,9 @@ const SCREEN_HEIGHT: f32 = 768.0;
 
 /// A timeline item of one image message `id`, with no media loaded yet.
 fn image_item(id: &str) -> TimelineItem {
-    use lattice_core::api::MxcUri;
-    use lattice_core::api::media::MediaRef;
-    use lattice_core::api::timeline::{ImageInfo, MessageContent, MessageKind, TimelineContent};
+    use core_api::MxcUri;
+    use core_api::media::MediaRef;
+    use core_api::timeline::{ImageInfo, MessageContent, MessageKind, TimelineContent};
     let mut picture = message_item(id);
     if let TimelineItemKind::Event(event) = &mut picture.kind {
         // Own, as the live picture is: its menu then has Edit and Remove too, and runs longer.
@@ -163,7 +163,7 @@ fn image_item(id: &str) -> TimelineItem {
 
 /// The extras with the SaveMessage feature on, as the settings switch it.
 fn with_save_message() -> extras::State {
-    use lattice_core::api::{Command, Event, ExtrasCmd, ExtrasEvt, FeatureId};
+    use core_api::{Command, Event, ExtrasCmd, ExtrasEvt, FeatureId};
     let mut extras = extras::State::default();
     extras.on_event(&Event::Extras(ExtrasEvt::Features {
         request: None,
@@ -371,7 +371,7 @@ fn message_with(
     if let TimelineItemKind::Event(event) = &mut item.kind {
         event.is_own = is_own;
         event.read_by = read_by;
-        if let lattice_core::api::timeline::TimelineContent::Message(message) = &mut event.content {
+        if let core_api::timeline::TimelineContent::Message(message) = &mut event.content {
             message.body = body.to_owned();
             message.formatted_html = html.map(str::to_owned);
         }

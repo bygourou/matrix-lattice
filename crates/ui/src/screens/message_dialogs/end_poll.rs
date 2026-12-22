@@ -3,10 +3,10 @@
 //! dialog open with an error.
 
 use crate::theme::fonts::text;
+use core_api::timeline::{EventKey, TimelineCmd, TimelineEvt};
+use core_api::{Command, Event, RequestId};
 use iced::widget::{Space, row};
 use iced::{Element, Length};
-use lattice_core::api::timeline::{EventKey, TimelineCmd, TimelineEvt};
-use lattice_core::api::{Command, Event, RequestId};
 
 use super::MessageRef;
 use crate::t;
@@ -151,7 +151,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::{Area, ErrorKind, EventId, RoomId};
+    use core_api::{Area, ErrorKind, EventId, RoomId};
 
     use super::*;
 

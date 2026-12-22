@@ -16,12 +16,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use crate::theme::fonts::text;
-use iced::widget::{Column, container};
-use iced::{Background, Border, Element, Length, Theme};
-use lattice_core::api::timeline::{
+use core_api::timeline::{
     MessageKind, QuotePreview, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
 };
-use lattice_core::api::{Command, ErrorKind, EventId, RequestId, RoomId, TimelineCmd};
+use core_api::{Command, ErrorKind, EventId, RequestId, RoomId, TimelineCmd};
+use iced::widget::{Column, container};
+use iced::{Background, Border, Element, Length, Theme};
 
 use super::decorations::reply_excerpt;
 use crate::screens::extras::{event_links, streamer};
@@ -611,8 +611,8 @@ fn matrix_uris(body: &str) -> impl Iterator<Item = &str> {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::UserId;
-    use lattice_core::api::timeline::{MessageContent, MessageKind, TimelineContent};
+    use core_api::UserId;
+    use core_api::timeline::{MessageContent, MessageKind, TimelineContent};
 
     use super::super::Message;
     use super::super::testing::item_with_id;

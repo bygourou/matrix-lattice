@@ -2,7 +2,7 @@
 //! room for `@`, the joined rooms for `#`, and the commands for `/`. Emoji need no answer: the
 //! widget answers them itself.
 
-use lattice_core::api::rooms::{Member, MemberState, Membership, RoomSummary};
+use core_api::rooms::{Member, MemberState, Membership, RoomSummary};
 
 use crate::t;
 use crate::widgets::autocomplete::{Item, Leading, MAX_ROWS};
@@ -201,9 +201,9 @@ pub(crate) fn description(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::RoomId;
-    use lattice_core::api::UserId;
-    use lattice_core::api::rooms::MemberState;
+    use core_api::RoomId;
+    use core_api::UserId;
+    use core_api::rooms::MemberState;
 
     use super::*;
     use crate::widgets::effects::Kind;

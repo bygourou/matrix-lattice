@@ -3,13 +3,13 @@
 //! the "Load more" button at the end of the list.
 
 use crate::theme::fonts::text;
+use core_api::EventId;
+use core_api::media::MediaRef;
+use core_api::rooms::Member;
+use core_api::timeline::{MessageKind, RoomFile};
 use iced::alignment::Vertical;
 use iced::widget::{column, container, row};
 use iced::{Element, Length};
-use lattice_core::api::EventId;
-use lattice_core::api::media::MediaRef;
-use lattice_core::api::rooms::Member;
-use lattice_core::api::timeline::{MessageKind, RoomFile};
 
 use super::{ICON_SIZE, Kind, Message, Paged, display_name, divided, is_last, paged_footer};
 use crate::screens::extras::streamer;

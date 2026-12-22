@@ -5,11 +5,11 @@
 //! failed report keeps the dialog open.
 
 use crate::theme::fonts::text;
+use core_api::rooms::{RoomsCmd, RoomsEvt};
+use core_api::timeline::{TimelineCmd, TimelineEvt};
+use core_api::{Command, ErrorKind, Event, RequestId, RoomId, UserId};
 use iced::widget::{Space, column, row};
 use iced::{Element, Length};
-use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
-use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
-use lattice_core::api::{Command, ErrorKind, Event, RequestId, RoomId, UserId};
 
 use super::MessageRef;
 use crate::t;
@@ -299,7 +299,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::{Area, ErrorKind, EventId, RoomId};
+    use core_api::{Area, ErrorKind, EventId, RoomId};
 
     use super::*;
 

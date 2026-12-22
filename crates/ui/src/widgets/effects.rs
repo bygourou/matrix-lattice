@@ -12,9 +12,9 @@
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
 
+use core_api::timeline::MessageKind;
 use iced::widget::canvas::{self, Canvas};
 use iced::{Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, mouse, window};
-use lattice_core::api::timeline::MessageKind;
 
 use crate::theme;
 

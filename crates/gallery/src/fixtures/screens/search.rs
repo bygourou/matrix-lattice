@@ -1,11 +1,11 @@
-//! Fixtures for the message search page (W11, task F16): plain `lattice_core::api` data, no
+//! Fixtures for the message search page (W11, task F16): plain `core_api` data, no
 //! network. The open room is the team room; the joined rooms are the ones the all rooms scope
 //! groups its hits by. Three messages mention lunch, two in the team room and one in the design
 //! room.
 
-use lattice_core::api::rooms::{Membership, RoomSummary};
-use lattice_core::api::search::{HitSource, SearchHit, SearchLine};
-use lattice_core::api::{EventId, RoomId, UserId};
+use core_api::rooms::{Membership, RoomSummary};
+use core_api::search::{HitSource, SearchHit, SearchLine};
+use core_api::{EventId, RoomId, UserId};
 
 /// The open room, the anchor of the room scope.
 pub const TEAM: &str = "!team:example.org";

@@ -24,12 +24,12 @@ pub mod data;
 pub mod recent;
 mod view;
 
+use core_api::ListDiff;
+use core_api::timeline::{Emoticon, ImagePack};
 use iced::widget;
 use iced::widget::image::Handle;
 use iced::widget::operation;
 use iced::{Element, Subscription, Task, event, keyboard};
-use lattice_core::api::ListDiff;
-use lattice_core::api::timeline::{Emoticon, ImagePack};
 
 pub use data::{Emoji, Group, prewarm};
 pub use view::{HEIGHT, WIDTH};
@@ -519,7 +519,7 @@ fn key_message(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_core::api::MxcUri;
+    use core_api::MxcUri;
 
     const WAVING_HAND: &str = "\u{1F44B}";
 

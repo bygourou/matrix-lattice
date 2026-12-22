@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::theme::fonts::text;
+use core_api::timeline::Emoticon;
 use iced::widget::button::{self, Status};
 use iced::widget::image::Handle;
 use iced::widget::text::{Shaping, Wrapping};
@@ -26,7 +27,6 @@ use iced::widget::{
     button as button_widget, column, container, image, mouse_area, row, scrollable,
 };
 use iced::{Alignment, Background, Border, Element, Length, alignment};
-use lattice_core::api::timeline::Emoticon;
 
 use super::{Category, Cell, Entry, Group, Line, Message, State, Swatch, data};
 use crate::theme::{self, Tokens, fonts};
@@ -482,7 +482,7 @@ fn swatch_style(tokens: &Tokens, selected: bool, hovered: bool) -> button::Style
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_core::api::timeline::ImagePack;
+    use core_api::timeline::ImagePack;
 
     #[test]
     fn the_chosen_tab_is_filled_and_the_others_are_not() {
@@ -504,7 +504,7 @@ mod tests {
             .iter()
             .map(|code| Emoticon {
                 shortcode: code.clone(),
-                mxc: lattice_core::api::MxcUri::from(format!("mxc://h/{code}")),
+                mxc: core_api::MxcUri::from(format!("mxc://h/{code}")),
                 body: None,
             })
             .collect();

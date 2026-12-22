@@ -4,9 +4,9 @@
 //! Colours and sizes come from the active tokens.
 
 use crate::theme::fonts::text;
+use core_api::extras::{BLUR_SCOPE_EVERYWHERE, BLUR_SCOPE_NON_DM};
 use iced::widget::column;
 use iced::{Element, Length};
-use lattice_core::api::extras::{BLUR_SCOPE_EVERYWHERE, BLUR_SCOPE_NON_DM};
 
 use super::{Message, State};
 use crate::t;
@@ -109,7 +109,7 @@ pub fn view<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::extras::ModChoice;
+    use core_api::extras::ModChoice;
 
     use super::*;
 

@@ -1,13 +1,13 @@
 //! Gallery page of the composer (W6, task 6.5a): the reply and edit banners over the composer
 //! widget, the emoji and send buttons. The page keeps the composer state: its messages are
 //! applied to it, and the commands and intents they queue are logged. Fixtures are plain
-//! `lattice_core::api` data; no network.
+//! `core_api` data; no network.
 
 use std::sync::Arc;
 
+use core_api::{Event, ExtrasEvt};
 use iced::widget::text_editor::{Action, Edit, Motion};
 use iced::{Element, Point, Rectangle, Size};
-use lattice_core::api::{Event, ExtrasEvt};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::host::{SpellChecker, SpellSuggester};

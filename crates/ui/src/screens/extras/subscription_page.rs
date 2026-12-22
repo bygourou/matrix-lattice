@@ -4,9 +4,9 @@
 //! and fonts come from the active tokens.
 
 use crate::theme::fonts::text;
+use core_api::extras::{SUBSCRIPTION_WORD_MAX_CHARS, SubscriptionMatch, SubscriptionWord};
 use iced::widget::{column, row};
 use iced::{Alignment, Element, Length};
-use lattice_core::api::extras::{SUBSCRIPTION_WORD_MAX_CHARS, SubscriptionMatch, SubscriptionWord};
 
 use super::{AddNote, Message, SUBSCRIPTION_MAX_DAYS, State};
 use crate::t;

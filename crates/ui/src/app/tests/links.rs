@@ -172,9 +172,9 @@ fn alias_preview_error_shows_toast() {
     let request = pending_alias_request(&app);
     let toasts = app.next_toast_id;
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Rooms,
+        area: core_api::Area::Rooms,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::NotFound,
+        kind: core_api::ErrorKind::NotFound,
     }));
     assert_eq!(
         app.next_toast_id,
@@ -494,7 +494,7 @@ pub(super) fn alias_lookup_request(commands: &[Command]) -> RequestId {
 pub(super) fn aliases_answer(request: RequestId, canonical: Option<&str>) -> Event {
     Event::Rooms(RoomsEvt::Aliases {
         request,
-        aliases: lattice_core::api::rooms::RoomAliases {
+        aliases: core_api::rooms::RoomAliases {
             room: RoomId::from("!design:lattice.test"),
             canonical: canonical.map(str::to_owned),
             published: Vec::new(),
@@ -504,7 +504,7 @@ pub(super) fn aliases_answer(request: RequestId, canonical: Option<&str>) -> Eve
 }
 
 /// A shell with a core and the design room in the room list.
-pub(super) fn shell_with_core() -> (App, lattice_core::api::CoreEndpoint) {
+pub(super) fn shell_with_core() -> (App, core_api::CoreEndpoint) {
     let (handle, endpoint) = CoreHandle::channel();
     let mut app = App::with_host(Some(handle), Host::default());
     app.screen = Screen::Shell;

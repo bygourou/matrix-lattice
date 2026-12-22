@@ -1,11 +1,11 @@
 //! Gallery page of the verification and recovery dialogs (W6, task 6.6). The page keeps the
 //! dialog state: its messages (clicks, typed text) are applied to it, and the commands it
 //! queues are answered by a fake core, as the app would answer them. Fixtures are plain
-//! `lattice_core::api` data; no network.
+//! `core_api` data; no network.
 
+use core_api::crypto::{SasEmoji, SecretString, VerificationPhase};
+use core_api::{Area, Command, CryptoCmd, CryptoEvt, ErrorKind, Event, RequestId};
 use iced::Element;
-use lattice_core::api::crypto::{SasEmoji, SecretString, VerificationPhase};
-use lattice_core::api::{Area, Command, CryptoCmd, CryptoEvt, ErrorKind, Event, RequestId};
 use ui::screens::verification::{Entry, Message, State};
 
 use crate::fixtures::screens::verification as fixtures;
@@ -138,7 +138,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             answer_request(&mut state, |request| {
                 Event::Crypto(CryptoEvt::RecoveryProgress {
                     request,
-                    step: lattice_core::api::crypto::RecoveryStep::BackingUp {
+                    step: core_api::crypto::RecoveryStep::BackingUp {
                         uploaded: 3,
                         total: 9,
                     },

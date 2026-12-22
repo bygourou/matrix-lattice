@@ -156,7 +156,7 @@ pub enum Message {
     /// A diff of the joined spaces, for the space bar.
     SpacesDiff(ListDiff<SpaceSummary>),
     /// A change of the scheduled messages of the account, every room (W16.1).
-    ScheduledDiff(ListDiff<lattice_core::api::ScheduledMessage>),
+    ScheduledDiff(ListDiff<core_api::ScheduledMessage>),
     /// A diff of the rooms with unread threads, for the threads button of the space bar.
     UnreadThreadsDiff(ListDiff<UnreadThreadRoom>),
     /// A diff of the hierarchy of the explored space.

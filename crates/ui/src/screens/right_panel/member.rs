@@ -8,10 +8,10 @@ use std::fmt;
 
 use crate::theme::fonts::text;
 use crate::theme::{self, fonts};
+use core_api::rooms::{Member, MemberState};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{column, container, row};
 use iced::{Element, Length};
-use lattice_core::api::rooms::{Member, MemberState};
 
 use super::summary::row_action;
 use super::{ADMIN_POWER, Confirm, MODERATOR_POWER, Message, display_name, power_label};

@@ -1,8 +1,8 @@
 //! The Status control (W10 10.6): the presence the mode chosen by the user forces on the account,
 //! and the names of the modes.
 
-use lattice_core::api::extras::StatusMode;
-use lattice_core::api::session::PresenceState;
+use core_api::extras::StatusMode;
+use core_api::session::PresenceState;
 
 use crate::t;
 

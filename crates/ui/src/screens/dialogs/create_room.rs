@@ -10,11 +10,11 @@ use std::fmt;
 use std::time::Instant;
 
 use crate::theme::fonts::text;
+use core_api::rooms::{CreateRoomOptions, RoomAccess, RoomsCmd, RoomsEvt};
+use core_api::{Command, Event, RequestId, RoomId};
 use iced::alignment::Vertical;
 use iced::widget::{Column, Row, operation};
 use iced::{Element, Subscription, Task, widget};
-use lattice_core::api::rooms::{CreateRoomOptions, RoomAccess, RoomsCmd, RoomsEvt};
-use lattice_core::api::{Command, Event, RequestId, RoomId};
 
 use crate::t;
 use crate::theme;
@@ -511,7 +511,7 @@ fn address_local(address: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_core::api::{Area, ErrorKind};
+    use core_api::{Area, ErrorKind};
 
     /// An open dialog with `name` typed.
     fn filled(name: &str) -> State {

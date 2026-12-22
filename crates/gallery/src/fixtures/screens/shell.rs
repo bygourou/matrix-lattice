@@ -1,10 +1,10 @@
-//! Fixtures for the shell page (W6): plain `lattice_core::api` data, no network.
+//! Fixtures for the shell page (W6): plain `core_api` data, no network.
 
-use lattice_core::api::UserId;
-use lattice_core::api::crypto::{
+use core_api::UserId;
+use core_api::crypto::{
     BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
 };
-use lattice_core::api::rooms::SyncStatus;
+use core_api::rooms::SyncStatus;
 use ui::app::accounts::{AccountKey, AccountSummary};
 
 /// The very long user ID of the `user_menu_long` fixture (the own user and the first account).

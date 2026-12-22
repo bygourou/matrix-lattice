@@ -173,7 +173,7 @@ fn error_on_latest_saved_change_queues_one_refetch_and_sets_error() {
     let error = |request| Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     };
     state.on_event(&error(request));
     assert!(state.saved_error);
@@ -201,7 +201,7 @@ fn saved_error_cleared_by_next_save() {
     state.on_event(&Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     });
     assert!(state.saved_error);
     let _ = state.update(Message::SaveMessage(

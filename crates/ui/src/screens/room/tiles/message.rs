@@ -5,12 +5,12 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::theme::fonts::text;
-use iced::widget::{Space, column, container, row};
-use iced::{Background, Color, Element, Length, Padding};
-use lattice_core::api::MxcUri;
-use lattice_core::api::timeline::{
+use core_api::MxcUri;
+use core_api::timeline::{
     EventItem, MessageKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
 };
+use iced::widget::{Space, column, container, row};
+use iced::{Background, Color, Element, Length, Padding};
 
 use super::media::Custom;
 use super::{GUTTER, decorations, state};
@@ -495,8 +495,8 @@ pub fn body(event: &EventItem) -> String {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::UserId;
-    use lattice_core::api::timeline::{
+    use core_api::UserId;
+    use core_api::timeline::{
         EventKey, MessageContent, MessageKind, TimelineContent, TimelineItem, TimelineItemId,
         TimelineItemKind, VirtualItem,
     };

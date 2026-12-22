@@ -1,10 +1,10 @@
-//! Fixtures for the auth page (W6): plain `lattice_core::api` data, no network.
+//! Fixtures for the auth page (W6): plain `core_api` data, no network.
 
-use lattice_core::api::session::{
+use core_api::session::{
     Account, LoginFlow, QR_LOGIN_UNSUPPORTED, ServerCapabilities, ServerInfo, SsoProvider,
     TermsPolicy,
 };
-use lattice_core::api::{DeviceId, ErrorKind, UserId};
+use core_api::{DeviceId, ErrorKind, UserId};
 
 /// The homeserver of the default fixtures.
 pub const HOMESERVER: &str = "https://matrix.org";

@@ -3,9 +3,9 @@
 //! close button and its actions are applied to it, and the actions the toasts carry are logged.
 //! Nothing answers them: no core, no ringtone. Fixtures are plain data; no network, no audio.
 
+use core_api::{CryptoEvt, Event, RoomsEvt};
 use iced::Element;
 use iced::widget::text;
-use lattice_core::api::{CryptoEvt, Event, RoomsEvt};
 use ui::app::{self, IncomingAction};
 use ui::screens::call::IncomingCall;
 use ui::screens::shell::{Message, Panes, State};

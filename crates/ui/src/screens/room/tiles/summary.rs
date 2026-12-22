@@ -14,12 +14,12 @@
 
 use std::collections::HashMap;
 
-use iced::widget::{Row, container, row};
-use iced::{Element, alignment::Vertical};
-use lattice_core::api::timeline::{
+use core_api::timeline::{
     MembershipKind, StateChange, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
 };
-use lattice_core::api::{MxcUri, UserId};
+use core_api::{MxcUri, UserId};
+use iced::widget::{Row, container, row};
+use iced::{Element, alignment::Vertical};
 
 use super::state;
 use crate::app;
@@ -570,8 +570,8 @@ pub fn header<'a>(
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::UserId;
-    use lattice_core::api::timeline::{MembershipChange, ProfileChange, StateChange, VirtualItem};
+    use core_api::UserId;
+    use core_api::timeline::{MembershipChange, ProfileChange, StateChange, VirtualItem};
 
     use super::*;
     use crate::screens::room::tiles::testing::item;

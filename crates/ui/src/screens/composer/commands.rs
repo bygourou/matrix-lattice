@@ -2,10 +2,10 @@
 //! `/rainbow`...) and the room and member commands (`/join`, `/op`, `/nick`...). Names,
 //! arguments and descriptions follow element-web's `SlashCommands.tsx`.
 
-use lattice_core::api::rooms::RoomsCmd;
-use lattice_core::api::session::SessionCmd;
-use lattice_core::api::timeline::{TextFormat, TextKind};
-use lattice_core::api::{Command, ErrorKind, MxcUri, RequestId, RoomId, UserId};
+use core_api::rooms::RoomsCmd;
+use core_api::session::SessionCmd;
+use core_api::timeline::{TextFormat, TextKind};
+use core_api::{Command, ErrorKind, MxcUri, RequestId, RoomId, UserId};
 
 use crate::t;
 use crate::widgets::effects::Kind;

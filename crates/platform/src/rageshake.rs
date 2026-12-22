@@ -8,7 +8,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use lattice_core::api::settings::check_proxy_url;
+use core_api::settings::check_proxy_url;
 
 /// Total log bytes sent in one report. The newest lines are kept when the logs are larger.
 pub const MAX_LOG_BYTES: u64 = 20 * 1024 * 1024;
@@ -195,9 +195,9 @@ fn with_proxy(builder: reqwest::ClientBuilder, proxy: Option<&str>) -> reqwest::
 
 /// Parses a proxy setting: the shared rule, then the parser reqwest uses. The errors never carry
 /// the URL.
-fn check_proxy(url: &str) -> Result<reqwest::Proxy, lattice_core::api::settings::ProxyError> {
+fn check_proxy(url: &str) -> Result<reqwest::Proxy, core_api::settings::ProxyError> {
     check_proxy_url(url)?;
-    reqwest::Proxy::all(url).map_err(|_| lattice_core::api::settings::ProxyError::Invalid)
+    reqwest::Proxy::all(url).map_err(|_| core_api::settings::ProxyError::Invalid)
 }
 
 /// The text fields of the report, in the order the server expects.

@@ -4,8 +4,8 @@
 //! `RoomsCmd::MoveToSpace`, and the dialog stays open until the core answers.
 
 use crate::theme::fonts::text;
-use lattice_core::api::rooms::{RoomsCmd, SpaceSummary};
-use lattice_core::api::{Command, ErrorKind, RequestId, RoomId};
+use core_api::rooms::{RoomsCmd, SpaceSummary};
+use core_api::{Command, ErrorKind, RequestId, RoomId};
 
 use super::Message;
 use crate::app;

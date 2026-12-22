@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant, SystemTime};
 
-use lattice_core::api::session::PresenceState;
+use core_api::session::PresenceState;
 
 /// Idle time after which we show ourselves as unavailable.
 pub const AWAY_AFTER: Duration = Duration::from_secs(180);

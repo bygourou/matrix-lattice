@@ -29,17 +29,15 @@ use view::{divided, is_last, paged_footer};
 use std::collections::HashSet;
 
 use crate::theme::fonts::text;
+use core_api::media::MediaRef;
+use core_api::rooms::{Member, MemberState, NotificationEntry, RoomSummary, RoomsCmd, RoomsEvt};
+use core_api::timeline::{RoomFile, ThreadFilter, ThreadRoot};
+use core_api::{
+    Command, Event, EventId, ListDiff, RequestId, RoomId, TimelineCmd, TimelineEvt, UserId,
+};
 use iced::alignment::Vertical;
 use iced::widget::{container, row, space};
 use iced::{Background, Element, Length, Padding, Task};
-use lattice_core::api::media::MediaRef;
-use lattice_core::api::rooms::{
-    Member, MemberState, NotificationEntry, RoomSummary, RoomsCmd, RoomsEvt,
-};
-use lattice_core::api::timeline::{RoomFile, ThreadFilter, ThreadRoot};
-use lattice_core::api::{
-    Command, Event, EventId, ListDiff, RequestId, RoomId, TimelineCmd, TimelineEvt, UserId,
-};
 
 use crate::screens::extras::streamer;
 use crate::t;

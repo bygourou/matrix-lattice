@@ -241,11 +241,11 @@ impl PageView for ComposerPage {
 
 #[cfg(test)]
 mod tests {
+    use core_api::timeline::TextFormat;
     use iced::advanced::text::LineHeight;
     use iced::keyboard::{Key, key::Named};
     use iced::widget::text_editor::{Action, Edit};
     use iced::{Padding, Pixels};
-    use lattice_core::api::timeline::TextFormat;
     use ui::widgets::composer::rich::StyleKind;
     use ui::widgets::composer::{attachment_remove_id, editor_id};
 

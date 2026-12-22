@@ -305,7 +305,7 @@ pub(super) fn account() -> Account {
 }
 
 /// The request the app sent to restore the session at startup.
-pub(super) fn restore_request(endpoint: &mut lattice_core::api::CoreEndpoint) -> RequestId {
+pub(super) fn restore_request(endpoint: &mut core_api::CoreEndpoint) -> RequestId {
     sent(endpoint)
         .into_iter()
         .find_map(|cmd| match cmd {
@@ -352,7 +352,7 @@ fn soft_logout_event_shows_auth() {
 /// answers the live summary request the core receives.
 fn answer_hidden_room(
     app: &mut App,
-    endpoint: &mut lattice_core::api::CoreEndpoint,
+    endpoint: &mut core_api::CoreEndpoint,
     hidden: &RoomId,
     name: &str,
 ) {

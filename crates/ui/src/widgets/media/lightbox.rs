@@ -25,6 +25,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::theme::fonts::text;
+use core_api::RequestId;
+use core_api::media::MediaRef;
 use iced::advanced::image::Image;
 use iced::keyboard::{self, Key};
 use iced::widget::canvas::{self, Canvas};
@@ -35,8 +37,6 @@ use iced::{
     mouse, window,
 };
 use image::ImageReader;
-use lattice_core::api::RequestId;
-use lattice_core::api::media::MediaRef;
 
 use super::animation::{Frame, Player};
 use super::blurhash;

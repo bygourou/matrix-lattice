@@ -87,7 +87,7 @@ fn thread_jump_choice_runs_the_room_jump() {
 
 /// A reply of the open thread: an own open poll with no vote, with two answers.
 pub(super) fn own_poll_item(id: &str) -> TimelineItem {
-    use lattice_core::api::timeline::{Poll, PollAnswer, PollKind, TimelineItemKind};
+    use core_api::timeline::{Poll, PollAnswer, PollKind, TimelineItemKind};
     let answer = |text: &str| PollAnswer {
         id: text.to_owned(),
         text: text.to_owned(),
@@ -116,9 +116,7 @@ fn edit_poll_intent_opens_the_edit_dialog_prefilled() {
     let _ = sent(&mut endpoint);
     let _ = app
         .thread
-        .on_diff(lattice_core::api::ListDiff::Reset(vec![own_poll_item(
-            "$poll",
-        )]));
+        .on_diff(core_api::ListDiff::Reset(vec![own_poll_item("$poll")]));
     let _ = app.thread_intent(screens::thread::Intent::EditPoll(
         screens::message_dialogs::MessageRef {
             room: RoomId::from("!design:lattice.test"),
@@ -132,17 +130,15 @@ fn edit_poll_intent_opens_the_edit_dialog_prefilled() {
 
 #[test]
 fn edit_intent_in_thread_puts_the_thread_composer_in_edit_mode() {
-    use lattice_core::api::timeline::EventKey;
+    use core_api::timeline::EventKey;
     let (mut app, mut endpoint) = app_in_thread();
     let _ = sent(&mut endpoint);
     let mut own = message_item("$r1");
-    if let lattice_core::api::timeline::TimelineItemKind::Event(event) = &mut own.kind {
+    if let core_api::timeline::TimelineItemKind::Event(event) = &mut own.kind {
         event.is_own = true;
         event.can_edit = true;
     }
-    let _ = app
-        .thread
-        .on_diff(lattice_core::api::ListDiff::Reset(vec![own]));
+    let _ = app.thread.on_diff(core_api::ListDiff::Reset(vec![own]));
     let _ = app.thread_intent(screens::thread::Intent::Edit(EventKey::Remote(
         EventId::from("$r1"),
     )));
@@ -152,14 +148,12 @@ fn edit_intent_in_thread_puts_the_thread_composer_in_edit_mode() {
 
 #[test]
 fn reply_intent_in_thread_quotes_the_reply_in_thread_composer() {
-    use lattice_core::api::timeline::EventKey;
+    use core_api::timeline::EventKey;
     let (mut app, mut endpoint) = app_in_thread();
     let _ = sent(&mut endpoint);
     let _ = app
         .thread
-        .on_diff(lattice_core::api::ListDiff::Reset(vec![message_item(
-            "$r1",
-        )]));
+        .on_diff(core_api::ListDiff::Reset(vec![message_item("$r1")]));
     let _ = app.thread_intent(screens::thread::Intent::Reply(EventKey::Remote(
         EventId::from("$r1"),
     )));
@@ -353,7 +347,7 @@ fn thread_composer_follows_the_open_thread() {
 
 /// An app with the room open and its thread `$root` open, its draft loads queued. The
 /// commands the app sends are read from the returned endpoint.
-pub(super) fn app_in_thread() -> (App, lattice_core::api::CoreEndpoint) {
+pub(super) fn app_in_thread() -> (App, core_api::CoreEndpoint) {
     let (handle, endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     app.room
@@ -364,11 +358,8 @@ pub(super) fn app_in_thread() -> (App, lattice_core::api::CoreEndpoint) {
 }
 
 /// Answers the thread composer's draft load with a reply draft: "fine", a reply to `$r1`.
-pub(super) fn answer_thread_reply_draft(
-    app: &mut App,
-    endpoint: &mut lattice_core::api::CoreEndpoint,
-) {
-    use lattice_core::api::timeline::{Draft, DraftKind, TimelineCmd, TimelineEvt};
+pub(super) fn answer_thread_reply_draft(app: &mut App, endpoint: &mut core_api::CoreEndpoint) {
+    use core_api::timeline::{Draft, DraftKind, TimelineCmd, TimelineEvt};
     let request = sent(endpoint)
         .into_iter()
         .find_map(|cmd| match cmd {
@@ -395,7 +386,7 @@ pub(super) fn answer_thread_reply_draft(
 
 /// Whether the commands save `text` as the draft of `thread` (`None`: the main timeline).
 pub(super) fn saves_draft(commands: &[Command], text: &str, thread: Option<&str>) -> bool {
-    use lattice_core::api::timeline::TimelineCmd;
+    use core_api::timeline::TimelineCmd;
     commands.iter().any(|cmd| {
         matches!(
             cmd,
@@ -410,7 +401,7 @@ pub(super) fn saves_draft(commands: &[Command], text: &str, thread: Option<&str>
 
 /// Whether the commands send `body` into the thread as a reply to `reply`.
 pub(super) fn sent_thread_reply(commands: &[Command], body: &str, reply: &str) -> bool {
-    use lattice_core::api::timeline::TimelineCmd;
+    use core_api::timeline::TimelineCmd;
     commands.iter().any(|cmd| {
         matches!(
             cmd,

@@ -5,19 +5,19 @@
 //! the room list and timeline streams, are fed as messages, as the app's subscriptions
 //! would deliver them.
 
-use iced::keyboard::{Key, key::Named};
-use iced_test::Simulator;
-use iced_test::selector::{self, Candidate, Selector, Target};
-use lattice_core::api::rooms::{Membership, RoomSummary};
-use lattice_core::api::session::{Account, LoginFlow, ServerCapabilities, ServerInfo};
-use lattice_core::api::timeline::{
+use core_api::rooms::{Membership, RoomSummary};
+use core_api::session::{Account, LoginFlow, ServerCapabilities, ServerInfo};
+use core_api::timeline::{
     EventItem, EventKey, MessageContent, MessageKind, TimelineCmd, TimelineContent, TimelineItem,
     TimelineItemId, TimelineItemKind,
 };
-use lattice_core::api::{
+use core_api::{
     Command, CoreEndpoint, CoreHandle, DeviceId, Event, EventId, ListDiff, RequestId, RoomId,
     SessionCmd, SessionEvt, UserId,
 };
+use iced::keyboard::{Key, key::Named};
+use iced_test::Simulator;
+use iced_test::selector::{self, Candidate, Selector, Target};
 use ui::app::accounts::AccountKey;
 use ui::app::{App, Message, Screen};
 use ui::widgets::composer::editor_id;
@@ -239,7 +239,7 @@ mod smoke {
         // The features are read (none on): names and avatars are shown, not hidden as unknown.
         feed(
             &mut app,
-            Event::Extras(lattice_core::api::extras::ExtrasEvt::Features {
+            Event::Extras(core_api::extras::ExtrasEvt::Features {
                 request: None,
                 enabled: Vec::new(),
             }),

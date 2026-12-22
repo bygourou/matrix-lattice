@@ -8,27 +8,25 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use futures_util::stream::{self, Stream, StreamExt};
-use iced::keyboard::{self, Key, key::Named};
-use iced::{Element, Point, Rectangle, Size, Subscription, Task, window};
-use lattice_core::api::calls::{CallIntent, VideoFrames};
-use lattice_core::api::crypto::{BackupStatus, VerificationFlow};
-use lattice_core::api::extras::{THEME_MAX_BYTES, ThemeText};
-use lattice_core::api::media::{MediaCmd, MediaEvt, MediaRef};
-use lattice_core::api::rooms::{
+use core_api::calls::{CallIntent, VideoFrames};
+use core_api::crypto::{BackupStatus, VerificationFlow};
+use core_api::extras::{THEME_MAX_BYTES, ThemeText};
+use core_api::media::{MediaCmd, MediaEvt, MediaRef};
+use core_api::rooms::{
     Member, Membership, NotificationItem, RoomSummary, SpaceChild, SpaceScope, SpaceSummary,
     UnreadThreadRoom,
 };
-use lattice_core::api::search::SearchCmd;
-use lattice_core::api::session::PresenceState;
-use lattice_core::api::settings::{
-    EVENT_INDEXING, MINIMISE_TO_TRAY, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
-};
-use lattice_core::api::timeline::{EventKey, TimelineCmd, TimelineContent, TimelineItem};
-use lattice_core::api::{
+use core_api::search::SearchCmd;
+use core_api::session::PresenceState;
+use core_api::settings::{EVENT_INDEXING, MINIMISE_TO_TRAY, SPELL_CHECK, SPELL_CHECK_LANGUAGES};
+use core_api::timeline::{EventKey, TimelineCmd, TimelineContent, TimelineItem};
+use core_api::{
     Command, CoreHandle, CryptoEvt, Event, EventId, ListDiff, ListKey, MxcUri, RequestId, RoomId,
     RoomsCmd, RoomsEvt, SessionCmd, SessionEvt, SettingLevel, SettingsCmd, SettingsEvt, UserId,
 };
+use futures_util::stream::{self, Stream, StreamExt};
+use iced::keyboard::{self, Key, key::Named};
+use iced::{Element, Point, Rectangle, Size, Subscription, Task, window};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
@@ -334,7 +332,7 @@ pub struct App {
     call_room: Option<RoomId>,
     /// What the active homeserver supports, as the core announced it. `None` while
     /// unknown: every feature shows. Cleared at logout.
-    capabilities: Option<lattice_core::api::session::ServerCapabilities>,
+    capabilities: Option<core_api::session::ServerCapabilities>,
     /// The incoming calls shown as toasts, by the notification that started each.
     incoming: BTreeMap<EventId, IncomingRing>,
     /// The 1:1 call that rings, if one does (its toast and ringtone).
@@ -364,7 +362,7 @@ pub struct App {
     /// The version the last update toast was raised for, so that each version gets one toast.
     update_toasted: Option<String>,
     /// The scheduled messages of the account, every room, as the core's list sends them (W16.1).
-    scheduled: Vec<lattice_core::api::ScheduledMessage>,
+    scheduled: Vec<core_api::ScheduledMessage>,
     /// The last offer the manifest made, kept apart from the status: an install checks it.
     update_offer: Option<UpdateOffer>,
     /// Whether a check is running: at most one runs at a time.

@@ -1,9 +1,9 @@
-//! Fixtures for the edit history dialog page (W11, task F51): plain `lattice_core::api` data, no
+//! Fixtures for the edit history dialog page (W11, task F51): plain `core_api` data, no
 //! network. The message is one of the team room, sent by Alina; the versions are the ones the core
 //! gives, oldest first.
 
-use lattice_core::api::timeline::EditRevision;
-use lattice_core::api::{EventId, RoomId};
+use core_api::timeline::EditRevision;
+use core_api::{EventId, RoomId};
 use ui::screens::message_dialogs::MessageRef;
 
 /// The room of the message.

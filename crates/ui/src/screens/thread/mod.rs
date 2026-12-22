@@ -6,16 +6,14 @@
 use std::collections::HashSet;
 
 use crate::theme::fonts::text;
+use core_api::media::MediaRef;
+use core_api::timeline::{
+    EventItem, EventKey, ImagePack, TimelineCmd, TimelineEvt, TimelineItem, TimelineItemKind,
+};
+use core_api::{Command, Event, EventId, ListDiff, RequestId, RoomId, RoomsCmd, RoomsEvt, UserId};
 use iced::alignment::Vertical;
 use iced::widget::{self, Column, container, row, space};
 use iced::{Element, Length, Subscription, Task};
-use lattice_core::api::media::MediaRef;
-use lattice_core::api::timeline::{
-    EventItem, EventKey, ImagePack, TimelineCmd, TimelineEvt, TimelineItem, TimelineItemKind,
-};
-use lattice_core::api::{
-    Command, Event, EventId, ListDiff, RequestId, RoomId, RoomsCmd, RoomsEvt, UserId,
-};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;

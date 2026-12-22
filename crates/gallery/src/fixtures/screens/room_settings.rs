@@ -1,12 +1,12 @@
-//! Fixtures for the room settings dialog (W6, task 6.11a): plain `lattice_core::api` data, no
+//! Fixtures for the room settings dialog (W6, task 6.11a): plain `core_api` data, no
 //! network.
 
-use lattice_core::api::rooms::{
+use core_api::rooms::{
     BannedMember, BridgeEntity, BridgeInfo, HistoryVisibilitySetting, JoinRuleSetting, Permissions,
     PowerDefaults, RoomAdvanced, RoomAliases, RoomModeration, RoomSettings, SecuritySettings,
     ServerAcl, UserPowerLevel,
 };
-use lattice_core::api::{MxcUri, RoomId, UserId};
+use core_api::{MxcUri, RoomId, UserId};
 
 /// ID of the room of the fixtures.
 pub const ROOM_ID: &str = "!design:lattice.test";

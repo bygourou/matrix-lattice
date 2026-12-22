@@ -1,27 +1,27 @@
 //! Gallery page of the user settings dialog (W6, task 6.12a). The page keeps the dialog state: it
 //! opens the dialog as the fixture's user, selects the tab the fixture shows, and applies the
 //! messages of the view to it. The intents the state queues are logged. Fixtures are plain
-//! `lattice_core::api` data; no network.
+//! `core_api` data; no network.
 
 use std::path::PathBuf;
 
-use iced::Element;
-use lattice_core::api::crypto::CryptoStatus;
-use lattice_core::api::crypto::{BackupStatus, DeviceVerification, RecoveryStatus, SecretString};
-use lattice_core::api::rooms::{ChatCategory, NotifyMode, RoomsCmd, RoomsEvt};
-use lattice_core::api::search::{IndexState, SearchCmd, SearchEvt};
-use lattice_core::api::session::{
+use core_api::crypto::CryptoStatus;
+use core_api::crypto::{BackupStatus, DeviceVerification, RecoveryStatus, SecretString};
+use core_api::rooms::{ChatCategory, NotifyMode, RoomsCmd, RoomsEvt};
+use core_api::search::{IndexState, SearchCmd, SearchEvt};
+use core_api::session::{
     EmailValidation, Password, QR_GRANT_NEEDS_CROSS_SIGNING, QR_LOGIN_UNSUPPORTED, QrGrantProgress,
 };
-use lattice_core::api::settings::{
+use core_api::settings::{
     AUDIO_INPUT_DEVICE, AUDIO_OUTPUT_DEVICE, DEHYDRATED_DEVICES, DEVELOPER_MODE, EVENT_INDEXING,
     HARDWARE_ACCELERATION, MINIMISE_TO_TRAY, PROXY_URL, SEND_READ_RECEIPTS, SPELL_CHECK,
     SPELL_CHECK_LANGUAGES, START_MINIMISED, SettingLevel, VIDEO_INPUT_DEVICE,
 };
-use lattice_core::api::{
+use core_api::{
     Area, Command, CryptoCmd, CryptoEvt, DeviceId, ErrorKind, Event, RequestId, SessionCmd,
     SessionEvt, SettingsCmd, SettingsEvt,
 };
+use iced::Element;
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::host::{AutostartState, MediaDevice, MediaList, SpellLanguages};

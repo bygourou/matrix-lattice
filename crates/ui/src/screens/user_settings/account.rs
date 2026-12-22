@@ -8,14 +8,10 @@
 use std::collections::HashMap;
 
 use crate::theme::fonts::text;
+use core_api::session::{AvatarImage, EmailValidation, Password, Threepid, ThreepidMedium};
+use core_api::{Command, ErrorKind, Event, MxcUri, RequestId, SessionCmd, SessionEvt, UserId};
 use iced::alignment::Vertical;
 use iced::{Element, Length};
-use lattice_core::api::session::{
-    AvatarImage, EmailValidation, Password, Threepid, ThreepidMedium,
-};
-use lattice_core::api::{
-    Command, ErrorKind, Event, MxcUri, RequestId, SessionCmd, SessionEvt, UserId,
-};
 
 use super::{Intent, heading, line, loading};
 use crate::t;

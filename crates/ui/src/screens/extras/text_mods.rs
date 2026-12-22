@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use lattice_core::api::extras::TextRule;
+use core_api::extras::TextRule;
 use regex::{Regex, RegexBuilder};
 
 /// The size cap of a compiled regular expression, for its program and for its lazy DFA.
@@ -486,7 +486,7 @@ mod tests {
 
 #[cfg(test)]
 mod replace_tests {
-    use lattice_core::api::extras::{RuleText, TextRule};
+    use core_api::extras::{RuleText, TextRule};
 
     use std::time::{Duration, Instant};
 
