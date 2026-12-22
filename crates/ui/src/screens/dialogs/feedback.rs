@@ -7,7 +7,7 @@ use core_api::{Command, SessionCmd};
 use iced::widget::column;
 use iced::{Element, Length};
 
-use crate::screens::user_settings::help;
+use crate::model::issue_url;
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
@@ -79,9 +79,9 @@ impl State {
             return;
         }
         match message {
-            Message::OpenIssueTracker => self.outbox.push(Command::Session(SessionCmd::OpenUrl {
-                url: help::issue_url(),
-            })),
+            Message::OpenIssueTracker => self
+                .outbox
+                .push(Command::Session(SessionCmd::OpenUrl { url: issue_url() })),
             Message::SendDebugLogs if self.debug_logs => {
                 self.open = false;
                 self.outcome = Some(Outcome::DebugLogs);
@@ -160,9 +160,7 @@ mod tests {
         state.update(Message::OpenIssueTracker);
         assert_eq!(
             state.take_outbox(),
-            vec![Command::Session(SessionCmd::OpenUrl {
-                url: help::issue_url()
-            })]
+            vec![Command::Session(SessionCmd::OpenUrl { url: issue_url() })]
         );
         assert!(state.is_open(), "opening the link keeps the dialog open");
     }

@@ -6,8 +6,8 @@ use core_api::timeline::{
 use core_api::{Command, Event, ExtrasCmd, ExtrasEvt, FeatureId, MxcUri, UserId};
 
 use super::*;
-use crate::extensions::Extension;
-use crate::screens::{call, extras};
+use crate::model::extensions::Extension;
+use crate::screens::extras;
 use crate::widgets::menu::{ITEM_HEIGHT, MAX_HEIGHT};
 
 const ROOM: &str = "!room:example.org";
@@ -455,7 +455,11 @@ impl Extension<MessageTarget> for TestMessageMenu {
         "test.message_menu"
     }
 
-    fn menu_items(&self, _ctx: &ExtCtx<'_>, _target: &MessageTarget) -> Vec<MenuItem> {
+    fn menu_items(
+        &self,
+        _ctx: &ExtCtx<'_>,
+        _target: &MessageTarget,
+    ) -> Vec<crate::model::extensions::MenuItem> {
         vec![Item::Action {
             label: "Extra".to_owned(),
             icon: None,
@@ -471,11 +475,7 @@ fn message_menu_appends_extension_items() {
     let mut ext = Extensions::default();
     ext.message_menu.register(Box::new(TestMessageMenu));
     let extras = extras::State::default();
-    let call = call::State;
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     let target = target(&event);
     let own = menu_items(&target, &actions_for(&event).menu, &event);
     let extra = extension_items(&ext, &ctx, &target);
@@ -494,11 +494,7 @@ fn local_echo_menu_has_no_extension_items() {
     let mut ext = Extensions::default();
     ext.message_menu.register(Box::new(TestMessageMenu));
     let extras = extras::State::default();
-    let call = call::State;
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extension_items(&ext, &ctx, &target(&echo)).is_empty());
 }
 
@@ -529,12 +525,8 @@ fn save_message_entry_reaches_the_message_menus_after_the_feature_switch() {
     }));
 
     let event = own_message();
-    let ext = Extensions::new();
-    let call = call::State;
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ext = crate::extensions::new();
+    let ctx = ExtCtx::new(&extras);
     let target = target(&event);
     let extra = extension_items(&ext, &ctx, &target);
     let menu = message_menu(with_extensions(

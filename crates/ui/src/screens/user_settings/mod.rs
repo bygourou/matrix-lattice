@@ -30,7 +30,7 @@ use core_api::{Command, Event, RoomId, SessionCmd, SessionEvt, UserId};
 use iced::{Color, Element, Length, Padding, Task};
 
 use crate::app;
-use crate::extensions::{ExtCtx, Extensions, SettingsScope, SettingsTarget};
+use crate::model::extensions::{ExtCtx, Extensions, SettingsScope, SettingsTarget};
 use crate::screens::verification::Entry;
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
@@ -517,12 +517,17 @@ impl State {
             return column(Vec::<Element<'a, app::Message>>::new()).into();
         };
         let tokens = theme::active();
-        let extension_views = extensions.settings_tabs.views(
-            ctx,
-            &SettingsTarget {
-                scope: SettingsScope::User,
-            },
-        );
+        let extension_views: Vec<Element<'a, app::Message>> = extensions
+            .settings_tabs
+            .views(
+                ctx,
+                &SettingsTarget {
+                    scope: SettingsScope::User,
+                },
+            )
+            .into_iter()
+            .map(|view| view.map(app::Message::from))
+            .collect();
         let mut sections = vec![
             Section::Account,
             Section::Notifications,

@@ -19,10 +19,12 @@ use iced::{Element, Subscription, Task, mouse};
 
 use crate::app;
 use crate::app::accounts::AccountSummary;
-use crate::extensions::MenuItem;
 use crate::screens::user_settings::Section as SettingsSection;
 use crate::screens::user_settings::encryption::upload_of;
 use crate::widgets::toast::{self, Toast, Toasts};
+
+/// An item of a menu of this screen.
+pub(crate) type MenuItem = crate::widgets::menu::Item<app::Message>;
 
 /// Settings key of the room list width (this device).
 const ROOM_LIST_KEY: &str = "shell.room_list_width";

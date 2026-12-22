@@ -9,10 +9,10 @@ use iced::widget::button as iced_button;
 use iced::widget::{Space, column, container, mouse_area, opaque, row, stack};
 use iced::{Background, Border, Color, Element, Length, Padding, mouse};
 
+use super::MenuItem;
 use super::{AccountsMenu, Banner, Message, Panes, Splitter, State};
 use crate::app;
 use crate::app::accounts::AccountSummary;
-use crate::extensions::MenuItem;
 use crate::screens::extras::streamer;
 use crate::screens::user_settings::Section as SettingsSection;
 use crate::t;

@@ -23,10 +23,13 @@ use iced::widget::{Space, container, row};
 use iced::{Border, Element, Length, Point, Task};
 
 use crate::app;
-use crate::extensions::{ExtCtx, Extensions, MenuItem, MessageTarget};
+use crate::model::extensions::{ExtCtx, Extensions, MessageTarget};
+
+/// An item of a menu of this screen.
+pub(crate) type MenuItem = crate::widgets::menu::Item<app::Message>;
 use crate::i18n::tr;
+use crate::message_ref::MessageRef;
 use crate::permalink::event_link;
-use crate::screens::message_dialogs::MessageRef;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::accessible;

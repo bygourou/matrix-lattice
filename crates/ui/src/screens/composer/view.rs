@@ -389,15 +389,13 @@ impl State {
 
         // The toolbar depends on the width the box gets: narrow, its secondary actions fold into
         // the overflow menu so the editor keeps a usable width. Build the contents in `responsive`.
-        // The closure keeps the context's inner references, not the local `ExtCtx` borrow.
-        let (extras, call) = (ctx.extras, ctx.call);
-        let contents: Element<'_, app::Message> = iced::widget::responsive(move |size| {
-            let ctx = ExtCtx { extras, call };
-            self.box_contents(ext, &ctx, room, size.width)
-        })
-        .width(Length::Fill)
-        .height(Length::Shrink)
-        .into();
+        // The closure keeps a copy of the context, not the local `ExtCtx` borrow.
+        let ctx = *ctx;
+        let contents: Element<'_, app::Message> =
+            iced::widget::responsive(move |size| self.box_contents(ext, &ctx, room, size.width))
+                .width(Length::Fill)
+                .height(Length::Shrink)
+                .into();
         let bar = Column::new()
             .push(editor::rule())
             .push(composer_box(contents));
@@ -532,7 +530,7 @@ impl State {
                     text: self.editor.text(),
                 };
                 for button in ext.composer_buttons.views(ctx, &target) {
-                    tools = tools.push(button);
+                    tools = tools.push(button.map(app::Message::from));
                 }
             }
             if self.thread.is_none() {
@@ -552,9 +550,12 @@ impl State {
             .into();
         // The GIF button sits in the overflow menu when narrow, so its view (which carries the
         // picker popover) is not in the bar: show the picker over the bar itself while open.
-        if narrow && ctx.extras.gif_picker_open_for(room, self.thread.as_ref()) {
+        let gif_picker = ctx
+            .get::<extras::State>()
+            .filter(|extras| extras.gif_picker_open_for(room, self.thread.as_ref()));
+        if let (true, Some(extras)) = (narrow, gif_picker) {
             let picker: Element<'_, app::Message> =
-                extras::gif_picker::view(ctx.extras).map(app::Message::Extras);
+                extras::gif_picker::view(extras).map(app::Message::Extras);
             menu::popover_end(
                 row,
                 picker,
@@ -655,7 +656,12 @@ impl State {
             thread: self.thread.clone(),
             text: self.editor.text(),
         };
-        items.extend(ext.composer_buttons.menu_items(ctx, &target));
+        items.extend(
+            ext.composer_buttons
+                .menu_items(ctx, &target)
+                .into_iter()
+                .map(|item| item.map(app::Message::from)),
+        );
         if self.thread.is_none() {
             let can_schedule = self.schedulable();
             items.push(action(

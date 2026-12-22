@@ -203,13 +203,18 @@ pub(super) fn extension_items(
     target: &Target,
 ) -> Vec<MenuItem> {
     match &target.key {
-        EventKey::Remote(event) => ext.message_menu.menu_items(
-            ctx,
-            &MessageTarget {
-                room: target.room.clone(),
-                event: event.clone(),
-            },
-        ),
+        EventKey::Remote(event) => ext
+            .message_menu
+            .menu_items(
+                ctx,
+                &MessageTarget {
+                    room: target.room.clone(),
+                    event: event.clone(),
+                },
+            )
+            .into_iter()
+            .map(|item| item.map(app::Message::from))
+            .collect(),
         EventKey::Local(_) => Vec::new(),
     }
 }

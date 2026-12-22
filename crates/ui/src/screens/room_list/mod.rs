@@ -34,8 +34,11 @@ use iced::widget::{Row, column, container};
 use iced::{Element, Length, Point, Subscription, Task};
 
 use crate::app;
-use crate::extensions::{ExtCtx, Extensions, MenuItem, RoomListTarget, RoomTarget};
-use crate::screens::extras::streamer;
+use crate::model::extensions::{ExtCtx, Extensions, RoomListTarget, RoomTarget};
+
+/// An item of a menu of this screen.
+pub(crate) type MenuItem = crate::widgets::menu::Item<app::Message>;
+use crate::screens::extras::{self, streamer};
 use crate::t;
 use crate::theme;
 use crate::widgets::checkbox::checkbox;
@@ -847,11 +850,19 @@ impl State {
             },
             |message| app::Message::RoomList(Message::List(message)),
         );
-        let hidden = ctx.extras.hidden_room_filters();
+        let hidden = ctx
+            .get::<extras::State>()
+            .map(extras::State::hidden_room_filters)
+            .unwrap_or_default();
         let target = RoomListTarget {
             query: self.query.clone(),
         };
-        let extra_chips = ext.room_list_sections.views(ctx, &target);
+        let extra_chips = ext
+            .room_list_sections
+            .views(ctx, &target)
+            .into_iter()
+            .map(|chip| chip.map(app::Message::from))
+            .collect();
         let base: Element<'a, app::Message> = column![
             header::view(
                 &self.query,
@@ -957,6 +968,10 @@ fn menu_entries(
             room: room.id.clone(),
         },
     );
+    let extra: Vec<MenuItem> = extra
+        .into_iter()
+        .map(|item| item.map(app::Message::from))
+        .collect();
     if !extra.is_empty() {
         entries.push(Item::Separator);
         entries.extend(extra);

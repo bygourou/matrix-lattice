@@ -64,11 +64,7 @@ pub fn version_line() -> String {
     )
 }
 
-/// The issues page of the project, where the Report an issue link goes and the feedback dialog
-/// links too.
-pub(crate) fn issue_url() -> String {
-    format!("{}/issues", brand::APP_URL)
-}
+pub(crate) use crate::model::issue_url;
 
 /// Handles a message: the copy and the update requests are asked of the app. The links and the
 /// Keyboard link are the dialog's own, so they give no intent here.

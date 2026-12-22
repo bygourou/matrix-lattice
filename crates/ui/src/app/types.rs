@@ -290,4 +290,14 @@ pub enum Message {
     Extras(screens::extras::Message),
     /// The OS light/dark setting changed (followed while the theme is `system`).
     SystemTheme(Variant),
+    /// A message of an extension entry that is not a message of the app. Never built by the
+    /// contributors (`extensions/<ws>.rs` wrap app messages): it is logged and dropped.
+    Ext(ExtMessage),
+}
+
+impl From<ExtMessage> for Message {
+    /// The app message an extension entry wrapped (see `extensions::w10`).
+    fn from(message: ExtMessage) -> Self {
+        message.downcast::<Message>().unwrap_or_else(Message::Ext)
+    }
 }

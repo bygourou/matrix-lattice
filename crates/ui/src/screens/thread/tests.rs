@@ -1,5 +1,5 @@
 use super::*;
-use crate::screens::{call, extras};
+use crate::screens::extras;
 use core_api::timeline::{FileInfo, MessageContent, MessageKind, TimelineContent, TimelineItemId};
 use core_api::{Area, ErrorKind, MxcUri, UserId};
 
@@ -781,11 +781,7 @@ fn reply_and_edit_actions_queue_thread_intents_with_the_key() {
 fn bar_in_thread_view(state: &State, popup: bool) -> bool {
     let ext = Extensions::default();
     let extras = extras::State::default();
-    let call = call::State;
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     let mut sim = iced_test::simulator(state.view(&ext, &ctx, Column::new().into(), popup));
     assert!(sim.find("Hello").is_ok(), "the reply is in the view");
     // The React buttons of the bar are the quick reactions' glyphs.

@@ -199,10 +199,12 @@ impl State {
         composer_popup: bool,
     ) -> Element<'a, app::Message> {
         let tokens = theme::active();
-        let extras = ctx.extras;
-        let call = ctx.call;
+        let ctx = *ctx;
         // A popup over the timeline: the composer's, or the GIF picker of this room's composer.
-        let popup_open = composer_popup || extras.gif_picker_open_for(&room.id, None);
+        let popup_open = composer_popup
+            || ctx
+                .get::<extras::State>()
+                .is_some_and(|extras| extras.gif_picker_open_for(&room.id, None));
         let tile_state = &self.tiles;
         let tile_actions = &self.actions;
         let highlighted = self.highlighted.as_ref();
@@ -219,7 +221,6 @@ impl State {
             ) {
                 return iced::widget::space().into();
             }
-            let ctx = ExtCtx { extras, call };
             let tile = tile_state.view(item, &room.id, ext, &ctx);
             let tile = if is_highlighted(item, highlighted) {
                 highlight(tile, surface)

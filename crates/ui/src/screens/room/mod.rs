@@ -40,9 +40,9 @@ use iced::{Element, Length, Subscription, Task, event, window};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
-use crate::extensions::{ExtCtx, Extensions};
-use crate::screens::extras::streamer;
-use crate::screens::message_dialogs::MessageRef;
+use crate::message_ref::MessageRef;
+use crate::model::extensions::{ExtCtx, Extensions};
+use crate::screens::extras::{self, streamer};
 use crate::t;
 use crate::theme;
 use crate::widgets::button;

@@ -10,7 +10,6 @@ use iced::widget::{column, container, stack, text};
 use iced::{Element, Length, Point};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
-use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::room::actions::Message as ActionMessage;
 use ui::screens::room::actions::{State, Target};
@@ -58,9 +57,8 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     }
     Box::new(ActionsPage {
         state,
-        extensions: Extensions::new(),
+        extensions: ui::extensions::new(),
         extras: extras::State::default(),
-        call: call::State,
         room: scene.room,
         tiles: scene.tiles,
         bars: fixture == "bar",
@@ -74,7 +72,6 @@ struct ActionsPage {
     state: State,
     extensions: Extensions,
     extras: extras::State,
-    call: call::State,
     room: RoomId,
     tiles: Vec<Tile>,
     /// Whether the hover bars are drawn above every tile (the `bar` fixture).
@@ -92,10 +89,7 @@ enum Msg {
 
 impl PageView for ActionsPage {
     fn view(&self) -> Element<'_, PageMsg> {
-        let ctx = ExtCtx {
-            extras: &self.extras,
-            call: &self.call,
-        };
+        let ctx = ExtCtx::new(&self.extras);
         let spacing = theme::active().space.x3;
         let rows: Vec<Element<'_, app::Message>> = self
             .tiles

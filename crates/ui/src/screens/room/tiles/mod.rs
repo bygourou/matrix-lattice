@@ -54,9 +54,9 @@ use iced::{Background, Border, ContentFit, Element, Length, Subscription, Task};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
-use crate::extensions::{ExtCtx, Extensions, TileTarget};
+use crate::message_ref::MessageRef;
+use crate::model::extensions::{ExtCtx, Extensions, TileTarget};
 use crate::screens::extras::streamer;
-use crate::screens::message_dialogs::MessageRef;
 use crate::screens::room;
 use crate::screens::room::jump;
 use crate::t;
@@ -883,7 +883,7 @@ fn with_overlays<'a>(
     };
     let mut column = Column::new().push(main);
     for overlay in ext.tile_overlays.views(ctx, &target) {
-        column = column.push(overlay);
+        column = column.push(overlay.map(app::Message::from));
     }
     column.into()
 }

@@ -1,21 +1,17 @@
 use super::*;
-use crate::extensions::Extensions;
-use crate::screens::{call, extras};
+use crate::screens::extras;
+use crate::widgets::menu::Item;
 use core_api::extras::{RoomListSection, TimedMute};
 use core_api::rooms::RoomListQuery;
 use core_api::{Area, Command, Event, EventId, ExtrasCmd, ExtrasEvt, RoomId, UserId};
 
 #[test]
 fn settings_tab_registered_for_user_scope_only() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     assert!(extensions.settings_tabs.keys().contains(&"w10.features"));
 
     let extras: extras::State = Default::default();
-    let call: call::State = Default::default();
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     let user = SettingsTarget {
         scope: SettingsScope::User,
     };
@@ -30,29 +26,22 @@ fn settings_tab_registered_for_user_scope_only() {
 
 #[test]
 fn room_menu_offers_hide_only_when_enabled() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     assert!(extensions.room_menu.keys().contains(&"w10.hide-room"));
     let target = RoomTarget {
         room: RoomId::from("!room:example.org"),
     };
 
     let mut extras: extras::State = Default::default();
-    let call: call::State = Default::default();
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.room_menu.menu_items(&ctx, &target).is_empty());
 
     extras.on_event(&Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: vec![FeatureId::HideRoom],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
-    let items = extensions.room_menu.menu_items(&ctx, &target);
+    let ctx = ExtCtx::new(&extras);
+    let items = app_items(extensions.room_menu.menu_items(&ctx, &target));
     assert_eq!(items.len(), 1);
     match &items[0] {
         Item::Action {
@@ -75,10 +64,7 @@ fn room_menu_offers_hide_only_when_enabled() {
             name: "Room".to_owned(),
         }],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.room_menu.menu_items(&ctx, &target).is_empty());
 }
 
@@ -94,28 +80,21 @@ fn pinned(room: &str) -> core_api::extras::PinnedRoom {
 
 #[test]
 fn room_menu_offers_pin_then_unpin_only_when_enabled() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     assert!(extensions.room_menu.keys().contains(&"w10.pin-room"));
     let target = RoomTarget {
         room: RoomId::from("!room:example.org"),
     };
-    let call: call::State = Default::default();
     let mut extras: extras::State = Default::default();
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.room_menu.menu_items(&ctx, &target).is_empty());
 
     extras.on_event(&Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: vec![FeatureId::PinRooms],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
-    let items = extensions.room_menu.menu_items(&ctx, &target);
+    let ctx = ExtCtx::new(&extras);
+    let items = app_items(extensions.room_menu.menu_items(&ctx, &target));
     match items.as_slice() {
         [
             Item::Action {
@@ -135,11 +114,8 @@ fn room_menu_offers_pin_then_unpin_only_when_enabled() {
         request: None,
         rooms: vec![pinned("!room:example.org")],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
-    let items = extensions.room_menu.menu_items(&ctx, &target);
+    let ctx = ExtCtx::new(&extras);
+    let items = app_items(extensions.room_menu.menu_items(&ctx, &target));
     match items.as_slice() {
         [
             Item::Action {
@@ -157,46 +133,33 @@ fn room_menu_offers_pin_then_unpin_only_when_enabled() {
 
 #[test]
 fn space_bar_slot_registered_and_shows_pinned_rooms_only_when_enabled() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     assert!(extensions.space_bar.keys().contains(&"w10.pinned-rooms"));
-    let call: call::State = Default::default();
     let mut extras: extras::State = Default::default();
     let target = SpaceBarTarget;
 
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.space_bar.views(&ctx, &target).is_empty());
 
     extras.on_event(&Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: vec![FeatureId::PinRooms],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.space_bar.views(&ctx, &target).is_empty());
 
     extras.on_event(&Event::Extras(ExtrasEvt::PinnedRooms {
         request: None,
         rooms: vec![pinned("!a:example.org"), pinned("!b:example.org")],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert_eq!(extensions.space_bar.views(&ctx, &target).len(), 1);
 
     extras.on_event(&Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: Vec::new(),
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.space_bar.views(&ctx, &target).is_empty());
 }
 
@@ -217,29 +180,22 @@ fn saved(room: &str, event: &str) -> core_api::extras::SavedMessage {
 
 #[test]
 fn message_menu_offers_save_then_remove_only_when_enabled() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     assert!(extensions.message_menu.keys().contains(&"w10.save-message"));
     let target = MessageTarget {
         room: RoomId::from("!room:example.org"),
         event: EventId::from("$event"),
     };
-    let call: call::State = Default::default();
     let mut extras: extras::State = Default::default();
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.message_menu.menu_items(&ctx, &target).is_empty());
 
     extras.on_event(&Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: vec![FeatureId::SaveMessage],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
-    let items = extensions.message_menu.menu_items(&ctx, &target);
+    let ctx = ExtCtx::new(&extras);
+    let items = app_items(extensions.message_menu.menu_items(&ctx, &target));
     match items.as_slice() {
         [
             Item::Action {
@@ -260,11 +216,8 @@ fn message_menu_offers_save_then_remove_only_when_enabled() {
         request: None,
         messages: vec![saved("!room:example.org", "$event")],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
-    let items = extensions.message_menu.menu_items(&ctx, &target);
+    let ctx = ExtCtx::new(&extras);
+    let items = app_items(extensions.message_menu.menu_items(&ctx, &target));
     match items.as_slice() {
         [
             Item::Action {
@@ -284,36 +237,26 @@ fn message_menu_offers_save_then_remove_only_when_enabled() {
 
 #[test]
 fn saved_messages_button_shown_only_when_the_feature_is_on() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     assert!(extensions.space_bar.keys().contains(&"w10.saved-messages"));
-    let call: call::State = Default::default();
     let mut extras: extras::State = Default::default();
     let target = SpaceBarTarget;
 
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.space_bar.views(&ctx, &target).is_empty());
 
     extras.on_event(&Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: vec![FeatureId::SaveMessage],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert_eq!(extensions.space_bar.views(&ctx, &target).len(), 1);
 
     extras.on_event(&Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: Vec::new(),
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.space_bar.views(&ctx, &target).is_empty());
 }
 
@@ -331,64 +274,46 @@ fn subscription(id: u64, word: &str, new: u32) -> core_api::extras::Subscription
 
 #[test]
 fn subscribe_entry_offered_only_when_the_feature_is_on() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     assert!(extensions.room_menu.keys().contains(&"w10.subscribe"));
     let target = RoomTarget {
         room: RoomId::from("!room:example.org"),
     };
-    let call: call::State = Default::default();
     let mut extras: extras::State = Default::default();
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.room_menu.menu_items(&ctx, &target).is_empty());
 
     extras.on_event(&Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: vec![FeatureId::MessageSubscriptions],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert_eq!(extensions.room_menu.menu_items(&ctx, &target).len(), 1);
 }
 
 #[test]
 fn mute_entries_offered_only_when_the_feature_is_on() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     assert!(extensions.room_menu.keys().contains(&"w10.mute"));
     let target = RoomTarget {
         room: RoomId::from("!room:example.org"),
     };
-    let call: call::State = Default::default();
     let extras: extras::State = Default::default();
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.room_menu.menu_items(&ctx, &target).is_empty());
 
     let extras = features_on(&[FeatureId::TimedMute]);
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert_eq!(extensions.room_menu.menu_items(&ctx, &target).len(), 4);
 }
 
 #[test]
 fn unmute_offered_only_while_the_room_is_timed_muted() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     let room = RoomId::from("!room:example.org");
     let target = RoomTarget { room: room.clone() };
-    let call: call::State = Default::default();
     let mut extras = features_on(&[FeatureId::TimedMute]);
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert_eq!(extensions.room_menu.menu_items(&ctx, &target).len(), 4);
 
     extras.on_event(&Event::Extras(ExtrasEvt::TimedMutes {
@@ -398,11 +323,8 @@ fn unmute_offered_only_while_the_room_is_timed_muted() {
             until_ms: Some(1),
         }],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
-    let items = extensions.room_menu.menu_items(&ctx, &target);
+    let ctx = ExtCtx::new(&extras);
+    let items = app_items(extensions.room_menu.menu_items(&ctx, &target));
     assert_eq!(items.len(), 5);
     assert!(matches!(
         items.last(),
@@ -412,16 +334,12 @@ fn unmute_offered_only_while_the_room_is_timed_muted() {
 
 #[test]
 fn mute_entries_send_their_duration_for_the_room() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     let room = RoomId::from("!room:example.org");
     let target = RoomTarget { room: room.clone() };
-    let call: call::State = Default::default();
     let extras = features_on(&[FeatureId::TimedMute]);
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
-    let items = extensions.room_menu.menu_items(&ctx, &target);
+    let ctx = ExtCtx::new(&extras);
+    let items = app_items(extensions.room_menu.menu_items(&ctx, &target));
     let expected = [
         MuteDuration::OneHour,
         MuteDuration::EightHours,
@@ -442,9 +360,8 @@ fn mute_entries_send_their_duration_for_the_room() {
 
 #[test]
 fn subscription_buttons_shown_only_when_feature_on_and_one_exists() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     assert!(extensions.space_bar.keys().contains(&"w10.subscriptions"));
-    let call: call::State = Default::default();
     let mut extras: extras::State = Default::default();
     let target = SpaceBarTarget;
 
@@ -452,38 +369,28 @@ fn subscription_buttons_shown_only_when_feature_on_and_one_exists() {
         request: None,
         subscriptions: vec![subscription(1, "rust", 2)],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.space_bar.views(&ctx, &target).is_empty());
 
     extras.on_event(&Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: vec![FeatureId::MessageSubscriptions],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert_eq!(extensions.space_bar.views(&ctx, &target).len(), 1);
 
     extras.on_event(&Event::Extras(ExtrasEvt::Subscriptions {
         request: None,
         subscriptions: Vec::new(),
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.space_bar.views(&ctx, &target).is_empty());
 }
 
 #[test]
 fn gif_button_shown_only_when_the_feature_is_on() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     assert!(extensions.composer_buttons.keys().contains(&"w10.gif"));
-    let call: call::State = Default::default();
     let mut extras: extras::State = Default::default();
     let target = ComposerTarget {
         room: RoomId::from("!room:example.org"),
@@ -491,20 +398,14 @@ fn gif_button_shown_only_when_the_feature_is_on() {
         text: String::new(),
     };
 
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.composer_buttons.views(&ctx, &target).is_empty());
 
     extras.on_event(&Event::Extras(ExtrasEvt::Features {
         request: None,
         enabled: vec![FeatureId::GifPicker],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert_eq!(extensions.composer_buttons.views(&ctx, &target).len(), 1);
 }
 
@@ -516,7 +417,7 @@ fn gif_button_message_carries_the_composer_room_and_thread() {
         thread: Some(thread.clone()),
         text: String::new(),
     };
-    match open_gif_picker_message(&target) {
+    match crate::app::Message::from(open_gif_picker_message(&target)) {
         crate::app::Message::Extras(Message::OpenGifPicker(room, opened_thread)) => {
             assert_eq!(room, RoomId::from("!room:example.org"));
             assert_eq!(opened_thread, Some(thread));
@@ -527,8 +428,7 @@ fn gif_button_message_carries_the_composer_room_and_thread() {
 
 #[test]
 fn gif_button_toggles_the_popover_of_its_composer() {
-    let extensions = Extensions::new();
-    let call: call::State = Default::default();
+    let extensions = crate::extensions::new();
     let mut extras: extras::State = Default::default();
     extras.on_event(&Event::Extras(ExtrasEvt::Features {
         request: None,
@@ -542,7 +442,7 @@ fn gif_button_toggles_the_popover_of_its_composer() {
     };
     assert!(!extras.gif_picker_open_for(&room, None));
     assert!(matches!(
-        gif_button_message(&target, false),
+        crate::app::Message::from(gif_button_message(&target, false)),
         crate::app::Message::Extras(Message::OpenGifPicker(opened, None)) if opened == room
     ));
 
@@ -550,20 +450,16 @@ fn gif_button_toggles_the_popover_of_its_composer() {
     assert!(extras.gif_picker_open_for(&room, None));
     assert!(!extras.gif_picker_open_for(&RoomId::from("!other:example.org"), None));
     assert!(matches!(
-        gif_button_message(&target, true),
+        crate::app::Message::from(gif_button_message(&target, true)),
         crate::app::Message::Extras(Message::CloseGifPicker)
     ));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert_eq!(extensions.composer_buttons.views(&ctx, &target).len(), 1);
 }
 
 #[test]
 fn gif_button_is_offered_in_a_thread() {
-    let extensions = Extensions::new();
-    let call: call::State = Default::default();
+    let extensions = crate::extensions::new();
     let mut extras: extras::State = Default::default();
     extras.on_event(&Event::Extras(ExtrasEvt::Features {
         request: None,
@@ -576,13 +472,10 @@ fn gif_button_is_offered_in_a_thread() {
         thread: Some(root.clone()),
         text: String::new(),
     };
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert_eq!(extensions.composer_buttons.views(&ctx, &target).len(), 1);
     assert!(matches!(
-        gif_button_message(&target, false),
+        crate::app::Message::from(gif_button_message(&target, false)),
         crate::app::Message::Extras(Message::OpenGifPicker(opened, Some(opened_thread)))
             if opened == room && opened_thread == root
     ));
@@ -593,18 +486,14 @@ fn gif_button_is_offered_in_a_thread() {
 
 #[test]
 fn latest_chip_is_shown_only_when_the_feature_is_on_and_latest_not_hidden() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     assert!(extensions.room_list_sections.keys().contains(&"w10.latest"));
-    let call: call::State = Default::default();
     let mut extras: extras::State = Default::default();
     let target = RoomListTarget {
         query: RoomListQuery::default(),
     };
 
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(
         extensions
             .room_list_sections
@@ -616,20 +505,14 @@ fn latest_chip_is_shown_only_when_the_feature_is_on_and_latest_not_hidden() {
         request: None,
         enabled: vec![FeatureId::RoomListSections],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert_eq!(extensions.room_list_sections.views(&ctx, &target).len(), 1);
 
     extras.on_event(&Event::Extras(ExtrasEvt::RoomListSections {
         request: None,
         hidden: vec![RoomListSection::Latest],
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(
         extensions
             .room_list_sections
@@ -656,31 +539,23 @@ fn status_on() -> extras::State {
 
 #[test]
 fn status_menu_registered_and_empty_while_feature_off() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     assert!(extensions.user_menu.keys().contains(&"w10.status"));
-    let call: call::State = Default::default();
     let extras: extras::State = Default::default();
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.user_menu.menu_items(&ctx, &user()).is_empty());
 }
 
 #[test]
 fn status_menu_lists_five_modes_with_current_marked() {
-    let extensions = Extensions::new();
-    let call: call::State = Default::default();
+    let extensions = crate::extensions::new();
     let mut extras = status_on();
     extras.on_event(&Event::Extras(ExtrasEvt::StatusMode {
         request: None,
         mode: StatusMode::Away,
     }));
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
-    let items = extensions.user_menu.menu_items(&ctx, &user());
+    let ctx = ExtCtx::new(&extras);
+    let items = app_items(extensions.user_menu.menu_items(&ctx, &user()));
     let labels: Vec<&str> = items
         .iter()
         .map(|item| match item {
@@ -715,8 +590,7 @@ fn status_menu_lists_five_modes_with_current_marked() {
 
 #[test]
 fn status_menu_adds_failure_line_after_a_failed_change() {
-    let extensions = Extensions::new();
-    let call: call::State = Default::default();
+    let extensions = crate::extensions::new();
     let mut extras = status_on();
     let _ = extras.update(Message::SetStatusMode(StatusMode::Busy));
     let request = match extras.take_outbox().as_slice() {
@@ -728,11 +602,8 @@ fn status_menu_adds_failure_line_after_a_failed_change() {
         request: Some(request),
         kind: core_api::ErrorKind::Network,
     });
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
-    let items = extensions.user_menu.menu_items(&ctx, &user());
+    let ctx = ExtCtx::new(&extras);
+    let items = app_items(extensions.user_menu.menu_items(&ctx, &user()));
     // Five modes, then the failure line, then the Ghost and Streamer mode switches.
     assert_eq!(items.len(), 8);
     assert!(matches!(items.get(5), Some(Item::Header(_))));
@@ -751,20 +622,15 @@ fn features_on(enabled: &[FeatureId]) -> extras::State {
 
 #[test]
 fn ghost_menu_registered_and_hidden_until_features_are_read() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     assert!(extensions.user_menu.keys().contains(&"w10.ghost"));
-    let call: call::State = Default::default();
     let extras: extras::State = Default::default();
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(extensions.user_menu.menu_items(&ctx, &user()).is_empty());
 }
 
 #[test]
 fn ghost_menu_label_flips_with_the_flag_and_dispatches_the_toggle() {
-    let call: call::State = Default::default();
     for (enabled, label, next) in [
         (false, "Ghost mode: off — click to turn on", true),
         (true, "Ghost mode: on — click to turn off", false),
@@ -774,11 +640,8 @@ fn ghost_menu_label_flips_with_the_flag_and_dispatches_the_toggle() {
         } else {
             &[]
         });
-        let ctx = ExtCtx {
-            extras: &extras,
-            call: &call,
-        };
-        let items = GhostMenu.menu_items(&ctx, &user());
+        let ctx = ExtCtx::new(&extras);
+        let items = app_items(GhostMenu.menu_items(&ctx, &user()));
         match items.as_slice() {
             [
                 Item::Action {
@@ -797,20 +660,15 @@ fn ghost_menu_label_flips_with_the_flag_and_dispatches_the_toggle() {
 
 #[test]
 fn streamer_menu_registered_and_hidden_until_features_are_read() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     assert!(extensions.user_menu.keys().contains(&"w10.streamer"));
-    let call: call::State = Default::default();
     let extras: extras::State = Default::default();
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     assert!(StreamerMenu.menu_items(&ctx, &user()).is_empty());
 }
 
 #[test]
 fn streamer_menu_label_flips_with_the_flag_and_dispatches_the_toggle() {
-    let call: call::State = Default::default();
     for (enabled, label, next) in [
         (false, "Streamer mode: off — click to turn on", true),
         (true, "Streamer mode: on — click to turn off", false),
@@ -820,11 +678,8 @@ fn streamer_menu_label_flips_with_the_flag_and_dispatches_the_toggle() {
         } else {
             &[]
         });
-        let ctx = ExtCtx {
-            extras: &extras,
-            call: &call,
-        };
-        let items = StreamerMenu.menu_items(&ctx, &user());
+        let ctx = ExtCtx::new(&extras);
+        let items = app_items(StreamerMenu.menu_items(&ctx, &user()));
         match items.as_slice() {
             [
                 Item::Action {
@@ -843,15 +698,11 @@ fn streamer_menu_label_flips_with_the_flag_and_dispatches_the_toggle() {
 
 #[test]
 fn status_dot_shown_for_forced_modes_only_while_feature_on() {
-    let extensions = Extensions::new();
+    let extensions = crate::extensions::new();
     assert!(extensions.user_avatar.keys().contains(&"w10.status-dot"));
-    let call: call::State = Default::default();
     let target = user();
     let dots = |extras: &extras::State| {
-        let ctx = ExtCtx {
-            extras,
-            call: &call,
-        };
+        let ctx = ExtCtx::new(extras);
         extensions.user_avatar.views(&ctx, &target).len()
     };
 
@@ -933,18 +784,17 @@ fn tile(room: &str, event: &str, redacted: bool) -> TileTarget {
 
 /// How many overlays the registry shows for `target`.
 fn overlay_count(extras: &extras::State, target: &TileTarget) -> usize {
-    let call: call::State = Default::default();
-    let ctx = ExtCtx {
-        extras,
-        call: &call,
-    };
-    Extensions::new().tile_overlays.views(&ctx, target).len()
+    let ctx = ExtCtx::new(extras);
+    crate::extensions::new()
+        .tile_overlays
+        .views(&ctx, target)
+        .len()
 }
 
 #[test]
 fn deleted_overlay_registered() {
     assert!(
-        Extensions::new()
+        crate::extensions::new()
             .tile_overlays
             .keys()
             .contains(&"w10.deleted-message")
@@ -975,4 +825,12 @@ fn deleted_overlay_hidden_while_the_feature_is_off() {
     let room = "!room:example.org";
     let extras = extras_with(&[], Some(kept(room, "$gone")));
     assert_eq!(overlay_count(&extras, &tile(room, "$gone", true)), 0);
+}
+
+/// The items of an extension menu, with their messages read back as app messages.
+fn app_items(items: Vec<MenuItem>) -> Vec<Item<crate::app::Message>> {
+    items
+        .into_iter()
+        .map(|item| item.map(crate::app::Message::from))
+        .collect()
 }

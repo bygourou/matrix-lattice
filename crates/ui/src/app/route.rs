@@ -192,6 +192,10 @@ impl App {
                 }
                 self.core_stopped(key)
             }
+            Message::Ext(message) => {
+                tracing::warn!(?message, "extension message of an unknown type dropped");
+                Task::none()
+            }
             Message::SystemTheme(variant) => {
                 self.system_variant = variant;
                 // Only a theme that follows the system changes the look.

@@ -12,13 +12,16 @@ fn unfilled<'a, M: 'a>() -> Element<'a, M> {
 impl App {
     /// The shell with its panes, and the open dialog over it.
     pub(super) fn shell_view(&self) -> Element<'_, Message> {
-        let ctx = ExtCtx {
-            extras: &self.extras,
-            call: &self.call,
-        };
+        let ctx = ExtCtx::new(&self.extras);
         // The spaces come first in the space bar, the extension slots after them.
         let mut space_bar_slots = vec![self.spaces.view_bar().map(Message::Spaces)];
-        space_bar_slots.extend(self.extensions.space_bar.views(&ctx, &SpaceBarTarget));
+        space_bar_slots.extend(
+            self.extensions
+                .space_bar
+                .views(&ctx, &SpaceBarTarget)
+                .into_iter()
+                .map(|slot| slot.map(Message::from)),
+        );
         // The space home (or the create form) takes the room pane while a spaces page is open.
         let room = if self.search.is_open() {
             self.search.view().map(Message::Search)
@@ -42,8 +45,18 @@ impl App {
                     user.as_str(),
                     self.own_name(),
                     self.own_avatar(),
-                    self.extensions.user_menu.menu_items(&ctx, &target),
-                    self.extensions.user_avatar.views(&ctx, &target),
+                    self.extensions
+                        .user_menu
+                        .menu_items(&ctx, &target)
+                        .into_iter()
+                        .map(|item| item.map(Message::from))
+                        .collect(),
+                    self.extensions
+                        .user_avatar
+                        .views(&ctx, &target)
+                        .into_iter()
+                        .map(|badge| badge.map(Message::from))
+                        .collect(),
                 )
             }
             None => ("", None, None, Vec::new(), Vec::new()),
@@ -305,10 +318,7 @@ impl App {
 
     /// The open thread, with the composer of its replies. Empty while no thread is open.
     pub(super) fn thread_view(&self) -> Element<'_, Message> {
-        let ctx = ExtCtx {
-            extras: &self.extras,
-            call: &self.call,
-        };
+        let ctx = ExtCtx::new(&self.extras);
         let composer = self
             .thread_composer
             .view(&self.extensions, &ctx)
@@ -332,17 +342,11 @@ impl App {
             Screen::Shell => self.shell_view(),
             Screen::RoomList => self.room_list.view(
                 &self.extensions,
-                &ExtCtx {
-                    extras: &self.extras,
-                    call: &self.call,
-                },
+                &ExtCtx::new(&self.extras),
                 self.room_list_title(),
             ),
             Screen::Room => {
-                let ctx = ExtCtx {
-                    extras: &self.extras,
-                    call: &self.call,
-                };
+                let ctx = ExtCtx::new(&self.extras);
                 self.room.view(
                     &self.extensions,
                     &ctx,
@@ -351,13 +355,9 @@ impl App {
                     self.open_call_view(),
                 )
             }
-            Screen::Composer => self.composer.view(
-                &self.extensions,
-                &ExtCtx {
-                    extras: &self.extras,
-                    call: &self.call,
-                },
-            ),
+            Screen::Composer => self
+                .composer
+                .view(&self.extensions, &ExtCtx::new(&self.extras)),
             Screen::Verification => self.verification.view().map(Message::Verification),
             Screen::RightPanel => self
                 .right_panel
@@ -367,17 +367,11 @@ impl App {
             Screen::Spaces => self.spaces.view().map(Message::Spaces),
             Screen::Dialogs => self.dialogs.view().map(Message::Dialogs),
             Screen::RoomSettings => {
-                let ctx = ExtCtx {
-                    extras: &self.extras,
-                    call: &self.call,
-                };
+                let ctx = ExtCtx::new(&self.extras);
                 self.room_settings.view(&self.extensions, &ctx)
             }
             Screen::UserSettings => {
-                let ctx = ExtCtx {
-                    extras: &self.extras,
-                    call: &self.call,
-                };
+                let ctx = ExtCtx::new(&self.extras);
                 self.user_settings.view(&self.extensions, &ctx)
             }
             Screen::Search => self.search.view().map(Message::Search),

@@ -15,7 +15,6 @@ use iced::Element;
 use iced::widget::{column, row};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions, UserMenuTarget};
-use ui::screens::call;
 use ui::screens::extras::{Message, SettingsPage, State};
 use ui::widgets::{button, menu};
 
@@ -42,8 +41,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
 fn new_page(fixture: &str) -> StatusPage {
     let mut page = StatusPage {
         state: State::default(),
-        extensions: Extensions::new(),
-        call: call::State,
+        extensions: ui::extensions::new(),
         features: fixtures::status_control_on(),
         stored: StatusMode::Automatic,
         refuse_changes: false,
@@ -68,8 +66,6 @@ fn new_page(fixture: &str) -> StatusPage {
 struct StatusPage {
     state: State,
     extensions: Extensions,
-    /// The call state the extension context reads; the status control does not use it.
-    call: call::State,
     /// The enabled features the fake core stores for the account.
     features: BTreeSet<FeatureId>,
     /// The forced presence mode the fake core stores for the account.
@@ -151,15 +147,24 @@ impl PageView for StatusPage {
     /// The presence dot of the own avatar above the user menu, open: the status choices, the
     /// current one ticked, and the failure line after a refused change.
     fn view(&self) -> Element<'_, PageMsg> {
-        let ctx = ExtCtx {
-            extras: &self.state,
-            call: &self.call,
-        };
+        let ctx = ExtCtx::new(&self.state);
         let target = UserMenuTarget {
             user: UserId::from("@me:example.org"),
         };
-        let dots: Vec<Element<'_, app::Message>> = self.extensions.user_avatar.views(&ctx, &target);
-        let items = self.extensions.user_menu.menu_items(&ctx, &target);
+        let dots: Vec<Element<'_, app::Message>> = self
+            .extensions
+            .user_avatar
+            .views(&ctx, &target)
+            .into_iter()
+            .map(|dot| dot.map(app::Message::from))
+            .collect();
+        let items: Vec<_> = self
+            .extensions
+            .user_menu
+            .menu_items(&ctx, &target)
+            .into_iter()
+            .map(|item| item.map(app::Message::from))
+            .collect();
         let trigger = button::secondary("Me", None);
         let menu: Element<'_, app::Message> =
             menu::menu_button(trigger, menu::Menu::new(items), true, true, toggle_message);

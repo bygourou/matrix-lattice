@@ -14,7 +14,6 @@ use ui::app;
 use ui::display_prefs::{DisplayPrefs, MessageLayout};
 use ui::extensions::{ExtCtx, Extensions};
 use ui::host::MapTiles;
-use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::room;
 use ui::screens::room::tiles;
@@ -175,7 +174,7 @@ fn prefs_of(fixture: &str) -> DisplayPrefs {
 }
 
 fn build(fixture: &str) -> Box<dyn PageView> {
-    Box::new(tiles_page(fixture, Extensions::new()))
+    Box::new(tiles_page(fixture, ui::extensions::new()))
 }
 
 /// The page of `fixture`, with the tile state of its rows and the extensions `ext`.
@@ -254,7 +253,6 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
         state,
         ext,
         extras: extras::State::default(),
-        call: call::State,
         log: Vec::new(),
         streamer: fixture.ends_with("_streamer"),
     }
@@ -352,7 +350,6 @@ struct TilesPage {
     state: tiles::State,
     ext: Extensions,
     extras: extras::State,
-    call: call::State,
     /// Messages received since the last [`PageView::take_log`].
     log: Vec<String>,
     /// Whether the streamer mode is on for this page (the `_streamer` fixtures).
@@ -363,10 +360,7 @@ impl PageView for TilesPage {
     fn view(&self) -> Element<'_, PageMsg> {
         // The harness holds its render lock around the view: the flag is set for this render.
         set_streamer_mode(self.streamer);
-        let ctx = ExtCtx {
-            extras: &self.extras,
-            call: &self.call,
-        };
+        let ctx = ExtCtx::new(&self.extras);
         let rows: Vec<Element<'_, app::Message>> = self
             .items
             .iter()
@@ -421,7 +415,7 @@ mod tests {
             &'a self,
             _ctx: &ExtCtx<'a>,
             _target: &TileTarget,
-        ) -> Option<Element<'a, app::Message>> {
+        ) -> Option<Element<'a, ui::model::ExtMessage>> {
             Some(text("OVERLAY").into())
         }
     }

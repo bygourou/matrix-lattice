@@ -294,7 +294,21 @@ impl State {
 
     /// Opens the popover of an external source at `anchor`, the rectangle of the decorated text,
     /// with its `items`. The spelling popover closes. Nothing opens without items.
-    pub fn open_external_popover(&mut self, anchor: Rectangle, items: Vec<menu::Item<Message>>) {
+    pub fn open_external_popover(
+        &mut self,
+        anchor: Rectangle,
+        items: Vec<menu::Item<extras::autocorrect::Choice>>,
+    ) {
+        use extras::autocorrect::Choice;
+        let items = items
+            .into_iter()
+            .map(|item| {
+                item.map(|choice| match choice {
+                    Choice::Replace { range, with } => Message::ReplaceRange { range, with },
+                    Choice::Mod(message) => Message::External(message),
+                })
+            })
+            .collect::<Vec<_>>();
         self.spelling_popup = None;
         self.external_popup = (!items.is_empty()).then_some(ExternalPopup { anchor, items });
     }

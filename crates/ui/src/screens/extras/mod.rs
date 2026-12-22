@@ -1029,7 +1029,7 @@ impl State {
         slot: autocorrect::ComposerSlot,
         id: u64,
         text: &str,
-    ) -> Option<Vec<menu::Item<crate::screens::composer::Message>>> {
+    ) -> Option<Vec<menu::Item<autocorrect::Choice>>> {
         if !self.autocorrect_on() {
             return None;
         }

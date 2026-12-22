@@ -7,9 +7,9 @@
 
 use core_api::rooms::{Membership, NotifyMode, RoomSummary};
 
+use super::MenuItem;
 use super::Message;
 use crate::app;
-use crate::extensions::MenuItem;
 use crate::t;
 use crate::widgets::icon::Icon;
 use crate::widgets::menu::{Item, Menu};

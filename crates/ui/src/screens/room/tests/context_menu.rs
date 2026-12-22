@@ -1,7 +1,7 @@
 //! The message context menu of a right click, through the room's whole view: the timeline's stack,
 //! its virtual list and the message rows, as the drive's `rclick` reaches them.
 use super::*;
-use crate::screens::{call, extras};
+use crate::screens::extras;
 use iced::{Point, mouse};
 
 /// The events of a pointer move onto `at`, as the drive's `hover` sends them.
@@ -70,11 +70,7 @@ fn right_click_opens_menu(state: &mut State, on_pill: bool) -> bool {
 fn right_click_opens_menu_under(state: &mut State, on_pill: bool, popup: bool) -> bool {
     let ext = Extensions::default();
     let extras = extras::State::default();
-    let call = call::State;
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     settle(state, &ext, &ctx);
     let body = {
         let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), popup, None));
@@ -194,13 +190,9 @@ fn image_message_right_click_menu_has_save_message() {
     let mut state = State::default();
     state.open(joined("!design:lattice.test"));
     let _ = state.on_diff(ListDiff::Reset(vec![image_item("$photo")]));
-    let ext = Extensions::new();
+    let ext = crate::extensions::new();
     let extras = with_save_message();
-    let call = call::State;
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     settle(&mut state, &ext, &ctx);
     let bounds = {
         let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
@@ -282,11 +274,7 @@ fn opening_the_menu_of_a_message_shows_its_entries() {
     }));
     let ext = Extensions::default();
     let extras = extras::State::default();
-    let call = call::State;
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
     assert!(
         sim.find("Reply").is_ok(),
@@ -319,11 +307,7 @@ fn right_click_near_opens_menu(
 ) -> bool {
     let ext = Extensions::default();
     let extras = extras::State::default();
-    let call = call::State;
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     settle(state, &ext, &ctx);
     let at = {
         let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
@@ -480,11 +464,7 @@ fn escape_closes_an_open_message_menu() {
     }));
     let ext = Extensions::default();
     let extras = extras::State::default();
-    let call = call::State;
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     let messages: Vec<app::Message> = {
         let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
         let _ = sim.tap_key(Named::Escape);
@@ -507,11 +487,7 @@ fn right_click_with_the_reaction_picker_open_emits_open_menu() {
     let _ = state.update(Message::Action(actions::Message::ReactMore(target("$one"))));
     let ext = Extensions::default();
     let extras = extras::State::default();
-    let call = call::State;
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     settle(&mut state, &ext, &ctx);
     let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
     assert!(sim.find("Hello").is_ok(), "the row is in the view");

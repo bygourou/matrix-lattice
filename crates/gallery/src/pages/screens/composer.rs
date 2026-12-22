@@ -11,7 +11,6 @@ use iced::{Element, Point, Rectangle, Size};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::host::{SpellChecker, SpellSuggester};
-use ui::screens::call;
 use ui::screens::composer::{Message as ComposerMessage, State};
 use ui::screens::extras;
 use ui::widgets::composer::{Message as EditorMessage, RichAction};
@@ -175,9 +174,8 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     };
     Box::new(ComposerPage {
         state,
-        extensions: Extensions::new(),
+        extensions: ui::extensions::new(),
         extras,
-        call: call::State,
         log: Vec::new(),
         pane_width,
     })
@@ -226,7 +224,6 @@ struct ComposerPage {
     state: State,
     extensions: Extensions,
     extras: extras::State,
-    call: call::State,
     /// Commands and intents queued since the last [`PageView::take_log`].
     log: Vec<String>,
     /// The width of the composer's pane, for the narrow fixtures; full width otherwise.
@@ -242,10 +239,7 @@ enum Msg {
 
 impl PageView for ComposerPage {
     fn view(&self) -> Element<'_, PageMsg> {
-        let ctx = ExtCtx {
-            extras: &self.extras,
-            call: &self.call,
-        };
+        let ctx = ExtCtx::new(&self.extras);
         let view: Element<'_, app::Message> = self.state.view(&self.extensions, &ctx);
         let view: Element<'_, app::Message> = match self.pane_width {
             Some(width) => iced::widget::container(view)

@@ -9,7 +9,6 @@ use core_api::{Area, Command, ErrorKind, Event, EventId, ListDiff, RoomId};
 use iced::Element;
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
-use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::room::home;
 use ui::screens::room::live_share::Banner as LiveShareBanner;
@@ -201,9 +200,8 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     };
     let mut page = RoomPage {
         state,
-        ext: Extensions::new(),
+        ext: ui::extensions::new(),
         extras: extras::State::default(),
-        call: call::State,
         log,
     };
     page.drain();
@@ -242,7 +240,6 @@ struct RoomPage {
     state: State,
     ext: Extensions,
     extras: extras::State,
-    call: call::State,
     /// Commands and intents queued since the last [`PageView::take_log`].
     log: Vec<String>,
 }
@@ -268,10 +265,7 @@ impl RoomPage {
 
 impl PageView for RoomPage {
     fn view(&self) -> Element<'_, PageMsg> {
-        let ctx = ExtCtx {
-            extras: &self.extras,
-            call: &self.call,
-        };
+        let ctx = ExtCtx::new(&self.extras);
         self.state
             .view(
                 &self.ext,

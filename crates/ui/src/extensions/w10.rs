@@ -9,10 +9,12 @@ use iced::widget::{column, container, row, space};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use super::{
-    ComposerTarget, ExtCtx, Extension, MenuItem, MessageTarget, RoomListTarget, RoomTarget,
-    SettingsScope, SettingsTarget, SpaceBarTarget, TileTarget, UserMenuTarget,
+    ComposerTarget, ExtCtx, ExtMessage, Extension, MenuItem, MessageTarget, RoomListTarget,
+    RoomTarget, SettingsScope, SettingsTarget, SpaceBarTarget, TileTarget, UserMenuTarget,
 };
-use crate::screens::extras::{Message, gif_picker, pinned_rooms, settings, status, subscriptions};
+use crate::screens::extras::{
+    self, Message, gif_picker, pinned_rooms, settings, status, subscriptions,
+};
 use crate::screens::room_list;
 use crate::t;
 use crate::theme::{self, Tokens};
@@ -40,6 +42,11 @@ const MENU_MODES: [StatusMode; 5] = [
     StatusMode::Offline,
     StatusMode::Automatic,
 ];
+
+/// Wraps a message of the extras screen as an extension message of the app.
+fn ext(message: Message) -> ExtMessage {
+    ExtMessage::new(crate::app::Message::Extras(message))
+}
 
 /// Registers the W10 entries in the extension registries.
 pub fn register(extensions: &mut super::Extensions) {
@@ -73,11 +80,12 @@ impl Extension<SettingsTarget> for FeaturesTab {
         &'a self,
         ctx: &ExtCtx<'a>,
         target: &SettingsTarget,
-    ) -> Option<Element<'a, crate::app::Message>> {
+    ) -> Option<Element<'a, ExtMessage>> {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return None;
+        };
         match target.scope {
-            SettingsScope::User => {
-                Some(settings::view(ctx.extras).map(crate::app::Message::Extras))
-            }
+            SettingsScope::User => Some(settings::view(extras).map(ext)),
             SettingsScope::Room(_) => None,
         }
     }
@@ -92,15 +100,16 @@ impl Extension<RoomTarget> for HideRoomEntry {
     }
 
     fn menu_items(&self, ctx: &ExtCtx<'_>, target: &RoomTarget) -> Vec<MenuItem> {
-        if !ctx.extras.is_enabled(FeatureId::HideRoom) || ctx.extras.is_room_hidden(&target.room) {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return Vec::new();
+        };
+        if !extras.is_enabled(FeatureId::HideRoom) || extras.is_room_hidden(&target.room) {
             return Vec::new();
         }
         vec![Item::Action {
             label: t!("w10-hide-room"),
             icon: None,
-            on_select: Some(crate::app::Message::Extras(Message::HideRoom(
-                target.room.clone(),
-            ))),
+            on_select: Some(ext(Message::HideRoom(target.room.clone()))),
             destructive: false,
         }]
     }
@@ -115,10 +124,13 @@ impl Extension<RoomTarget> for PinRoomEntry {
     }
 
     fn menu_items(&self, ctx: &ExtCtx<'_>, target: &RoomTarget) -> Vec<MenuItem> {
-        if !ctx.extras.is_enabled(FeatureId::PinRooms) {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return Vec::new();
+        };
+        if !extras.is_enabled(FeatureId::PinRooms) {
             return Vec::new();
         }
-        let (label, message) = if ctx.extras.is_room_pinned(&target.room) {
+        let (label, message) = if extras.is_room_pinned(&target.room) {
             (
                 t!("w10-unpin-room"),
                 Message::UnpinRoom(target.room.clone()),
@@ -129,7 +141,7 @@ impl Extension<RoomTarget> for PinRoomEntry {
         vec![Item::Action {
             label,
             icon: None,
-            on_select: Some(crate::app::Message::Extras(message)),
+            on_select: Some(ext(message)),
             destructive: false,
         }]
     }
@@ -145,15 +157,16 @@ impl Extension<RoomTarget> for SubscribeEntry {
     }
 
     fn menu_items(&self, ctx: &ExtCtx<'_>, target: &RoomTarget) -> Vec<MenuItem> {
-        if !ctx.extras.is_enabled(FeatureId::MessageSubscriptions) {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return Vec::new();
+        };
+        if !extras.is_enabled(FeatureId::MessageSubscriptions) {
             return Vec::new();
         }
         vec![Item::Action {
             label: t!("w10-subs-add-entry"),
             icon: None,
-            on_select: Some(crate::app::Message::Extras(Message::OpenAddSubscription(
-                target.room.clone(),
-            ))),
+            on_select: Some(ext(Message::OpenAddSubscription(target.room.clone()))),
             destructive: false,
         }]
     }
@@ -173,7 +186,10 @@ impl Extension<RoomTarget> for MuteEntry {
     }
 
     fn menu_items(&self, ctx: &ExtCtx<'_>, target: &RoomTarget) -> Vec<MenuItem> {
-        if !ctx.extras.is_enabled(FeatureId::TimedMute) {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return Vec::new();
+        };
+        if !extras.is_enabled(FeatureId::TimedMute) {
             return Vec::new();
         }
         let durations = [
@@ -190,20 +206,15 @@ impl Extension<RoomTarget> for MuteEntry {
             .map(|(label, duration)| Item::Action {
                 label,
                 icon: None,
-                on_select: Some(crate::app::Message::Extras(Message::MuteRoom(
-                    target.room.clone(),
-                    duration,
-                ))),
+                on_select: Some(ext(Message::MuteRoom(target.room.clone(), duration))),
                 destructive: false,
             })
             .collect();
-        if ctx.extras.is_timed_muted(&target.room) {
+        if extras.is_timed_muted(&target.room) {
             items.push(Item::Action {
                 label: t!("w10-unmute-room"),
                 icon: None,
-                on_select: Some(crate::app::Message::Extras(Message::UnmuteRoom(
-                    target.room.clone(),
-                ))),
+                on_select: Some(ext(Message::UnmuteRoom(target.room.clone()))),
                 destructive: false,
             });
         }
@@ -223,8 +234,11 @@ impl Extension<SpaceBarTarget> for PinnedRoomsSlot {
         &'a self,
         ctx: &ExtCtx<'a>,
         _target: &SpaceBarTarget,
-    ) -> Option<Element<'a, crate::app::Message>> {
-        pinned_rooms::view(ctx.extras).map(|element| element.map(crate::app::Message::Extras))
+    ) -> Option<Element<'a, ExtMessage>> {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return None;
+        };
+        pinned_rooms::view(extras).map(|element| element.map(ext))
     }
 }
 
@@ -242,12 +256,15 @@ impl Extension<TileTarget> for DeletedOverlay {
         &'a self,
         ctx: &ExtCtx<'a>,
         target: &TileTarget,
-    ) -> Option<Element<'a, crate::app::Message>> {
-        if !target.redacted || !ctx.extras.is_enabled(FeatureId::MessageLogger) {
+    ) -> Option<Element<'a, ExtMessage>> {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return None;
+        };
+        if !target.redacted || !extras.is_enabled(FeatureId::MessageLogger) {
             return None;
         }
-        let message = ctx.extras.deleted_message(&target.room, &target.event)?;
-        Some(deleted_overlay(message).map(crate::app::Message::Extras))
+        let message = extras.deleted_message(&target.room, &target.event)?;
+        Some(deleted_overlay(message).map(ext))
     }
 }
 
@@ -298,10 +315,13 @@ impl Extension<MessageTarget> for SaveMessageEntry {
     }
 
     fn menu_items(&self, ctx: &ExtCtx<'_>, target: &MessageTarget) -> Vec<MenuItem> {
-        if !ctx.extras.is_enabled(FeatureId::SaveMessage) {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return Vec::new();
+        };
+        if !extras.is_enabled(FeatureId::SaveMessage) {
             return Vec::new();
         }
-        let (label, message) = if ctx.extras.is_message_saved(&target.room, &target.event) {
+        let (label, message) = if extras.is_message_saved(&target.room, &target.event) {
             (
                 t!("w10-unsave-message"),
                 Message::RemoveSavedMessage(target.room.clone(), target.event.clone()),
@@ -315,7 +335,7 @@ impl Extension<MessageTarget> for SaveMessageEntry {
         vec![Item::Action {
             label,
             icon: None,
-            on_select: Some(crate::app::Message::Extras(message)),
+            on_select: Some(ext(message)),
             destructive: false,
         }]
     }
@@ -334,8 +354,11 @@ impl Extension<SpaceBarTarget> for SavedMessagesButton {
         &'a self,
         ctx: &ExtCtx<'a>,
         _target: &SpaceBarTarget,
-    ) -> Option<Element<'a, crate::app::Message>> {
-        if !ctx.extras.is_enabled(FeatureId::SaveMessage) {
+    ) -> Option<Element<'a, ExtMessage>> {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return None;
+        };
+        if !extras.is_enabled(FeatureId::SaveMessage) {
             return None;
         }
         let button: Element<'a, Message> = icon::icon_button_labelled_at(
@@ -349,7 +372,7 @@ impl Extension<SpaceBarTarget> for SavedMessagesButton {
             .width(Length::Fill)
             .align_x(Horizontal::Center)
             .into();
-        Some(centred.map(crate::app::Message::Extras))
+        Some(centred.map(ext))
     }
 }
 
@@ -366,8 +389,11 @@ impl Extension<SpaceBarTarget> for SubscriptionButtons {
         &'a self,
         ctx: &ExtCtx<'a>,
         _target: &SpaceBarTarget,
-    ) -> Option<Element<'a, crate::app::Message>> {
-        subscriptions::space_bar(ctx.extras).map(|element| element.map(crate::app::Message::Extras))
+    ) -> Option<Element<'a, ExtMessage>> {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return None;
+        };
+        subscriptions::space_bar(extras).map(|element| element.map(ext))
     }
 }
 
@@ -385,13 +411,14 @@ impl Extension<ComposerTarget> for GifButton {
         &'a self,
         ctx: &ExtCtx<'a>,
         target: &ComposerTarget,
-    ) -> Option<Element<'a, crate::app::Message>> {
-        if !ctx.extras.is_enabled(FeatureId::GifPicker) {
+    ) -> Option<Element<'a, ExtMessage>> {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return None;
+        };
+        if !extras.is_enabled(FeatureId::GifPicker) {
             return None;
         }
-        let open = ctx
-            .extras
-            .gif_picker_open_for(&target.room, target.thread.as_ref());
+        let open = extras.gif_picker_open_for(&target.room, target.thread.as_ref());
         let button = button::labelled(
             button::tertiary(
                 &t!("w10-gif-button"),
@@ -399,8 +426,8 @@ impl Extension<ComposerTarget> for GifButton {
             ),
             &t!("w10-gif-picker"),
         );
-        let content: Element<'a, crate::app::Message> = if open {
-            gif_picker::view(ctx.extras).map(crate::app::Message::Extras)
+        let content: Element<'a, ExtMessage> = if open {
+            gif_picker::view(extras).map(ext)
         } else {
             space().into()
         };
@@ -408,17 +435,18 @@ impl Extension<ComposerTarget> for GifButton {
             button,
             content,
             open,
-            crate::app::Message::Extras(Message::CloseGifPicker),
+            ext(Message::CloseGifPicker),
         ))
     }
 
     fn menu_items(&self, ctx: &ExtCtx<'_>, target: &ComposerTarget) -> Vec<MenuItem> {
-        if !ctx.extras.is_enabled(FeatureId::GifPicker) {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return Vec::new();
+        };
+        if !extras.is_enabled(FeatureId::GifPicker) {
             return Vec::new();
         }
-        let open = ctx
-            .extras
-            .gif_picker_open_for(&target.room, target.thread.as_ref());
+        let open = extras.gif_picker_open_for(&target.room, target.thread.as_ref());
         vec![Item::Action {
             label: t!("w10-gif-button").to_string(),
             icon: None,
@@ -430,17 +458,17 @@ impl Extension<ComposerTarget> for GifButton {
 
 /// The message of the GIF button: it closes the GIF picker while `open`, else opens it for the
 /// composer `target`.
-fn gif_button_message(target: &ComposerTarget, open: bool) -> crate::app::Message {
+fn gif_button_message(target: &ComposerTarget, open: bool) -> ExtMessage {
     if open {
-        crate::app::Message::Extras(Message::CloseGifPicker)
+        ext(Message::CloseGifPicker)
     } else {
         open_gif_picker_message(target)
     }
 }
 
 /// The message that opens the GIF picker for the composer `target`.
-fn open_gif_picker_message(target: &ComposerTarget) -> crate::app::Message {
-    crate::app::Message::Extras(Message::OpenGifPicker(
+fn open_gif_picker_message(target: &ComposerTarget) -> ExtMessage {
+    ext(Message::OpenGifPicker(
         target.room.clone(),
         target.thread.clone(),
     ))
@@ -459,8 +487,11 @@ impl Extension<RoomListTarget> for LatestChip {
         &'a self,
         ctx: &ExtCtx<'a>,
         target: &RoomListTarget,
-    ) -> Option<Element<'a, crate::app::Message>> {
-        if !ctx.extras.shows_latest_chip() {
+    ) -> Option<Element<'a, ExtMessage>> {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return None;
+        };
+        if !extras.shows_latest_chip() {
             return None;
         }
         let query = &target.query;
@@ -470,7 +501,9 @@ impl Extension<RoomListTarget> for LatestChip {
         Some(room_list::chip(
             &t!("w10-section-latest"),
             selected,
-            crate::app::Message::RoomList(room_list::Message::ShowLatest),
+            ExtMessage::new(crate::app::Message::RoomList(
+                room_list::Message::ShowLatest,
+            )),
         ))
     }
 }
@@ -485,10 +518,13 @@ impl Extension<UserMenuTarget> for StatusMenu {
     }
 
     fn menu_items(&self, ctx: &ExtCtx<'_>, _target: &UserMenuTarget) -> Vec<MenuItem> {
-        if !ctx.extras.is_enabled(FeatureId::StatusControl) {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return Vec::new();
+        };
+        if !extras.is_enabled(FeatureId::StatusControl) {
             return Vec::new();
         }
-        let current = ctx.extras.status_mode();
+        let current = extras.status_mode();
         let mut items: Vec<MenuItem> = MENU_MODES
             .into_iter()
             .map(|mode| {
@@ -501,12 +537,12 @@ impl Extension<UserMenuTarget> for StatusMenu {
                 Item::Action {
                     label,
                     icon: None,
-                    on_select: Some(crate::app::Message::Extras(Message::SetStatusMode(mode))),
+                    on_select: Some(ext(Message::SetStatusMode(mode))),
                     destructive: false,
                 }
             })
             .collect();
-        if ctx.extras.status_failed() {
+        if extras.status_failed() {
             items.push(Item::Header(t!("w10-status-failed")));
         }
         items
@@ -523,10 +559,13 @@ impl Extension<UserMenuTarget> for GhostMenu {
     }
 
     fn menu_items(&self, ctx: &ExtCtx<'_>, _target: &UserMenuTarget) -> Vec<MenuItem> {
-        if !ctx.extras.features_loaded() {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return Vec::new();
+        };
+        if !extras.features_loaded() {
             return Vec::new();
         }
-        let on = ctx.extras.ghost_mode_on();
+        let on = extras.ghost_mode_on();
         let label = if on {
             t!("w10-ghost-menu-on")
         } else {
@@ -535,10 +574,7 @@ impl Extension<UserMenuTarget> for GhostMenu {
         vec![Item::Action {
             label,
             icon: None,
-            on_select: Some(crate::app::Message::Extras(Message::Toggle(
-                FeatureId::GhostMode,
-                !on,
-            ))),
+            on_select: Some(ext(Message::Toggle(FeatureId::GhostMode, !on))),
             destructive: false,
         }]
     }
@@ -554,10 +590,13 @@ impl Extension<UserMenuTarget> for StreamerMenu {
     }
 
     fn menu_items(&self, ctx: &ExtCtx<'_>, _target: &UserMenuTarget) -> Vec<MenuItem> {
-        if !ctx.extras.features_loaded() {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return Vec::new();
+        };
+        if !extras.features_loaded() {
             return Vec::new();
         }
-        let on = ctx.extras.streamer_mode_on();
+        let on = extras.streamer_mode_on();
         let label = if on {
             t!("w10-streamer-menu-on")
         } else {
@@ -566,10 +605,7 @@ impl Extension<UserMenuTarget> for StreamerMenu {
         vec![Item::Action {
             label,
             icon: None,
-            on_select: Some(crate::app::Message::Extras(Message::Toggle(
-                FeatureId::StreamerMode,
-                !on,
-            ))),
+            on_select: Some(ext(Message::Toggle(FeatureId::StreamerMode, !on))),
             destructive: false,
         }]
     }
@@ -588,11 +624,14 @@ impl Extension<UserMenuTarget> for StatusDot {
         &'a self,
         ctx: &ExtCtx<'a>,
         _target: &UserMenuTarget,
-    ) -> Option<Element<'a, crate::app::Message>> {
-        if !ctx.extras.is_enabled(FeatureId::StatusControl) {
+    ) -> Option<Element<'a, ExtMessage>> {
+        let Some(extras) = ctx.get::<extras::State>() else {
+            return None;
+        };
+        if !extras.is_enabled(FeatureId::StatusControl) {
             return None;
         }
-        let mode = ctx.extras.status_mode();
+        let mode = extras.status_mode();
         let tokens = theme::active();
         let fill = dot_colour(mode, &tokens)?;
         let ring = tokens.colors.bg_canvas_default;
@@ -611,7 +650,7 @@ impl Extension<UserMenuTarget> for StatusDot {
                 ..container::Style::default()
             })
             .into();
-        Some(accessible::labelled(dot, &status::label(mode)).map(crate::app::Message::Extras))
+        Some(accessible::labelled(dot, &status::label(mode)).map(ext))
     }
 }
 

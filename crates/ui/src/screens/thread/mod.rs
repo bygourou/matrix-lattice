@@ -17,8 +17,9 @@ use iced::{Element, Length, Subscription, Task};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
-use crate::extensions::{ExtCtx, Extensions};
-use crate::screens::message_dialogs::MessageRef;
+use crate::message_ref::MessageRef;
+use crate::model::extensions::{ExtCtx, Extensions};
+use crate::screens::extras;
 use crate::screens::room::{self, tiles};
 use crate::t;
 use crate::theme::{self, fonts};
@@ -713,16 +714,17 @@ impl State {
         ctx: &ExtCtx<'a>,
         composer_popup: bool,
     ) -> Element<'a, app::Message> {
-        let extras = ctx.extras;
-        let call = ctx.call;
+        let ctx = *ctx;
         // A popup over the timeline: a composer's, or the GIF picker of the thread's composer.
-        let popup_open = composer_popup || extras.gif_picker_open_for(room, self.root.as_ref());
+        let popup_open = composer_popup
+            || ctx
+                .get::<extras::State>()
+                .is_some_and(|extras| extras.gif_picker_open_for(room, self.root.as_ref()));
         let tiles = &self.tiles;
         let actions = &self.actions;
         let reaction_picker = self.reaction_picker.as_ref();
         let picker_images = &self.picker_emoji;
         let row = move |item: &'a TimelineItem| -> Element<'a, app::Message> {
-            let ctx = ExtCtx { extras, call };
             let tile = tiles.view(item, room, ext, &ctx).map(remap);
             match &item.kind {
                 TimelineItemKind::Event(event) => {

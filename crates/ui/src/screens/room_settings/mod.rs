@@ -22,7 +22,7 @@ use iced::widget::{column, container, row};
 use iced::{Color, Element, Length, Padding, Task};
 
 use crate::app;
-use crate::extensions::{ExtCtx, Extensions, SettingsScope, SettingsTarget};
+use crate::model::extensions::{ExtCtx, Extensions, SettingsScope, SettingsTarget};
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
 use crate::widgets::icon::Icon;
@@ -314,12 +314,17 @@ impl State {
             return column(Vec::<Element<'a, app::Message>>::new()).into();
         };
         let tokens = theme::active();
-        let extension_views = extensions.settings_tabs.views(
-            ctx,
-            &SettingsTarget {
-                scope: SettingsScope::Room(session.room.clone()),
-            },
-        );
+        let extension_views: Vec<Element<'a, app::Message>> = extensions
+            .settings_tabs
+            .views(
+                ctx,
+                &SettingsTarget {
+                    scope: SettingsScope::Room(session.room.clone()),
+                },
+            )
+            .into_iter()
+            .map(|view| view.map(app::Message::from))
+            .collect();
         let sections = sections(session.is_space, !extension_views.is_empty());
         let labels: Vec<(Section, String)> = sections
             .iter()

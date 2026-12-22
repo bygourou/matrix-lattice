@@ -32,7 +32,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 
 use crate::display_prefs::DisplayPrefs;
-use crate::extensions::{ExtCtx, Extensions, SpaceBarTarget, UserMenuTarget};
+use crate::extensions::{ExtCtx, ExtMessage, Extensions, SpaceBarTarget, UserMenuTarget};
 use crate::host::{
     ClipboardImage, GeoPosition, Host, HostEvent, HostPlayback, HostRecording, MediaKind,
     MediaList, PositionError, RageshakeReport, RecordedVoice, UpdateOffer, WindowGeometry,

@@ -37,8 +37,8 @@ use iced::{
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
-use crate::extensions::{ComposerTarget, ExtCtx, Extensions};
 use crate::host::{SpellChecker, SpellSuggester};
+use crate::model::extensions::{ComposerTarget, ExtCtx, Extensions};
 use crate::screens::extras;
 use crate::screens::room::tiles::{Emoji, EmojiMsg};
 use crate::t;

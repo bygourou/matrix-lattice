@@ -9,7 +9,7 @@ use iced::{Element, Point};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::room_list::{Message, RoomAction, State};
-use ui::screens::{call, extras};
+use ui::screens::extras;
 use ui::widgets::avatar::set_streamer_mode;
 
 use crate::fixtures::screens::room_list as fixtures;
@@ -86,9 +86,8 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     }
     Box::new(RoomListPage {
         state,
-        extensions: Extensions::new(),
+        extensions: ui::extensions::new(),
         extras: extras::State::default(),
-        call: call::State,
         log: Vec::new(),
         streamer: fixture == "streamer",
     })
@@ -151,7 +150,6 @@ struct RoomListPage {
     state: State,
     extensions: Extensions,
     extras: extras::State,
-    call: call::State,
     /// Commands queued since the last [`PageView::take_log`].
     log: Vec<String>,
     /// Whether the streamer mode is on for this page (the `streamer` fixture).
@@ -162,10 +160,7 @@ impl PageView for RoomListPage {
     fn view(&self) -> Element<'_, PageMsg> {
         // The harness holds its render lock around the view: the flag is set for this render.
         set_streamer_mode(self.streamer);
-        let ctx = ExtCtx {
-            extras: &self.extras,
-            call: &self.call,
-        };
+        let ctx = ExtCtx::new(&self.extras);
         self.state
             .view(&self.extensions, &ctx, ui::t!("w6-spaces-home"))
             .map(map_message)
