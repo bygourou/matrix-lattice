@@ -570,8 +570,8 @@ pub fn header<'a>(
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::timeline::{MembershipChange, ProfileChange, StateChange, VirtualItem};
     use lattice_core::api::UserId;
+    use lattice_core::api::timeline::{MembershipChange, ProfileChange, StateChange, VirtualItem};
 
     use super::*;
     use crate::screens::room::tiles::testing::item;
