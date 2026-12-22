@@ -204,17 +204,39 @@ impl App {
     }
 
     /// Opens `room` the way a click on its room-list row does. A room not in the room list yet
-    /// (not loaded, or just upgraded) is remembered and opened when a room-list diff brings it in.
+    /// (not loaded, or just upgraded) is remembered and opened when a room-list diff brings it
+    /// in. When the core has it, its live summary is asked for too: the open then succeeds even
+    /// if the current scope or filter keeps the row out of the room list.
     pub(super) fn open_room(&mut self, room: &RoomId) -> Task<Message> {
+        if self
+            .switcher_room
+            .as_ref()
+            .is_some_and(|pending| pending != room)
+        {
+            self.switcher_room = None;
+        }
         if !self.room_is_listed(room) {
             tracing::info!(
                 room = room.as_str(),
-                "the room is not in the room list yet, it opens when it is"
+                "the room is not in the room list yet, it opens when it is or its summary comes"
             );
-            self.pending_open = Some(room.clone());
+            if self.pending_open.as_ref() != Some(room) {
+                self.pending_open = Some(room.clone());
+                self.pending_summary = None;
+            }
+            if self.pending_summary.is_none() {
+                let request = RequestId::next();
+                if self.send(Command::Rooms(RoomsCmd::GetRoomSummary {
+                    request,
+                    room: room.clone(),
+                })) {
+                    self.pending_summary = Some((request, room.clone()));
+                }
+            }
             return Task::none();
         }
         self.pending_open = None;
+        self.pending_summary = None;
         self.room_list
             .update(screens::room_list::Message::Open(room.clone()))
             .map(Message::RoomList)
@@ -230,6 +252,136 @@ impl App {
             return Task::none();
         }
         self.open_room(&room)
+    }
+
+    /// Applies the core's answer to the live summary of a waiting open. A summary opens the room
+    /// even while the room list hides it; an unknown room waits for the room list as before.
+    pub(super) fn answer_room_summary(&mut self, event: &Event) {
+        let Event::Rooms(RoomsEvt::RoomSummary {
+            request,
+            room,
+            summary,
+        }) = event
+        else {
+            return;
+        };
+        if self.pending_summary.as_ref() != Some(&(*request, room.clone())) {
+            return;
+        }
+        self.pending_summary = None;
+        if self.pending_open.as_ref() != Some(room) {
+            return;
+        }
+        let Some(summary) = summary else {
+            return;
+        };
+        if self.screen != Screen::Shell {
+            return;
+        }
+        self.pending_open = None;
+        let id = summary.id.clone();
+        self.room_list
+            .update(screens::room_list::Message::Open(id.clone()));
+        self.close_explore();
+        self.extras.close_gif_picker();
+        self.room.open(summary.clone());
+        self.search.close();
+        self.record_viewed(&summary);
+        self.record_switcher_opening(&summary);
+    }
+
+    /// Records `summary` as the newest room opened (the quick switcher's "Recently viewed").
+    pub(super) fn record_viewed(&mut self, summary: &RoomSummary) {
+        self.recently_viewed.retain(|room| room.id != summary.id);
+        self.recently_viewed.insert(0, summary.clone());
+        self.recently_viewed.truncate(9);
+    }
+
+    /// Records `summary` as a recent search when the quick switcher is the one opening it, and
+    /// writes the list to the device settings.
+    pub(super) fn record_switcher_opening(&mut self, summary: &RoomSummary) {
+        if self.switcher_room.as_ref() != Some(&summary.id) {
+            return;
+        }
+        self.switcher_room = None;
+        self.recent_searches.retain(|room| room.id != summary.id);
+        self.recent_searches.insert(0, summary.clone());
+        self.recent_searches.truncate(10);
+        self.recent_searches_loaded = true;
+        // An answer to the read still in flight would overwrite the change.
+        self.recent_searches_read = None;
+        if let Ok(value) = serde_json::to_value(&self.recent_searches) {
+            self.send(Command::Settings(SettingsCmd::Set {
+                request: RequestId::next(),
+                key: RECENT_SEARCHES_KEY.to_owned(),
+                level: SettingLevel::Device,
+                value,
+            }));
+        }
+    }
+
+    /// Gives the quick switcher the recently viewed rooms (the open room is left out) and the
+    /// recent searches.
+    pub(super) fn push_quick_switcher_recents(&mut self) {
+        let open = self.room.current().cloned();
+        let viewed: Vec<RoomSummary> = self
+            .recently_viewed
+            .iter()
+            .filter(|room| Some(&room.id) != open.as_ref())
+            .cloned()
+            .collect();
+        let searches = self.recent_searches.clone();
+        self.dialogs.quick_switcher.set_recents(&viewed, &searches);
+    }
+
+    /// Applies the answer to the read of the saved recent searches, or a change of it.
+    pub(super) fn apply_recent_searches(&mut self, event: &Event) {
+        match event {
+            Event::Settings(SettingsEvt::Value {
+                request,
+                key,
+                level: SettingLevel::Device,
+                value,
+            }) if key == RECENT_SEARCHES_KEY && self.recent_searches_read == Some(*request) => {
+                self.recent_searches_read = None;
+                self.recent_searches_loaded = true;
+                self.recent_searches = value
+                    .as_ref()
+                    .and_then(|value| {
+                        serde_json::from_value::<Vec<RoomSummary>>(value.clone()).ok()
+                    })
+                    .unwrap_or_default();
+                self.recent_searches.truncate(10);
+                if self.dialogs.quick_switcher.is_open() {
+                    self.push_quick_switcher_recents();
+                }
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if self.recent_searches_read == Some(*request) => {
+                self.recent_searches_read = None;
+                self.recent_searches_loaded = true;
+            }
+            Event::Settings(SettingsEvt::Changed {
+                key,
+                level: SettingLevel::Device,
+                value,
+                ..
+            }) if key == RECENT_SEARCHES_KEY => {
+                self.recent_searches = value
+                    .as_ref()
+                    .and_then(|value| {
+                        serde_json::from_value::<Vec<RoomSummary>>(value.clone()).ok()
+                    })
+                    .unwrap_or_default();
+                self.recent_searches.truncate(10);
+                if self.dialogs.quick_switcher.is_open() {
+                    self.push_quick_switcher_recents();
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Routes a permalink clicked in a timeline (a pill or a link to an event): a room opens the

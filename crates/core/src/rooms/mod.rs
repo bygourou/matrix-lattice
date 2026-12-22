@@ -235,6 +235,9 @@ impl AreaHandler for RoomsHandler {
             RoomsCmd::GetUserProfile { request, user } => {
                 members::user_profile(request, user, ctx).await
             }
+            RoomsCmd::GetRoomSummary { request, room } => {
+                general::summary(request, room, ctx).await
+            }
             RoomsCmd::GetRoomSettings { request, room } => general::get(request, room, ctx).await,
             RoomsCmd::SetRoomName {
                 request,

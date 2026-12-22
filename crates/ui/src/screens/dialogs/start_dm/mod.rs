@@ -247,6 +247,17 @@ impl State {
         self.outcome = None;
     }
 
+    /// Opens the dialog in direct-message mode with `query` prefilled and its search started.
+    /// Returns the pause task the search needs (none for a query too short to search).
+    pub fn open_with_query(&mut self, query: String) -> Task<Message> {
+        self.open();
+        if query.trim().is_empty() {
+            Task::none()
+        } else {
+            self.set_query(query)
+        }
+    }
+
     /// Opens the dialog in invite mode for `room`; `members` are the members of the room
     /// (joined and invited ones are shown as such).
     pub fn open_invite(&mut self, room: RoomId, room_name: String, members: &[Member]) {

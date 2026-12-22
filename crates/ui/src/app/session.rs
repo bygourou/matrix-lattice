@@ -17,6 +17,12 @@ impl App {
                 self.thread.close();
                 self.thread_composer.set_room(None);
                 self.dialogs.quick_switcher.close();
+                self.pending_summary = None;
+                self.switcher_room = None;
+                self.recently_viewed.clear();
+                self.recent_searches.clear();
+                self.recent_searches_read = None;
+                self.recent_searches_loaded = false;
                 self.dialogs.create_room.close();
                 self.dialogs.start_dm.close();
                 self.dialogs.explore_rooms.close();

@@ -276,11 +276,21 @@ impl State {
     /// Opens the dialog: the first page of the directory is asked with an empty term. `joined`
     /// are the rooms we are in, whose rows say View.
     pub fn open(&mut self, joined: HashSet<RoomId>) {
+        self.open_with_query(joined, String::new());
+    }
+
+    /// Opens the dialog with `query` prefilled, and sends its search at once (an empty query
+    /// lists the first page of the directory). `joined` are the rooms we are in.
+    pub fn open_with_query(&mut self, joined: HashSet<RoomId>, query: String) {
         self.reset();
         self.joined = joined;
         self.open = true;
         self.outcome = None;
+        if !query.trim().is_empty() {
+            self.query = query;
+        }
         self.ask(None);
+        self.refresh();
     }
 
     /// Closes the dialog without an outcome (the app's session ended).
@@ -1099,5 +1109,19 @@ mod tests {
         assert!(!state.busy());
         assert_eq!(state.failed, None);
         assert!(state.rows.items().is_empty());
+    }
+
+    #[test]
+    fn open_with_query_prefills_the_field_and_searches_at_once() {
+        let mut state = State::default();
+        state.open_with_query(HashSet::new(), "gael".to_owned());
+        assert!(state.is_open());
+        assert_eq!(state.query, "gael");
+        let commands = state.take_outbox();
+        assert!(matches!(
+            commands.as_slice(),
+            [Command::Rooms(RoomsCmd::SearchDirectory { term, since: None, .. })]
+                if term == "gael"
+        ));
     }
 }

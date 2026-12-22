@@ -175,3 +175,34 @@ fn room(id: &str, name: &str) -> RoomSummary {
         membership: Membership::Joined,
     }
 }
+
+/// The rooms shown in the "Recently viewed" row of the empty-query fixture, newest first.
+pub fn recently_viewed() -> Vec<RoomSummary> {
+    vec![
+        RoomSummary {
+            is_dm: true,
+            ..room("!alice:example.org", "Alice Martin")
+        },
+        RoomSummary {
+            is_favourite: true,
+            ..room("!weekend:example.org", "Weekend plans")
+        },
+        RoomSummary {
+            ..room("!book:example.org", "Book club")
+        },
+    ]
+}
+
+/// The rooms shown in the "Recent searches" list of the empty-query fixture, newest first.
+pub fn recent_searches() -> Vec<RoomSummary> {
+    vec![
+        RoomSummary {
+            is_dm: true,
+            ..room("!alice:example.org", "Alice Martin")
+        },
+        RoomSummary {
+            unread_count: 1500,
+            ..room("!team:example.org", "Team Lattice")
+        },
+    ]
+}

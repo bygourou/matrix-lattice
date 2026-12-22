@@ -82,6 +82,10 @@ use crate::widgets::modal::{self, Dialog};
 use crate::widgets::time::{local_zone, now_ms};
 use crate::widgets::toast::{Kind, Toast};
 
+/// Device setting holding the rooms opened from the quick switcher (the "Recent searches" list).
+/// element-web's key; here the value is the array of room summaries as JSON.
+pub(super) const RECENT_SEARCHES_KEY: &str = "SpotlightSearch.recentSearches";
+
 pub mod accounts;
 mod calls;
 mod deep_link;
@@ -204,9 +208,23 @@ pub struct App {
     pub shell: screens::shell::State,
     /// State of the room list screen.
     pub room_list: screens::room_list::State,
-    /// A room opened before the room list had it (a room just upgraded). It is opened when a
-    /// room-list diff brings it in. A new explicit open of another room forgets it.
+    /// A room opened before the room list had it (a room just upgraded), or hidden by the
+    /// current scope or filter. It opens as soon as the room list brings it in or the core
+    /// answers its live summary. A new explicit open of another room forgets it.
     pending_open: Option<RoomId>,
+    /// The live summary asked for `pending_open` when the room is not in the room list, with the
+    /// room it is for. Its answer opens the room even when the list filter hides it.
+    pending_summary: Option<(RequestId, RoomId)>,
+    /// The room the quick switcher is opening, until it opens, so it joins the recent searches.
+    switcher_room: Option<RoomId>,
+    /// The last rooms opened, newest first (the quick switcher's "Recently viewed" row).
+    recently_viewed: Vec<RoomSummary>,
+    /// The rooms last opened from the quick switcher, newest first ("Recent searches").
+    recent_searches: Vec<RoomSummary>,
+    /// The read of the recent searches setting, until it is answered.
+    recent_searches_read: Option<RequestId>,
+    /// Whether the recent searches setting was read for this session.
+    recent_searches_loaded: bool,
     /// A room opened from the threads popup: its threads panel opens once the room is the open one.
     pending_threads: Option<RoomId>,
     /// The room preview asked for by an alias permalink, with the alias and the servers of the

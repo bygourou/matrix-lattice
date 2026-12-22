@@ -38,6 +38,17 @@ impl App {
         if let Some(outcome) = self.dialogs.quick_switcher.take_outcome() {
             tasks.push(self.quick_switcher_outcome(outcome));
         }
+        if self.dialogs.quick_switcher.take_recent_searches_cleared() {
+            self.recent_searches.clear();
+            self.recent_searches_loaded = true;
+            self.recent_searches_read = None;
+            self.send(Command::Settings(SettingsCmd::Set {
+                request: RequestId::next(),
+                key: RECENT_SEARCHES_KEY.to_owned(),
+                level: SettingLevel::Device,
+                value: serde_json::json!([]),
+            }));
+        }
         while let Some(finished) = self.dialogs.take_outcome() {
             tasks.push(self.finish_dialog(finished));
         }
@@ -318,9 +329,11 @@ impl App {
         // The GIF picker is a popover of the composer of the room it was opened in: it closes
         // with that room, so that an invisible picker does not take the Escape of the new one.
         self.extras.close_gif_picker();
-        self.room.open(summary);
+        self.room.open(summary.clone());
         // The search looks in the room it was opened in: another room closes it.
         self.search.close();
+        self.record_viewed(&summary);
+        self.record_switcher_opening(&summary);
     }
 
     /// Refreshes the open room's summary from the room list, when the list holds it.

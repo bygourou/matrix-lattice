@@ -11,12 +11,13 @@ use ui::screens::dialogs::quick_switcher::{Choice, Message, State};
 use crate::fixtures::screens::quick_switcher as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
 
-/// The page, with fixtures `empty_query` (default: the switcher just opened), `rooms` (the
-/// query "design": the local room, and no people or public room), `people_and_public` (the
-/// query "al": people and public rooms from the fake core), `no_results` (the query "zzz",
-/// nothing found), `opening` (a person chosen, her DM not created yet: the row shows a
-/// spinner), `error` (the same, but the core refuses the DM) and `long` (more rooms than the
-/// switcher shows, with long names).
+/// The page, with fixtures `empty_query` (default: the switcher just opened, with recently
+/// viewed rooms, recent searches and the Search for shortcuts), `rooms` (the query "design":
+/// the local room, and no people or public room), `people_and_public` (the query "al": people
+/// and public rooms from the fake core), `no_results` (the query "zzz", nothing found),
+/// `opening` (a person chosen, her DM not created yet: the row shows a spinner), `error` (the
+/// same, but the core refuses the DM) and `long` (more rooms than the switcher shows, with
+/// long names).
 pub fn page() -> Page {
     Page {
         name: "quick_switcher",
@@ -39,11 +40,15 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "long" => fixtures::long_rooms(),
         _ => fixtures::rooms(),
     };
+    if fixture == "empty_query" {
+        state.set_recents(&fixtures::recently_viewed(), &fixtures::recent_searches());
+    }
     state.open(&rooms, &[]);
     let query = match fixture {
         "rooms" => "design",
         "people_and_public" | "opening" | "error" => "al",
         "no_results" => "zzz",
+        "long" => "part",
         _ => "",
     };
     if !query.is_empty() {
@@ -155,13 +160,25 @@ mod tests {
     }
 
     #[test]
-    fn empty_query_shows_the_rooms() {
+    fn empty_query_shows_recents_and_search_for() {
         let out = dump("empty_query");
-        for wanted in ["Rooms", "Alice Martin", "Team Lattice", "Weekend plans"] {
+        for wanted in [
+            "Recently viewed",
+            "Recent searches",
+            "Clear",
+            "Search for",
+            "Public spaces",
+            "Public rooms",
+            "People",
+            "Messages",
+            "Alice Martin",
+            "Weekend plans",
+            "Book club",
+            "Team Lattice",
+        ] {
             assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
         }
-        assert!(!out.contains("Recently viewed"), "{out}");
-        assert!(!out.contains("Design space"), "{out}");
+        assert!(!out.contains("Design review"), "{out}");
     }
 
     #[test]
@@ -170,8 +187,8 @@ mod tests {
         assert!(out.contains("Design review"), "{out}");
         assert!(!out.contains("Weekend plans"), "{out}");
         assert!(!out.contains("Alina Roux"), "{out}");
-        // The public room of the same name is already in the local list: not listed.
-        assert!(!out.contains("Public rooms"), "{out}");
+        // The public room of the same name is already in the local list: no result row for it.
+        assert!(!out.contains("Alpine club"), "{out}");
     }
 
     #[test]
@@ -185,6 +202,7 @@ mod tests {
             "@alan:example.org",
             "Alpine club",
             "#lattice-alumni:example.org",
+            "Search for “al”",
         ] {
             assert!(out.contains(wanted), "{wanted} missing from:\n{out}");
         }
@@ -197,7 +215,8 @@ mod tests {
     fn no_results_fixture_says_so() {
         let out = dump("no_results");
         assert!(out.contains("No results"), "{out}");
-        assert!(!out.contains("Public rooms"), "{out}");
+        assert!(!out.contains("Alpine club"), "{out}");
+        assert!(out.contains("Search for “zzz”"), "{out}");
     }
 
     #[test]
