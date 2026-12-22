@@ -4,7 +4,8 @@
 mod tests {
     use matrix_sdk::ruma::events::room::MediaSource;
 
-    use crate::api::{MediaRef, MxcUri};
+    use crate::api::media::MediaRef;
+    use crate::api::MxcUri;
 
     #[test]
     fn plain_source_json_is_the_sdk_plain_source() {
