@@ -7,8 +7,22 @@ title = "Lattice"
 useDefault = true
 
 [[allowlists]]
-description = "2026-11-29: `sender_key` in Matrix event fixtures of the timeline tests is a public Curve25519 key of a fake event, not a credential (commits b016dbfa, a4633f52, 76c93b3e)."
+description = "2026-11-29 (extended 2026-12-22 when the timeline tests moved to tests.rs): `sender_key` in Matrix event fixtures of the timeline tests is a public Curve25519 key of a fake event, not a credential (commits b016dbfa, a4633f52, 76c93b3e, bddfc466, c5c634ed)."
 condition = "AND"
-paths = ['''crates/core/src/timeline/(actions|item|item/tests)\.rs''']
+paths = ['''crates/core/src/timeline/(actions(/tests)?|item(/tests)?|registry/tests)\.rs''']
 regexTarget = "match"
 regexes = ['''sender_key"?\s*[:=]\s*"[A-Za-z0-9+/_-]{8,}"''']
+
+[[allowlists]]
+description = "2026-12-22: screenshot file names in the multi-account live QA report match the generic-api-key rule (plan/live-qa/multi-account.md, commit 35c9b362); they are paths under target/drive, not credentials."
+condition = "AND"
+paths = ['''plan/live-qa/multi-account\.md''']
+regexTarget = "match"
+regexes = ['''c[0-9]+-(wrong-password|after-cancel)\.png''']
+
+[[allowlists]]
+description = "2026-12-22: `oauth2_session:01M8S7P9H6MCGXFFA0G2ZBQKB9` is the opaque MAS session ID of the throw-away local test user resga in the resilience live QA report (plan/live-qa/resilience.md, commit 35c9b362), not a credential."
+condition = "AND"
+paths = ['''plan/live-qa/resilience\.md''']
+regexTarget = "match"
+regexes = ['''oauth2_session:01M8S7P9H6MCGXFFA0G2ZBQKB9''']
