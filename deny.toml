@@ -30,19 +30,10 @@ unmaintained = "workspace"
 ignore = [
   # --- Not reachable, fix needs an upstream bump (ask W9 to retry at each matrix-sdk/iced update) ---
   { id = "RUSTSEC-2026-0253", reason = "2026-11-29: lru 0.16.4 (iced's cryoglyph glyph cache, tantivy). Unsound only if a cached KEY's Drop panics inside LruCache::pop(); our keys are plain data (glyph ids, tantivy segment keys) and nothing in our code touches lru. Fixed in lru >= 0.18.2, but cryoglyph and tantivy require ^0.16: gone with the next iced / matrix-sdk-search bump." },
-  { id = "RUSTSEC-2026-0459", reason = "2026-11-29: libsqlite3-sys 0.38.2 (bundled SQLCipher, rusqlite 0.40.2 via matrix-sdk-sqlite). Needs an attacker to put a crafted database + mismatching -wal file in the user's own data directory, i.e. local write access to the profile, which already breaks the store. Fixed in libsqlite3-sys >= 0.39.0, which needs rusqlite >= 0.41: follows the matrix-sdk bump (Cargo.toml says the two must match)." },
+  { id = "RUSTSEC-2026-0502", reason = "2026-12-22: sqlcipher-src 419.0.6 (SQLCipher 4.19.0 on SQLite 3.53.4, built by libsqlite3-sys 0.39.1 for rusqlite 0.41 / matrix-sdk-sqlite 0.20.1). Same threat model as the RUSTSEC-2026-0459 it replaces: needs a crafted database + mismatching -wal file in the user's own data directory, i.e. local write access to the profile, which already breaks the store. libsqlite3-sys 0.39.x pins sqlcipher-src =419.0.6; fixed in 420.0.0: gone with the next libsqlite3-sys / matrix-sdk-sqlite bump." },
   { id = "RUSTSEC-2026-0543", reason = "2026-11-29: chrono 0.4.45 is unmaintained, not vulnerable (a direct dependency of ui and hack, and of matrix-sdk-ui, livekit, oauth2). Swapping it for jiff/time in ui is a refactor with no security gain today; revisit if upstream chrono gets a real advisory." },
   { id = "RUSTSEC-2026-0588", reason = "2026-11-29: ruma-identifiers-validation 0.9.5, only through wysiwyg 2.37.9 -> matrix_mentions -> ruma-common 0.13.0 (git tag in Cargo.toml). mxc_uri::validate panics on a >249-byte server name; wysiwyg only builds and parses user/room mention links typed by the local user and never validates mxc:// URIs from the network. Our other copy (0.14.0, via matrix-sdk) is patched. Gone when wysiwyg moves to a newer ruma." },
   { id = "RUSTSEC-2026-0589", reason = "2026-11-29: same copy and same path as RUSTSEC-2026-0588: key_id::validate (key IDs with a >255-byte non-ASCII algorithm) is never fed network data by wysiwyg." },
-  # --- Reachable, fixed only in matrix-sdk 0.20.1 (a 0.x minor bump): Cargo.toml pins the
-  # matrix-sdk family to =0.19.1 and only W9 edits Cargo.toml. The 2026-12-17 advisories below
-  # stay until W9 bumps matrix-sdk/matrix-sdk-crypto/base/sqlite/ui/search together. ---
-  { id = "RUSTSEC-2026-0699", reason = "2026-12-22: matrix-sdk-crypto 0.19.1 lets a homeserver inject an extra master-signing key during emoji verification; Lattice runs SAS verification (crypto/sas.rs). Fixed in matrix-sdk-crypto 0.20.1; requires the matrix-sdk 0.20 bump." },
-  { id = "RUSTSEC-2026-0700", reason = "2026-12-22: matrix-sdk-crypto 0.19.1 lets a homeserver replace an in-progress emoji (SAS) verification; Lattice runs SAS verification (crypto/sas.rs). Fixed in matrix-sdk-crypto 0.20.1; requires the matrix-sdk 0.20 bump." },
-  { id = "RUSTSEC-2026-0701", reason = "2026-12-22: matrix-sdk-crypto 0.19.1 lets a homeserver inject its master-signing key during QR verification of own devices; Lattice runs QR verification (crypto/qr.rs). Fixed in matrix-sdk-crypto 0.20.1; requires the matrix-sdk 0.20 bump." },
-  { id = "RUSTSEC-2026-0702", reason = "2026-12-22: matrix-sdk-crypto 0.19.1 can mark a server-supplied cross-signing identity as verified on recovery-key entry; Lattice enters recovery keys (crypto/restore.rs). Fixed in matrix-sdk-crypto 0.20.1; requires the matrix-sdk 0.20 bump." },
-  { id = "RUSTSEC-2026-0703", reason = "2026-12-22: matrix-sdk 0.19.1 can invite a malicious user into an existing room when requesting their verification, and history sharing on invite is on by default; Lattice requests verification (crypto/verification.rs). Fixed in matrix-sdk 0.20.1; requires the matrix-sdk 0.20 bump." },
-  { id = "RUSTSEC-2026-0704", reason = "2026-12-22: matrix-sdk 0.19.1 does not record a newly created encrypted room as encrypted locally when the server withholds m.room.encryption; Lattice creates encrypted rooms with initial_state (rooms/create.rs). Fixed in matrix-sdk 0.20.1; requires the matrix-sdk 0.20 bump." },
   # --- Yanked crate versions pinned by Cargo.toml (W9 only edits Cargo.toml) ---
   { crate = "serde@1.0.229", reason = "2026-12-22: yanked on crates.io; the workspace requires serde 1.0.229 and crates/hack pins =1.0.229 exactly (W9 edits Cargo.toml). No RUSTSEC advisory affects this version; remove it with the W9 serde bump." },
   { crate = "serde_core@1.0.229", reason = "2026-12-22: yanked with serde 1.0.229; pulled by serde =1.0.229 pinned in crates/hack/Cargo.toml (W9). No RUSTSEC advisory affects this version; remove it with the W9 serde bump." },
@@ -81,7 +72,13 @@ allow = [
 # Deliberately not allowed: GPL-2.0-only, GPL-3.0-only (no or-later), LGPL, SSPL, BUSL,
 # "zlib-acknowledgement", any licence without an SPDX id. If one shows up, it fails the
 # job and Em decides (D25).
-exceptions = []
+exceptions = [
+  # sqlcipher-src (the SQLCipher amalgamation libsqlite3-sys 0.39 builds, since matrix-sdk 0.20):
+  # "MIT AND BSD-3-Clause AND blessing AND WTFPL". blessing = SQLite's public-domain dedication,
+  # WTFPL = libtomcrypt; both permissive and AGPL-compatible. The same code was bundled before
+  # inside libsqlite3-sys 0.38 under its MIT tag. Pending Em's confirmation (D25).
+  { crate = "sqlcipher-src", allow = ["blessing", "WTFPL"] },
+]
 
 # imbl (MPL-2.0+) uses the deprecated "+" suffix, meaning "or later".
 [[licenses.clarify]]
