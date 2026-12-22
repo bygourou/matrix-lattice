@@ -8,7 +8,7 @@
 #   --full     hand-off: fmt, clippy --all-targets -D warnings, full cargo test (doctests and
 #              integration tests too). Heavy slot. Not together with --ship.
 #   --ship     the features that ship by default for the crate, like --full (fmt, clippy, full
-#              test): core calls,search-index; ui/ui-kit video; platform tray,audio,camera,screen-capture;
+#              test): core calls,search-index; ui/ui-kit/ui-screens-settings video; platform tray,audio,camera,screen-capture;
 #              app its own defaults (no flag). Other crates: defaults. Heavy slot.
 #   --features: any features instead (e.g. audio, video). Not together with --ship.
 #   --target: clippy only (tests not run).
@@ -43,6 +43,7 @@ if [ "$ship" = 1 ]; then
   case "$crate" in
     core) features=calls,search-index ;;
     ui-kit) features=video ;;
+    ui-screens-settings) features=video ;;
     ui) features=video ;;
     platform) features=tray,audio,camera,screen-capture ;;
   esac
