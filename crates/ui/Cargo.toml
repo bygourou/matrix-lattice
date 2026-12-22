@@ -21,6 +21,7 @@ drive = ["dep:iced_test"]
 brand.workspace = true
 core-api.workspace = true
 ui-kit.workspace = true
+ui-extras.workspace = true
 iced.workspace = true
 iced_aw = { workspace = true, optional = true }
 iced_test = { workspace = true, optional = true }

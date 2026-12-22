@@ -11628,8 +11628,24 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "ui-extras",
  "ui-kit",
  "url",
+]
+
+[[package]]
+name = "ui-extras"
+version = "1.0.0"
+dependencies = [
+ "core-api",
+ "hack",
+ "iced",
+ "image",
+ "regex",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "ui-kit",
 ]
 
 [[package]]

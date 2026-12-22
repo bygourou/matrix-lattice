@@ -5,7 +5,7 @@ pub mod auth;
 pub mod call;
 pub mod composer;
 pub mod dialogs;
-pub mod extras;
+pub use ui_extras::extras;
 pub mod message_dialogs;
 pub mod misc;
 pub mod right_panel;
