@@ -47,7 +47,7 @@ pub enum Choice {
 const DEBOUNCE: Duration = Duration::from_millis(500);
 
 /// Decoration source of the matches in the composer (see
-/// [`crate::screens::composer::State::set_external_decorations`]).
+/// `ui::screens::composer::State::set_external_decorations`).
 pub const SOURCE: &str = "w10.autocorrect";
 
 /// The composer a check belongs to.
