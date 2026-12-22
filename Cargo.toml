@@ -138,3 +138,7 @@ split-debuginfo = "unpacked"
 [profile.dev.package."*"]
 opt-level = 1
 debug = false
+
+# Test binaries: no line tables either (smaller binaries, faster link); [profile.dev] stays.
+[profile.test]
+debug = 0
