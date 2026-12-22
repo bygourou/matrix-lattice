@@ -422,6 +422,9 @@ w11-action-pin = Pin
 w11-action-unpin = Unpin
 w11-action-view-source = View source
 w11-action-report = Report
+w11-action-copy-image = Copy image
+w11-action-save-image = Save image
+w11-image-copy-failed = Could not copy the image. Try again.
 w11-action-edit-history = View edit history
 w11-forward-title = Forward message
 w11-forward-filter-placeholder = Search for rooms
@@ -835,6 +838,7 @@ w11-verify-user-done = You have verified { $user }.
 # has the title ("Explore rooms"), "Join", "View", "Joining…", "No results" and "Load more"; the
 # search label, its placeholder and the failure line are new keys.
 w11-explore-rooms-title = Explore rooms
+w11-explore-rooms-title-spaces = Explore spaces
 w11-explore-rooms-search-label = Search for rooms
 w11-explore-rooms-placeholder = Name or address
 w11-explore-rooms-join = Join
