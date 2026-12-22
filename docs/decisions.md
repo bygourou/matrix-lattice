@@ -19,7 +19,9 @@ decision to W9 (or ask Em).
 - **D4** No web view: widgets, integration managers, Jitsi, stickers sending, PostHog are
   out of scope (documented non-parity).
 - **D5** Contract: `core::api` view-models are plain data (`Clone, Debug, serde`), IDs are
-  newtype strings, no `matrix_sdk` type crosses into `ui`.
+  newtype strings, no `matrix_sdk` type crosses into `ui`. The `core-api` crate enforces
+  this at the Cargo level: `ui`, `gallery` and `platform` depend on it, never on `core`
+  (`tools/check-layering`).
 - **D6** Each list (room list, timeline, members…) is its own bounded stream of `ListDiff`;
   on overflow the core sends `Reset`. Small events use the global broadcast.
 - **D7** `config.json` keys compatible with Element's; settings synced through account data

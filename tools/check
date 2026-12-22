@@ -87,6 +87,15 @@ if { [ "$crate" = ui ] || [ "$crate" = gallery ]; } && grep -rnE 'Color::from_rg
   echo "FAIL ui: colour literal outside ui/src/theme (use Tokens, see docs/rules/ui.md)"; exit 1
 fi
 
+case "$crate" in
+  core-api|ui|ui-*|gallery|platform)
+    if ! tools/check-layering >>"$log" 2>&1; then
+      echo "FAIL layering ($crate):"
+      grep -E '^FAIL layering|^  ' "$log" | head -15
+      exit 1
+    fi ;;
+esac
+
 tflag=(); [ -n "$target" ] && tflag=(--target "$target")
 fflag=(); [ "$nodefault" = 1 ] && fflag=(--no-default-features)
 [ -n "$features" ] && fflag+=(--features "$features")

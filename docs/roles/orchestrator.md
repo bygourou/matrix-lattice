@@ -57,12 +57,12 @@ implements it; W9 arbitrates breaking changes. Meanwhile build against a local s
 
 From wave 8 on, cross-layer work goes to the W11 feature lane instead of a contract
 request round-trip: one feature at a time, the whole slice in one branch (`ws/w11-<name>`):
-`core::api` types, the core handler, the UI screen, gallery fixtures and tests. Follow
+`core_api` types, the core handler, the UI screen, gallery fixtures and tests. Follow
 `docs/rules/core.md` and `docs/rules/ui.md` for the files you touch. Still out of scope:
-`Cargo.toml` (W9), `crates/platform` (W7), `crates/core/src/api/list.rs` and `runtime.rs`
+`Cargo.toml` (W9), `crates/platform` (W7), `crates/core-api/src/list.rs` and `crates/core/src/runtime.rs`
 changes stay small and are listed in the report (W9 reviews them at merge). Implementers share
 one tree: a core implementer runs alongside reviewers, explorers or doc work only, never alongside
-a ui or gallery implementer (ui builds against core, so a half-edited core breaks its build). Commit once per
+a ui or gallery implementer (ui builds against core-api, so a half-edited core-api breaks its build). Commit once per
 feature (`F<n>: <title>`), then report to W9 and go on with the next feature.
 
 ## Brief template (≤ 1 page; the brief is the implementer's whole world)

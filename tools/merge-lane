@@ -9,7 +9,7 @@
 #   - plan/*.md checkbox lists: union, a ticked line wins over the same unticked line.
 # Any other conflict stops the merge and lists the files: resolve, `git add`, `git commit`,
 # then rerun with the remaining branches.
-# Checks: once after all branches merged: core ui gallery (and app when crates/app changed),
+# Checks: once after all branches merged: core ui gallery (plus core-api when crates/core-api changed, and app/platform when theirs changed),
 # with --ship for core and ui. Logs: target/check/*.log.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -91,6 +91,7 @@ python3 tools/import_element_i18n.py --check | tail -1
 [ "$check" = 1 ] || exit 0
 if [ -z "$crates" ]; then
   crates="core ui gallery"
+  git diff --quiet "$start" HEAD -- crates/core-api || crates="core-api $crates"
   git diff --quiet "$start" HEAD -- crates/app || crates="$crates app"
   git diff --quiet "$start" HEAD -- crates/platform || crates="$crates platform"
 fi

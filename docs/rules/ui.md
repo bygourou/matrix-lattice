@@ -8,7 +8,7 @@
 - One folder per screen in `ui/src/screens/<screen>/`: `mod.rs` (state + `Message` +
   `update` + `view`), sub-views in sibling files. `update` returns `Task<Message>`;
   `view` is pure (no I/O, no locking, no allocation-heavy work per frame).
-- Talk to core only by sending `core::api::Command` and handling `core::api::Event`.
+- Talk to core only by sending `core_api::Command` and handling `core_api::Event`.
 - Use widgets from `ui::widgets` only. A missing widget is a W5 task, not a local copy.
 - Menus, settings tabs, composer buttons, space-bar slots and tile overlays must also
   render the entries of the extension registries (`ui/src/extensions/mod.rs`); a

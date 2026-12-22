@@ -59,6 +59,8 @@ The busy marker is `.pool-busy`, listed in the repo's `.git/info/exclude`.
 
 - **core**: behaviour against `MatrixMockServer` (mock only the endpoints used); one
   test per behaviour, plus the failure case (HTTP error, missing data, timeout).
+- **core-api**: contract types and OS port traits (plain data, no SDK); `tools/check -p core-api`
+  (no `--ship`: the crate has no features).
 - **ui**: `update` logic as plain unit tests (Message in → state/command out); the view
   through `tools/ui-dump` against fixtures (empty, loading, error, long content).
 - **platform**: the trait through its `Memory`/`Noop` impl; the real impl on CI.

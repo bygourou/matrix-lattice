@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Layering check (D5): the contract and UI crates never depend on `core` or matrix-sdk.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+crates=(core-api ui gallery platform)
+for d in crates/ui-*; do
+  [ -d "$d" ] || continue
+  crates+=("$(basename "$d")")
+done
+rc=0
+for p in "${crates[@]}"; do
+  if ! out=$(cargo tree --locked -p "$p" -e normal,build --prefix none --format '{p}' 2>&1); then
+    echo "FAIL layering: cargo tree failed for $p:"
+    printf '%s\n' "$out" | tail -5
+    rc=1
+    continue
+  fi
+  bad=$(printf '%s\n' "$out" | grep -E '^(core|matrix-sdk|matrix-sdk-ui|matrix-sdk-base|ruma) ' || true)
+  if [ -n "$bad" ]; then
+    echo "FAIL layering: $p depends on a forbidden crate:"
+    printf '%s\n' "$bad" | sed 's/^/  /'
+    rc=1
+  fi
+done
+if [ "$rc" -eq 0 ]; then
+  echo "OK layering (${crates[*]}: no core/matrix-sdk deps)"
+fi
+exit "$rc"
