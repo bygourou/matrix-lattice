@@ -190,13 +190,16 @@ fn enter_opens_highlighted_room() {
 fn arrow_down_wraps() {
     let rooms = [room("!a:x", "Alpha"), room("!b:x", "Beta")];
     let mut state = typed(&rooms, "a");
-    let _ = state.update(Message::MoveDown);
+    // The last row is the Messages shortcut.
+    let _ = state.update(Message::MoveUp);
+    assert_eq!(state.highlighted(), Some(&Choice::Messages));
+    // Down from the last row wraps to the first room.
     let _ = state.update(Message::MoveDown);
     assert_eq!(
         state.highlighted(),
         Some(&Choice::Room(RoomId::from("!a:x")))
     );
-    let _ = state.update(Message::MoveUp);
+    let _ = state.update(Message::MoveDown);
     assert_eq!(
         state.highlighted(),
         Some(&Choice::Room(RoomId::from("!b:x")))
