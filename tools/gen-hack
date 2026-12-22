@@ -13,7 +13,7 @@ hack=crates/hack/Cargo.toml
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 target=$(rustc -vV | sed -n 's/^host: //p')
-members=(core-api core platform ui-kit ui-extras ui gallery app)
+members=(core-api core platform ui-kit ui-extras ui-screens-misc ui gallery app)
 
 tree() {
     cargo tree -p "$1" --target "$target" -f '{p}|{f}' --prefix none -e "$2" 2>/dev/null \

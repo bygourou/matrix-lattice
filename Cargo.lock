@@ -11630,6 +11630,7 @@ dependencies = [
  "tracing",
  "ui-extras",
  "ui-kit",
+ "ui-screens-misc",
  "url",
 ]
 
@@ -11677,6 +11678,21 @@ dependencies = [
  "unic-langid",
  "url",
  "wysiwyg",
+]
+
+[[package]]
+name = "ui-screens-misc"
+version = "1.0.0"
+dependencies = [
+ "brand",
+ "chrono",
+ "core-api",
+ "hack",
+ "iced",
+ "serde_json",
+ "tokio",
+ "ui-extras",
+ "ui-kit",
 ]
 
 [[package]]
