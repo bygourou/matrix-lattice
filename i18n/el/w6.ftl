@@ -41,6 +41,11 @@ w6-quick-switcher-members =
         [one] { $count } μέλος
        *[other] { $count } μέλη
     }
+w6-quick-switcher-recently-viewed = Προβλήθηκε πρόσφατα
+w6-quick-switcher-recent-searches = Πρόσφατες αναζητήσεις
+w6-quick-switcher-clear = Καθαρισμός
+w6-quick-switcher-search-for = Αναζήτηση για
+w6-quick-switcher-messages = Μηνύματα
 w6-room-encrypted = Κρυπτογραφημένο
 w6-room-info = Πληροφορίες δωματίου
 w6-room-accept = Αποδοχή
@@ -88,6 +93,8 @@ w6-deco-thread-replies =
         [one] { $count } απάντηση
        *[other] { $count } απαντήσεις
     }
+w6-deco-media-image = Εικόνα
+w6-deco-media-prefix = { $prefix }: { $preview }
 w6-action-thread = Απάντηση στο νήμα
 w6-deco-reactions-with-more = { $list } { $others }
 w6-deco-shield-unknown-device = Κρυπτογραφημένο από άγνωστη ή διαγραμμένη συσκευή.

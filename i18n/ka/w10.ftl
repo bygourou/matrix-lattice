@@ -61,6 +61,7 @@ w10-unmute-room = დადუმების გაუქმება
 w10-spaces-mark-all-read = მონიშნეთ ყველა წაკითხულად
 w10-text-replace-delete = წაშლა
 w10-text-replace-add = რჩეულებში
+w10-preload-level-light = ღია
 w10-layout-title = შეტყობინებების ფორმა
 w10-layout-group = თანამედროვე
 w10-layout-irc = IRC (ექსპერიმენტული)

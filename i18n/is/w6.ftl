@@ -39,6 +39,11 @@ w6-quick-switcher-members =
         [one] { $count } þátttakandi
        *[other] { $count } þátttakendur
     }
+w6-quick-switcher-recently-viewed = Nýlega skoðað
+w6-quick-switcher-recent-searches = Nýlegar leitir
+w6-quick-switcher-clear = Hreinsa
+w6-quick-switcher-search-for = Leita að
+w6-quick-switcher-messages = Skilaboð
 w6-room-encrypted = Dulritað
 w6-room-info = Upplýsingar um spjallrás
 w6-room-accept = Samþykkja
@@ -86,6 +91,7 @@ w6-deco-thread-replies =
         [one] { $count } svar
        *[other] { $count } svör
     }
+w6-deco-media-image = Mynd
 w6-action-thread = Svara í spjallþræði
 w6-composer-cancel = Hætta við
 w6-composer-emoji = Tjáningartáknmynd

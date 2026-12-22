@@ -45,6 +45,12 @@ w6-quick-switcher-members =
         [few] { $count } členovia
        *[other] { $count } členov
     }
+w6-quick-switcher-recently-viewed = Nedávno zobrazené
+w6-quick-switcher-recent-searches = Nedávne vyhľadávania
+w6-quick-switcher-clear = Vyčistiť
+w6-quick-switcher-search-for = Hľadať
+w6-quick-switcher-public-spaces = Verejné priestory
+w6-quick-switcher-messages = Správy
 w6-room-encrypted = Zašifrované
 w6-room-info = Informácie o miestnosti
 w6-room-accept = Prijať
@@ -102,6 +108,11 @@ w6-deco-thread-replies =
         [few] { $count } odpovede
        *[other] { $count } odpovedí
     }
+w6-deco-media-image = Obrázok
+w6-deco-media-video = Video
+w6-deco-media-audio = Zvuk
+w6-deco-media-file = Súbor
+w6-deco-media-prefix = { $prefix }: { $preview }
 w6-action-thread = Odpovedať vo vlákne
 w6-deco-reactions-with-more = { $list } { $others }
 w6-deco-shield-unknown-device = Šifrované neznámym alebo odstráneným zariadením.

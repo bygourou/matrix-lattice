@@ -63,6 +63,7 @@ w10-unmute-room = Velomina ny feo
 w10-spaces-mark-all-read = Mariho ho voavaky ny rehetra
 w10-text-replace-delete = Esorina
 w10-text-replace-add = Ametraka
+w10-preload-level-light = Fahazavana
 w10-layout-title = Fandaharana
 w10-layout-group = Ankehitriny
 w10-layout-irc = IRC (Andrana)

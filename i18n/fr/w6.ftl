@@ -78,6 +78,13 @@ w6-quick-switcher-members =
        *[other] { $count } membres
     }
 w6-quick-switcher-alias-members = { $alias } · { $members }
+w6-quick-switcher-recently-viewed = Consultés récemment
+w6-quick-switcher-recent-searches = Recherches récentes
+w6-quick-switcher-clear = Effacer
+w6-quick-switcher-search-for = Rechercher
+w6-quick-switcher-search-for-query = Rechercher « { $query } »
+w6-quick-switcher-public-spaces = Espaces publics
+w6-quick-switcher-messages = Messages
 w6-room-no-room = Aucun salon sélectionné
 w6-room-encrypted = Chiffré
 w6-room-calls-unavailable = Les appels ne sont pas encore disponibles
@@ -352,6 +359,11 @@ w6-deco-thread-replies =
         [one] { $count } réponse
        *[other] { $count } réponses
     }
+w6-deco-media-image = Image
+w6-deco-media-video = Vidéo
+w6-deco-media-audio = Audio
+w6-deco-media-file = Fichier
+w6-deco-media-prefix = { $prefix } : { $preview }
 w6-action-thread = Répondre dans le fil de discussion
 w6-deco-separator = {", "}
 w6-deco-reactions-more =

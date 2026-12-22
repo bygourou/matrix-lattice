@@ -52,6 +52,7 @@ w10-unmute-room = Bật tiếng
 w10-spaces-mark-all-read = Đánh dấu tất cả đã đọc
 w10-text-replace-delete = Xoá
 w10-text-replace-add = Thêm
+w10-preload-level-light = Sáng
 w10-layout-title = Bố cục tin nhắn
 w10-layout-group = Hiện đại
 w10-layout-irc = IRC (thử nghiệm)

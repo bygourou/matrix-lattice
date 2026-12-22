@@ -54,6 +54,7 @@ w10-unmute-room = Poista mykistys
 w10-spaces-mark-all-read = Merkitse kaikki luetuiksi
 w10-text-replace-delete = Poista
 w10-text-replace-add = Lisää
+w10-preload-level-light = Vaalea
 w10-layout-title = Viestien asettelu
 w10-layout-group = Moderni
 w10-layout-irc = IRC (kokeellinen)

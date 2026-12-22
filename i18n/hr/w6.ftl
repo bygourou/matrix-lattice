@@ -47,6 +47,12 @@ w6-quick-switcher-members =
         [few] { $count } člana
        *[other] { $count } članova
     }
+w6-quick-switcher-recently-viewed = Nedavno pregledano
+w6-quick-switcher-recent-searches = Nedavna pretraživanja
+w6-quick-switcher-clear = Očisti
+w6-quick-switcher-search-for = Pretraži
+w6-quick-switcher-public-spaces = Javni prostori
+w6-quick-switcher-messages = Poruke
 w6-room-encrypted = Šifrirano
 w6-room-info = Informacije o sobi
 w6-room-accept = Prihvati
@@ -104,6 +110,11 @@ w6-deco-thread-replies =
         [few] { $count } odgovora
        *[other] { $count } odgovora
     }
+w6-deco-media-image = Slika
+w6-deco-media-video = Videozapis
+w6-deco-media-audio = Zvučni zapis
+w6-deco-media-file = Datoteka
+w6-deco-media-prefix = { $prefix }: { $preview }
 w6-action-thread = Odgovori u niti
 w6-deco-reactions-with-more = { $list } { $others }
 w6-deco-shield-unknown-device = Šifrirano nepoznatim ili izbrisanim uređajem.

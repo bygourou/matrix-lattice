@@ -42,6 +42,11 @@ w6-quick-switcher-members =
         [one] { $count } thành viên
        *[other] { $count } thành viên
     }
+w6-quick-switcher-recently-viewed = Được xem gần đây
+w6-quick-switcher-recent-searches = Các tìm kiếm gần đây
+w6-quick-switcher-clear = Xoá
+w6-quick-switcher-search-for = Tìm
+w6-quick-switcher-messages = Tin nhắn
 w6-room-encrypted = Được mã hóa
 w6-room-info = Thông tin phòng
 w6-room-accept = Đồng ý
@@ -89,6 +94,8 @@ w6-deco-thread-replies =
         [one] { $count } trả lời
        *[other] { $count } trả lời
     }
+w6-deco-media-image = Hình ảnh
+w6-deco-media-prefix = { $prefix }: { $preview }
 w6-action-thread = Trả lời theo chủ đề
 w6-deco-reactions-with-more = { $list }{ $others }
 w6-composer-cancel = Huỷ bỏ

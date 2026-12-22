@@ -44,6 +44,12 @@ w6-quick-switcher-members =
     { $count ->
        *[other] { $count }명의 회원들
     }
+w6-quick-switcher-recently-viewed = 최근에 확인한
+w6-quick-switcher-recent-searches = 최근 검색
+w6-quick-switcher-clear = 지우기
+w6-quick-switcher-search-for = 검색 기준
+w6-quick-switcher-public-spaces = 공개 스페이스
+w6-quick-switcher-messages = 메시지
 w6-room-encrypted = 암호화됨
 w6-room-info = 방 정보
 w6-room-accept = 수락
@@ -98,6 +104,11 @@ w6-deco-thread-replies =
     { $count ->
        *[other] { $count }개의 답변들
     }
+w6-deco-media-image = 이미지
+w6-deco-media-video = 동영상
+w6-deco-media-audio = 오디오
+w6-deco-media-file = 파일
+w6-deco-media-prefix = { $prefix }: { $preview }
 w6-action-thread = 스레드에 답장
 w6-deco-reactions-with-more = { $list } { $others }
 w6-deco-shield-unknown-device = 알 수 없거나 삭제된 장치에 의해 암호화됩니다.

@@ -64,6 +64,7 @@ w10-unmute-room = Slå lyden til
 w10-spaces-mark-all-read = Markér alle som læst
 w10-text-replace-delete = Slet
 w10-text-replace-add = Tilføj
+w10-preload-level-light = Lyst tema
 w10-layout-title = Besked-layout
 w10-layout-group = Moderne
 w10-layout-irc = IRC (eksperimentel)

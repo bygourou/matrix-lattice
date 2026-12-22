@@ -43,6 +43,12 @@ w6-quick-switcher-members =
         [one] { $count } jäsen
        *[other] { $count } jäsentä
     }
+w6-quick-switcher-recently-viewed = Äskettäin katsottu
+w6-quick-switcher-recent-searches = Viimeaikaiset haut
+w6-quick-switcher-clear = Tyhjennä
+w6-quick-switcher-search-for = Etsittävät kohteet
+w6-quick-switcher-public-spaces = Julkiset tilat
+w6-quick-switcher-messages = Viestit
 w6-room-encrypted = Salattu
 w6-room-info = Huoneen tiedot
 w6-room-accept = Hyväksy
@@ -96,6 +102,10 @@ w6-deco-thread-replies =
         [one] { $count } vastaus
        *[other] { $count } vastausta
     }
+w6-deco-media-image = Kuva
+w6-deco-media-video = Video
+w6-deco-media-audio = Ääni
+w6-deco-media-file = Tiedosto
 w6-action-thread = Vastaa ketjuun
 w6-composer-cancel = Peruuta
 w6-composer-emoji = Emoji

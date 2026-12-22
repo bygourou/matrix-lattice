@@ -42,6 +42,12 @@ w6-quick-switcher-members =
         [one] { $count } membro
        *[other] { $count } membri
     }
+w6-quick-switcher-recently-viewed = Visti di recente
+w6-quick-switcher-recent-searches = Ricerche recenti
+w6-quick-switcher-clear = Svuota
+w6-quick-switcher-search-for = Cerca
+w6-quick-switcher-public-spaces = Spazi pubblici
+w6-quick-switcher-messages = Messaggi
 w6-room-encrypted = Crittografato
 w6-room-info = Info stanza
 w6-room-accept = Accetta
@@ -90,6 +96,8 @@ w6-deco-thread-replies =
         [one] { $count } risposta
        *[other] { $count } risposte
     }
+w6-deco-media-image = Immagine
+w6-deco-media-prefix = { $prefix }: { $preview }
 w6-action-thread = Rispondi nella conversazione
 w6-deco-reactions-with-more = { $list } { $others }
 w6-deco-shield-unknown-device = Crittografato da un dispositivo sconosciuto o eliminato.

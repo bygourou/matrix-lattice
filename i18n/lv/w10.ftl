@@ -64,6 +64,7 @@ w10-unmute-room = Pārtraukt apklusināšanu
 w10-spaces-mark-all-read = Atzīmēt visus kā lasītus
 w10-text-replace-delete = Izdzēst
 w10-text-replace-add = Pievienot
+w10-preload-level-light = Gaiša
 w10-layout-title = Ziņas izkārtojums
 w10-layout-group = Mūsdienīgs
 w10-layout-irc = IRC (eksperimentāls)

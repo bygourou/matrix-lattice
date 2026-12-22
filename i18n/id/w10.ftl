@@ -64,6 +64,7 @@ w10-unmute-room = Suarakan
 w10-spaces-mark-all-read = Tandai semua sebagai dibaca
 w10-text-replace-delete = Hapus
 w10-text-replace-add = Tambahkan
+w10-preload-level-light = Terang
 w10-layout-title = Tata letak pesan
 w10-layout-group = Modern
 w10-layout-irc = IRC (eksperimental)

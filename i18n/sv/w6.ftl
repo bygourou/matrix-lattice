@@ -47,6 +47,12 @@ w6-quick-switcher-members =
         [one] { $count } medlem
        *[other] { $count } medlemmar
     }
+w6-quick-switcher-recently-viewed = Nyligen sedda
+w6-quick-switcher-recent-searches = Nyliga sökningar
+w6-quick-switcher-clear = Rensa
+w6-quick-switcher-search-for = Sök efter
+w6-quick-switcher-public-spaces = Offentliga utrymmen
+w6-quick-switcher-messages = Meddelanden
 w6-room-encrypted = Krypterat
 w6-room-info = Rumsinfo
 w6-room-accept = Godkänn
@@ -103,6 +109,11 @@ w6-deco-thread-replies =
         [one] { $count } svar
        *[other] { $count } svar
     }
+w6-deco-media-image = Bild
+w6-deco-media-video = Video
+w6-deco-media-audio = Ljud
+w6-deco-media-file = Fil
+w6-deco-media-prefix = { $prefix }: { $preview }
 w6-action-thread = Svara i tråd
 w6-deco-reactions-with-more = { $list } { $others }
 w6-deco-shield-unknown-device = Krypterad av en okänd eller raderad enhet.

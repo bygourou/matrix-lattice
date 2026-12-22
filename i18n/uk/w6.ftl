@@ -42,6 +42,12 @@ w6-quick-switcher-rooms = Кімнати
 w6-quick-switcher-people = Люди
 w6-quick-switcher-public = Загальнодоступні кімнати
 w6-quick-switcher-no-results = Немає результатів
+w6-quick-switcher-recently-viewed = Недавно переглянуті
+w6-quick-switcher-recent-searches = Недавні пошуки
+w6-quick-switcher-clear = Очистити
+w6-quick-switcher-search-for = Пошук
+w6-quick-switcher-public-spaces = Загальнодоступні простори
+w6-quick-switcher-messages = Повідомлення
 w6-room-encrypted = Зашифроване
 w6-room-info = Відомості про кімнату
 w6-room-accept = Погодитись
@@ -98,6 +104,11 @@ w6-deco-thread-replies =
         [one] { $count } відповідь
        *[other] { $count } відповідей
     }
+w6-deco-media-image = Зображення
+w6-deco-media-video = Відео
+w6-deco-media-audio = Аудіо
+w6-deco-media-file = Файл
+w6-deco-media-prefix = { $prefix }: { $preview }
 w6-action-thread = Відповісти у гілці
 w6-deco-reactions-with-more = { $list }{ $others }
 w6-deco-shield-unknown-device = Зашифровано невідомим або видаленим пристроєм.

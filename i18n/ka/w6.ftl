@@ -38,6 +38,8 @@ w6-quick-switcher-members =
         [one] { $count }წევრი
        *[other] { $count }წევრები
     }
+w6-quick-switcher-clear = გასუფთავება
+w6-quick-switcher-messages = შეტყობინებები
 w6-room-encrypted = დაშიფრულია
 w6-room-info = ოთახის ინფორმაცია
 w6-room-accept = მიღება
@@ -81,6 +83,8 @@ w6-recovery-password-placeholder = პაროლი
 w6-deco-failed = გაგზავნა ვერ მოხერხდა
 w6-deco-retry = ხელახლა ცდა
 w6-deco-cancel = გაუქმება
+w6-deco-media-image = სურათი
+w6-deco-media-prefix = { $prefix }:{ $preview }
 w6-action-thread = პასუხი თემაში
 w6-deco-reactions-with-more = { $list } { $others }
 w6-deco-shield-unknown-device = დაშიფრულია უცნობი ან წაშლილი მოწყობილობით.

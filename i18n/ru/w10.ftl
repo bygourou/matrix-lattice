@@ -67,6 +67,7 @@ w10-unmute-room = Вернуть право речи
 w10-spaces-mark-all-read = Отметить всё как прочитанное
 w10-text-replace-delete = Удалить
 w10-text-replace-add = Добавить
+w10-preload-level-light = Светлая
 w10-layout-title = Макет сообщения
 w10-layout-group = Современный
 w10-layout-irc = IRC (Экспериментально)

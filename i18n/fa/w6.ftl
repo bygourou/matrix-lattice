@@ -33,6 +33,8 @@ w6-quick-switcher-members =
         [one] { $count } عضو
        *[other] { $count } عضو
     }
+w6-quick-switcher-clear = پاک کردن
+w6-quick-switcher-messages = پیام ها
 w6-room-encrypted = رمزشده
 w6-room-info = اطلاعات اتاق
 w6-room-accept = پذیرفتن
@@ -71,6 +73,7 @@ w6-recovery-password-placeholder = گذرواژه
 w6-deco-failed = ارسال با خطا مواجه شد
 w6-deco-retry = تلاش مجدد
 w6-deco-cancel = لغو
+w6-deco-media-prefix = { $prefix }:{ $preview }
 w6-deco-reactions-with-more = { $list }.{ $others }
 w6-composer-cancel = لغو
 w6-composer-emoji = شکلک

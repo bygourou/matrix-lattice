@@ -64,6 +64,7 @@ w10-unmute-room = Ktheji zërin
 w10-spaces-mark-all-read = Vëru të tërave shenjë si të lexuara
 w10-text-replace-delete = Fshije
 w10-text-replace-add = Shtojeni
+w10-preload-level-light = E çelët
 w10-layout-title = Skemë mesazhesh
 w10-layout-group = Moderne
 w10-layout-irc = IRC (Eksperimentale)

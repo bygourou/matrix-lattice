@@ -54,6 +54,7 @@ w10-unmute-room = Άρση σίγασης
 w10-spaces-mark-all-read = Επισήμανση όλων ως αναγνωσμένων
 w10-text-replace-delete = Διαγραφή
 w10-text-replace-add = Προσθήκη
+w10-preload-level-light = Ανοιχτό
 w10-layout-title = Διάταξη μηνύματος
 w10-layout-group = Μοντέρνο
 w10-layout-irc = IRC (Πειραματικό)

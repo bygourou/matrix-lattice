@@ -64,6 +64,7 @@ w10-unmute-room = Opphev demp
 w10-spaces-mark-all-read = Merk alle som lest
 w10-text-replace-delete = Slett
 w10-text-replace-add = Legg til
+w10-preload-level-light = Lys
 w10-layout-title = Meldingsoppsett
 w10-layout-group = Moderne
 w10-layout-irc = IRC (eksperimentell)

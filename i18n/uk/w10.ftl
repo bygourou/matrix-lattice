@@ -67,6 +67,7 @@ w10-unmute-room = Розтишити
 w10-spaces-mark-all-read = Позначити все прочитаним
 w10-text-replace-delete = Видалити
 w10-text-replace-add = Додати
+w10-preload-level-light = Світла
 w10-layout-title = Макет повідомлення
 w10-layout-group = Сучасний
 w10-layout-irc = IRC (експериментальний)

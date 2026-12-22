@@ -39,6 +39,11 @@ w6-quick-switcher-members =
         [one] { $count } participante
        *[other] { $count } participantes
     }
+w6-quick-switcher-recently-viewed = Visto recentemente
+w6-quick-switcher-recent-searches = Buscas recentes
+w6-quick-switcher-clear = Limpar
+w6-quick-switcher-search-for = Buscar
+w6-quick-switcher-messages = Mensaxes
 w6-room-encrypted = Cifrado
 w6-room-info = Información da sala
 w6-room-accept = Aceptar
@@ -86,6 +91,7 @@ w6-deco-thread-replies =
         [one] { $count } resposta
        *[other] { $count } respostas
     }
+w6-deco-media-image = Imaxe
 w6-action-thread = Responder nun fío
 w6-composer-cancel = Cancelar
 w6-composer-more-options = Máis opcións

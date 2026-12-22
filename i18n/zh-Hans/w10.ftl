@@ -67,6 +67,7 @@ w10-unmute-room = 取消静默
 w10-spaces-mark-all-read = 全部设为已读
 w10-text-replace-delete = 删除
 w10-text-replace-add = 添加
+w10-preload-level-light = 浅色
 w10-layout-title = 消息布局
 w10-layout-group = 现代
 w10-layout-irc = IRC（实验性）

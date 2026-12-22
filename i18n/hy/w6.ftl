@@ -44,6 +44,12 @@ w6-quick-switcher-members =
         [one] { $count } անդամ
        *[other] { $count } անդամներ
     }
+w6-quick-switcher-recently-viewed = Վերջերս դիտված
+w6-quick-switcher-recent-searches = Վերջին որոնումները
+w6-quick-switcher-clear = Մաքրել
+w6-quick-switcher-search-for = Փնտրել
+w6-quick-switcher-public-spaces = Հանրային տարածքներ
+w6-quick-switcher-messages = Հաղորդագրություններ
 w6-room-encrypted = Ծածկագրված
 w6-room-info = Սենյակի տեղեկություններ
 w6-room-accept = Ընդունել
@@ -98,6 +104,11 @@ w6-deco-thread-replies =
         [one] { $count } պատասխան
        *[other] { $count } պատասխաններ
     }
+w6-deco-media-image = Պատկեր
+w6-deco-media-video = Տեսանյութ
+w6-deco-media-audio = Աուդիո
+w6-deco-media-file = Ֆայլ
+w6-deco-media-prefix = { $prefix }․ { $preview }
 w6-action-thread = Պատասխանել թեմայում
 w6-deco-reactions-with-more = { $list } { $others }
 w6-deco-shield-unknown-device = Գաղտնագրված է անհայտ կամ ջնջված սարքով:

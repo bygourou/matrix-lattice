@@ -42,6 +42,12 @@ w6-quick-switcher-members =
         [one] { $count } mpikambana
        *[other] { $count }Ireo mpikambana
     }
+w6-quick-switcher-recently-viewed = Nojerena vao haingana
+w6-quick-switcher-recent-searches = Fikarohana vao haingana
+w6-quick-switcher-clear = Mazava
+w6-quick-switcher-search-for = Hitady ny
+w6-quick-switcher-public-spaces = Toeram-bahoaka
+w6-quick-switcher-messages = Hafatra
 w6-room-encrypted = Nafenina
 w6-room-info = Momba ny efitrano
 w6-room-accept = Manaiky
@@ -90,6 +96,8 @@ w6-deco-thread-replies =
         [one] { $count }mamaly
        *[other] { $count }valiny
     }
+w6-deco-media-image = Sary
+w6-deco-media-prefix = { $prefix }:{ $preview }
 w6-action-thread = Valio amin'ny kofehy
 w6-deco-reactions-with-more = { $list } { $others }
 w6-deco-shield-unknown-device = Avy aminy olona tsy fantatra na hofafana

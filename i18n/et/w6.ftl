@@ -45,6 +45,12 @@ w6-quick-switcher-members =
         [one] { $count } liige
        *[other] { $count } liiget
     }
+w6-quick-switcher-recently-viewed = Hiljuti vaadatud
+w6-quick-switcher-recent-searches = Hiljutised otsingud
+w6-quick-switcher-clear = Eemalda
+w6-quick-switcher-search-for = Otsingusõna
+w6-quick-switcher-public-spaces = Avalikud kogukonnad
+w6-quick-switcher-messages = Sõnumid
 w6-room-encrypted = Krüptitud
 w6-room-info = Jututoa teave
 w6-room-accept = Võta vastu
@@ -101,6 +107,11 @@ w6-deco-thread-replies =
         [one] { $count } vastus
        *[other] { $count } vastust
     }
+w6-deco-media-image = Pilt
+w6-deco-media-video = Video
+w6-deco-media-audio = Helifail
+w6-deco-media-file = Fail
+w6-deco-media-prefix = { $prefix }: { $preview }
 w6-action-thread = Vasta jutulõngas
 w6-deco-reactions-with-more = { $list } { $others }
 w6-deco-shield-unknown-device = Krüptitud tundmatu või kustutatud seadme poolt.

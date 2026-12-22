@@ -36,6 +36,7 @@ w6-quick-switcher-members =
         [one] { $count } ano
        *[other] { $count } anoj
     }
+w6-quick-switcher-messages = Mesaĝoj
 w6-room-encrypted = Ĉifrata
 w6-room-info = Informoj pri ĉambro
 w6-room-accept = Akcepti
@@ -76,6 +77,7 @@ w6-recovery-password-placeholder = Pasvorto
 w6-deco-failed = Malsukcesis sendi
 w6-deco-retry = Reprovi
 w6-deco-cancel = Nuligi
+w6-deco-media-image = Bildo
 w6-composer-cancel = Nuligi
 w6-composer-emoji = Mienetoj
 w6-composer-more-options = Pliaj elektebloj

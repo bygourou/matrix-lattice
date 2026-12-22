@@ -40,6 +40,11 @@ w6-quick-switcher-members =
         [one] { $count } persoon
        *[other] { $count } personen
     }
+w6-quick-switcher-recently-viewed = Recent bekeken
+w6-quick-switcher-recent-searches = Recente zoekopdrachten
+w6-quick-switcher-clear = Wis
+w6-quick-switcher-search-for = Zoeken naar
+w6-quick-switcher-messages = Berichten
 w6-room-encrypted = Versleuteld
 w6-room-info = Kamer informatie
 w6-room-accept = Accepteren
@@ -87,6 +92,7 @@ w6-deco-thread-replies =
         [one] { $count } reactie
        *[other] { $count } reacties
     }
+w6-deco-media-image = Afbeelding
 w6-action-thread = Reageer in draad
 w6-composer-cancel = Annuleer
 w6-composer-emoji = Emoji

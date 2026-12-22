@@ -47,6 +47,12 @@ w6-quick-switcher-members =
         [one] { $count } 位成员
        *[other] { $count } 个成员
     }
+w6-quick-switcher-recently-viewed = 最近查看
+w6-quick-switcher-recent-searches = 最近搜索
+w6-quick-switcher-clear = 清除
+w6-quick-switcher-search-for = 搜索类型
+w6-quick-switcher-public-spaces = 公共空间
+w6-quick-switcher-messages = 消息
 w6-room-encrypted = 已加密
 w6-room-info = 房间信息
 w6-room-accept = 接受
@@ -103,6 +109,11 @@ w6-deco-thread-replies =
         [one] { $count } 个回复
        *[other] { $count } 个回复
     }
+w6-deco-media-image = 图像
+w6-deco-media-video = 视频
+w6-deco-media-audio = 音频
+w6-deco-media-file = 文件
+w6-deco-media-prefix = { $prefix }：{ $preview }
 w6-action-thread = 在消息列中回复
 w6-deco-reactions-with-more = { $list } { $others }
 w6-deco-shield-unknown-device = 由未知或已被删除的设备加密。

@@ -38,6 +38,10 @@ w6-quick-switcher-members =
         [one] ສະມາຊິກ { $count }
        *[other] ສະມາຊິກ { $count }
     }
+w6-quick-switcher-recently-viewed = ເບິ່ງເມື່ອບໍ່ດົນມານີ້
+w6-quick-switcher-recent-searches = ການຄົ້ນຫາທີ່ຜ່ານມາ
+w6-quick-switcher-clear = ຈະແຈ້ງ
+w6-quick-switcher-messages = ຂໍ້ຄວາມ
 w6-room-encrypted = ເຂົ້າລະຫັດແລ້ວ
 w6-room-info = ຂໍ້ມູນຫ້ອງ
 w6-room-accept = ຍອມຮັບ
@@ -86,6 +90,7 @@ w6-deco-thread-replies =
         [one] { $count } ຕອບກັບ
        *[other] { $count } ຕອບກັບ
     }
+w6-deco-media-image = ຮູບພາບ
 w6-action-thread = ຕອບໃນກະທູ້
 w6-deco-reactions-with-more = { $list }{ $others }
 w6-composer-cancel = ຍົກເລີກ

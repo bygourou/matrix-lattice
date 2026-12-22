@@ -64,6 +64,7 @@ w10-unmute-room = Togli silenzio
 w10-spaces-mark-all-read = Segna tutto come letto
 w10-text-replace-delete = Elimina
 w10-text-replace-add = Aggiungi
+w10-preload-level-light = Chiaro
 w10-layout-title = Disposizione del messaggio
 w10-layout-group = Moderno
 w10-layout-irc = IRC (sperimentale)

@@ -36,6 +36,9 @@ w6-quick-switcher-members =
         [one] { $count } narys
        *[other] { $count } nariai
     }
+w6-quick-switcher-recently-viewed = Neseniai peržiūrėti
+w6-quick-switcher-search-for = Ieškoti
+w6-quick-switcher-messages = Žinutės
 w6-room-encrypted = Užšifruota
 w6-room-info = Kambario informacija
 w6-room-accept = Priimti

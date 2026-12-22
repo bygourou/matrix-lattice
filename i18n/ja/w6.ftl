@@ -42,6 +42,11 @@ w6-quick-switcher-members =
         [one] { $count }人
        *[other] { $count }人
     }
+w6-quick-switcher-recently-viewed = 最近表示したルーム
+w6-quick-switcher-recent-searches = 最近の検索
+w6-quick-switcher-clear = 消去
+w6-quick-switcher-search-for = 検索
+w6-quick-switcher-messages = メッセージ
 w6-room-encrypted = 暗号化
 w6-room-info = ルームの情報
 w6-room-accept = 同意
@@ -90,6 +95,8 @@ w6-deco-thread-replies =
         [one] { $count }件の返信
        *[other] { $count }件の返信
     }
+w6-deco-media-image = 画像
+w6-deco-media-prefix = { $prefix }：{ $preview }
 w6-action-thread = スレッドで返信
 w6-deco-reactions-with-more = { $list }{ $others }
 w6-composer-cancel = キャンセル

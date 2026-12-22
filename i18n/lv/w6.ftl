@@ -42,6 +42,12 @@ w6-quick-switcher-members =
         [one] { $count } dalībnieks
        *[other] { $count } dalībnieki
     }
+w6-quick-switcher-recently-viewed = Nesen skatītie
+w6-quick-switcher-recent-searches = Nesenie meklējumi
+w6-quick-switcher-clear = Notīrīt
+w6-quick-switcher-search-for = Meklēt
+w6-quick-switcher-public-spaces = Publiskās telpas
+w6-quick-switcher-messages = Ziņas
 w6-room-encrypted = Šifrēts
 w6-room-info = Istabas informācija
 w6-room-accept = Apstiprināt
@@ -90,6 +96,8 @@ w6-deco-thread-replies =
         [one] { $count } atbilde
        *[other] { $count } atbildes
     }
+w6-deco-media-image = Attēls
+w6-deco-media-prefix = { $prefix }: { $preview }
 w6-action-thread = Atbildēt pavedienā
 w6-deco-reactions-with-more = { $list } { $others }
 w6-deco-shield-unknown-device = Šifrēts ar nezināmu vai dzēstu ierīci.

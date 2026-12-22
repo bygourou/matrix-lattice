@@ -42,6 +42,11 @@ w6-quick-switcher-members =
         [one] { $count } anëtar
        *[other] { $count } anëtarë
     }
+w6-quick-switcher-recently-viewed = Parë së fundi
+w6-quick-switcher-recent-searches = Kërkime së fundi
+w6-quick-switcher-clear = Spastroje
+w6-quick-switcher-search-for = Kërkoni për
+w6-quick-switcher-messages = Mesazhe
 w6-room-encrypted = I fshehtëzuar
 w6-room-info = Hollësi dhome
 w6-room-accept = Pranoje
@@ -89,6 +94,7 @@ w6-deco-thread-replies =
         [one] { $count } përgjigje
        *[other] { $count } përgjigje
     }
+w6-deco-media-image = Figurë
 w6-action-thread = Përgjigjuni te rrjedha
 w6-composer-cancel = Anuloje
 w6-composer-more-options = Më tepër mundësi

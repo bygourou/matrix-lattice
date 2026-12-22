@@ -41,6 +41,12 @@ w6-quick-switcher-members =
         [one] { $count } medlem
        *[other] { $count } medlemmer
     }
+w6-quick-switcher-recently-viewed = Senest besøgt
+w6-quick-switcher-recent-searches = Seneste søgninger
+w6-quick-switcher-clear = Ryd
+w6-quick-switcher-search-for = Søg efter
+w6-quick-switcher-public-spaces = Offentlige klynger
+w6-quick-switcher-messages = Beskeder
 w6-room-encrypted = Krypteret
 w6-room-info = Informationer om rummet
 w6-room-accept = Accepter
@@ -89,6 +95,10 @@ w6-deco-thread-replies =
         [one] { $count } svar
        *[other] { $count } svar
     }
+w6-deco-media-image = Billede
+w6-deco-media-video = Video
+w6-deco-media-audio = Lyd
+w6-deco-media-prefix = { $prefix }: { $preview }
 w6-action-thread = Svar i tråd
 w6-deco-reactions-with-more = { $list }{ $others }
 w6-deco-shield-unknown-device = Krypteret af en ukendt eller slettet enhed.

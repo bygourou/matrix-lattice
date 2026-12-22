@@ -44,6 +44,12 @@ w6-quick-switcher-members =
         [one] { $count } medlem
        *[other] { $count } medlemmer
     }
+w6-quick-switcher-recently-viewed = Nylig vist
+w6-quick-switcher-recent-searches = Nylige søk
+w6-quick-switcher-clear = Tøm
+w6-quick-switcher-search-for = Søk etter
+w6-quick-switcher-public-spaces = Offentlige områder
+w6-quick-switcher-messages = Meldinger
 w6-room-encrypted = Kryptert
 w6-room-info = Rominfo
 w6-room-accept = Godta
@@ -100,6 +106,11 @@ w6-deco-thread-replies =
         [one] { $count } svar
        *[other] { $count } svar
     }
+w6-deco-media-image = Bilde
+w6-deco-media-video = Video
+w6-deco-media-audio = Lyd
+w6-deco-media-file = Fil
+w6-deco-media-prefix = { $prefix }: { $preview }
 w6-action-thread = Svar i tråd
 w6-deco-reactions-with-more = { $list }{ $others }
 w6-deco-shield-unknown-device = Kryptert av en ukjent eller slettet enhet.

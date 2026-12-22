@@ -44,6 +44,12 @@ w6-quick-switcher-members =
         [one] { $count } üye
        *[other] { $count } üye
     }
+w6-quick-switcher-recently-viewed = Son görüntülenenler
+w6-quick-switcher-recent-searches = Son Aramalar
+w6-quick-switcher-clear = Temizle
+w6-quick-switcher-search-for = Ara
+w6-quick-switcher-public-spaces = Herkese açık alanlar
+w6-quick-switcher-messages = Mesajlar
 w6-room-encrypted = Şifrelenmiş
 w6-room-info = Oda bilgisi
 w6-room-accept = Kabul Et
@@ -98,6 +104,11 @@ w6-deco-thread-replies =
         [one] { $count } yanıt
        *[other] { $count } yanıt
     }
+w6-deco-media-image = Resim
+w6-deco-media-video = Video
+w6-deco-media-audio = Ses
+w6-deco-media-file = Dosya
+w6-deco-media-prefix = { $prefix }{ $preview }
 w6-deco-reactions-with-more = { $list }{ $others }
 w6-deco-shield-unknown-device = Bilinmeyen veya silinmiş bir cihaz tarafından şifrelenmiştir.
 w6-deco-shield-unsigned-device = Sahibi tarafından doğrulanmamış bir cihaz tarafından şifrelenmiştir.

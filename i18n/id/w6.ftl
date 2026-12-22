@@ -44,6 +44,12 @@ w6-quick-switcher-members =
         [one] { $count } anggota
        *[other] { $count } anggota
     }
+w6-quick-switcher-recently-viewed = Baru saja dilihat
+w6-quick-switcher-recent-searches = Pencarian terkini
+w6-quick-switcher-clear = Hapus
+w6-quick-switcher-search-for = Cari
+w6-quick-switcher-public-spaces = Space publik
+w6-quick-switcher-messages = Pesan
 w6-room-encrypted = Terenkripsi
 w6-room-info = Informasi ruangan
 w6-room-accept = Terima
@@ -100,6 +106,11 @@ w6-deco-thread-replies =
         [one] { $count } balasan
        *[other] { $count } balasan
     }
+w6-deco-media-image = Gambar
+w6-deco-media-video = Video
+w6-deco-media-audio = Audio
+w6-deco-media-file = Berkas
+w6-deco-media-prefix = { $prefix }: { $preview }
 w6-action-thread = Balas di utasan
 w6-deco-reactions-with-more = { $list } { $others }
 w6-deco-shield-unknown-device = Dienkripsi oleh perangkat yang tidak dikenal atau dihapus.

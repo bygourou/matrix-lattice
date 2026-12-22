@@ -42,6 +42,11 @@ w6-quick-switcher-members =
         [one] { $count } 位成員
        *[other] { $count } 位成員
     }
+w6-quick-switcher-recently-viewed = 最近檢視過
+w6-quick-switcher-recent-searches = 近期搜尋
+w6-quick-switcher-clear = 清除
+w6-quick-switcher-search-for = 搜尋
+w6-quick-switcher-messages = 訊息
 w6-room-encrypted = 開啟加密
 w6-room-info = 聊天室資訊
 w6-room-accept = 接受
@@ -94,6 +99,8 @@ w6-deco-thread-replies =
         [one] { $count } 回覆
        *[other] { $count } 回覆
     }
+w6-deco-media-image = 圖片
+w6-deco-media-prefix = { $prefix }：{ $preview }
 w6-action-thread = 在討論串中回覆
 w6-composer-cancel = 取消
 w6-composer-emoji = 表情符號

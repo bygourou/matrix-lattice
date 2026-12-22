@@ -67,6 +67,7 @@ w10-unmute-room = Némítás visszavonása
 w10-spaces-mark-all-read = Összes megjelölése olvasottként
 w10-text-replace-delete = Törlés
 w10-text-replace-add = Hozzáadás
+w10-preload-level-light = Világos
 w10-layout-title = Üzenet elrendezése
 w10-layout-group = Modern
 w10-layout-irc = IRC (kísérleti)
