@@ -72,6 +72,15 @@ const HIGHLIGHT_FOR: Duration = Duration::from_secs(5);
 /// The search field of the reaction picker: its own id, apart from the composer's picker.
 const REACTION_PICKER_FIELD: &str = "w11-reaction-picker-search";
 
+/// The reading position kept across a layout change that resized the timeline rows: the row
+/// at the top of the viewport and its inset, restored once the new rows are measured.
+#[derive(Debug)]
+struct LayoutAnchor {
+    row: usize,
+    inset: f32,
+    restored: bool,
+}
+
 /// A jump to an event, pending until the timeline shows it.
 #[derive(Debug)]
 struct Jump {
@@ -146,6 +155,8 @@ pub struct State {
     outbox: Vec<Command>,
     /// Requests to the app, taken by the app after each update.
     intents: Vec<Intent>,
+    /// The reading position to restore after a layout change resized the rows.
+    layout_anchor: Option<LayoutAnchor>,
     /// The jump to an event in progress, if any.
     jump: Option<Jump>,
     /// The search for the first event at or after a date, while the core answers it.
@@ -246,6 +257,7 @@ impl Default for State {
             prefs: DisplayPrefs::default(),
             outbox: Vec::new(),
             intents: Vec::new(),
+            layout_anchor: None,
             jump: None,
             date_search: None,
             date_entry: None,
@@ -853,8 +865,19 @@ impl State {
     }
 
     /// Sets the account display settings: the timeline's rows and the typing line follow them,
-    /// and the read receipts sent from now on.
+    /// and the read receipts sent from now on. A layout change resizes every row, so the reading
+    /// position of a scrolled timeline is kept across the relayout.
     pub fn set_prefs(&mut self, prefs: DisplayPrefs) {
+        let layout_changed =
+            prefs.layout != self.prefs.layout || prefs.compact_layout != self.prefs.compact_layout;
+        if layout_changed && self.list.anchor() == Anchor::Free && !self.list.items().is_empty() {
+            let (row, inset) = self.list.top_anchor();
+            self.layout_anchor = Some(LayoutAnchor {
+                row,
+                inset,
+                restored: false,
+            });
+        }
         self.prefs = prefs;
         self.tiles.set_prefs(prefs, self.list.items());
         self.refresh_derived();
