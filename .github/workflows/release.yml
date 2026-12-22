@@ -77,6 +77,16 @@ jobs:
         run: cargo build --release -p app --locked --features updater
       - name: Apply the release overlay (binary built above)
         run: python3 -I packaging/tools/apply_overlay.py packaging/packager.json packaging/overlay/linux.json
+      # cargo-packager downloads AppRun with mode 0764 (0744 after the umask) and copies it into the
+      # AppDir; appimagetool then refuses an AppRun that group/others cannot execute. It skips the
+      # download when the file exists, so it is put there first: same URL, pinned sha256, mode 0755.
+      - name: Prepare AppRun for the AppImage
+        run: |
+          dir="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/AppRun-x86_64" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          echo "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  $dir/AppRun-x86_64" | sha256sum -c -
+          chmod 0755 "$dir/AppRun-x86_64"
       # deb and pacman are built from the same binary as the AppImage: they never update themselves
       # because only the AppImage runtime sets APPIMAGE (platform::updater::availability, D29).
       - name: Package
