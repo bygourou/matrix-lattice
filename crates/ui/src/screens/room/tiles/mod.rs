@@ -50,7 +50,7 @@ use lattice_core::api::timeline::{
     MessageKind, SendState, StateChange, TimelineCmd, TimelineContent, TimelineEvt, TimelineItem,
     TimelineItemId, TimelineItemKind, VirtualItem,
 };
-use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
+use lattice_core::api::{Command, Event, EventId, MxcUri, RequestId, RoomId};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
@@ -115,6 +115,9 @@ pub struct State {
     /// The display names of the open room's members, by user ID: the names of who removed a
     /// message. Set by the app with the member list.
     member_names: HashMap<String, String>,
+    /// The avatars of the open room's members, by user ID: read receipts and membership runs.
+    /// Set by the app with the member list.
+    member_avatars: HashMap<String, MxcUri>,
     /// The verification requests seen: what their cards show.
     requests: request::Requests,
     /// The upload of the attachments being sent, by local echo: bytes sent (never more than the

@@ -5,6 +5,8 @@
 //! has nothing to show. Clicks produce a [`Message`], which the tiles turn into a core command
 //! with [`command`].
 
+use std::collections::HashMap;
+
 use crate::theme::fonts::text;
 use iced::alignment::Vertical;
 use iced::widget::button::Status as ButtonStatus;
@@ -17,7 +19,7 @@ use lattice_core::api::timeline::{
     EventItem, EventKey, MessageContent, MessageKind, ReactionGroup, ReplyPreview, SendState,
     ThreadSummary, TimelineCmd, TimelineContent,
 };
-use lattice_core::api::{Command, EventId, RequestId, RoomId, UserId};
+use lattice_core::api::{Command, EventId, MxcUri, RequestId, RoomId, UserId};
 
 use super::Message as TileMessage;
 use super::media::Custom;
@@ -218,6 +220,7 @@ pub fn below<'a>(
     thread_link: bool,
     show_receipts: bool,
     emoji: &dyn Fn(&str) -> Custom,
+    avatars: &HashMap<String, MxcUri>,
     tokens: &Tokens,
 ) -> Option<Element<'a, app::Message>> {
     let mut lines: Vec<Element<'a, app::Message>> = Vec::new();
@@ -230,10 +233,10 @@ pub fn below<'a>(
         lines.push(line);
     }
     if let Some((root, summary)) = thread_summary_of(event, thread_link) {
-        lines.push(thread_card(root, summary, tokens));
+        lines.push(thread_card(root, summary, avatars, tokens));
     }
     if show_receipts && !event.read_by.is_empty() {
-        lines.push(receipts(&event.read_by, tokens));
+        lines.push(receipts(&event.read_by, avatars, tokens));
     }
     if lines.is_empty() {
         return None;
@@ -576,6 +579,7 @@ const THREAD_CARD_WIDTH: f32 = 600.0;
 fn thread_card<'a>(
     root: &EventId,
     summary: &ThreadSummary,
+    avatars: &HashMap<String, MxcUri>,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     let colours = &tokens.colors;
@@ -594,6 +598,13 @@ fn thread_card<'a>(
         line = line
             .push(
                 Avatar::new(latest.sender.as_str(), name)
+                    .mxc(
+                        latest
+                            .sender_avatar
+                            .as_ref()
+                            .map(|media| &media.uri)
+                            .or_else(|| avatars.get(latest.sender.as_str())),
+                    )
                     .size(avatar::XS)
                     .view(),
             )
@@ -648,12 +659,19 @@ fn thread_card<'a>(
 
 /// The read receipts: up to three small avatars, then "+N" for the others, right-aligned. Each
 /// avatar has the tooltip of [`receipts_tooltip`].
-fn receipts<'a>(readers: &[UserId], tokens: &Tokens) -> Element<'a, app::Message> {
+fn receipts<'a>(
+    readers: &[UserId],
+    avatars: &HashMap<String, MxcUri>,
+    tokens: &Tokens,
+) -> Element<'a, app::Message> {
     let (shown, more) = receipt_overflow(readers.len());
     let tip = receipts_tooltip(readers);
     let mut line: Vec<Element<'a, app::Message>> = vec![space().width(Length::Fill).into()];
     for reader in readers.iter().take(shown) {
-        let avatar = Avatar::new(reader.as_str(), None).size(avatar::XS).view();
+        let avatar = Avatar::new(reader.as_str(), None)
+            .mxc(avatars.get(reader.as_str()))
+            .size(avatar::XS)
+            .view();
         line.push(tooltip::tooltip(avatar, &tip, Position::Top));
     }
     if more > 0 {

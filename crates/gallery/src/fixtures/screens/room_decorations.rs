@@ -31,6 +31,7 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
                 preview: Some(ReplyPreview {
                     sender: UserId::from("@bob:example.org"),
                     sender_name: Some("Bob".to_owned()),
+                    sender_avatar: None,
                     body: "Shall we move the sync to Thursday? I checked the calendar and \
                            Thursday works for everyone, including the people in the other \
                            time zones who could not make it last week."
@@ -74,6 +75,7 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
                 latest: Some(ReplyPreview {
                     sender: UserId::from("@bob:example.org"),
                     sender_name: Some("Bob".to_owned()),
+                    sender_avatar: None,
                     body: "Agreed, the smaller avatars read better on a narrow window. \
                            Let's ship it in the next build and see what people say."
                         .to_owned(),
@@ -140,6 +142,7 @@ fn continued_reply() -> Vec<TimelineItem> {
         preview: Some(ReplyPreview {
             sender: UserId::from(me.0),
             sender_name: Some(me.1.to_owned()),
+            sender_avatar: None,
             body: "Shall we move the sync to Thursday?".to_owned(),
         }),
     });

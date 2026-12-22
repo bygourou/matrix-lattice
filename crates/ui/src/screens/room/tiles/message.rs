@@ -2,11 +2,12 @@
 //! first row of a run of messages. The rows after it keep the same left gutter and show no
 //! name. The decorations (6.4c2) go around the body.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::theme::fonts::text;
 use iced::widget::{Space, column, container, row};
 use iced::{Background, Color, Element, Length, Padding};
+use lattice_core::api::MxcUri;
 use lattice_core::api::timeline::{
     EventItem, MessageKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
 };
@@ -88,12 +89,13 @@ pub fn view<'a>(
     upload: Option<u32>,
     prefs: &DisplayPrefs,
     emoji: &dyn Fn(&str) -> Custom,
+    avatars: &HashMap<String, MxcUri>,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     match prefs.layout {
-        MessageLayout::Group => group(event, place, body, upload, prefs, emoji, tokens),
-        MessageLayout::Irc => irc(event, place, body, upload, prefs, emoji, tokens),
-        MessageLayout::Bubble => bubble(event, place, body, upload, prefs, emoji, tokens),
+        MessageLayout::Group => group(event, place, body, upload, prefs, emoji, avatars, tokens),
+        MessageLayout::Irc => irc(event, place, body, upload, prefs, emoji, avatars, tokens),
+        MessageLayout::Bubble => bubble(event, place, body, upload, prefs, emoji, avatars, tokens),
     }
 }
 
@@ -106,6 +108,7 @@ fn group<'a>(
     upload: Option<u32>,
     prefs: &DisplayPrefs,
     emoji: &dyn Fn(&str) -> Custom,
+    avatars: &HashMap<String, MxcUri>,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     let compact = prefs.compact_layout;
@@ -144,6 +147,7 @@ fn group<'a>(
         place.thread_link,
         prefs.show_read_receipts,
         emoji,
+        avatars,
         tokens,
     ));
     // The gutter: the avatar beside the name line of a group's first row, then the time beside
@@ -198,6 +202,7 @@ fn irc<'a>(
     upload: Option<u32>,
     prefs: &DisplayPrefs,
     emoji: &dyn Fn(&str) -> Custom,
+    avatars: &HashMap<String, MxcUri>,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     // The time leads every row, as the IRC layout shows it.
@@ -231,6 +236,7 @@ fn irc<'a>(
         place.thread_link,
         prefs.show_read_receipts,
         emoji,
+        avatars,
         tokens,
     ));
     let content = row![time, name_cell, lines.width(Length::Fill)].width(Length::Fill);
@@ -248,6 +254,7 @@ fn bubble<'a>(
     upload: Option<u32>,
     prefs: &DisplayPrefs,
     emoji: &dyn Fn(&str) -> Custom,
+    avatars: &HashMap<String, MxcUri>,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     let own = event.is_own;
@@ -264,6 +271,7 @@ fn bubble<'a>(
         place.thread_link,
         prefs.show_read_receipts,
         emoji,
+        avatars,
         tokens,
     ));
     let fill = if own {
@@ -484,7 +492,8 @@ pub fn body(event: &EventItem) -> String {
 #[cfg(test)]
 mod tests {
     use lattice_core::api::UserId;
-    use lattice_core::api::timeline::{
+    use lattice_core::api::MxcUri;
+use lattice_core::api::timeline::{
         EventKey, MessageContent, MessageKind, TimelineContent, TimelineItem, TimelineItemId,
         TimelineItemKind, VirtualItem,
     };
@@ -615,7 +624,7 @@ mod tests {
     /// Builds the tile of `event` in `prefs` (the view is built, not drawn).
     fn render(event: &EventItem, place: Place, prefs: &DisplayPrefs) {
         let body: Element<'_, app::Message> = crate::theme::fonts::text("Hello").into();
-        let _ = view(event, place, body, None, prefs, &no_emoji, &Tokens::light());
+        let _ = view(event, place, body, None, prefs, &no_emoji, &HashMap::new(), &Tokens::light());
     }
 
     #[test]
@@ -720,6 +729,7 @@ mod tests {
             None,
             &prefs,
             &no_emoji,
+            &HashMap::new(),
             &Tokens::light(),
         );
         let framed: Element<'_, app::Message> = container(tile).width(Length::Fixed(width)).into();
@@ -787,6 +797,7 @@ mod tests {
                 image: None,
                 name: None,
             },
+            &HashMap::new(),
             &tokens,
         );
         let framed: Element<'_, app::Message> = container(tile).width(Length::Fixed(width)).into();

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use iced::widget::{Row, container, row};
 use iced::{Element, alignment::Vertical};
-use lattice_core::api::UserId;
+use lattice_core::api::{MxcUri, UserId};
 use lattice_core::api::timeline::{
     MembershipKind, StateChange, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
 };
@@ -509,6 +509,7 @@ pub fn header<'a>(
     run: &Run,
     open: bool,
     names: &HashMap<String, String>,
+    avatars: &HashMap<String, MxcUri>,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     let label = if open {
@@ -540,6 +541,7 @@ pub fn header<'a>(
                     change.user.as_str(),
                     Some(shown_name(change, names).as_str()),
                 )
+                .mxc(avatars.get(change.user.as_str()))
                 .size(AVATAR)
                 .view()
             })
@@ -568,7 +570,7 @@ pub fn header<'a>(
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::UserId;
+    use lattice_core::api::{MxcUri, UserId};
     use lattice_core::api::timeline::{MembershipChange, ProfileChange, StateChange, VirtualItem};
 
     use super::*;
@@ -967,7 +969,7 @@ mod tests {
         let run = groups.runs().first().expect("the two joins are a run");
         let tokens = Tokens::light();
         let names = HashMap::new();
-        let tile: Element<'_, app::Message> = container(header(run, false, &names, &tokens))
+        let tile: Element<'_, app::Message> = container(header(run, false, &names, &HashMap::new(), &tokens))
             .width(iced::Length::Fixed(400.0))
             .into();
         let mut sim = iced_test::simulator(tile);

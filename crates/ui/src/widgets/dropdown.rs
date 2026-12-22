@@ -219,6 +219,15 @@ impl<M> overlay::Overlay<M, Theme, Renderer> for EscapeOverlay<'_, M> {
             .as_overlay_mut()
             .update(event, layout, cursor, renderer, clipboard, shell);
         capture_unused_escape(event, shell);
+        // A menu's own gaps take the pointer too, as the panel of a popover does.
+        let pointer = match event {
+            Event::Mouse(_) => cursor.is_over(layout.bounds()),
+            Event::Touch(_) => true,
+            _ => false,
+        };
+        if pointer && !shell.is_event_captured() {
+            shell.capture_event();
+        }
     }
 
     fn mouse_interaction(
@@ -227,9 +236,15 @@ impl<M> overlay::Overlay<M, Theme, Renderer> for EscapeOverlay<'_, M> {
         cursor: mouse::Cursor,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        self.content
+        let interaction = self
+            .content
             .as_overlay()
-            .mouse_interaction(layout, cursor, renderer)
+            .mouse_interaction(layout, cursor, renderer);
+        if interaction == mouse::Interaction::None && cursor.is_over(layout.bounds()) {
+            mouse::Interaction::Idle
+        } else {
+            interaction
+        }
     }
 
     fn overlay<'b>(

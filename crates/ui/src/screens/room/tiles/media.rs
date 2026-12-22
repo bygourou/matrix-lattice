@@ -15,7 +15,7 @@ use lattice_core::api::timeline::{
 use lattice_core::api::{Command, MediaCmd, MediaEvt, MxcUri, RequestId};
 
 use super::Message;
-use crate::widgets::media::image::{ImageView, Message as ImageMessage, decode_first_frame};
+use crate::widgets::media::image::{ImageView, Message as ImageMessage, Status as ImageStatus, decode_first_frame};
 use crate::widgets::media::video_player::{ControlMessage, SharedPlayer, VideoPlayer, VideoSource};
 
 /// Most videos played inline at once: the first ones on screen, in timeline order.
@@ -56,6 +56,11 @@ pub struct Media {
     max_offscreen: Option<usize>,
     /// The message each fetch in flight is for.
     requests: HashMap<RequestId, TimelineItemId>,
+    /// The GIFs of the timeline: the full file to play while hovered (or always, with
+    /// autoplay), and where its download stands. The still frame is in `views`.
+    gifs: HashMap<TimelineItemId, Gif>,
+    /// The message each full-GIF fetch in flight is for.
+    gif_requests: HashMap<RequestId, TimelineItemId>,
     /// Whether the animated pictures on screen play without a hover (the AUTOPLAY_GIFS setting).
     autoplay: bool,
     /// The messages whose rows are on screen.
@@ -67,6 +72,26 @@ pub struct Media {
     videos: Vec<(TimelineItemId, MediaRef)>,
     /// The videos played inline: at most [`MAX_INLINE_VIDEOS`], the ones on screen.
     inline: HashMap<TimelineItemId, Inline>,
+}
+
+/// One GIF image message: the full file to play, and where its download stands.
+struct Gif {
+    /// The full image.
+    source: MediaRef,
+    /// Where the full file fetch stands.
+    load: GifLoad,
+}
+
+/// Where the download of a GIF's full file stands.
+enum GifLoad {
+    /// Not asked yet: the still frame is shown.
+    Pending,
+    /// The full file is being fetched under this request.
+    Fetching(RequestId),
+    /// The full file was fetched and decoded: the view holds the animation.
+    Loaded,
+    /// The full file could not be fetched: the still frame stays.
+    Failed,
 }
 
 /// The state of a video played inline.
@@ -88,6 +113,7 @@ impl std::fmt::Debug for Media {
         f.debug_struct("Media")
             .field("views", &self.views.len())
             .field("requests", &self.requests.len())
+            .field("gifs", &self.gifs.len())
             .field("inline", &self.inline.len())
             .finish()
     }
@@ -125,6 +151,8 @@ impl Media {
         self.evicted.retain(|id| live.contains(id));
         self.seen.retain(|id, _| live.contains(id));
         self.requests.retain(|_, id| live.contains(id));
+        self.gifs.retain(|id, _| live.contains(id));
+        self.gif_requests.retain(|_, id| live.contains(id));
         self.videos = items.iter().filter_map(video_of).collect();
         self.fetch_new(items)
     }
@@ -154,6 +182,15 @@ impl Media {
             self.views.insert(item.id.clone(), view);
             self.sources
                 .insert(item.id.clone(), (need.source.clone(), need.resize));
+            if let Some(source) = gif_of(item) {
+                self.gifs.insert(
+                    item.id.clone(),
+                    Gif {
+                        source,
+                        load: GifLoad::Pending,
+                    },
+                );
+            }
             commands.push(self.fetch(item.id.clone(), need.source, need.resize));
         }
         commands
@@ -239,9 +276,16 @@ impl Media {
                 if let Some(id) = self.inline_fetch(request) {
                     return self.open_inline(id, VideoSource::Bytes(Arc::from(bytes.clone())));
                 }
+                if let Some(id) = self.gif_requests.remove(request) {
+                    self.gif_loaded(&id);
+                    return self.decode(id, bytes.clone());
+                }
                 let Some(id) = self.requests.remove(request) else {
                     return Task::none();
                 };
+                if self.gif_is_loaded(&id) {
+                    return Task::none();
+                }
                 self.decode(id, bytes.clone())
             }
             // Unencrypted media is in the disk cache: read off the UI thread, then decoded.
@@ -249,9 +293,20 @@ impl Media {
                 if let Some(id) = self.inline_fetch(request) {
                     return self.open_inline(id, VideoSource::File(path.clone()));
                 }
+                if let Some(id) = self.gif_requests.remove(request) {
+                    self.gif_loaded(&id);
+                    let path = path.clone();
+                    return Task::perform(
+                        async move { tokio::fs::read(path).await.unwrap_or_default() },
+                        move |bytes| Message::FileRead(id.clone(), Bytes(bytes)),
+                    );
+                }
                 let Some(id) = self.requests.remove(request) else {
                     return Task::none();
                 };
+                if self.gif_is_loaded(&id) {
+                    return Task::none();
+                }
                 let path = path.clone();
                 Task::perform(
                     async move { tokio::fs::read(path).await.unwrap_or_default() },
@@ -269,7 +324,14 @@ impl Media {
             self.inline.remove(&id);
             return Task::none();
         }
+        if let Some(id) = self.gif_requests.remove(request) {
+            if let Some(gif) = self.gifs.get_mut(&id) {
+                gif.load = GifLoad::Failed;
+            }
+            return Task::none();
+        }
         match self.requests.remove(request) {
+            Some(id) if self.gif_is_loaded(&id) => Task::none(),
             Some(id) => self.decode(id, Vec::new()),
             None => Task::none(),
         }
@@ -431,8 +493,9 @@ impl Media {
 
     /// Brings the motion of every picture in line: an animation plays while the pointer is on
     /// its message, and, with autoplay, while its message is on screen. A view that starts
-    /// playing begins at its first frame. The others show their first frame.
-    pub fn set_motion(&mut self, hovered: Option<&TimelineItemId>) {
+    /// playing begins at its first frame. The others show their first frame. A GIF that should
+    /// play gets its full file fetched once (the answer holds the animation).
+    pub fn set_motion(&mut self, hovered: Option<&TimelineItemId>) -> Vec<Command> {
         for (id, view) in self.views.iter_mut() {
             let play = hovered == Some(id) || (self.autoplay && self.on_screen.contains(id));
             if play && !view.is_visible() {
@@ -440,6 +503,63 @@ impl Media {
             }
             view.set_visible(play);
         }
+        let wanted: Vec<TimelineItemId> = self
+            .gifs
+            .keys()
+            .filter(|id| hovered == Some(*id) || (self.autoplay && self.on_screen.contains(*id)))
+            .cloned()
+            .collect();
+        let mut commands = Vec::new();
+        for id in wanted {
+            let Some(gif) = self.gifs.get_mut(&id) else {
+                continue;
+            };
+            if !matches!(gif.load, GifLoad::Pending) {
+                continue;
+            }
+            let request = RequestId::next();
+            gif.load = GifLoad::Fetching(request);
+            self.gif_requests.insert(request, id.clone());
+            commands.push(Command::Media(MediaCmd::Fetch {
+                request,
+                source: gif.source.clone(),
+                thumbnail: None,
+            }));
+        }
+        commands
+    }
+
+    /// Marks the full file of GIF `id` as loaded, and makes reloads after an eviction fetch the
+    /// full file (the animation) rather than the still thumbnail.
+    fn gif_loaded(&mut self, id: &TimelineItemId) {
+        let Some(gif) = self.gifs.get_mut(id) else {
+            return;
+        };
+        gif.load = GifLoad::Loaded;
+        self.sources.insert(id.clone(), (gif.source.clone(), false));
+    }
+
+    /// Whether the view of `id` holds the decoded full animation of a GIF.
+    fn gif_is_loaded(&self, id: &TimelineItemId) -> bool {
+        self.gifs
+            .get(id)
+            .is_some_and(|gif| matches!(gif.load, GifLoad::Loaded))
+    }
+
+    /// Whether the still frame of `id` shows the "GIF" badge: an animated image whose full file
+    /// is not playing now (autoplay off, pointer not on its row). Once the full file is decoded,
+    /// a file that turned out not to be animated loses the badge.
+    pub fn shows_gif_badge(&self, id: &TimelineItemId, hovered: Option<&TimelineItemId>) -> bool {
+        if self.autoplay || hovered == Some(id) || !self.gifs.contains_key(id) {
+            return false;
+        }
+        if self.gif_is_loaded(id) {
+            return self
+                .views
+                .get(id)
+                .is_some_and(|view| view.status() == ImageStatus::Animated);
+        }
+        true
     }
 
     /// Whether an animation moves now, or an inline video plays: the frame clock of the timeline
@@ -488,6 +608,14 @@ impl Media {
     /// The image view of message `id`, when it has a picture.
     pub fn view(&self, id: &TimelineItemId) -> Option<&ImageView> {
         self.views.get(id)
+    }
+
+    /// Decodes `bytes` now for message `id`, for the gallery (which has no runtime).
+    #[doc(hidden)]
+    pub fn load_now(&mut self, id: &TimelineItemId, bytes: &[u8]) {
+        if let Some(view) = self.views.get_mut(id) {
+            view.load(bytes);
+        }
     }
 
     /// Starts the decode of `bytes` for message `id`. An empty `bytes` gives the failed frame.
@@ -545,6 +673,30 @@ fn need_of(item: &TimelineItem) -> Option<Need<'_>> {
         }),
         _ => None,
     }
+}
+
+/// The full file of a GIF image message, when `item` is one.
+fn gif_of(item: &TimelineItem) -> Option<MediaRef> {
+    let TimelineItemKind::Event(event) = &item.kind else {
+        return None;
+    };
+    let TimelineContent::Message(message) = &event.content else {
+        return None;
+    };
+    let MessageKind::Image(info) = &message.kind else {
+        return None;
+    };
+    let mime_gif = info
+        .mimetype
+        .as_deref()
+        .is_some_and(|mime| mime.eq_ignore_ascii_case("image/gif"));
+    let named_gif = info.mimetype.is_none()
+        && message
+            .body
+            .trim()
+            .to_ascii_lowercase()
+            .ends_with(".gif");
+    (mime_gif || named_gif).then(|| info.source.clone())
 }
 
 /// The declared size, when both sides are known.

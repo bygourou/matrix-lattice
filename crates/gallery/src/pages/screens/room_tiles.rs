@@ -111,6 +111,8 @@ pub fn page() -> Page {
             "day_menu_open",
             "custom_emoji",
             "blur_media",
+            "gif",
+            "gif_autoplay",
         ],
         build,
     }
@@ -145,6 +147,10 @@ fn prefs_of(fixture: &str) -> DisplayPrefs {
         "room_tiles_compact" => DisplayPrefs {
             compact_layout: true,
             always_show_timestamps: true,
+            ..DisplayPrefs::default()
+        },
+        "gif_autoplay" => DisplayPrefs {
+            autoplay_gifs: true,
             ..DisplayPrefs::default()
         },
         "redacted_irc" => DisplayPrefs {
@@ -231,6 +237,16 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     }
     if fixture == "day_menu_open" {
         let _ = state.update(tiles::Message::DayMenu(Some(fixtures::DAY_MS)));
+    }
+    if fixture == "gif" || fixture == "gif_autoplay" {
+        if let Some(id) = items.first().map(|item| item.id.clone()) {
+            let bytes = if fixture == "gif_autoplay" {
+                crate::fixtures::widgets::media::animated_gif()
+            } else {
+                crate::fixtures::widgets::media::still_png()
+            };
+            state.load_picture_now(&id, &bytes);
+        }
     }
     TilesPage {
         room,
@@ -811,6 +827,14 @@ mod tests {
         for expected in ["Pizza", "Ramen", "Based on 2 votes"] {
             assert!(out.contains(expected), "{expected} missing in:\n{out}");
         }
+    }
+
+    #[test]
+    fn gif_shows_the_badge_on_the_still_frame_and_not_when_autoplaying() {
+        let still = dump("gif");
+        assert!(still.contains("GIF"), "{still}");
+        let autoplay = dump("gif_autoplay");
+        assert!(!autoplay.contains("GIF"), "{autoplay}");
     }
 
     #[test]

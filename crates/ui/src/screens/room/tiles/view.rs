@@ -70,7 +70,7 @@ impl State {
                 None => self.own_row(item, event, room, ext, ctx, &tokens),
                 Some(run) if run.first == item.id => {
                     let open = self.expanded.contains(&item.id);
-                    let header = summary::header(run, open, &self.member_names, &tokens);
+                    let header = summary::header(run, open, &self.member_names, &self.member_avatars, &tokens);
                     if open {
                         column![header, self.own_row(item, event, room, ext, ctx, &tokens)].into()
                     } else {
@@ -140,6 +140,7 @@ impl State {
                     upload,
                     &self.prefs,
                     &|mxc| self.emoji.custom(mxc),
+                    &self.member_avatars,
                     tokens,
                 );
                 // The whole row, its top padding included, reports the pointer.
@@ -339,9 +340,52 @@ impl State {
             Some(view) => {
                 let on_press = matches!(event.key, EventKey::Remote(_))
                     .then(|| Message::OpenImage(event.key.clone()));
-                view.view(on_press)
+                let picture = view.view(on_press);
+                if self.media.shows_gif_badge(&item.id, self.hovered.as_ref()) {
+                    gif_badge(picture, view.frame_size(), tokens)
+                } else {
+                    picture
+                }
             }
             None => plain_body(event, tokens),
         }
     }
+}
+
+/// The "GIF" badge over the still frame of an animated image: a small label at the top-left,
+/// hidden while the animation plays, as Element draws it.
+fn gif_badge<'a>(
+    picture: Element<'a, Message>,
+    size: (f32, f32),
+    tokens: &Tokens,
+) -> Element<'a, Message> {
+    let colours = &tokens.colors;
+    let mut background = colours.bg_action_primary_rest;
+    background.a = 0.7;
+    let ink = colours.text_on_solid_primary;
+    let radius = tokens.radius.sm;
+    let badge = container(
+        text(t!("w10-gif"))
+            .size(tokens.font.size_body_xs)
+            .color(ink),
+    )
+    .padding([tokens.space.x0_5, tokens.space.x1])
+    .style(move |_: &iced::Theme| container::Style {
+        background: Some(Background::Color(background)),
+        border: Border {
+            radius: radius.into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    });
+    let layer = container(badge)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Left)
+        .align_y(iced::alignment::Vertical::Top)
+        .padding(tokens.space.x1);
+    container(stack([picture, layer.into()]))
+        .width(Length::Fixed(size.0))
+        .height(Length::Fixed(size.1))
+        .into()
 }

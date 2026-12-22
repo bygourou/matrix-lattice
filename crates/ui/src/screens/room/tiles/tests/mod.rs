@@ -512,18 +512,25 @@ fn redacted_line_names_the_redactor_from_the_members() {
 
 #[test]
 fn set_member_names_keeps_the_members_with_a_display_name() {
-    let member = |id: &str, name: Option<&str>| Member {
+    let member = |id: &str, name: Option<&str>, avatar: Option<&str>| Member {
         id: UserId::from(id),
         display_name: name.map(str::to_owned),
-        avatar: None,
+        avatar: avatar.map(MxcUri::from),
         power_level: 0,
         state: MemberState::Joined,
     };
     let mut state = State::default();
-    state.set_member_names(&[member("@mod:x", Some("Mod Name")), member("@b:x", None)]);
+    state.set_member_names(&[
+        member("@mod:x", Some("Mod Name"), Some("mxc://h/mod")),
+        member("@b:x", None, None),
+    ]);
     assert_eq!(
         state.member_names,
         HashMap::from([("@mod:x".to_owned(), "Mod Name".to_owned())])
+    );
+    assert_eq!(
+        state.member_avatars,
+        HashMap::from([("@mod:x".to_owned(), MxcUri::from("mxc://h/mod"))])
     );
 }
 
