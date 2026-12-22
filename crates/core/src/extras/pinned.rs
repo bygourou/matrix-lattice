@@ -74,10 +74,11 @@ fn is_current(cached: Option<&(String, Arc<ExtrasStore>)>, ctx: &CoreCtx) -> boo
 }
 
 /// The live summaries of the joined rooms among `ids`, in the same order. A room that is not
-/// joined (left, unknown) stays stored but is left out. Reads the client cache only: no network.
-/// Empty unless the cached store belongs to the logged-in account, so the pinned rooms of one
-/// account are never summarised with the client of another. The cache lock is held meanwhile,
-/// which keeps a logout from ending between the check and the read.
+/// joined (left, unknown) stays stored but is left out. Reads the client cache; a DM whose
+/// member is not stored yet may fetch the member list for its avatar. Empty unless the cached
+/// store belongs to the logged-in account, so the pinned rooms of one account are never
+/// summarised with the client of another. The cache lock is held meanwhile, which keeps a logout
+/// from ending between the check and the read.
 pub(super) async fn summaries(
     state: &StoreState,
     ctx: &CoreCtx,
