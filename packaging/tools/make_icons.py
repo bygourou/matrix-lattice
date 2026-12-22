@@ -5,7 +5,7 @@ Placeholder only: there is no logo yet (design decision pending for Em). Running
 again overwrites the files with identical bytes, so the output is committed.
 
 Design: a rounded square in the Lattice accent colour (the `bg_accent_rest` token of
-the dark theme, crates/ui/src/theme/tokens/dark.rs) with a white letter L drawn as two
+the dark theme, crates/ui-kit/src/theme/tokens/dark.rs) with a white letter L drawn as two
 rectangles (no font file, so the result does not depend on the system fonts).
 
 Usage (from the repository root):

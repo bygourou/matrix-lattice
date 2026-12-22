@@ -30,7 +30,7 @@ pub(super) fn split_links(text: &str) -> Vec<(&str, Option<String>)> {
 
 /// Whether `text` may hold a plain-text URL: one byte scan, without the word-by-word parse. Most
 /// bodies hold none, and the timeline asks for the links of every row on each diff.
-pub(crate) fn may_hold_url(text: &str) -> bool {
+pub fn may_hold_url(text: &str) -> bool {
     text.as_bytes()
         .windows(4)
         .any(|window| window.eq_ignore_ascii_case(b"www.") || window.eq_ignore_ascii_case(b"http"))
@@ -38,7 +38,7 @@ pub(crate) fn may_hold_url(text: &str) -> bool {
 
 /// The hrefs of the URLs in `text`, in order, as [`split_links`] finds them (`www.` gets
 /// `https://`). The link previews use it, so a body and its previews agree on what a link is.
-pub(crate) fn find_urls(text: &str) -> Vec<String> {
+pub fn find_urls(text: &str) -> Vec<String> {
     // Most bodies hold no link: one byte scan tells so, without the word-by-word parse. The
     // timeline asks for the links of every row on each diff.
     let has_prefix = text
@@ -187,7 +187,7 @@ pub(super) fn room_mentions(text: &str) -> Vec<(&str, bool)> {
 
 /// Whether `text` holds an `@room` of its own (see [`room_mentions`]). The timeline asks this of
 /// every flagged row on each diff, so it scans without building the split.
-pub(crate) fn has_room_mention(text: &str) -> bool {
+pub fn has_room_mention(text: &str) -> bool {
     text.match_indices(ROOM_MENTION)
         .any(|(at, _)| is_room_mention_at(text, at))
 }

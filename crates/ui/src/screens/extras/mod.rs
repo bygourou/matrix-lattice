@@ -16,7 +16,7 @@ pub mod saved_messages;
 pub mod sections;
 pub mod settings;
 pub mod status;
-pub mod streamer;
+pub use crate::widgets::streamer;
 pub mod subscription_page;
 pub mod subscriptions;
 pub mod text_mods;

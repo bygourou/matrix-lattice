@@ -1,4 +1,4 @@
-//! Bundled fonts (D23), from `ui/assets/fonts/` (see `SOURCES.md` there).
+//! Bundled fonts (D23), from `ui-kit/assets/fonts/` (see `SOURCES.md` there).
 //!
 //! - Inter (SIL OFL 1.1) for all text: `SANS` is the family, `weight` picks the weight.
 //! - Twemoji (Mozilla's COLR build, `Twemoji Mozilla`) for colour emoji: `EMOJI`.

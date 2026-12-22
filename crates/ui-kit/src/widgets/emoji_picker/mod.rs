@@ -489,7 +489,7 @@ fn tone_label(tone: u8) -> String {
 }
 
 /// The stable ID of the search field.
-pub(crate) fn field_id() -> widget::Id {
+pub fn field_id() -> widget::Id {
     widget::Id::new(FIELD_ID)
 }
 

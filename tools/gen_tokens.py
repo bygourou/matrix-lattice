@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates crates/ui/src/theme/tokens/*.rs from Compound's CSS (W5.2, D11).
+"""Generates crates/ui-kit/src/theme/tokens/*.rs from Compound's CSS (W5.2, D11).
 
 Usage (from the repo root):
     python3 -I tools/gen_tokens.py            # regenerate the token files
@@ -22,7 +22,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_CSS_DIR = ROOT / "reference/compound-tokens/package/assets/web/css"
-DEFAULT_OUT_DIR = ROOT / "crates/ui/src/theme/tokens"
+DEFAULT_OUT_DIR = ROOT / "crates/ui-kit/src/theme/tokens"
 
 VERSION = "11.3.1"
 PALETTES = [

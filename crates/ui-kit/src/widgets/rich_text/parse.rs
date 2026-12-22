@@ -35,7 +35,7 @@ mod urls;
 
 pub(super) use urls::matrix_to_target;
 use urls::*;
-pub(crate) use urls::{find_urls, has_room_mention, may_hold_url};
+pub use urls::{find_urls, has_room_mention, may_hold_url};
 
 /// Most bytes of HTML read (256 KiB). A longer body is cut at a char boundary.
 const MAX_INPUT: usize = 256 * 1024;

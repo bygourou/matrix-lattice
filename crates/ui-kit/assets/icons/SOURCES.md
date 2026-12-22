@@ -13,7 +13,7 @@ package, `reference/compound-tokens/package/icons/`:
   AGPL option.
 - Each file is a 24x24 SVG with `fill="currentColor"`, so `ui::widgets::icon` tints it.
 
-Files taken (file name without `.svg`; the Icon variant is in `crates/ui/src/widgets/icon.rs`):
+Files taken (file name without `.svg`; the Icon variant is in `crates/ui-kit/src/widgets/icon.rs`):
 
 attachment, chat, check, check-circle, chevron-down, chevron-left, chevron-right,
 chevron-up, close, copy, delete, devices, document, download, edit, error, favourite,

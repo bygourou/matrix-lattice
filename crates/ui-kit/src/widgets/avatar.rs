@@ -6,7 +6,7 @@
 //! clipped to the shape; the presence dot sits at the bottom right, on a ring of the canvas
 //! colour.
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-util")))]
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::theme::fonts::text;
@@ -20,36 +20,36 @@ use crate::theme::{self, Tokens};
 use crate::widgets::avatar_cache;
 
 /// Whether the streamer mode (W10.7) is on: every avatar is drawn as a plain shape.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-util")))]
 static STREAMER: AtomicBool = AtomicBool::new(false);
 
 /// Turns the streamer mode on or off for every avatar drawn from now on.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-util")))]
 pub fn set_streamer_mode(on: bool) {
     STREAMER.store(on, Ordering::Relaxed);
 }
 
 /// Whether the streamer mode is on.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-util")))]
 pub fn streamer_mode() -> bool {
     STREAMER.load(Ordering::Relaxed)
 }
 
 // Tests run in parallel and every app test flushes the flag: each test thread gets its own copy,
-// so a test never sees the mode another one set.
-#[cfg(test)]
+// so a test never sees the mode another one set. `test-util` gives ui's tests the same flag.
+#[cfg(any(test, feature = "test-util"))]
 thread_local! {
     static STREAMER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Turns the streamer mode on or off on this thread (tests).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-util"))]
 pub fn set_streamer_mode(on: bool) {
     STREAMER.with(|flag| flag.set(on));
 }
 
 /// Whether the streamer mode is on on this thread (tests).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-util"))]
 pub fn streamer_mode() -> bool {
     STREAMER.with(std::cell::Cell::get)
 }
