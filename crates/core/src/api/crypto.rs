@@ -599,6 +599,13 @@ pub enum CryptoEvt {
         /// The QR payload bytes.
         data: Vec<u8>,
     },
+    /// Answer to a verification of this device that just succeeded: the account's private
+    /// self-signing or user-signing key is missing locally and secret storage exists. The UI
+    /// should prompt for the recovery key or passphrase to fetch them.
+    RecoveryKeyNeeded {
+        /// The verification flow that just ended successfully.
+        flow: VerificationFlow,
+    },
     /// The dehydrated device started or stopped (`DEHYDRATED_DEVICES`). Sent in the background
     /// after a key entry (restore, enable, change of key) or when the setting is turned off; it
     /// answers no command. Never sent when the setting is off, except on turning it off.

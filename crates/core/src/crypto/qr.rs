@@ -17,6 +17,7 @@ use crate::api::{Area, ErrorKind, Event};
 use crate::ctx::CoreCtx;
 
 use super::CryptoError;
+use super::verification::after_verification;
 
 /// The account and device a client runs as: what decides whether a QR task still belongs to it.
 type ClientIdent = (OwnedUserId, OwnedDeviceId);
@@ -100,6 +101,9 @@ fn emit_state(
             flow: flow.clone(),
             phase: phase.clone(),
         }));
+        if matches!(phase, VerificationPhase::Done) {
+            after_verification(ctx, flow);
+        }
         *last = Some(phase);
     }
     matches!(

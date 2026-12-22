@@ -1268,3 +1268,77 @@ fn leaving_a_reset_cancels_it() {
         vec![Command::Crypto(CryptoCmd::CancelIdentityReset { request })]
     );
 }
+
+#[test]
+fn verified_device_asks_recovery_key_when_core_says_needed() {
+    let mut state = State::default();
+    state.start(Entry::VerifyDevice);
+    let _ = state.update(Message::VerifyWithDevice);
+    let request = queued_request(&mut state);
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationStarted {
+        request,
+        flow: flow(),
+    }));
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+        flow: flow(),
+        phase: VerificationPhase::Done,
+    }));
+    assert!(matches!(state.step, Step::Done(Finished::Verified)));
+
+    state.on_event(&Event::Crypto(CryptoEvt::RecoveryKeyNeeded {
+        flow: flow(),
+    }));
+
+    assert!(matches!(state.step, Step::EnterKey { problem: None }));
+    assert_eq!(state.entry, Some(Entry::EnterRecoveryKey));
+    assert_eq!(state.title(), t!("w6-recovery-enter-title"));
+}
+
+#[test]
+fn recovery_key_needed_before_done_prompts_when_verification_finishes() {
+    let mut state = State::default();
+    state.start(Entry::VerifyDevice);
+    let _ = state.update(Message::VerifyWithDevice);
+    let request = queued_request(&mut state);
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationStarted {
+        request,
+        flow: flow(),
+    }));
+    state.on_event(&Event::Crypto(CryptoEvt::RecoveryKeyNeeded {
+        flow: flow(),
+    }));
+    assert!(matches!(state.step, Step::Waiting), "still waiting");
+
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+        flow: flow(),
+        phase: VerificationPhase::Done,
+    }));
+
+    assert!(matches!(state.step, Step::EnterKey { problem: None }));
+    assert_eq!(state.entry, Some(Entry::EnterRecoveryKey));
+}
+
+#[test]
+fn recovery_key_needed_does_not_replace_another_users_verification() {
+    let mut state = State::default();
+    state.start(Entry::VerifyUser(UserId::from("@bob:example.org")));
+    let request = queued_request(&mut state);
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationStarted {
+        request,
+        flow: flow(),
+    }));
+    state.on_event(&Event::Crypto(CryptoEvt::VerificationState {
+        flow: flow(),
+        phase: VerificationPhase::Done,
+    }));
+
+    state.on_event(&Event::Crypto(CryptoEvt::RecoveryKeyNeeded {
+        flow: flow(),
+    }));
+
+    assert!(matches!(state.step, Step::Done(Finished::Verified)));
+    assert_eq!(
+        state.entry,
+        Some(Entry::VerifyUser(UserId::from("@bob:example.org")))
+    );
+}

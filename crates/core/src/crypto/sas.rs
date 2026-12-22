@@ -14,6 +14,7 @@ use crate::api::crypto::{CryptoEvt, SasEmoji, VerificationFlow, VerificationPhas
 use crate::api::{Area, ErrorKind, Event};
 use crate::ctx::CoreCtx;
 
+use super::verification::after_verification;
 use super::{CryptoError, wake};
 
 /// The account and device a client runs as: what decides whether a SAS task still belongs to it.
@@ -60,6 +61,9 @@ pub(super) fn track(ctx: &CoreCtx, flow: VerificationFlow, sas: SasVerification)
 fn emit_state(ctx: &CoreCtx, flow: &VerificationFlow, state: &SasState) -> bool {
     if let Some(event) = event_for(flow, state) {
         ctx.emit(event);
+    }
+    if matches!(state, SasState::Done { .. }) {
+        after_verification(ctx, flow);
     }
     matches!(state, SasState::Done { .. } | SasState::Cancelled(_))
 }
