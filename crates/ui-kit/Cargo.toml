@@ -11,6 +11,8 @@ publish.workspace = true
 default = []
 # In-app video player (W5.10), D28: off by default in ui-kit; app enables it (needs GStreamer system libs).
 video = ["dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
+# Thread-local streamer flag for tests (ui enables it from its dev-dependencies).
+test-util = []
 
 [dependencies]
 brand.workspace = true
