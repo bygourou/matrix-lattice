@@ -8,8 +8,8 @@ use tokio::sync::{broadcast, mpsc, watch};
 
 use super::calls::VideoFrames;
 use super::list::{LIST_CAPACITY, list_channel};
-use super::{Command, Event, ListKey, ListStream, ListSubscription};
 use super::ports::{CameraSource, ScreenSource};
+use super::{Command, Event, ListKey, ListStream, ListSubscription};
 
 /// Capacity of the global event broadcast. A slow subscriber lags instead of blocking.
 pub const EVENT_CAPACITY: usize = 1024;
@@ -145,8 +145,8 @@ mod tests {
 
     use super::*;
     use crate::calls::{VideoFrameVm, VideoKey, VideoSource};
-    use crate::{ListDiff, RequestId, RoomId, SessionCmd, SessionEvt, SinkState};
     use crate::ports::{CameraCapture, PortError, RgbaFrame};
+    use crate::{ListDiff, RequestId, RoomId, SessionCmd, SessionEvt, SinkState};
 
     #[tokio::test]
     async fn command_round_trips_through_stub_core() {
