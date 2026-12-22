@@ -39,7 +39,8 @@ def main(argv):
         entry = cfg["windows"]
         exe = tmp / "gstreamer-setup.exe"
         fetch(f"{base}/{entry['installer'].format(version=version)}", entry["sha256"], exe)
-        subprocess.run([str(exe), "/quiet", "/norestart"], check=True)
+        # The installer is Inno Setup: /quiet would be ignored and wait on a dialog.
+        subprocess.run([str(exe), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=" + entry["root"]], check=True)
         root = entry["root"]
         env = {"GSTREAMER_1_0_ROOT_MSVC_X86_64": root + "\\"}
         pkgconfig = root + "\\lib\\pkgconfig"

@@ -290,6 +290,7 @@ fn random<const N: usize>() -> Result<[u8; N], PortError> {
 
 /// Options for files holding secrets: created 0600 on unix.
 fn private_options() -> OpenOptions {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut options = OpenOptions::new();
     #[cfg(unix)]
     options.mode(0o600);

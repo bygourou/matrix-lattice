@@ -8,3 +8,8 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 
 [target.aarch64-unknown-linux-gnu]
 rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+
+# livekit's prebuilt libwebrtc uses the static CRT (/MT): without crt-static the link fails on a
+# RuntimeLibrary mismatch (found by tools/cross-check).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
