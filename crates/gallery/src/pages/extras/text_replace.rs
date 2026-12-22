@@ -1,16 +1,14 @@
 //! Gallery page of the Text replace settings (W10.6.10): the list of the rules, the switch, the
 //! moves and the delete of a rule, the add form with its regular expression check, and the
 //! failures. The page keeps the screen state; a fake core keeps the rules and answers the commands
-//! the screen queues, as the app would answer them. Fixtures are `lattice_core::api` data; no
+//! the screen queues, as the app would answer them. Fixtures are `core_api` data; no
 //! network.
 
 use std::collections::BTreeSet;
 
+use core_api::extras::{RuleText, TextRule};
+use core_api::{Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId};
 use iced::Element;
-use lattice_core::api::extras::{RuleText, TextRule};
-use lattice_core::api::{
-    Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId,
-};
 use ui::app;
 use ui::screens::extras::text_replace;
 use ui::screens::extras::{Message, SettingsPage, State};

@@ -3,12 +3,12 @@
 //! app applies them to every view (see `App::apply_appearance`). The message layout (6.2) is an
 //! Account setting, so it follows the account on every device.
 
-use iced::Element;
-use iced::widget::column;
-use lattice_core::api::settings::{
+use core_api::settings::{
     SYSTEM_FONT, SettingLevel, SettingsCmd, SettingsEvt, USE_COMPACT_LAYOUT, USE_SYSTEM_FONT,
 };
-use lattice_core::api::{Command, Event, RequestId};
+use core_api::{Command, Event, RequestId};
+use iced::Element;
+use iced::widget::column;
 use serde_json::{Value, json};
 
 use super::{heading, line};

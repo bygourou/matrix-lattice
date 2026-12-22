@@ -3,9 +3,9 @@
 //! short). Colours and sizes come from the active tokens.
 
 use crate::theme::fonts::text;
+use core_api::extras::HiddenRoom;
 use iced::widget::{column, row};
 use iced::{Alignment, Element, Length};
-use lattice_core::api::extras::HiddenRoom;
 
 use super::{Message, State, streamer};
 use crate::t;

@@ -24,15 +24,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
+use core_api::calls::{
+    CallIntent, CallParticipantVm, CallsCmd, CallsEvt, LegacyCallState, LegacyCallVm, LocalMediaVm,
+    RoomCallVm, ScreenSourceInfo, VideoFrames, VideoKey,
+};
+use core_api::{Command, DeviceId, Event, RequestId, RoomId, UserId};
 use iced::Element;
 use iced::Task;
 use iced::widget::Column;
 use iced::widget::image::Handle;
-use lattice_core::api::calls::{
-    CallIntent, CallParticipantVm, CallsCmd, CallsEvt, LegacyCallState, LegacyCallVm, LocalMediaVm,
-    RoomCallVm, ScreenSourceInfo, VideoFrames, VideoKey,
-};
-use lattice_core::api::{Command, DeviceId, Event, RequestId, RoomId, UserId};
 
 use crate::t;
 

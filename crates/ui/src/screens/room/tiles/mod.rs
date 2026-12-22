@@ -38,19 +38,19 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::theme::fonts::text;
-use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{Column, container, image as picture, mouse_area, row, stack};
-use iced::{Background, Border, ContentFit, Element, Length, Subscription, Task};
-use lattice_core::api::crypto::CryptoEvt;
-use lattice_core::api::media::MediaRef;
-use lattice_core::api::rooms::Member;
-use lattice_core::api::session::SessionCmd;
-use lattice_core::api::timeline::{
+use core_api::crypto::CryptoEvt;
+use core_api::media::MediaRef;
+use core_api::rooms::Member;
+use core_api::session::SessionCmd;
+use core_api::timeline::{
     CallNotice, EventItem, EventKey, FileInfo as CoreFileInfo, LiveLocationInfo, MembershipKind,
     MessageKind, SendState, StateChange, TimelineCmd, TimelineContent, TimelineEvt, TimelineItem,
     TimelineItemId, TimelineItemKind, VirtualItem,
 };
-use lattice_core::api::{Command, Event, EventId, MxcUri, RequestId, RoomId};
+use core_api::{Command, Event, EventId, MxcUri, RequestId, RoomId};
+use iced::alignment::{Horizontal, Vertical};
+use iced::widget::{Column, container, image as picture, mouse_area, row, stack};
+use iced::{Background, Border, ContentFit, Element, Length, Subscription, Task};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;
@@ -347,7 +347,7 @@ pub enum Message {
     OpenPermalink(String),
     /// Accept of an in-room verification request (`m.key.verification.request`): the room view
     /// routes it to the verification screen.
-    AcceptVerification(lattice_core::api::crypto::VerificationFlow),
+    AcceptVerification(core_api::crypto::VerificationFlow),
     /// A decode of a picture answered.
     Image(TimelineItemId, image::Message),
     /// The cache file of a picture was read (empty when it could not be read).
@@ -911,10 +911,10 @@ pub(crate) mod testing {
 
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use lattice_core::api::timeline::{
+    use core_api::timeline::{
         EventItem, EventKey, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
     };
-    use lattice_core::api::{EventId, UserId};
+    use core_api::{EventId, UserId};
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
 

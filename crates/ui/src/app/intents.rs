@@ -652,7 +652,7 @@ impl App {
         match event {
             Event::Rooms(RoomsEvt::UserProfile { .. }) => self.send_invite(invite),
             Event::Error {
-                kind: lattice_core::api::ErrorKind::NotFound,
+                kind: core_api::ErrorKind::NotFound,
                 ..
             } => self.warn_unknown_invite(invite),
             _ => self.error_toast(t!(
@@ -774,7 +774,7 @@ impl App {
     pub(super) fn open_schedule(
         &mut self,
         room: RoomId,
-        message: lattice_core::api::timeline::TextMessage,
+        message: core_api::timeline::TextMessage,
     ) -> Task<Message> {
         let twelve_hour = self.display_prefs.twelve_hour_timestamps;
         self.open_dialog(Overlay::Schedule, |dialogs| {

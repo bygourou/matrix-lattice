@@ -8,8 +8,8 @@ use tokio::sync::{broadcast, mpsc, watch};
 
 use super::calls::VideoFrames;
 use super::list::{LIST_CAPACITY, list_channel};
+use super::ports::{CameraSource, ScreenSource};
 use super::{Command, Event, ListKey, ListStream, ListSubscription};
-use crate::ports::{CameraSource, ScreenSource};
 
 /// Capacity of the global event broadcast. A slow subscriber lags instead of blocking.
 pub const EVENT_CAPACITY: usize = 1024;
@@ -144,9 +144,9 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::api::calls::{VideoFrameVm, VideoKey, VideoSource};
-    use crate::api::{ListDiff, RequestId, RoomId, SessionCmd, SessionEvt, SinkState};
+    use crate::calls::{VideoFrameVm, VideoKey, VideoSource};
     use crate::ports::{CameraCapture, PortError, RgbaFrame};
+    use crate::{ListDiff, RequestId, RoomId, SessionCmd, SessionEvt, SinkState};
 
     #[tokio::test]
     async fn command_round_trips_through_stub_core() {
@@ -267,7 +267,7 @@ mod tests {
     struct NoScreen;
 
     impl ScreenSource for NoScreen {
-        fn sources(&self) -> Vec<crate::api::calls::ScreenSourceInfo> {
+        fn sources(&self) -> Vec<crate::calls::ScreenSourceInfo> {
             Vec::new()
         }
 

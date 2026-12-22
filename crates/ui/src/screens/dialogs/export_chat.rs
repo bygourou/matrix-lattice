@@ -13,10 +13,10 @@
 use std::path::PathBuf;
 
 use crate::theme::fonts::text;
+use core_api::rooms::{ExportFormat, ExportOptions, ExportRange, RoomsCmd, RoomsEvt};
+use core_api::{Command, ErrorKind, Event, RequestId, RoomId};
 use iced::widget::Column;
 use iced::{Element, Length};
-use lattice_core::api::rooms::{ExportFormat, ExportOptions, ExportRange, RoomsCmd, RoomsEvt};
-use lattice_core::api::{Command, ErrorKind, Event, RequestId, RoomId};
 
 use crate::t;
 use crate::theme;
@@ -553,7 +553,7 @@ fn file_name(room_name: &str, date: &str, extension: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::Area;
+    use core_api::Area;
 
     use super::*;
 

@@ -1,13 +1,11 @@
 //! Gallery page of the auth screens (W6, task 6.1). The page keeps the screen state: its
 //! messages are applied to it, and the commands the screen queues are answered by a fake
-//! core, as the app would answer them. Fixtures are plain `lattice_core::api` data; no
+//! core, as the app would answer them. Fixtures are plain `core_api` data; no
 //! network.
 
+use core_api::session::{Password, QrLoginProgress, RegisterAuth, RegisterRefusal, RegisterStage};
+use core_api::{Area, Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 use iced::Element;
-use lattice_core::api::session::{
-    Password, QrLoginProgress, RegisterAuth, RegisterRefusal, RegisterStage,
-};
-use lattice_core::api::{Area, Command, ErrorKind, Event, RequestId, SessionCmd, SessionEvt};
 use ui::screens::auth::{Message, State};
 
 use crate::fixtures::screens::auth as fixtures;

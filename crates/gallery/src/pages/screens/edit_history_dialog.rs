@@ -1,12 +1,12 @@
 //! Gallery page of the edit history dialog (W11, task F51): the dialog listing the versions of an
 //! edited message, newest first. The page keeps the dialogs state: its messages are applied to it,
 //! and the command it queues (the history request) is answered by a fake core, as the app would
-//! answer it. Fixtures are plain `lattice_core::api` data; no network. The dark look is the
+//! answer it. Fixtures are plain `core_api` data; no network. The dark look is the
 //! gallery's `--dark` flag.
 
+use core_api::timeline::{EditRevision, TimelineCmd, TimelineEvt};
+use core_api::{Area, Command, ErrorKind, Event};
 use iced::Element;
-use lattice_core::api::timeline::{EditRevision, TimelineCmd, TimelineEvt};
-use lattice_core::api::{Area, Command, ErrorKind, Event};
 use ui::screens::message_dialogs::{Message, State};
 
 use crate::fixtures::screens::edit_history_dialog as fixtures;

@@ -4,11 +4,11 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use lattice_core::api::CoreEndpoint;
-use lattice_core::api::calls::{CallIntent, CallsEvt};
-use lattice_core::api::rooms::{Membership, NotificationItem, RoomsEvt};
-use lattice_core::api::session::Account;
-use lattice_core::api::{DeviceId, EventId};
+use core_api::CoreEndpoint;
+use core_api::calls::{CallIntent, CallsEvt};
+use core_api::rooms::{Membership, NotificationItem, RoomsEvt};
+use core_api::session::Account;
+use core_api::{DeviceId, EventId};
 
 use super::dialogs::{account, restore_request};
 use super::rooms::room_summary;
@@ -135,8 +135,8 @@ fn switch_clears_view_and_restores_target() {
 }
 
 /// A space for the switcher's reset test.
-fn test_space(id: &str) -> lattice_core::api::rooms::SpaceSummary {
-    lattice_core::api::rooms::SpaceSummary {
+fn test_space(id: &str) -> core_api::rooms::SpaceSummary {
+    core_api::rooms::SpaceSummary {
         id: RoomId::from(id),
         name: "Test Space".to_owned(),
         avatar: None,
@@ -154,7 +154,7 @@ fn test_space(id: &str) -> lattice_core::api::rooms::SpaceSummary {
 /// room, not only the rooms; and the room list subscription is rebuilt for the new session.
 #[test]
 fn switch_resets_room_list_query_threads_spaces_and_open_room() {
-    use lattice_core::api::rooms::{RoomListFilter, SpaceScope, ThreadLevel, UnreadThreadRoom};
+    use core_api::rooms::{RoomListFilter, SpaceScope, ThreadLevel, UnreadThreadRoom};
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
 
@@ -211,7 +211,7 @@ fn switch_resets_room_list_query_threads_spaces_and_open_room() {
     assert_eq!(listed(&app), vec!["!b:x".to_owned()]);
     assert_eq!(
         app.room_list.query(),
-        &lattice_core::api::rooms::RoomListQuery::default()
+        &core_api::rooms::RoomListQuery::default()
     );
     assert!(!app.room_list.has_unread_threads(&RoomId::from("!a:x")));
     assert!(matches!(
@@ -962,9 +962,9 @@ fn failed_add_then_cancel_clears_the_add_and_stops_fresh_core() {
     let _ = app.update(Message::Core(
         adding,
         Event::Error {
-            area: lattice_core::api::Area::Session,
+            area: core_api::Area::Session,
             request: None,
-            kind: lattice_core::api::ErrorKind::Auth,
+            kind: core_api::ErrorKind::Auth,
         },
     ));
     assert!(

@@ -3,8 +3,8 @@
 
 use std::ops::Range;
 
+use core_api::timeline::TextFormat;
 use iced::widget::image::Handle;
-use lattice_core::api::timeline::TextFormat;
 use ui::widgets::composer::{Attachment, Decoration, Severity, Stroke};
 
 /// What the page starts with.

@@ -3,8 +3,8 @@
 //! messages the app would act on (Close, Save) are only logged. Fixtures are plain data; no
 //! network.
 
+use core_api::RequestId;
 use iced::{Element, Size};
-use lattice_core::api::RequestId;
 use ui::widgets::media::lightbox::{Lightbox, Message};
 
 use crate::fixtures::widgets::lightbox as fixtures;

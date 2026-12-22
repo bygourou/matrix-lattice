@@ -1,10 +1,10 @@
 //! Gallery page of the call lobby (W8, task 8.4b): the lobby of a call this device is not in, with
 //! the audio devices and cameras the fake core lists. As the call page, the page keeps the screen
-//! state and the fake core answers its commands; fixtures are plain `lattice_core::api` data; no
+//! state and the fake core answers its commands; fixtures are plain `core_api` data; no
 //! network, no camera.
 
-use lattice_core::api::calls::{CallIntent, LocalMediaVm};
-use lattice_core::api::{DeviceId, UserId};
+use core_api::calls::{CallIntent, LocalMediaVm};
+use core_api::{DeviceId, UserId};
 use ui::screens::call::{CallMessage, CallScreen};
 
 use super::in_call::{Hardware, page_with};

@@ -5,11 +5,11 @@
 //! the end of the list.
 
 use crate::theme::fonts::text;
+use core_api::timeline::PollSummary;
+use core_api::{EventId, ListDiff, RequestId};
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row};
 use iced::{Element, Length, Task};
-use lattice_core::api::timeline::PollSummary;
-use lattice_core::api::{EventId, ListDiff, RequestId};
 
 use super::{Kind, Message, Paged, divided, is_last, paged_footer};
 use crate::t;
@@ -316,9 +316,7 @@ fn row_view<'a>(poll: &'a PollSummary) -> Element<'a, Message> {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::{
-        Area, Command, ErrorKind, Event, RoomId, TimelineCmd, TimelineEvt, UserId,
-    };
+    use core_api::{Area, Command, ErrorKind, Event, RoomId, TimelineCmd, TimelineEvt, UserId};
 
     use super::super::{Intent, Message, Page, State};
     use super::*;

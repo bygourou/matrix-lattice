@@ -1,14 +1,12 @@
 //! Gallery page of the right panel (W6, tasks 6.7 and 6.7a). The page keeps the panel state: it
 //! opens the fixture's room, feeds it the members, then applies the messages of the view to it.
-//! The commands and intents the state queues are logged. Fixtures are plain `lattice_core::api`
+//! The commands and intents the state queues are logged. Fixtures are plain `core_api`
 //! data; no network.
 
+use core_api::rooms::RoomsEvt;
+use core_api::timeline::{ThreadFilter, TimelineEvt};
+use core_api::{Area, Command, ErrorKind, Event, ListDiff, RequestId, RoomsCmd, TimelineCmd};
 use iced::Element;
-use lattice_core::api::rooms::RoomsEvt;
-use lattice_core::api::timeline::{ThreadFilter, TimelineEvt};
-use lattice_core::api::{
-    Area, Command, ErrorKind, Event, ListDiff, RequestId, RoomsCmd, TimelineCmd,
-};
 use ui::screens::right_panel::{Intent as PanelIntent, Message as PanelMessage, State};
 
 use crate::fixtures::screens::right_panel as fixtures;

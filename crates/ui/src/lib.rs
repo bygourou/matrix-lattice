@@ -1,4 +1,4 @@
-//! iced screens and widgets. Talks to the core only through `lattice_core::api`
+//! iced screens and widgets. Talks to the core only through `core_api`
 //! (never matrix-sdk): `Command`s out, `Event`s and list streams in.
 
 pub mod app;

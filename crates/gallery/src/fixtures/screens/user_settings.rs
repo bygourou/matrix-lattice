@@ -1,20 +1,20 @@
-//! Fixtures for the user settings dialog (W6, task 6.12a): plain `lattice_core::api` data, no
+//! Fixtures for the user settings dialog (W6, task 6.12a): plain `core_api` data, no
 //! network.
 
 use std::collections::BTreeMap;
 
-use lattice_core::api::crypto::{
+use core_api::crypto::{
     BackupStatus, CrossSigningStatus, CryptoStatus, DehydrationState, DeviceVerification,
     RecoveryStatus,
 };
-use lattice_core::api::rooms::{AccountNotificationSettings, NotifyMode};
-use lattice_core::api::search::IndexStats;
-use lattice_core::api::session::{Account, OwnDevice, OwnDevices, Threepid, ThreepidMedium};
-use lattice_core::api::settings::{
+use core_api::rooms::{AccountNotificationSettings, NotifyMode};
+use core_api::search::IndexStats;
+use core_api::session::{Account, OwnDevice, OwnDevices, Threepid, ThreepidMedium};
+use core_api::settings::{
     ALL_ROOMS_IN_HOME, ALWAYS_SHOW_TIMESTAMPS, AUTOPLAY_GIFS, AUTOPLAY_VIDEO, SEND_READ_RECEIPTS,
     SHOW_JOIN_LEAVES, TWELVE_HOUR_TIMESTAMPS, URL_PREVIEWS, URL_PREVIEWS_E2EE,
 };
-use lattice_core::api::{DeviceId, MxcUri, RoomId, UserId};
+use core_api::{DeviceId, MxcUri, RoomId, UserId};
 use serde_json::{Value, json};
 use ui::screens::user_settings::appearance::{
     FONT_SCALE_KEY, HIGH_CONTRAST_KEY, SYSTEM_FONT_KEY, THEME_KEY, USE_SYSTEM_FONT_KEY,

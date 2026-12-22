@@ -8,13 +8,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use iced::widget::{Column, container, row};
-use iced::{Background, Border, Element, Length, Task, Theme};
-use lattice_core::api::media::{MediaRef, ThumbnailSize, UrlPreview};
-use lattice_core::api::timeline::{
+use core_api::media::{MediaRef, ThumbnailSize, UrlPreview};
+use core_api::timeline::{
     MessageKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
 };
-use lattice_core::api::{Command, MediaCmd, MediaEvt, RequestId};
+use core_api::{Command, MediaCmd, MediaEvt, RequestId};
+use iced::widget::{Column, container, row};
+use iced::{Background, Border, Element, Length, Task, Theme};
 
 use super::media::Bytes;
 use crate::t;
@@ -551,8 +551,8 @@ fn is_web_link(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::MxcUri;
-    use lattice_core::api::timeline::{MessageContent, MessageKind, TimelineContent};
+    use core_api::MxcUri;
+    use core_api::timeline::{MessageContent, MessageKind, TimelineContent};
 
     use super::super::testing::item_with_id;
     use super::*;

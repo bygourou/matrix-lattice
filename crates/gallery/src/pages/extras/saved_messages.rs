@@ -2,16 +2,16 @@
 //! messages (search, Remove, Jump) are applied to it, and the commands the screen queues are
 //! answered by a fake core that keeps the saved messages, as the app would answer them. The page
 //! shows the dialog's body, as the app shows it in the modal. Fixtures are plain
-//! `lattice_core::api` data; no network.
+//! `core_api` data; no network.
 
 use std::collections::BTreeSet;
 
-use iced::widget::container;
-use iced::{Element, Length};
-use lattice_core::api::extras::SavedMessage;
-use lattice_core::api::{
+use core_api::extras::SavedMessage;
+use core_api::{
     Area, Command, ErrorKind, Event, EventId, ExtrasCmd, ExtrasEvt, FeatureId, RequestId, RoomId,
 };
+use iced::widget::container;
+use iced::{Element, Length};
 use ui::screens::extras::{Message, State, saved_messages};
 
 use crate::fixtures::extras as fixtures;

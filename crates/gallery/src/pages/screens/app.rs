@@ -3,13 +3,13 @@
 //! them. The `shell` page draws placeholders instead, so the cross-panel bugs show only here. The
 //! page feeds the app the state of a signed-in session through the messages the app takes: core
 //! events, list diffs, and the row click of the room list. The commands the app sends go to a core
-//! channel nothing answers. Fixtures are plain `lattice_core::api` data; no network.
+//! channel nothing answers. Fixtures are plain `core_api` data; no network.
 
+use core_api::calls::CallIntent;
+use core_api::rooms::Membership;
+use core_api::{CoreEndpoint, CoreHandle, CryptoEvt, Event, ListDiff, RequestId, RoomId};
+use core_api::{ExtrasEvt, RoomsEvt, SessionEvt};
 use iced::Element;
-use lattice_core::api::calls::CallIntent;
-use lattice_core::api::rooms::Membership;
-use lattice_core::api::{CoreEndpoint, CoreHandle, CryptoEvt, Event, ListDiff, RequestId, RoomId};
-use lattice_core::api::{ExtrasEvt, RoomsEvt, SessionEvt};
 use ui::app::accounts::AccountKey;
 use ui::app::{App, Message, Screen};
 use ui::screens::call::CallMessage;
@@ -291,13 +291,13 @@ mod tests {
     }
 
     /// An image event of the fixture room, for the lightbox test.
-    fn image_item() -> lattice_core::api::timeline::TimelineItem {
-        use lattice_core::api::media::MediaRef;
-        use lattice_core::api::timeline::{
+    fn image_item() -> core_api::timeline::TimelineItem {
+        use core_api::media::MediaRef;
+        use core_api::timeline::{
             EventItem, EventKey, ImageInfo, MessageContent, MessageKind, TimelineContent,
             TimelineItem, TimelineItemId, TimelineItemKind,
         };
-        use lattice_core::api::{EventId, MxcUri, UserId};
+        use core_api::{EventId, MxcUri, UserId};
         TimelineItem {
             id: TimelineItemId("image".to_owned()),
             kind: TimelineItemKind::Event(Box::new(EventItem {
@@ -427,9 +427,7 @@ mod tests {
         // scroll the timeline behind it.
         page.update(&PageMsg::new(Message::Room(
             ui::screens::room::Message::Tile(ui::screens::room::tiles::Message::OpenImage(
-                lattice_core::api::timeline::EventKey::Remote(lattice_core::api::EventId::from(
-                    "$image",
-                )),
+                core_api::timeline::EventKey::Remote(core_api::EventId::from("$image")),
             )),
         )));
         let opened = timeline_offset(&mut session, &mut page, bounds);

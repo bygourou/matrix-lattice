@@ -4,9 +4,9 @@
 //! tokens.
 
 use crate::theme::fonts::text;
+use core_api::extras::RoomListSection;
 use iced::widget::column;
 use iced::{Element, Length};
-use lattice_core::api::extras::RoomListSection;
 
 use super::{Message, State};
 use crate::t;

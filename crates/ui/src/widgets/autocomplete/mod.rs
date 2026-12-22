@@ -32,8 +32,8 @@ mod view;
 
 use std::ops::Range;
 
-use lattice_core::api::MxcUri;
-use lattice_core::api::timeline::Emoticon;
+use core_api::MxcUri;
+use core_api::timeline::Emoticon;
 
 use crate::widgets::composer;
 use crate::widgets::emoji_picker::data::search;
@@ -132,7 +132,7 @@ pub struct Suggestions {
 
 /// The built-in provider of emoji. It needs no answer from the app.
 pub mod provider {
-    use lattice_core::api::timeline::Emoticon;
+    use core_api::timeline::Emoticon;
 
     use super::{Item, Leading, MAX_CUSTOM_ROWS, MAX_ROWS, search};
 

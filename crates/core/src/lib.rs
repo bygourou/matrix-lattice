@@ -7,7 +7,7 @@
 // matrix-sdk-ui's `Timeline::send` future overflows the default `Send` check depth.
 #![recursion_limit = "256"]
 
-pub mod api;
+pub use core_api as api;
 pub mod ctx;
 pub mod lists;
 pub mod ports;

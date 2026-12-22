@@ -10,7 +10,7 @@
 use std::ops::Range;
 use std::time::Instant;
 
-use lattice_core::api::ListDiff;
+use core_api::ListDiff;
 
 use super::{Message, State};
 

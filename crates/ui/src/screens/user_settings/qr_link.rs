@@ -6,12 +6,12 @@
 
 use std::fmt;
 
-use iced::widget::{column, container, qr_code};
-use iced::{Color, Element, Length};
-use lattice_core::api::session::{
+use core_api::session::{
     QR_GRANT_NEEDS_CROSS_SIGNING, QR_LOGIN_UNSUPPORTED, QR_LOGIN_WRONG_CHECK_CODE, QrGrantProgress,
 };
-use lattice_core::api::{Command, ErrorKind, RequestId, SessionCmd};
+use core_api::{Command, ErrorKind, RequestId, SessionCmd};
+use iced::widget::{column, container, qr_code};
+use iced::{Color, Element, Length};
 
 use super::sessions::Message;
 use super::{heading, line};

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use lattice_core::api::CoreHandle;
+use core_api::CoreHandle;
 use tokio::sync::mpsc;
 
 /// Whether the app starts at system login (the OS autostart entry).

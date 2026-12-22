@@ -1,10 +1,10 @@
 //! Password registration (W11, F31b): the form, the server's user-interactive stages, and the
 //! answers that keep or end the registration. The views are in [`super::view`].
 
-use lattice_core::api::session::{
+use core_api::session::{
     Password, RegisterAuth, RegisterRefusal, RegisterStage, Registration, ServerInfo,
 };
-use lattice_core::api::{Command, RequestId, SessionCmd};
+use core_api::{Command, RequestId, SessionCmd};
 
 use super::{State, Step};
 
@@ -144,8 +144,8 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::session::{LoginFlow, TermsPolicy};
-    use lattice_core::api::{Area, ErrorKind, Event, SessionEvt};
+    use core_api::session::{LoginFlow, TermsPolicy};
+    use core_api::{Area, ErrorKind, Event, SessionEvt};
 
     use super::super::tests::{account, at_login, info, password_and_sso, sent, submitted};
     use super::super::{Message, Outcome};

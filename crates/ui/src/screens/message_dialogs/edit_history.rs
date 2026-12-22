@@ -5,12 +5,12 @@
 //! [`word_diff`]). The oldest one is shown as it is.
 
 use crate::theme::fonts::text;
+use core_api::timeline::{EditRevision, TimelineCmd, TimelineEvt};
+use core_api::{Command, Event, RequestId};
 use iced::alignment::Vertical;
 use iced::widget::text::Span;
 use iced::widget::{column, container, row, span};
 use iced::{Element, Length};
-use lattice_core::api::timeline::{EditRevision, TimelineCmd, TimelineEvt};
-use lattice_core::api::{Command, Event, RequestId};
 
 use super::MessageRef;
 use crate::t;
@@ -421,8 +421,8 @@ fn versions_view<'a>(versions: &'a [Version], clock: ClockFormat) -> Element<'a,
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::timeline::EditRevision;
-    use lattice_core::api::{Area, ErrorKind, EventId, RoomId};
+    use core_api::timeline::EditRevision;
+    use core_api::{Area, ErrorKind, EventId, RoomId};
 
     use super::*;
 

@@ -1,4 +1,4 @@
-use lattice_core::api::{FeatureId, UserId};
+use core_api::{FeatureId, UserId};
 
 use super::*;
 

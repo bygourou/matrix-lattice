@@ -128,7 +128,7 @@ impl App {
                 }
                 let thread = self.thread.on_event(&event).map(Message::Thread);
                 // A scheduled message that could not be sent stays listed as failed: say so once.
-                if let Event::Scheduled(lattice_core::api::ScheduledEvt::Failed { .. }) = &event {
+                if let Event::Scheduled(core_api::ScheduledEvt::Failed { .. }) = &event {
                     self.error_toast(t!("w16-scheduled-send-failed"));
                 }
                 self.dialogs.quick_switcher.on_event(&event);

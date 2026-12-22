@@ -1,11 +1,11 @@
-//! Fixtures for the room view page (W6, task 6.4a): plain `lattice_core::api` data, no network.
+//! Fixtures for the room view page (W6, task 6.4a): plain `core_api` data, no network.
 
-use lattice_core::api::rooms::{InvitePreview, Inviter, Membership, RoomSuccessor, RoomSummary};
-use lattice_core::api::timeline::{
+use core_api::rooms::{InvitePreview, Inviter, Membership, RoomSuccessor, RoomSummary};
+use core_api::timeline::{
     EventItem, EventKey, MessageContent, MessageKind, StateChange, TimelineContent, TimelineItem,
     TimelineItemId, TimelineItemKind, VirtualItem,
 };
-use lattice_core::api::{EventId, RoomId, UserId};
+use core_api::{EventId, RoomId, UserId};
 
 /// ID of the joined room of the fixtures.
 pub const ROOM_ID: &str = "!design:lattice.test";

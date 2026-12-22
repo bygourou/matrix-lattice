@@ -35,9 +35,7 @@ fn feedback_opens_issue_tracker() {
     let opened: Vec<String> = sent(&mut endpoint)
         .into_iter()
         .filter_map(|command| match command {
-            lattice_core::api::Command::Session(lattice_core::api::SessionCmd::OpenUrl { url }) => {
-                Some(url)
-            }
+            core_api::Command::Session(core_api::SessionCmd::OpenUrl { url }) => Some(url),
             _ => None,
         })
         .collect();
@@ -353,9 +351,9 @@ fn invite_with_the_prompt_opens_the_warning_for_a_not_found_user_and_invite_anyw
     let request = profile_request(&sent(&mut endpoint));
 
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Rooms,
+        area: core_api::Area::Rooms,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::NotFound,
+        kind: core_api::ErrorKind::NotFound,
     }));
     assert_eq!(app.overlay, Some(Overlay::InviteUnknown));
     assert!(invite_sent(&sent(&mut endpoint)).is_empty());
@@ -378,9 +376,9 @@ fn invite_warning_cancelled_sends_nothing() {
     app.invite(invite_for_test());
     let request = profile_request(&sent(&mut endpoint));
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Rooms,
+        area: core_api::Area::Rooms,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::NotFound,
+        kind: core_api::ErrorKind::NotFound,
     }));
 
     let _ = app.update(Message::Dialogs(screens::dialogs::Message::InviteUnknown(
@@ -400,9 +398,9 @@ fn invite_lookup_failing_for_another_reason_toasts_and_invites_nobody() {
     let toasts = app.next_toast_id;
 
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Rooms,
+        area: core_api::Area::Rooms,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     }));
     assert_eq!(app.next_toast_id, toasts + 1, "the failure is said");
     assert_eq!(app.overlay, None);
@@ -455,9 +453,9 @@ fn room_list_copy_link_failed_lookup_still_copies_the_id_link() {
     let _ = app.flush();
     let request = alias_lookup_request(&sent(&mut endpoint));
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Rooms,
+        area: core_api::Area::Rooms,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     }));
     assert_eq!(app.pending_link, None);
     assert_eq!(app.next_toast_id, toasts + 1);

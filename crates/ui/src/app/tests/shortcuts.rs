@@ -251,7 +251,7 @@ fn notifications_bell_opens_the_page_and_shows_the_panel() {
     );
     assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
         cmd,
-        Command::Rooms(lattice_core::api::rooms::RoomsCmd::ListNotifications { .. })
+        Command::Rooms(core_api::rooms::RoomsCmd::ListNotifications { .. })
     )));
 }
 
@@ -276,7 +276,7 @@ fn room_list_bell_opens_notifications_page() {
     );
     assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
         cmd,
-        Command::Rooms(lattice_core::api::rooms::RoomsCmd::ListNotifications { .. })
+        Command::Rooms(core_api::rooms::RoomsCmd::ListNotifications { .. })
     )));
 
     // An open thread is closed: the page replaces it in the panel.
@@ -319,7 +319,7 @@ fn search_index_settings_opens_the_security_section() {
     assert!(
         sent(&mut endpoint).iter().any(|cmd| matches!(
             cmd,
-            Command::Rooms(lattice_core::api::rooms::RoomsCmd::GetIgnoredUsers { .. })
+            Command::Rooms(core_api::rooms::RoomsCmd::GetIgnoredUsers { .. })
         )),
         "the Security section loads its data"
     );
@@ -462,7 +462,7 @@ fn escape_closes_one_level_only() {
 
 #[test]
 fn escape_with_search_open_keeps_the_composer_reply() {
-    use lattice_core::api::timeline::TimelineItemKind;
+    use core_api::timeline::TimelineItemKind;
     let mut app = shell_with_room(Host::default(), "!design:lattice.test");
     app.room
         .open(room_summary("!design:lattice.test", Membership::Joined));
@@ -482,7 +482,7 @@ fn escape_with_search_open_keeps_the_composer_reply() {
 
 #[test]
 fn escape_cancels_the_composer_reply() {
-    use lattice_core::api::timeline::TimelineItemKind;
+    use core_api::timeline::TimelineItemKind;
     let mut app = shell_with_room(Host::default(), "!design:lattice.test");
     app.room
         .open(room_summary("!design:lattice.test", Membership::Joined));
@@ -502,7 +502,7 @@ fn escape_cancels_the_composer_reply() {
 
 #[test]
 fn escape_cancels_the_thread_composer_reply_first() {
-    use lattice_core::api::timeline::TimelineItemKind;
+    use core_api::timeline::TimelineItemKind;
     let mut app = shell_with_room(Host::default(), "!design:lattice.test");
     app.room
         .open(room_summary("!design:lattice.test", Membership::Joined));
@@ -534,7 +534,7 @@ fn escape_cancels_the_thread_composer_reply_first() {
 
 #[test]
 fn set_room_avatar_url_intent_sends_the_command() {
-    use lattice_core::api::MxcUri;
+    use core_api::MxcUri;
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     let room = RoomId::from("!room:lattice.test");
@@ -591,7 +591,7 @@ fn members_diff_of_another_room_is_dropped() {
         display_name: None,
         avatar: None,
         power_level: 0,
-        state: lattice_core::api::rooms::MemberState::Joined,
+        state: core_api::rooms::MemberState::Joined,
     };
     let _ = app.update(Message::MembersDiff(
         RoomId::from("!other:example.org"),
@@ -669,7 +669,7 @@ fn ctrl_end_jumps_to_the_latest_message_unless_a_widget_took_it() {
 
 #[test]
 fn incoming_request_toast_is_dismissed_when_the_request_ends() {
-    use lattice_core::api::crypto::VerificationPhase;
+    use core_api::crypto::VerificationPhase;
 
     for phase in [
         VerificationPhase::Done,
@@ -740,7 +740,7 @@ fn stale_verify_action_after_the_request_ended_does_nothing() {
     let id = app.next_toast_id.wrapping_sub(1);
     let _ = app.update(core_event(Event::Crypto(CryptoEvt::VerificationState {
         flow: incoming_flow(),
-        phase: lattice_core::api::crypto::VerificationPhase::Cancelled {
+        phase: core_api::crypto::VerificationPhase::Cancelled {
             reason: "The user cancelled the verification.".to_owned(),
             code: "m.user".to_owned(),
             by_us: false,
@@ -768,9 +768,9 @@ fn incoming_request_intent_does_not_open_the_dialog() {
 }
 
 /// The flow of the incoming request the tests raise.
-pub(super) fn incoming_flow() -> lattice_core::api::crypto::VerificationFlow {
-    lattice_core::api::crypto::VerificationFlow {
-        user: lattice_core::api::UserId::from("@bob:example.org"),
+pub(super) fn incoming_flow() -> core_api::crypto::VerificationFlow {
+    core_api::crypto::VerificationFlow {
+        user: core_api::UserId::from("@bob:example.org"),
         flow_id: "$incoming".to_owned(),
     }
 }

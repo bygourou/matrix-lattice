@@ -3,9 +3,9 @@
 //! dialog. The dialog never opens the link itself: it queues the command for the app.
 
 use crate::theme::fonts::text;
+use core_api::{Command, SessionCmd};
 use iced::widget::column;
 use iced::{Element, Length};
-use lattice_core::api::{Command, SessionCmd};
 
 use crate::screens::user_settings::help;
 use crate::t;

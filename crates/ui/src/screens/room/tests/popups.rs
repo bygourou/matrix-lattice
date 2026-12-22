@@ -5,7 +5,7 @@ use super::*;
 use crate::screens::room::bar_covered;
 use crate::screens::room::tiles::testing::item_with_id;
 use crate::screens::{call, extras};
-use lattice_core::api::timeline::{MessageContent, MessageKind, TimelineContent};
+use core_api::timeline::{MessageContent, MessageKind, TimelineContent};
 
 /// A text message with the event id `$message`, as the reaction picker tests target it.
 fn text_row() -> TimelineItem {

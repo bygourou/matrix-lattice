@@ -1,13 +1,13 @@
 //! Fixtures for the message tile decorations page (W6, task 6.4c2). Plain
-//! `lattice_core::api` rows, no network.
+//! `core_api` rows, no network.
 
-use lattice_core::api::crypto::{EventShield, ShieldReason};
-use lattice_core::api::timeline::{
+use core_api::crypto::{EventShield, ShieldReason};
+use core_api::timeline::{
     EventItem, EventKey, MessageContent, MessageKind, ReactionGroup, ReplyDetails, ReplyMediaKind,
     ReplyPreview, SendState, ThreadSummary, TimelineContent, TimelineItem, TimelineItemId,
     TimelineItemKind,
 };
-use lattice_core::api::{EventId, UserId};
+use core_api::{EventId, UserId};
 
 /// The upload progress of the fixture `name`, when it has one: the local echo, bytes sent and
 /// bytes total. The page gives it to the tile state.

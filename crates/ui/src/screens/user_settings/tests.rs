@@ -1,13 +1,11 @@
-use lattice_core::api::crypto::SecretString;
-use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
-use lattice_core::api::search::SearchCmd;
-use lattice_core::api::session::Account;
-use lattice_core::api::session::Password;
-use lattice_core::api::session::QrGrantProgress;
-use lattice_core::api::settings::EXCLUDE_INSECURE_DEVICES;
-use lattice_core::api::{
-    Area, DeviceId, ErrorKind, RequestId, SessionCmd, SessionEvt, SettingsCmd,
-};
+use core_api::crypto::SecretString;
+use core_api::rooms::{RoomsCmd, RoomsEvt};
+use core_api::search::SearchCmd;
+use core_api::session::Account;
+use core_api::session::Password;
+use core_api::session::QrGrantProgress;
+use core_api::settings::EXCLUDE_INSECURE_DEVICES;
+use core_api::{Area, DeviceId, ErrorKind, RequestId, SessionCmd, SessionEvt, SettingsCmd};
 
 use super::*;
 
@@ -32,7 +30,7 @@ fn open_starts_on_account() {
     let outbox = state.take_outbox();
     assert!(outbox.iter().any(|command| matches!(
         command,
-        Command::Rooms(lattice_core::api::rooms::RoomsCmd::GetNotificationSettings { .. })
+        Command::Rooms(core_api::rooms::RoomsCmd::GetNotificationSettings { .. })
     )));
     assert!(
         outbox
@@ -139,11 +137,11 @@ fn select_preferences_reads_account_settings() {
         outbox.as_slice(),
         [
             Command::Settings(SettingsCmd::GetAll {
-                level: lattice_core::api::settings::SettingLevel::Account,
+                level: core_api::settings::SettingLevel::Account,
                 ..
             }),
             Command::Settings(SettingsCmd::GetAll {
-                level: lattice_core::api::settings::SettingLevel::Device,
+                level: core_api::settings::SettingLevel::Device,
                 ..
             })
         ]

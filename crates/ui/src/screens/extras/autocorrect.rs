@@ -12,14 +12,14 @@ use std::fmt;
 use std::time::Duration;
 
 use crate::theme::fonts::text;
-use iced::widget::{column, row};
-use iced::{Element, Length, Task};
-use lattice_core::api::extras::{
+use core_api::extras::{
     AUTOCORRECT_DEFAULT_LANGUAGE, AUTOCORRECT_DEFAULT_SERVER, AUTOCORRECT_MAX_CHARS,
     AUTOCORRECT_MIN_CHARS, AutocorrectKind, AutocorrectMatch, AutocorrectSettings, ComposerText,
     Secret, ServerUrl, Username,
 };
-use lattice_core::api::{Command, ErrorKind, ExtrasCmd, RequestId};
+use core_api::{Command, ErrorKind, ExtrasCmd, RequestId};
+use iced::widget::{column, row};
+use iced::{Element, Length, Task};
 
 use crate::screens::composer::Message as ComposerMessage;
 use crate::t;

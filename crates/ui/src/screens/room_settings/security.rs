@@ -7,12 +7,12 @@
 //! confirmation. Guest access only means something for a public room, and the history of a
 //! public room can be read by anyone; the other choices are not offered.
 
-use iced::Element;
-use iced::widget::{column, row};
-use lattice_core::api::rooms::{
+use core_api::rooms::{
     HistoryVisibilitySetting, JoinRuleSetting, RoomsCmd, RoomsEvt, SecuritySettings,
 };
-use lattice_core::api::{Command, Event, RequestId, RoomId};
+use core_api::{Command, Event, RequestId, RoomId};
+use iced::Element;
+use iced::widget::{column, row};
 
 use super::{Load, heading, line};
 use crate::t;
@@ -584,7 +584,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::{Area, ErrorKind};
+    use core_api::{Area, ErrorKind};
 
     use super::*;
 

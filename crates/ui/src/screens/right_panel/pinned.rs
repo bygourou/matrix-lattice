@@ -3,11 +3,11 @@
 //! leaves the list when the core confirms it, and comes back in its pin order if the core refuses.
 
 use crate::theme::fonts::text;
+use core_api::rooms::{Member, PinnedEvent};
+use core_api::{EventId, ListDiff, RequestId};
 use iced::alignment::Vertical;
 use iced::widget::{column, container, row};
 use iced::{Element, Length, Task};
-use lattice_core::api::rooms::{Member, PinnedEvent};
-use lattice_core::api::{EventId, ListDiff, RequestId};
 
 use super::{ICON_SIZE, Kind, Message, display_name, divided, is_last};
 use crate::screens::extras::streamer;

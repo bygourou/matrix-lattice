@@ -1,5 +1,5 @@
-use lattice_core::api::crypto::BackupStatus;
-use lattice_core::api::rooms::SyncStatus;
+use core_api::crypto::BackupStatus;
+use core_api::rooms::SyncStatus;
 
 use super::*;
 use crate::widgets::menu::Item;
@@ -23,9 +23,9 @@ const DEVICE: &str = "DEVICE1";
 fn restored() -> Event {
     Event::Session(SessionEvt::Restored {
         request: RequestId::next(),
-        account: lattice_core::api::session::Account {
-            user_id: lattice_core::api::UserId::from("@me:example.org"),
-            device_id: lattice_core::api::DeviceId::from(DEVICE),
+        account: core_api::session::Account {
+            user_id: core_api::UserId::from("@me:example.org"),
+            device_id: core_api::DeviceId::from(DEVICE),
             homeserver_url: "https://example.org".to_owned(),
         },
     })
@@ -397,7 +397,7 @@ fn verify_banner_shows_when_the_saved_snooze_cannot_be_read() {
     state.on_event(&Event::Error {
         area: Area::Settings,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Other(String::new()),
+        kind: core_api::ErrorKind::Other(String::new()),
     });
     assert_eq!(state.banners(), vec![Banner::VerifySession]);
 }

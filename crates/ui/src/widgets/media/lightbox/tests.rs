@@ -11,7 +11,7 @@ fn v(x: f32, y: f32) -> Vector {
 fn picture() -> Picture {
     Picture {
         source: MediaRef {
-            uri: lattice_core::api::MxcUri::from("mxc://lattice.test/cat"),
+            uri: core_api::MxcUri::from("mxc://lattice.test/cat"),
             source_json: String::new(),
         },
         name: "cat.png".to_owned(),

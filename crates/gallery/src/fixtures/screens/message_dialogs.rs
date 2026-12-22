@@ -1,9 +1,9 @@
-//! Fixtures for the message dialogs page (W11, task F15b): plain `lattice_core::api` data, no
+//! Fixtures for the message dialogs page (W11, task F15b): plain `core_api` data, no
 //! network. The message is one of the team room, sent by Alina; the rooms are the ones the forward
 //! dialog offers.
 
-use lattice_core::api::rooms::{Membership, RoomSummary};
-use lattice_core::api::{EventId, RoomId, UserId};
+use core_api::rooms::{Membership, RoomSummary};
+use core_api::{EventId, RoomId, UserId};
 use ui::screens::message_dialogs::MessageRef;
 
 /// The room of the message, and the sender.

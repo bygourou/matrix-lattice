@@ -4,10 +4,10 @@
 //! core, as the app would answer them. The search has no timer here: the pause after a typed
 //! query is over at once. Fixtures are plain text typed into the dialog; no network.
 
+use core_api::rooms::{Member, MemberState, RoomsCmd, RoomsEvt, UserHit};
+use core_api::{Area, Command, ErrorKind, Event, RoomId, UserId};
 use iced::widget::Space;
 use iced::{Element, Length};
-use lattice_core::api::rooms::{Member, MemberState, RoomsCmd, RoomsEvt, UserHit};
-use lattice_core::api::{Area, Command, ErrorKind, Event, RoomId, UserId};
 use ui::screens::dialogs::start_dm::{Message, State};
 use ui::widgets::modal;
 

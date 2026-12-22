@@ -16,10 +16,10 @@ pub mod share_location;
 pub mod source;
 
 use crate::theme::fonts::text;
+use core_api::rooms::RoomSummary;
+use core_api::timeline::{Poll, TimelineEvt};
+use core_api::{Command, Event, EventId, RoomId, UserId};
 use iced::Element;
-use lattice_core::api::rooms::RoomSummary;
-use lattice_core::api::timeline::{Poll, TimelineEvt};
-use lattice_core::api::{Command, Event, EventId, RoomId, UserId};
 
 use crate::host::{GeoPosition, PositionError};
 use crate::t;
@@ -321,9 +321,9 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
-    use lattice_core::api::timeline::{PollAnswer, PollKind, TimelineCmd, TimelineEvt};
-    use lattice_core::api::{Area, ErrorKind, RequestId};
+    use core_api::rooms::{RoomsCmd, RoomsEvt};
+    use core_api::timeline::{PollAnswer, PollKind, TimelineCmd, TimelineEvt};
+    use core_api::{Area, ErrorKind, RequestId};
 
     use super::*;
 

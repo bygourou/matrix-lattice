@@ -7,11 +7,11 @@
 
 use crate::theme::fonts::text;
 use chrono::TimeZone;
+use core_api::rooms::{Membership, RoomSummary};
 use iced::alignment::Vertical;
 use iced::widget::button::{self, Status};
 use iced::widget::{button as button_widget, column, container, mouse_area, row};
 use iced::{Background, Border, Element, Length};
-use lattice_core::api::rooms::{Membership, RoomSummary};
 
 use crate::screens::extras::streamer;
 use crate::t;
@@ -199,7 +199,7 @@ mod tests {
     /// A joined room named "Design review", whose last message is `last`.
     fn room_with_last(last: Option<&str>) -> RoomSummary {
         RoomSummary {
-            id: lattice_core::api::RoomId::from("!design:lattice.test"),
+            id: core_api::RoomId::from("!design:lattice.test"),
             name: "Design review".to_owned(),
             avatar: None,
             last_message: last.map(str::to_owned),

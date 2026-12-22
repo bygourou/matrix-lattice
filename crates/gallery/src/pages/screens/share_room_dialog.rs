@@ -2,10 +2,10 @@
 //! (Copy, Close) are applied to it, and the alias lookup it queues is answered by a fake core, as
 //! the app would answer it. Fixtures are plain data; no network.
 
+use core_api::rooms::{RoomAliases, RoomsCmd, RoomsEvt};
+use core_api::{Command, Event, RoomId};
 use iced::widget::Space;
 use iced::{Element, Length};
-use lattice_core::api::rooms::{RoomAliases, RoomsCmd, RoomsEvt};
-use lattice_core::api::{Command, Event, RoomId};
 use ui::screens::dialogs::share_room::{Message, State};
 use ui::widgets::modal;
 

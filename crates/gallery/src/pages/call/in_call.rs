@@ -1,12 +1,12 @@
 //! Gallery page of the call screen (W8, task 8.4a-1): the banner of a call this device is not in,
 //! and the in-call view. The page keeps the screen state: its messages are applied to it, and the
 //! commands the screen queues are answered by a fake core, as the app would answer them. Fixtures
-//! are plain `lattice_core::api` data; no network, no camera.
+//! are plain `core_api` data; no network, no camera.
 
+use core_api::calls::{CallIntent, CallsCmd, CallsEvt, LocalMediaVm};
+use core_api::{Area, Command, ErrorKind, Event, RequestId};
 use iced::Element;
 use iced::widget::{container, text};
-use lattice_core::api::calls::{CallIntent, CallsCmd, CallsEvt, LocalMediaVm};
-use lattice_core::api::{Area, Command, ErrorKind, Event, RequestId};
 use ui::screens::call::pip;
 use ui::screens::call::{CallLayout, CallMessage, CallScreen};
 
@@ -405,7 +405,7 @@ impl CallPage {
         }
     }
 
-    fn local_media(&self, room: &lattice_core::api::RoomId) -> Event {
+    fn local_media(&self, room: &core_api::RoomId) -> Event {
         Event::Calls(CallsEvt::LocalMedia {
             room: room.clone(),
             media: self.media.clone(),

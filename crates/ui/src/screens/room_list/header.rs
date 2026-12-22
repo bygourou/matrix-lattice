@@ -7,10 +7,10 @@
 //! message.
 
 use crate::theme::fonts::text;
+use core_api::rooms::{RoomListFilter, RoomListQuery, RoomSort};
 use iced::widget::button::{self, Status};
 use iced::widget::{Space, button as button_widget, column, container, row};
 use iced::{Background, Border, Element, Length, Padding};
-use lattice_core::api::rooms::{RoomListFilter, RoomListQuery, RoomSort};
 
 use super::{Intent, Message};
 use crate::app;

@@ -1,8 +1,8 @@
+use core_api::Area;
+use core_api::rooms::{MemberState, RoomsCmd};
+use core_api::timeline::MessageContent;
+use core_api::{MediaCmd, UserId};
 use iced::widget::text_editor::{Action, Edit, Motion};
-use lattice_core::api::Area;
-use lattice_core::api::rooms::{MemberState, RoomsCmd};
-use lattice_core::api::timeline::MessageContent;
-use lattice_core::api::{MediaCmd, UserId};
 
 use super::*;
 

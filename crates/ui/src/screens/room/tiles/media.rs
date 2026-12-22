@@ -6,13 +6,13 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use iced::Task;
-use iced::widget::image::Handle;
-use lattice_core::api::media::{MediaRef, ThumbnailSize};
-use lattice_core::api::timeline::{
+use core_api::media::{MediaRef, ThumbnailSize};
+use core_api::timeline::{
     ImagePack, MessageKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
 };
-use lattice_core::api::{Command, MediaCmd, MediaEvt, MxcUri, RequestId};
+use core_api::{Command, MediaCmd, MediaEvt, MxcUri, RequestId};
+use iced::Task;
+use iced::widget::image::Handle;
 
 use super::Message;
 use crate::widgets::media::image::{

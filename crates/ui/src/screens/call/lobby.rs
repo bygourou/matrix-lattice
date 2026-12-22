@@ -6,12 +6,12 @@
 use std::fmt;
 
 use crate::theme::fonts::text;
+use core_api::calls::{AudioDeviceVm, AudioSettings, CallIntent, CallsCmd};
+use core_api::{Command, RequestId};
 use iced::alignment::Vertical;
 use iced::widget::image::Handle;
 use iced::widget::{Space, column, container, image, responsive, row};
 use iced::{ContentFit, Element, Length};
-use lattice_core::api::calls::{AudioDeviceVm, AudioSettings, CallIntent, CallsCmd};
-use lattice_core::api::{Command, RequestId};
 
 use super::tiles::local_frame;
 use super::view::{encryption_label, media_buttons};

@@ -2,11 +2,11 @@
 //! of its member. The rows are a virtualised list, rebuilt from the members and the filter.
 
 use crate::theme::fonts::text;
+use core_api::ListDiff;
+use core_api::rooms::{Member, MemberState};
 use iced::alignment::Vertical;
 use iced::widget::{column, container, row};
 use iced::{Element, Length, Task};
-use lattice_core::api::ListDiff;
-use lattice_core::api::rooms::{Member, MemberState};
 
 use super::{Kind, Message, display_name, is_last, power_label};
 use crate::screens::extras::streamer;

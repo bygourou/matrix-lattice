@@ -2,7 +2,7 @@ use super::context_menu::{composer, settle};
 use super::jumps::{design_room, fully_read_requests};
 use super::*;
 use crate::screens::{call, extras};
-use lattice_core::api::timeline::{
+use core_api::timeline::{
     MessageContent, MessageKind, TimelineContent, TimelineItemId, VirtualItem,
 };
 

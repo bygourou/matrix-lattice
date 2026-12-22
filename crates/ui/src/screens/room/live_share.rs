@@ -13,8 +13,8 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use lattice_core::api::timeline::{LiveLocationError, TimelineCmd, TimelineEvt};
-use lattice_core::api::{Command, Event, RequestId, RoomId};
+use core_api::timeline::{LiveLocationError, TimelineCmd, TimelineEvt};
+use core_api::{Command, Event, RequestId, RoomId};
 
 use crate::host::{GeoPosition, PositionError};
 use crate::screens::message_dialogs::share_location::LiveStart;

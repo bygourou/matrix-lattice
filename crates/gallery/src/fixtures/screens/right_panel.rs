@@ -1,11 +1,11 @@
-//! Fixtures for the right panel (W6, task 6.7a): plain `lattice_core::api` data, no network.
+//! Fixtures for the right panel (W6, task 6.7a): plain `core_api` data, no network.
 
-use lattice_core::api::media::MediaRef;
-use lattice_core::api::rooms::{
+use core_api::media::MediaRef;
+use core_api::rooms::{
     Member, MemberState, Membership, NotificationEntry, PinnedEvent, RoomSummary,
 };
-use lattice_core::api::timeline::{FileInfo, ImageInfo, MessageKind, RoomFile, ThreadRoot};
-use lattice_core::api::{EventId, MxcUri, RoomId, UserId};
+use core_api::timeline::{FileInfo, ImageInfo, MessageKind, RoomFile, ThreadRoot};
+use core_api::{EventId, MxcUri, RoomId, UserId};
 
 /// ID of the room of the fixtures.
 pub const ROOM_ID: &str = "!design:lattice.test";

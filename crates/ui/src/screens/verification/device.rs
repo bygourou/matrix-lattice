@@ -2,9 +2,9 @@
 //! (emoji, or decimals), and the outcome. Layout and colours come from the active tokens.
 
 use crate::theme::fonts::text;
+use core_api::crypto::SasEmoji;
 use iced::widget::{column, row};
 use iced::{Element, Length};
-use lattice_core::api::crypto::SasEmoji;
 
 use super::{Entry, Finished, Message, State, Step, actions, cancel, close, hint, line, warning};
 use crate::t;

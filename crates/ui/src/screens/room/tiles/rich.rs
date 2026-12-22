@@ -10,12 +10,12 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use iced::widget::image::Handle;
-use iced::{Color, Element, Task};
-use lattice_core::api::timeline::{
+use core_api::timeline::{
     EventItem, MessageContent, MessageKind, TimelineContent, TimelineItem, TimelineItemId,
     TimelineItemKind,
 };
+use iced::widget::image::Handle;
+use iced::{Color, Element, Task};
 
 use super::Message;
 use super::message;
@@ -343,7 +343,7 @@ fn plain<'a>(content: String, size: f32, colour: Color) -> Element<'a, Message> 
 mod tests {
     use std::sync::Arc;
 
-    use lattice_core::api::timeline::{TimelineItem, TimelineItemId};
+    use core_api::timeline::{TimelineItem, TimelineItemId};
 
     use super::super::testing::item_with_id;
     use super::*;

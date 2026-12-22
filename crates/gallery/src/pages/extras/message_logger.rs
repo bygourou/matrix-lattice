@@ -2,17 +2,17 @@
 //! overlay that shows a deleted message over its tile. The page keeps the screen state: its
 //! messages are applied to it, and the commands the screen queues are answered by a fake core
 //! that keeps the deleted messages and the limits, as the app would answer them. The overlay is
-//! the one the registered extensions draw for the tile. Fixtures are plain `lattice_core::api`
+//! the one the registered extensions draw for the tile. Fixtures are plain `core_api`
 //! data; no network.
 
 use std::collections::BTreeSet;
 
-use iced::Element;
-use iced::widget::column;
-use lattice_core::api::extras::{DeletedMessage, LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN};
-use lattice_core::api::{
+use core_api::extras::{DeletedMessage, LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN};
+use core_api::{
     Area, Command, ErrorKind, Event, EventId, ExtrasCmd, ExtrasEvt, FeatureId, RequestId, RoomId,
 };
+use iced::Element;
+use iced::widget::column;
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions, TileTarget};
 use ui::screens::call;

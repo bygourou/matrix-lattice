@@ -1,8 +1,8 @@
-use lattice_core::api::session::{
+use core_api::session::{
     QR_LOGIN_INVALID_CODE, QR_LOGIN_UNSUPPORTED, QR_LOGIN_WRONG_CHECK_CODE, QrLoginProgress,
     ServerCapabilities,
 };
-use lattice_core::api::{Area, DeviceId, UserId};
+use core_api::{Area, DeviceId, UserId};
 
 use super::*;
 

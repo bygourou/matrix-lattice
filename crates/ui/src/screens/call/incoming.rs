@@ -5,8 +5,8 @@
 use std::f64::consts::TAU;
 use std::sync::OnceLock;
 
-use lattice_core::api::calls::CallIntent;
-use lattice_core::api::{EventId, RoomId};
+use core_api::calls::CallIntent;
+use core_api::{EventId, RoomId};
 
 use crate::t;
 use crate::widgets::toast::{Kind, Toast};

@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use lattice_core::ports::PortError;
+use core_api::ports::PortError;
 use notify_rust::NotificationResponse;
 
 use super::watchers::Watchers;

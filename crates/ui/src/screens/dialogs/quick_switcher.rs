@@ -10,17 +10,17 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use crate::theme::fonts::text;
+use core_api::extras::PreloadAggressiveness;
+use core_api::rooms::{
+    DirectoryRoom, Membership, RoomSummary, RoomsCmd, RoomsEvt, SpaceSummary, UserHit,
+};
+use core_api::{Command, Event, MxcUri, RequestId, RoomId, TimelineCmd, UserId};
 use iced::alignment::{Horizontal, Vertical};
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::button::{self, Status};
 use iced::widget::text::Wrapping;
 use iced::widget::{Space, button as button_widget, column, container, operation, row};
 use iced::{Border, Element, Length, Subscription, Task, widget};
-use lattice_core::api::extras::PreloadAggressiveness;
-use lattice_core::api::rooms::{
-    DirectoryRoom, Membership, RoomSummary, RoomsCmd, RoomsEvt, SpaceSummary, UserHit,
-};
-use lattice_core::api::{Command, Event, MxcUri, RequestId, RoomId, TimelineCmd, UserId};
 
 use crate::screens::extras::streamer;
 use crate::t;

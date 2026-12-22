@@ -167,7 +167,7 @@ fn general_room() -> RoomSummary {
         is_low_priority: false,
         is_space: false,
         member_count: 2,
-        membership: lattice_core::api::rooms::Membership::Joined,
+        membership: core_api::rooms::Membership::Joined,
         topic: None,
     }
 }

@@ -1,12 +1,12 @@
 //! Gallery page of the room view (W6, task 6.4a). The page keeps the room state: it opens the
 //! fixture's room and feeds it the events, then applies the messages of the view to it. The
-//! commands and intents the state queues are logged. Fixtures are plain `lattice_core::api`
+//! commands and intents the state queues are logged. Fixtures are plain `core_api`
 //! data; no network.
 
+use core_api::rooms::{RoomsCmd, RoomsEvt};
+use core_api::timeline::{EventKey, TimelineCmd, TimelineEvt};
+use core_api::{Area, Command, ErrorKind, Event, EventId, ListDiff, RoomId};
 use iced::Element;
-use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
-use lattice_core::api::timeline::{EventKey, TimelineCmd, TimelineEvt};
-use lattice_core::api::{Area, Command, ErrorKind, Event, EventId, ListDiff, RoomId};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::call;
@@ -102,10 +102,9 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                 .take_outbox()
                 .into_iter()
                 .find_map(|command| match command {
-                    Command::Rooms(lattice_core::api::RoomsCmd::GetInvitePreview {
-                        request,
-                        ..
-                    }) => Some(request),
+                    Command::Rooms(core_api::RoomsCmd::GetInvitePreview { request, .. }) => {
+                        Some(request)
+                    }
                     _ => None,
                 });
             if let Some(request) = request {

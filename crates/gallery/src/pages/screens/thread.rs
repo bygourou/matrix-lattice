@@ -1,12 +1,12 @@
 //! Gallery page of the thread view (W6, task 6.8). The page keeps the thread state: it opens the
 //! fixture's thread, feeds it the replies, and applies the messages of the view to it. The
 //! composer is a placeholder (an empty column). The commands and intents the state queues are
-//! logged. Fixtures are plain `lattice_core::api` data; no network.
+//! logged. Fixtures are plain `core_api` data; no network.
 
+use core_api::timeline::TimelineEvt;
+use core_api::{Area, Command, ErrorKind, Event, ListDiff};
 use iced::Element;
 use iced::widget::Column;
-use lattice_core::api::timeline::TimelineEvt;
-use lattice_core::api::{Area, Command, ErrorKind, Event, ListDiff};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::call;
@@ -34,9 +34,8 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         .take_outbox()
         .into_iter()
         .find_map(|command| match command {
-            Command::Timeline(lattice_core::api::timeline::TimelineCmd::PaginateThread {
-                request,
-                ..
+            Command::Timeline(core_api::timeline::TimelineCmd::PaginateThread {
+                request, ..
             }) => Some(request),
             _ => None,
         });

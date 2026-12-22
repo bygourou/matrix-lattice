@@ -232,7 +232,7 @@ fn update_section<'a>(tokens: &Tokens, status: &UpdateStatus) -> Element<'a, Mes
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::{Command, SessionCmd, UserId};
+    use core_api::{Command, SessionCmd, UserId};
 
     use super::*;
     use crate::screens::user_settings::{Message as SettingsMessage, Section, State};

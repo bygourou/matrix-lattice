@@ -271,7 +271,7 @@ fn labs_developer_mode_on_when_stored_on_writes_nothing() {
 
 #[test]
 fn labs_show_hidden_events_writes_the_device_setting() {
-    use lattice_core::api::settings::SHOW_HIDDEN_EVENTS;
+    use core_api::settings::SHOW_HIDDEN_EVENTS;
     use ui::screens::user_settings::labs::Message::Toggle;
     let log = labs_log("labs", Toggle(SHOW_HIDDEN_EVENTS, true));
     let write = log
@@ -406,7 +406,7 @@ fn desktop_dump_after(fixture: &str, message: desktop::Message) -> String {
 
 #[test]
 fn desktop_offers_a_restart_when_the_renderer_would_change() {
-    use lattice_core::api::settings::HARDWARE_ACCELERATION;
+    use core_api::settings::HARDWARE_ACCELERATION;
     let out = desktop_dump_after(
         "desktop",
         desktop::Message::Toggle(HARDWARE_ACCELERATION, false),
@@ -475,7 +475,7 @@ fn desktop_autostart_switch_asks_the_host() {
 
 #[test]
 fn desktop_toggle_writes_the_device_setting() {
-    use lattice_core::api::settings::START_MINIMISED;
+    use core_api::settings::START_MINIMISED;
     let log = desktop_log("desktop", desktop::Message::Toggle(START_MINIMISED, true));
     let write = log
         .iter()
@@ -521,7 +521,7 @@ fn desktop_failed_says_so_and_offers_retry() {
 
 #[test]
 fn desktop_failed_switches_write_nothing() {
-    use lattice_core::api::settings::START_MINIMISED;
+    use core_api::settings::START_MINIMISED;
     // The reads failed: the switches are disabled until the tab is selected again.
     let log = desktop_log(
         "desktop_failed",

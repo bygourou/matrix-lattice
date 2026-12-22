@@ -1,7 +1,7 @@
 use super::*;
 use crate::host::{HostPlayback, PlaybackProgress};
-use lattice_core::api::calls::{CallMemberVm, RoomCallVm};
-use lattice_core::api::{Area, DeviceId, ErrorKind};
+use core_api::calls::{CallMemberVm, RoomCallVm};
+use core_api::{Area, DeviceId, ErrorKind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -169,7 +169,7 @@ fn joined(id: &str) -> RoomSummary {
 }
 
 /// The commands the app queued for the core so far.
-fn drain(endpoint: &mut lattice_core::api::CoreEndpoint) -> Vec<Command> {
+fn drain(endpoint: &mut core_api::CoreEndpoint) -> Vec<Command> {
     std::iter::from_fn(|| endpoint.commands.try_recv().ok()).collect()
 }
 
@@ -184,7 +184,7 @@ fn join_intents(commands: &[Command]) -> Vec<CallIntent> {
 }
 
 /// An app on the shell with the joined room `id` open, and its call screen made.
-fn app_in_room(id: &str) -> (App, lattice_core::api::CoreEndpoint) {
+fn app_in_room(id: &str) -> (App, core_api::CoreEndpoint) {
     let (handle, endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     app.screen = Screen::Shell;
@@ -330,7 +330,7 @@ fn dm_room(id: &str) -> RoomSummary {
 }
 
 /// An app on the shell with the direct message `id` open, and its call screen made.
-fn app_in_dm(id: &str) -> (App, lattice_core::api::CoreEndpoint) {
+fn app_in_dm(id: &str) -> (App, core_api::CoreEndpoint) {
     let (handle, endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     app.screen = Screen::Shell;
@@ -745,7 +745,7 @@ fn join_opens_room_and_lobby_with_intent() {
 
 /// An app on the shell with the joined rooms `ids` listed and `open` open, and its call screens
 /// made.
-fn app_with_rooms(open: &str, ids: &[&str]) -> (App, lattice_core::api::CoreEndpoint) {
+fn app_with_rooms(open: &str, ids: &[&str]) -> (App, core_api::CoreEndpoint) {
     let (handle, endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     app.screen = Screen::Shell;

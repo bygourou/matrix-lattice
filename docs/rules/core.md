@@ -1,14 +1,14 @@
 # Rules — crates/core
 
 **Reference slice (copy it):** the "server info" feature built in W0.9 —
-`core/src/api/session.rs` (`SessionCmd::FetchServerInfo`, `ServerInfo`),
+`core-api/src/session.rs` (`SessionCmd::FetchServerInfo`, `ServerInfo`),
 `core/src/session/server_info.rs` (handler + conversion + tests),
 `core/src/session/error.rs` (area error → `ErrorKind`), `core/src/session/mod.rs`
 (dispatch only). Every new feature follows the same shape.
 
 ## Shape of a feature
 
-- Contract in `api/<area>.rs`: a `Cmd` variant (with a `RequestId` when the UI waits for
+- Contract in `core-api/src/<area>.rs`: a `Cmd` variant (with a `RequestId` when the UI waits for
   an answer), an `Evt` variant, plain-data view-models (`Clone, Debug, PartialEq, serde`).
   Doc comment on every public item, one line is enough.
 - Logic in `<area>/<feature>.rs`; the area's `AreaHandler` only dispatches.
@@ -39,5 +39,5 @@
 - No sleeps: await events with `core::test_util::await_event` and a 5 s timeout (enough
   for a cold CI runner; a passing test never waits that long).
 - No network, no real keyring in unit tests (use `core::test_util::MemorySecrets`).
-- OS access only through the ports in `core/src/ports.rs`; `core` never depends on
-  `platform`.
+- OS access only through the ports in `core-api/src/ports.rs` (re-exported by
+  `core/src/ports.rs`); `core` never depends on `platform`.

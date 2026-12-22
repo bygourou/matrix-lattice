@@ -4,11 +4,11 @@
 
 use super::*;
 
-use iced::Length;
-use iced::widget::container;
-use lattice_core::api::calls::{
+use core_api::calls::{
     CallIntent, CallsCmd, CallsEvt, LegacyCallState, LegacyCallVm, LegacyEndReason,
 };
+use iced::Length;
+use iced::widget::container;
 
 use crate::screens::call::{IncomingCall, incoming};
 

@@ -1,15 +1,15 @@
 //! Fixtures for the tiles page (W6, tasks 6.4b1 and 6.4b2, F30c): messages, state, UTD and
-//! redacted rows, and the rows with links and their previews. Plain `lattice_core::api` rows, no
+//! redacted rows, and the rows with links and their previews. Plain `core_api` rows, no
 //! network.
 
-use lattice_core::api::media::{MediaRef, UrlPreview};
-use lattice_core::api::timeline::{
+use core_api::media::{MediaRef, UrlPreview};
+use core_api::timeline::{
     Emoticon, EventItem, EventKey, FileInfo, ImageInfo, ImagePack, LiveLocationInfo,
     MembershipChange, MembershipKind, MessageContent, MessageKind, Poll, PollAnswer, PollKind,
     ProfileChange, QuotePreview, ReactionGroup, StateChange, TimelineContent, TimelineItem,
     TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem,
 };
-use lattice_core::api::{EventId, MxcUri, RoomId, UserId};
+use core_api::{EventId, MxcUri, RoomId, UserId};
 
 /// A blurhash of a small gradient, for the picture placeholder.
 const BLURHASH: &str = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
@@ -526,7 +526,7 @@ fn long() -> Vec<TimelineItem> {
                      message were never shared with this device, so its content cannot be \
                      read until the sender shares the room keys again from a verified session"
                 .to_owned(),
-            cause: lattice_core::api::crypto::UtdReason::Unknown,
+            cause: core_api::crypto::UtdReason::Unknown,
         },
     ));
     items.push(message(
@@ -705,7 +705,7 @@ fn utd() -> Vec<TimelineItem> {
             Some("Carol"),
             TimelineContent::UnableToDecrypt {
                 reason: "Sent from a device this session does not know".to_owned(),
-                cause: lattice_core::api::crypto::UtdReason::Unknown,
+                cause: core_api::crypto::UtdReason::Unknown,
             },
         ),
         message(
@@ -789,7 +789,7 @@ fn redacted_removed() -> Vec<TimelineItem> {
         ),
     ] {
         if let TimelineItemKind::Event(event) = &mut row.kind {
-            event.redaction = Some(lattice_core::api::timeline::Redaction {
+            event.redaction = Some(core_api::timeline::Redaction {
                 by: UserId::from(by),
                 by_name: Some(by_name.to_owned()),
                 reason: Some(reason.to_owned()),

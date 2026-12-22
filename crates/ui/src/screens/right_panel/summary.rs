@@ -2,11 +2,11 @@
 //! and topic, the people count (opens the people list) and the invite action.
 
 use crate::theme::fonts::text;
+use core_api::RoomId;
+use core_api::rooms::{Membership, RoomSummary};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{column, container, row};
 use iced::{Element, Length};
-use lattice_core::api::RoomId;
-use lattice_core::api::rooms::{Membership, RoomSummary};
 
 use super::{ICON_SIZE, Message};
 use crate::screens::extras::streamer;

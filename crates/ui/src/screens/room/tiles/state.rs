@@ -9,12 +9,12 @@
 use crate::theme::fonts;
 use std::collections::HashMap;
 
-use iced::widget::{column, container, row};
-use iced::{Element, Length};
-use lattice_core::api::UserId;
-use lattice_core::api::timeline::{
+use core_api::UserId;
+use core_api::timeline::{
     EventItem, MembershipChange, MembershipKind, ProfileChange, StateChange, TimelineContent,
 };
+use iced::widget::{column, container, row};
+use iced::{Element, Length};
 
 use crate::app;
 use crate::screens::extras::streamer;
@@ -234,8 +234,8 @@ fn state(event: &EventItem, change: &StateChange) -> String {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::EventId;
-    use lattice_core::api::timeline::EventKey;
+    use core_api::EventId;
+    use core_api::timeline::EventKey;
 
     use super::*;
 

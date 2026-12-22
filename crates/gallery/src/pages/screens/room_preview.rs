@@ -2,10 +2,10 @@
 //! (Join, Close) are applied to it, and the join it queues is answered by a fake core, as the app
 //! would answer it. Fixtures are plain data; no network.
 
+use core_api::rooms::{RoomPreviewInfo, RoomsCmd};
+use core_api::{Area, Command, ErrorKind, Event, RoomId};
 use iced::widget::Space;
 use iced::{Element, Length};
-use lattice_core::api::rooms::{RoomPreviewInfo, RoomsCmd};
-use lattice_core::api::{Area, Command, ErrorKind, Event, RoomId};
 use ui::screens::dialogs::room_preview::{Message, State};
 use ui::widgets::modal;
 

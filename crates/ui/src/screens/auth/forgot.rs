@@ -1,8 +1,8 @@
 //! Password reset (W11, F31b): the email form, the link check, the new password, and the end.
 //! The views are in [`super::view`].
 
-use lattice_core::api::session::{Password, RegisterRefusal, ServerInfo};
-use lattice_core::api::{RequestId, SessionCmd};
+use core_api::session::{Password, RegisterRefusal, ServerInfo};
+use core_api::{RequestId, SessionCmd};
 
 use super::{Method, State, Step, methods};
 
@@ -119,8 +119,8 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::session::{LoginFlow, Password, RegisterRefusal};
-    use lattice_core::api::{Area, Command, ErrorKind, Event, SessionCmd, SessionEvt};
+    use core_api::session::{LoginFlow, Password, RegisterRefusal};
+    use core_api::{Area, Command, ErrorKind, Event, SessionCmd, SessionEvt};
 
     use super::super::Message;
     use super::super::tests::{at_login, info, password_and_sso, sent, sent_request};

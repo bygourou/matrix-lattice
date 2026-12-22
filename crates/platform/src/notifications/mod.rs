@@ -49,7 +49,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use lattice_core::ports::PortError;
+use core_api::ports::PortError;
 
 /// Longest message body shown, in characters. Longer bodies are cut and get `…`.
 const MAX_BODY_CHARS: usize = 200;

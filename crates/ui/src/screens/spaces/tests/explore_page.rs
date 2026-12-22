@@ -65,9 +65,9 @@ pub(super) fn permissions_event(
 ) -> Event {
     Event::Rooms(RoomsEvt::Permissions {
         request,
-        permissions: lattice_core::api::rooms::Permissions {
+        permissions: core_api::rooms::Permissions {
             room: RoomId::from(space),
-            defaults: lattice_core::api::rooms::PowerDefaults {
+            defaults: core_api::rooms::PowerDefaults {
                 users_default: 0,
                 events_default: 0,
                 state_default: 50,
@@ -77,7 +77,7 @@ pub(super) fn permissions_event(
                 redact: 50,
             },
             events: child_level
-                .map(|level| lattice_core::api::rooms::EventPowerLevel {
+                .map(|level| core_api::rooms::EventPowerLevel {
                     event_type: "m.space.child".to_owned(),
                     level,
                 })

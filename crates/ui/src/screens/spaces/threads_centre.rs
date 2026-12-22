@@ -4,12 +4,12 @@
 //! kept as a list of diffs and shown in the order the core sends (strongest level, then latest reply).
 
 use crate::theme::fonts::text;
+use core_api::ListDiff;
+#[cfg(test)]
+use core_api::RoomId;
+use core_api::rooms::{ThreadLevel, UnreadThreadRoom};
 use iced::widget::{button, column, container, row, scrollable};
 use iced::{Alignment, Element, Length};
-use lattice_core::api::ListDiff;
-#[cfg(test)]
-use lattice_core::api::RoomId;
-use lattice_core::api::rooms::{ThreadLevel, UnreadThreadRoom};
 
 use super::Message;
 use crate::screens::extras::streamer;

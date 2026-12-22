@@ -1,9 +1,9 @@
-//! Fixtures for the quick switcher page (W6, task 6.3b): plain `lattice_core::api` data, no
+//! Fixtures for the quick switcher page (W6, task 6.3b): plain `core_api` data, no
 //! network. The room list is what the switcher searches; the people and the public rooms are
 //! what the fake core answers to the searches, filtered by the term as a server does.
 
-use lattice_core::api::rooms::{DirectoryRoom, Membership, RoomSummary, UserHit};
-use lattice_core::api::{RoomId, UserId};
+use core_api::rooms::{DirectoryRoom, Membership, RoomSummary, UserHit};
+use core_api::{RoomId, UserId};
 
 /// The local room list: three rooms, a direct message, an invite and a space (which the
 /// switcher leaves out). "Design review" is also a public room, so it is not listed twice.

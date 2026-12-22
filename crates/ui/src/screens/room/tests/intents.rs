@@ -9,7 +9,7 @@ pub(super) fn target(id: &str) -> actions::Target {
 
 /// A timeline item of one message, with the event ID `id`.
 pub(super) fn message_item(id: &str) -> TimelineItem {
-    use lattice_core::api::timeline::{
+    use core_api::timeline::{
         EventItem, MessageContent, MessageKind, TimelineContent, TimelineItemId,
     };
     TimelineItem {
@@ -105,7 +105,7 @@ fn typing_line_hidden_when_typing_display_off() {
 
 #[test]
 fn typing_line_clears_when_the_server_stops_answering() {
-    use lattice_core::api::rooms::SyncStatus;
+    use core_api::rooms::SyncStatus;
     let mut state = State::default();
     state.open(joined("!design:lattice.test"));
     let _ = state.on_event(&Event::Timeline(TimelineEvt::Typing {
@@ -149,7 +149,7 @@ fn typing_line_masks_the_names_in_streamer_mode() {
 
 /// A local echo of a message sent in `txn`, still sending.
 pub(super) fn sending_item(txn: &str) -> TimelineItem {
-    use lattice_core::api::timeline::SendState;
+    use core_api::timeline::SendState;
     let mut item = message_item(txn);
     if let TimelineItemKind::Event(event) = &mut item.kind {
         event.key = EventKey::Local(txn.to_owned());
@@ -256,10 +256,8 @@ fn upload_entry_dropped_when_sent() {
 
 #[test]
 fn voice_toggle_becomes_intent_with_source() {
-    use lattice_core::api::MxcUri;
-    use lattice_core::api::timeline::{
-        FileInfo, MessageContent, MessageKind, TimelineContent, VoiceInfo,
-    };
+    use core_api::MxcUri;
+    use core_api::timeline::{FileInfo, MessageContent, MessageKind, TimelineContent, VoiceInfo};
     let mut state = State::default();
     state.open(joined("!design:lattice.test"));
     let source = MediaRef {
@@ -315,8 +313,8 @@ fn voice_toggle_becomes_intent_with_source() {
 
 #[test]
 fn download_click_queues_save_media_intent() {
-    use lattice_core::api::MxcUri;
-    use lattice_core::api::timeline::{FileInfo, MessageContent, MessageKind, TimelineContent};
+    use core_api::MxcUri;
+    use core_api::timeline::{FileInfo, MessageContent, MessageKind, TimelineContent};
     let mut state = State::default();
     state.open(joined("!design:lattice.test"));
     let source = MediaRef {
@@ -354,8 +352,8 @@ fn download_click_queues_save_media_intent() {
 
 #[test]
 fn image_click_queues_open_image_intent_with_the_full_file() {
-    use lattice_core::api::MxcUri;
-    use lattice_core::api::timeline::{ImageInfo, MessageContent, MessageKind, TimelineContent};
+    use core_api::MxcUri;
+    use core_api::timeline::{ImageInfo, MessageContent, MessageKind, TimelineContent};
     let mut state = State::default();
     state.open(joined("!design:lattice.test"));
     let source = MediaRef {
@@ -406,10 +404,8 @@ fn open_image_of_an_unknown_event_queues_nothing() {
 
 #[test]
 fn video_tile_click_becomes_open_video_intent() {
-    use lattice_core::api::MxcUri;
-    use lattice_core::api::timeline::{
-        FileInfo, MessageContent, MessageKind, TimelineContent, VideoInfo,
-    };
+    use core_api::MxcUri;
+    use core_api::timeline::{FileInfo, MessageContent, MessageKind, TimelineContent, VideoInfo};
     let mut state = State::default();
     state.open(joined("!design:lattice.test"));
     let source = MediaRef {
@@ -666,7 +662,7 @@ fn accept_invite_queues_command() {
 fn accept_of_a_verification_request_tile_queues_the_intent() {
     let mut state = State::default();
     state.open(joined("!design:lattice.test"));
-    let flow = lattice_core::api::crypto::VerificationFlow {
+    let flow = core_api::crypto::VerificationFlow {
         user: UserId::from("@alice:lattice.test"),
         flow_id: "$request".to_owned(),
     };

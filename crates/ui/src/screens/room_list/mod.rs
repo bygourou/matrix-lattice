@@ -20,18 +20,18 @@ mod space_picker;
 use std::time::{Duration, Instant};
 
 use crate::theme::fonts::text;
+use core_api::extras::PreloadAggressiveness;
+use core_api::rooms::{
+    Membership, NotifyMode, RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd,
+    SyncStatus, UnreadThreadRoom,
+};
+use core_api::{
+    Area, Command, Event, ListDiff, RequestId, RoomId, RoomsEvt, SessionEvt, TimelineCmd,
+};
 use iced::alignment::{Horizontal, Vertical};
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{Row, column, container};
 use iced::{Element, Length, Point, Subscription, Task};
-use lattice_core::api::extras::PreloadAggressiveness;
-use lattice_core::api::rooms::{
-    Membership, NotifyMode, RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd,
-    SyncStatus, UnreadThreadRoom,
-};
-use lattice_core::api::{
-    Area, Command, Event, ListDiff, RequestId, RoomId, RoomsEvt, SessionEvt, TimelineCmd,
-};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, MenuItem, RoomListTarget, RoomTarget};

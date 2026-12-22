@@ -16,13 +16,13 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::theme::fonts::text;
+use core_api::rooms::{RoomsCmd, RoomsEvt};
+use core_api::search::{IndexState, IndexStats, SearchCmd, SearchEvt};
+use core_api::settings::{EVENT_INDEXING, SettingLevel, SettingsCmd, SettingsEvt};
+use core_api::{Command, Event, RequestId, RoomId, UserId};
 use iced::alignment::Vertical;
 use iced::widget::{column, row};
 use iced::{Element, Length};
-use lattice_core::api::rooms::{RoomsCmd, RoomsEvt};
-use lattice_core::api::search::{IndexState, IndexStats, SearchCmd, SearchEvt};
-use lattice_core::api::settings::{EVENT_INDEXING, SettingLevel, SettingsCmd, SettingsEvt};
-use lattice_core::api::{Command, Event, RequestId, RoomId, UserId};
 use serde_json::{Value, json};
 
 use super::{heading, line};

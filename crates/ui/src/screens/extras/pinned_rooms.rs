@@ -4,12 +4,12 @@
 //! from the active tokens; only the divider has its own size. Avatar images are not loaded, as
 //! for the spaces (initials only).
 
+use core_api::FeatureId;
+use core_api::extras::PinnedRoom;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button::{self, Status};
 use iced::widget::{Space, button as button_widget, column, container, stack};
 use iced::{Background, Border, Element, Length};
-use lattice_core::api::FeatureId;
-use lattice_core::api::extras::PinnedRoom;
 
 use super::{Message, State};
 use crate::theme;

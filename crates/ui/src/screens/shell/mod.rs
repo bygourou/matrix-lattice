@@ -11,15 +11,11 @@ mod view;
 use std::fmt;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use core_api::crypto::{CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus};
+use core_api::rooms::RoomsEvt;
+use core_api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
+use core_api::{Area, Command, CryptoCmd, CryptoEvt, Event, MxcUri, RequestId, SessionEvt};
 use iced::{Element, Subscription, Task, mouse};
-use lattice_core::api::crypto::{
-    CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
-};
-use lattice_core::api::rooms::RoomsEvt;
-use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
-use lattice_core::api::{
-    Area, Command, CryptoCmd, CryptoEvt, Event, MxcUri, RequestId, SessionEvt,
-};
 
 use crate::app;
 use crate::app::accounts::AccountSummary;

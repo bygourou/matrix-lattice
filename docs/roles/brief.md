@@ -21,7 +21,7 @@ itself gives the task, the files to write, and the report length.
 3. Never guess a matrix-sdk API. Read `plan/sdk-notes/<area>.md`. If the function is missing
    there, open only that function in `~/.cargo/registry/src/*/matrix-sdk*-<ver>/`.
 4. No `unwrap()` or `expect()` outside tests.
-5. `ui` uses `core::api` only, never `matrix-sdk`.
+5. `ui` uses `core_api` only, never `matrix-sdk`.
 6. No new dependencies and no `Cargo.toml` edits.
 7. i18n: add keys only to `i18n/en/<file>.ftl` and `i18n/_manual/fr/<file>.ftl`. Run
    `python3 tools/import_element_i18n.py` locally to test, but commit only `en` and `_manual/fr`.

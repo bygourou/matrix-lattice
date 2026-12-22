@@ -1,8 +1,8 @@
-//! Fixtures for the room list page (W6): plain `lattice_core::api` data, no network. Times are
+//! Fixtures for the room list page (W6): plain `core_api` data, no network. Times are
 //! relative to the moment the fixture is built, so the rows always show the same kind of time.
 
-use lattice_core::api::RoomId;
-use lattice_core::api::rooms::{Membership, RoomSummary, SpaceSummary};
+use core_api::RoomId;
+use core_api::rooms::{Membership, RoomSummary, SpaceSummary};
 
 const MINUTE_MS: u64 = 60_000;
 const HOUR_MS: u64 = 3_600_000;

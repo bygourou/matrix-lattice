@@ -1,8 +1,8 @@
 //! Fixtures of the emoji picker page (W5.9): the recent glyphs, the tab, the query and the skin
 //! tone the picker starts with, for each fixture. Plain data, no network.
 
-use lattice_core::api::MxcUri;
-use lattice_core::api::timeline::{Emoticon, ImagePack};
+use core_api::MxcUri;
+use core_api::timeline::{Emoticon, ImagePack};
 use ui::widgets::emoji_picker::Category;
 use ui::widgets::emoji_picker::data::{self, Group};
 use ui::widgets::emoji_picker::recent::CAP;

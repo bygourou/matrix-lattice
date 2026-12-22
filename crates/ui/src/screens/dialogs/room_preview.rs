@@ -10,10 +10,10 @@
 //! it on the [`Outcome`] it takes.
 
 use crate::theme::fonts::text;
+use core_api::rooms::{RoomPreviewInfo, RoomsCmd, RoomsEvt};
+use core_api::{Command, ErrorKind, Event, RequestId, RoomId};
 use iced::widget::Column;
 use iced::{Element, Length};
-use lattice_core::api::rooms::{RoomPreviewInfo, RoomsCmd, RoomsEvt};
-use lattice_core::api::{Command, ErrorKind, Event, RequestId, RoomId};
 
 use crate::screens::extras::streamer;
 use crate::t;
@@ -295,8 +295,8 @@ fn error_text(kind: &ErrorKind) -> String {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::Area;
-    use lattice_core::api::rooms::Membership;
+    use core_api::Area;
+    use core_api::rooms::Membership;
 
     use super::*;
 

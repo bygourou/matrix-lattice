@@ -3,12 +3,12 @@
 //! (sending, sent, failed); the search field filters the rooms by name.
 
 use crate::theme::fonts::text;
+use core_api::rooms::{Membership, RoomSummary};
+use core_api::timeline::{TimelineCmd, TimelineEvt};
+use core_api::{Command, Event, RequestId, RoomId};
 use iced::alignment::Vertical;
 use iced::widget::{column, row};
 use iced::{Element, Length};
-use lattice_core::api::rooms::{Membership, RoomSummary};
-use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
-use lattice_core::api::{Command, Event, RequestId, RoomId};
 
 use super::MessageRef;
 use crate::screens::extras::streamer;
@@ -251,7 +251,7 @@ fn row_view<'a>(room: &RoomSummary, progress: Option<Progress>) -> Element<'a, M
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::{Area, ErrorKind, EventId};
+    use core_api::{Area, ErrorKind, EventId};
 
     use super::*;
 

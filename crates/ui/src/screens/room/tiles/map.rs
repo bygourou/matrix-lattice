@@ -4,10 +4,10 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use core_api::timeline::{MessageKind, TimelineContent, TimelineItem, TimelineItemKind};
+use core_api::{Command, MediaCmd, MediaEvt, RequestId};
 use iced::Task;
 use iced::widget::image::Handle;
-use lattice_core::api::timeline::{MessageKind, TimelineContent, TimelineItem, TimelineItemKind};
-use lattice_core::api::{Command, MediaCmd, MediaEvt, RequestId};
 
 use super::location::{MAP_TILE_ZOOM, MapPicture, Tile, parse_geo_uri, tile_of, tile_url};
 use crate::host::MapTiles;
@@ -235,7 +235,7 @@ async fn decode_in_background(bytes: Vec<u8>) -> Option<Handle> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_core::api::media::MapTileError;
+    use core_api::media::MapTileError;
 
     const PARIS: &str = "geo:48.8566,2.3522";
     const PARIS_NEXT_DOOR: &str = "geo:48.8566,2.3523";

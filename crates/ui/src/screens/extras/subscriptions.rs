@@ -4,12 +4,12 @@
 //! on. Colours, spacing and fonts come from the active tokens.
 
 use crate::theme::fonts::text;
+use core_api::FeatureId;
+use core_api::extras::Subscription;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button::{self, Status};
 use iced::widget::{button as button_widget, column, container, row, stack};
 use iced::{Alignment, Background, Border, Element, Length};
-use lattice_core::api::FeatureId;
-use lattice_core::api::extras::Subscription;
 
 use super::{Message, State, streamer};
 use crate::t;
@@ -232,8 +232,8 @@ fn subscription_button(subscription: &Subscription) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_core::api::extras::SubscriptionWord;
-    use lattice_core::api::{Event, ExtrasEvt, RoomId};
+    use core_api::extras::SubscriptionWord;
+    use core_api::{Event, ExtrasEvt, RoomId};
 
     #[test]
     fn the_page_shows_nothing_on_the_space_bar_while_the_feature_is_off() {

@@ -5,7 +5,7 @@
 //! The entries are data (a [`Menu`]). Only joined rooms have entries: an invite, a knock, a
 //! room left or a ban gets no menu, so its row gets none either.
 
-use lattice_core::api::rooms::{Membership, NotifyMode, RoomSummary};
+use core_api::rooms::{Membership, NotifyMode, RoomSummary};
 
 use super::Message;
 use crate::app;

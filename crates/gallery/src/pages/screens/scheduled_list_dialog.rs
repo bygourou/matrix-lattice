@@ -1,13 +1,13 @@
 //! Gallery page of the scheduled messages dialog (W16.1): the open room's messages, a failed one,
 //! a long one, and an action in flight. The page keeps the dialog state and the list; the commands
 //! the dialog queues are logged and not answered, so an action stays in flight (the fixture `busy`
-//! shows the Send now that waits). Fixture data is plain `lattice_core::api` data; no network.
+//! shows the Send now that waits). Fixture data is plain `core_api` data; no network.
 
-use iced::Element;
-use lattice_core::api::timeline::{TextFormat, TextMessage};
-use lattice_core::api::{
+use core_api::timeline::{TextFormat, TextMessage};
+use core_api::{
     Command, ErrorKind, RoomId, ScheduleMode, ScheduledId, ScheduledMessage, ScheduledState,
 };
+use iced::Element;
 use ui::screens::dialogs::scheduled_list::{Message, State};
 
 use crate::registry::{Page, PageMsg, PageView};

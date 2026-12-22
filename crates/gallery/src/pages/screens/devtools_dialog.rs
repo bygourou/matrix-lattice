@@ -3,10 +3,10 @@
 //! app would answer them. Each fixture plays the messages that reach its screen. Fixtures are
 //! plain data; no network. Light and dark are the `--theme` of the gallery.
 
+use core_api::rooms::{AccountDataSource, RoomsCmd, RoomsEvt, StateEventSource};
+use core_api::{Area, Command, ErrorKind, Event, EventId, RequestId, RoomId};
 use iced::widget::Space;
 use iced::{Element, Length};
-use lattice_core::api::rooms::{AccountDataSource, RoomsCmd, RoomsEvt, StateEventSource};
-use lattice_core::api::{Area, Command, ErrorKind, Event, EventId, RequestId, RoomId};
 use serde_json::{Value, json};
 use ui::screens::dialogs::devtools::{Message, Scope, State};
 use ui::widgets::modal;

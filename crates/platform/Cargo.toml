@@ -19,7 +19,7 @@ updater = ["dep:cargo-packager-updater"]
 
 [dependencies]
 brand.workspace = true
-core.workspace = true
+core-api.workspace = true
 keyring.workspace = true
 directories.workspace = true
 notify-rust.workspace = true

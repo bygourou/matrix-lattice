@@ -2,17 +2,15 @@
 //! token editor, the rename and delete confirmation, the paste import and the failures. The page
 //! keeps the screen state; a fake core keeps the themes and answers the commands the screen
 //! queues, as the app would answer them. The stacked colours and the gradient behind the shell
-//! are not drawn here. Fixtures are `lattice_core::api` data and the palette of an image (a `ui`
+//! are not drawn here. Fixtures are `core_api` data and the palette of an image (a `ui`
 //! type built from fixed pixels); no network.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use core_api::extras::{StoredTheme, ThemeText};
+use core_api::{Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId};
 use iced::Element;
-use lattice_core::api::extras::{StoredTheme, ThemeText};
-use lattice_core::api::{
-    Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId,
-};
 use ui::app;
 use ui::screens::extras::themes;
 use ui::screens::extras::{Message, SettingsPage, State};
@@ -302,7 +300,7 @@ impl PageView for ThemesPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_core::api::extras::THEME_BUNDLED;
+    use core_api::extras::THEME_BUNDLED;
 
     use crate::harness;
 

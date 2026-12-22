@@ -13,9 +13,9 @@
 //! Targets carry IDs only; an entry looks up whatever else it needs in its own state
 //! through [`ExtCtx`] (W6 may ask W9 to add fields to a target).
 
+use core_api::rooms::RoomListQuery;
+use core_api::{EventId, RoomId, UserId};
 use iced::Element;
-use lattice_core::api::rooms::RoomListQuery;
-use lattice_core::api::{EventId, RoomId, UserId};
 
 mod w10;
 mod w6;

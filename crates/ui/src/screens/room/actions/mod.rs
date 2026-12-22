@@ -15,12 +15,12 @@ use view::*;
 use std::collections::HashSet;
 
 use crate::theme::fonts::text;
+use core_api::rooms::RoomsCmd;
+use core_api::timeline::{EventItem, EventKey, SendState, TimelineCmd, TimelineContent};
+use core_api::{Command, EventId, RequestId, RoomId, UserId};
 use iced::widget::text::{LineHeight, Shaping};
 use iced::widget::{Space, container, row};
 use iced::{Border, Element, Length, Point, Task};
-use lattice_core::api::rooms::RoomsCmd;
-use lattice_core::api::timeline::{EventItem, EventKey, SendState, TimelineCmd, TimelineContent};
-use lattice_core::api::{Command, EventId, RequestId, RoomId, UserId};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, MenuItem, MessageTarget};

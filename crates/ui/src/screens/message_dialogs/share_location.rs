@@ -14,10 +14,10 @@
 //! Google Maps link.
 
 use crate::theme::fonts::text;
+use core_api::timeline::{TimelineCmd, TimelineEvt};
+use core_api::{Command, Event, EventId, RequestId, RoomId};
 use iced::widget::{Space, column, responsive, row};
 use iced::{Element, Length};
-use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
-use lattice_core::api::{Command, Event, EventId, RequestId, RoomId};
 use url::Url;
 
 use crate::host::{GeoPosition, MapTiles, PositionError};

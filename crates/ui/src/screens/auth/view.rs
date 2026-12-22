@@ -10,17 +10,17 @@ use std::f32::consts::FRAC_PI_4;
 use std::sync::Arc;
 
 use crate::theme::fonts::text;
+use core_api::ErrorKind;
+use core_api::session::{
+    Account, Password, QR_LOGIN_UNSUPPORTED, QR_LOGIN_WRONG_CHECK_CODE, RegisterRefusal,
+    RegisterStage, ServerInfo, SsoProvider,
+};
 use iced::alignment::Horizontal;
 use iced::border::Radius;
 use iced::gradient::Linear;
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, image, qr_code, responsive, row};
 use iced::{Background, Border, Color, Element, Length, Padding, Size};
-use lattice_core::api::ErrorKind;
-use lattice_core::api::session::{
-    Account, Password, QR_LOGIN_UNSUPPORTED, QR_LOGIN_WRONG_CHECK_CODE, RegisterRefusal,
-    RegisterStage, ServerInfo, SsoProvider,
-};
 
 use super::forgot::{ForgotStage, forgot_offered};
 use super::qr::QrStage;

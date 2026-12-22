@@ -11,12 +11,12 @@
 use std::collections::HashSet;
 
 use crate::theme::fonts::text;
+use core_api::RoomId;
+use core_api::rooms::{SpaceScope, SpaceSummary};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button::{self, Status};
 use iced::widget::{Column, Space, button as button_widget, container, responsive, stack};
 use iced::{Background, Border, Element, Length, Padding};
-use lattice_core::api::RoomId;
-use lattice_core::api::rooms::{SpaceScope, SpaceSummary};
 
 use super::{Message, OpenMenu, Shown, State, drag, threads_centre};
 use crate::screens::extras::streamer;

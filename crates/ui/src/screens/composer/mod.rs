@@ -22,18 +22,18 @@ use std::time::Duration;
 
 use crate::theme::fonts::text;
 use commands::Slash;
+use core_api::extras::ComposerText;
+use core_api::rooms::{Member, RoomSummary};
+use core_api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
+use core_api::timeline::{
+    Draft, DraftFile, DraftKind, Emoticon, EventItem, EventKey, ImagePack, MessageKind, TextFormat,
+    TextKind, TextMessage, TimelineCmd, TimelineContent, TimelineEvt,
+};
+use core_api::{Command, ErrorKind, Event, EventId, MxcUri, RequestId, RoomId, UserId};
 use iced::widget::{Column, Id, Row, Space, button as iced_button, container, operation};
 use iced::{
     Alignment, Background, Border, Element, Length, Padding, Point, Rectangle, Subscription, Task,
 };
-use lattice_core::api::extras::ComposerText;
-use lattice_core::api::rooms::{Member, RoomSummary};
-use lattice_core::api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
-use lattice_core::api::timeline::{
-    Draft, DraftFile, DraftKind, Emoticon, EventItem, EventKey, ImagePack, MessageKind, TextFormat,
-    TextKind, TextMessage, TimelineCmd, TimelineContent, TimelineEvt,
-};
-use lattice_core::api::{Command, ErrorKind, Event, EventId, MxcUri, RequestId, RoomId, UserId};
 
 use crate::app;
 use crate::display_prefs::DisplayPrefs;

@@ -1,7 +1,7 @@
-//! Fixtures of the server-info page: plain `lattice_core::api` data, no network.
+//! Fixtures of the server-info page: plain `core_api` data, no network.
 
-use lattice_core::api::ErrorKind;
-use lattice_core::api::session::{LoginFlow, ServerCapabilities, ServerInfo, SsoProvider};
+use core_api::ErrorKind;
+use core_api::session::{LoginFlow, ServerCapabilities, ServerInfo, SsoProvider};
 
 /// A small homeserver: three spec versions, password and SSO with two providers.
 pub fn loaded() -> ServerInfo {

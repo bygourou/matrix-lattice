@@ -1,4 +1,4 @@
-use lattice_core::api::{Area, ErrorKind, Event, ExtrasEvt};
+use core_api::{Area, ErrorKind, Event, ExtrasEvt};
 
 use super::*;
 

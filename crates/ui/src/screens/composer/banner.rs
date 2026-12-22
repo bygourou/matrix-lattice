@@ -115,8 +115,8 @@ pub fn scheduled_view<'a>(count: usize) -> Element<'a, app::Message> {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::EventId;
-    use lattice_core::api::timeline::EventKey;
+    use core_api::EventId;
+    use core_api::timeline::EventKey;
 
     use super::*;
 

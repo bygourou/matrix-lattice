@@ -15,11 +15,11 @@ pub mod roles;
 pub mod security;
 
 use crate::theme::fonts::text;
+use core_api::rooms::Permissions;
+use core_api::{Command, Event, RequestId, RoomId, UserId};
 use iced::alignment::Vertical;
 use iced::widget::{column, container, row};
 use iced::{Color, Element, Length, Padding, Task};
-use lattice_core::api::rooms::Permissions;
-use lattice_core::api::{Command, Event, RequestId, RoomId, UserId};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, SettingsScope, SettingsTarget};
@@ -239,7 +239,7 @@ impl State {
     pub fn on_event(&mut self, event: &Event) {
         if let Some(session) = self.session.as_mut() {
             session.general.on_event(event, &mut self.outbox);
-            if let Event::Rooms(lattice_core::api::RoomsEvt::ActionDone { request }) = event {
+            if let Event::Rooms(core_api::RoomsEvt::ActionDone { request }) = event {
                 session.general.refresh_avatar(*request, &mut self.outbox);
             }
             session.security.on_event(event);
@@ -515,11 +515,11 @@ fn labelled<'a, M: 'a>(tokens: &Tokens, label: String, control: Element<'a, M>) 
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::rooms::{
+    use core_api::rooms::{
         HistoryVisibilitySetting, JoinRuleSetting, NotifyMode, PowerDefaults, RoomAdvanced,
         RoomAliases, RoomModeration, RoomSettings, RoomsCmd, RoomsEvt, SecuritySettings,
     };
-    use lattice_core::api::{Area, ErrorKind};
+    use core_api::{Area, ErrorKind};
 
     use super::*;
 

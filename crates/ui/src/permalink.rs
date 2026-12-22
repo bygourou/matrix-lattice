@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use lattice_core::api::rooms::{Member, MemberState};
-use lattice_core::api::{EventId, RoomId, UserId};
+use core_api::rooms::{Member, MemberState};
+use core_api::{EventId, RoomId, UserId};
 
 /// The most servers a link names in `via`.
 pub const MAX_VIA: usize = 3;

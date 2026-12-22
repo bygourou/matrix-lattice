@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use lattice_core::ports::PortError;
+use core_api::ports::PortError;
 
 /// An RGBA8 image: `rgba.len()` must equal `width * height * 4`.
 #[derive(Debug, Clone, PartialEq, Eq)]

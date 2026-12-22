@@ -3,10 +3,10 @@
 //! on them. The fixtures differ by the key backup state (the two variants of the dialog) and by
 //! the sign-out in flight or failed. Fixtures are plain data; no network.
 
+use core_api::{Area, Command, ErrorKind, Event, SessionCmd};
 use iced::Element;
 use iced::Length;
 use iced::widget::Space;
-use lattice_core::api::{Area, Command, ErrorKind, Event, SessionCmd};
 use ui::screens::dialogs::sign_out::{Message, State};
 use ui::widgets::modal;
 

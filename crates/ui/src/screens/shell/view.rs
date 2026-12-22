@@ -3,11 +3,11 @@
 //! tokens ([`theme::active`]), read once per frame.
 
 use crate::theme::fonts::text;
+use core_api::MxcUri;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button as iced_button;
 use iced::widget::{Space, column, container, mouse_area, opaque, row, stack};
 use iced::{Background, Border, Color, Element, Length, Padding, mouse};
-use lattice_core::api::MxcUri;
 
 use super::{AccountsMenu, Banner, Message, Panes, Splitter, State};
 use crate::app;
@@ -494,7 +494,7 @@ fn banner_text(banner: Banner) -> (Icon, String, Option<String>, Option<String>)
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::UserId;
+    use core_api::UserId;
 
     use super::*;
     use crate::app::accounts::AccountKey;

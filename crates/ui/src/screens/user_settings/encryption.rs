@@ -11,16 +11,14 @@
 
 use std::path::PathBuf;
 
-use iced::widget::{column, progress_bar, row};
-use iced::{Element, Length};
-use lattice_core::api::crypto::{
+use core_api::crypto::{
     BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
     SecretString,
 };
-use lattice_core::api::settings::{
-    EXCLUDE_INSECURE_DEVICES, SettingLevel, SettingsCmd, SettingsEvt,
-};
-use lattice_core::api::{Command, CryptoCmd, CryptoEvt, Event, RequestId};
+use core_api::settings::{EXCLUDE_INSECURE_DEVICES, SettingLevel, SettingsCmd, SettingsEvt};
+use core_api::{Command, CryptoCmd, CryptoEvt, Event, RequestId};
+use iced::widget::{column, progress_bar, row};
+use iced::{Element, Length};
 use serde_json::{Value, json};
 
 use super::{Intent, heading, line, loading};

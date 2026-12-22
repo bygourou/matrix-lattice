@@ -1,15 +1,13 @@
 //! Gallery page of the Blur media settings (W10.6): the scope radio, the hint while the feature is
 //! off, the loading line and the failure of a change. The page keeps the screen state; a fake core
 //! keeps the features and the scope, and answers the commands the screen queues, as the app would
-//! answer them. Fixtures are plain `lattice_core::api` data; no network.
+//! answer them. Fixtures are plain `core_api` data; no network.
 
 use std::collections::BTreeSet;
 
+use core_api::extras::ModChoice;
+use core_api::{Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId};
 use iced::Element;
-use lattice_core::api::extras::ModChoice;
-use lattice_core::api::{
-    Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId,
-};
 use ui::app;
 use ui::screens::extras::blur_media::BlurScope;
 use ui::screens::extras::{Message, SettingsPage, State};

@@ -2,9 +2,9 @@
 //! generated gradient standing for the decoded full file (the gallery has no image encoder). No
 //! network.
 
+use core_api::MxcUri;
+use core_api::media::MediaRef;
 use iced::widget::image::Handle;
-use lattice_core::api::MxcUri;
-use lattice_core::api::media::MediaRef;
 use ui::widgets::media::lightbox::{Decoded, Picture, still};
 
 use super::media::BLURHASH;

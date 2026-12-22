@@ -1,21 +1,21 @@
 use std::time::Duration;
 
 use crate::host::{PlaybackProgress, RecordingProgress};
-use futures_util::StreamExt;
-use lattice_core::api::crypto::{
+use core_api::crypto::{
     BackupStatus, CrossSigningStatus, CryptoStatus, DeviceVerification, RecoveryStatus,
 };
-use lattice_core::api::extras::{
+use core_api::extras::{
     AutocorrectKind, AutocorrectMatch, AutocorrectSettings, ComposerText, Gif, GifBytes, GifImage,
     GifProvider, ServerUrl, StatusMode, StoredTheme, ThemeText, Username,
 };
-use lattice_core::api::rooms::{Membership, RoomPreviewInfo, RoomsCmd, RoomsEvt, UserHit};
-use lattice_core::api::session::{Account, PresenceState};
-use lattice_core::api::timeline::{LiveLocationError, TimelineCmd, TimelineEvt};
-use lattice_core::api::{
+use core_api::rooms::{Membership, RoomPreviewInfo, RoomsCmd, RoomsEvt, UserHit};
+use core_api::session::{Account, PresenceState};
+use core_api::timeline::{LiveLocationError, TimelineCmd, TimelineEvt};
+use core_api::{
     CryptoCmd, CryptoEvt, DeviceId, EVENT_CAPACITY, Event, EventId, ExtrasCmd, ExtrasEvt,
     FeatureId, RequestId, SessionCmd, SessionEvt, UserId,
 };
+use futures_util::StreamExt;
 use screens::shell::{Banner, Message as ShellMessage};
 
 use super::*;
@@ -68,6 +68,6 @@ fn feed_crypto(app: &mut App, status: CryptoStatus) {
 }
 
 /// The commands the app sent to the core so far.
-fn sent(endpoint: &mut lattice_core::api::CoreEndpoint) -> Vec<Command> {
+fn sent(endpoint: &mut core_api::CoreEndpoint) -> Vec<Command> {
     std::iter::from_fn(|| endpoint.commands.try_recv().ok()).collect()
 }

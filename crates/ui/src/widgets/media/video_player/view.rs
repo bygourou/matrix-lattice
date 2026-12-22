@@ -12,11 +12,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::theme::fonts::text;
+use core_api::RequestId;
+use core_api::media::MediaRef;
 use iced::widget::image::Handle;
 use iced::widget::{Space, button, column, container, image, opaque, row, stack};
 use iced::{Background, Border, Color, ContentFit, Element, Length};
-use lattice_core::api::RequestId;
-use lattice_core::api::media::MediaRef;
 
 use super::{ControlMessage, VideoPlayer, VideoStatus, controls};
 use crate::t;
@@ -463,7 +463,7 @@ fn centred<'a>(content: impl Into<Element<'a, VideoViewMessage>>) -> Element<'a,
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::MxcUri;
+    use core_api::MxcUri;
 
     use super::*;
 

@@ -2,17 +2,17 @@
 //! status choice) are applied to it, and the commands the screen queues are answered by a fake
 //! core that keeps the features and the stored mode, as the app would answer them. The page
 //! shows the own avatar's presence dot and the user menu's status choices, both drawn from the
-//! extension registries as the app draws them. Fixtures are plain `lattice_core::api` data; no
+//! extension registries as the app draws them. Fixtures are plain `core_api` data; no
 //! network.
 
 use std::collections::BTreeSet;
 
-use iced::Element;
-use iced::widget::{column, row};
-use lattice_core::api::extras::StatusMode;
-use lattice_core::api::{
+use core_api::extras::StatusMode;
+use core_api::{
     Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId, UserId,
 };
+use iced::Element;
+use iced::widget::{column, row};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions, UserMenuTarget};
 use ui::screens::call;

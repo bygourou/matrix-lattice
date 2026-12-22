@@ -95,7 +95,7 @@ fn ghost_stays_on_when_the_features_cannot_be_read() {
     state.on_event(&Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     });
     let refetch = match state.take_outbox().as_slice() {
         [Command::Extras(ExtrasCmd::GetFeatures { request })] => *request,
@@ -104,7 +104,7 @@ fn ghost_stays_on_when_the_features_cannot_be_read() {
     state.on_event(&Event::Error {
         area: Area::Extras,
         request: Some(refetch),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     });
     assert!(!state.features_loaded());
     assert!(state.ghost_mode_on(), "the last known value is kept");
@@ -148,7 +148,7 @@ fn ghost_is_off_when_the_read_fails_for_good() {
     state.on_event(&Event::Error {
         area: Area::Extras,
         request: Some(read),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     });
     assert!(!state.ghost_unknown());
     assert!(!state.ghost_mode_on());
@@ -223,7 +223,7 @@ fn failed_status_change_reverts_via_one_refetch() {
     state.on_event(&Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     });
     assert!(state.status_failed());
     let refetch = match only_status(&mut state) {
@@ -334,7 +334,7 @@ fn failed_blur_change_reverts_via_one_refetch() {
     state.on_event(&Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     });
     assert!(state.blur_scope_failed());
     let refetch = match state.take_outbox().as_slice() {
@@ -479,7 +479,7 @@ fn failed_status_control_toggle_restores_presence_once() {
     state.on_event(&Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     });
     assert!(state.take_intents().is_empty());
     let refetch = match state.take_outbox().as_slice() {
@@ -530,7 +530,7 @@ fn logout_resets_status_and_ignores_the_answers_in_flight() {
     state.on_event(&Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     });
     assert!(state.take_outbox().is_empty());
     assert!(state.take_intents().is_empty());

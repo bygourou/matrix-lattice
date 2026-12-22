@@ -5,10 +5,10 @@
 use std::time::Instant;
 
 use crate::theme::fonts::text;
+use core_api::calls::{LegacyCallState, LegacyCallVm};
 use iced::alignment::Vertical;
 use iced::widget::{Space, column, container, row};
 use iced::{Element, Length};
-use lattice_core::api::calls::{LegacyCallState, LegacyCallVm};
 
 use super::tiles;
 use super::{CallMessage, CallScreen, view};

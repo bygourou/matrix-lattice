@@ -3,12 +3,12 @@
 //! live ways with the device position in each of its states. The page keeps the dialog state: its
 //! messages are applied to it, and the commands it queues are answered by a fake core, as the app
 //! would answer them. The device position is answered by the fixture, as the host would. Fixtures
-//! are plain `lattice_core::api` and `ui::host` data; no network. The dark look is the gallery's
+//! are plain `core_api` and `ui::host` data; no network. The dark look is the gallery's
 //! `--dark` flag.
 
+use core_api::timeline::{TimelineCmd, TimelineEvt};
+use core_api::{Command, Event, RoomId};
 use iced::Element;
-use lattice_core::api::timeline::{TimelineCmd, TimelineEvt};
-use lattice_core::api::{Command, Event, RoomId};
 use ui::host::{GeoPosition, MapTiles, PositionError};
 use ui::screens::message_dialogs::location_picker::Msg as MapMsg;
 use ui::screens::message_dialogs::share_location::{Choice, Message as ShareLocationMessage};

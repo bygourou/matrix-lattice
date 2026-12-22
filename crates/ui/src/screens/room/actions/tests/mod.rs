@@ -1,9 +1,9 @@
-use lattice_core::api::media::MediaRef;
-use lattice_core::api::timeline::{
+use core_api::media::MediaRef;
+use core_api::timeline::{
     EventItem, EventKey, ImageInfo, MessageContent, MessageKind, Poll, PollAnswer, PollKind,
     SendState, StateChange, TimelineContent,
 };
-use lattice_core::api::{Command, Event, ExtrasCmd, ExtrasEvt, FeatureId, MxcUri, UserId};
+use core_api::{Command, Event, ExtrasCmd, ExtrasEvt, FeatureId, MxcUri, UserId};
 
 use super::*;
 use crate::extensions::Extension;
@@ -337,7 +337,7 @@ fn redacted_and_undecryptable_have_no_actions() {
         "$utd",
         TimelineContent::UnableToDecrypt {
             reason: "missing key".to_owned(),
-            cause: lattice_core::api::crypto::UtdReason::Unknown,
+            cause: core_api::crypto::UtdReason::Unknown,
         },
         false,
     );

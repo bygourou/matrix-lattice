@@ -1,8 +1,8 @@
 //! Fixtures for the verification and recovery dialogs page (W6, task 6.6). Plain
-//! `lattice_core::api` data; no network.
+//! `core_api` data; no network.
 
-use lattice_core::api::UserId;
-use lattice_core::api::crypto::{SasEmoji, SecretString, VerificationFlow};
+use core_api::UserId;
+use core_api::crypto::{SasEmoji, SecretString, VerificationFlow};
 
 /// The recovery key the fake core accepts, and the one the fixtures show.
 pub const RECOVERY_KEY: &str = "EsTj 3kWq 9Lm2 Rx7P 8vBn Q4Hd 1cYf Zk6A";

@@ -13,13 +13,13 @@
 use std::fmt;
 
 use crate::theme::fonts::text;
-use iced::widget::{column, row};
-use iced::{Element, Length};
-use lattice_core::api::extras::{
+use core_api::extras::{
     RuleText, TEXT_RULE_PATTERN_MAX_CHARS, TEXT_RULE_REPLACEMENT_MAX_CHARS, TEXT_RULES_MAX,
     TextRule,
 };
-use lattice_core::api::{Command, ErrorKind, ExtrasCmd, RequestId};
+use core_api::{Command, ErrorKind, ExtrasCmd, RequestId};
+use iced::widget::{column, row};
+use iced::{Element, Length};
 
 use super::text_mods::{self, CompiledRule, RuleError};
 use crate::t;
@@ -550,7 +550,7 @@ fn critical<'a>(tokens: &Tokens, line: String) -> Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_core::api::extras::RuleText;
+    use core_api::extras::RuleText;
 
     fn rule(id: u64, pattern: &str, regex: bool) -> TextRule {
         TextRule {

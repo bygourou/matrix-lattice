@@ -5,11 +5,11 @@
 use std::borrow::Cow;
 
 use crate::theme::fonts::text;
+use core_api::ErrorKind;
+use core_api::rooms::{AccountDataSource, StateEventSource};
 use iced::alignment::Vertical;
 use iced::widget::{Column, column, row, text_editor};
 use iced::{Element, Font, Length};
-use lattice_core::api::ErrorKind;
-use lattice_core::api::rooms::{AccountDataSource, StateEventSource};
 
 use super::devtools::{
     Form, Load, Lookup, Message, Origin, Phase, RoomEvents, Scope, Sent, Target,

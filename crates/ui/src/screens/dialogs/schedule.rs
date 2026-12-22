@@ -8,10 +8,10 @@
 
 use crate::theme::fonts::text;
 use chrono::{DateTime, Local, NaiveDate, NaiveTime, TimeDelta, TimeZone};
+use core_api::timeline::TextMessage;
+use core_api::{Command, ErrorKind, Event, RequestId, RoomId, ScheduledCmd, ScheduledEvt};
 use iced::widget::{Column, Row};
 use iced::{Element, Length};
-use lattice_core::api::timeline::TextMessage;
-use lattice_core::api::{Command, ErrorKind, Event, RequestId, RoomId, ScheduledCmd, ScheduledEvt};
 
 use crate::t;
 use crate::theme;
@@ -386,8 +386,8 @@ pub fn custom_time(day: &str, clock: &str) -> Option<DateTime<Local>> {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::timeline::TextFormat;
-    use lattice_core::api::{Area, ScheduleMode, ScheduledId, ScheduledMessage, ScheduledState};
+    use core_api::timeline::TextFormat;
+    use core_api::{Area, ScheduleMode, ScheduledId, ScheduledMessage, ScheduledState};
 
     use super::*;
 

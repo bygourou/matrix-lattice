@@ -13,12 +13,12 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use crate::theme::fonts::text;
+use core_api::rooms::{DirectoryRoom, RoomsCmd, RoomsEvt};
+use core_api::{Command, Event, ListDiff, MxcUri, RequestId, RoomId};
 use iced::alignment::Vertical;
 use iced::widget::text::Wrapping;
 use iced::widget::{Column, container, operation, row};
 use iced::{Element, Length, Subscription, Task, widget};
-use lattice_core::api::rooms::{DirectoryRoom, RoomsCmd, RoomsEvt};
-use lattice_core::api::{Command, Event, ListDiff, MxcUri, RequestId, RoomId};
 
 use crate::screens::extras::streamer;
 use crate::t;
@@ -772,7 +772,7 @@ fn row_view<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_core::api::{Area, ErrorKind};
+    use core_api::{Area, ErrorKind};
 
     /// A room of the directory, named `name`, with `members` members.
     fn room(id: &str, name: Option<&str>, members: u64) -> DirectoryRoom {

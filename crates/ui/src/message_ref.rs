@@ -2,7 +2,7 @@
 //! the widgets (the lightbox's Forward) and the screens (the message dialogs, the thread), so a
 //! widget never depends on a screen. `screens::message_dialogs` re-exports it.
 
-use lattice_core::api::{EventId, RoomId};
+use core_api::{EventId, RoomId};
 
 /// The message a dialog is about: its room and its event.
 #[derive(Debug, Clone, PartialEq, Eq)]

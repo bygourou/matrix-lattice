@@ -1,5 +1,5 @@
-use lattice_core::api::Area;
-use lattice_core::api::session::{QR_GRANT_NEEDS_CROSS_SIGNING, QrGrantProgress};
+use core_api::Area;
+use core_api::session::{QR_GRANT_NEEDS_CROSS_SIGNING, QrGrantProgress};
 
 use super::*;
 

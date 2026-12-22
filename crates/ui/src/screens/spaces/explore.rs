@@ -10,11 +10,11 @@
 //! and sizes come from the active tokens ([`theme::active`]).
 
 use crate::theme::fonts::text;
+use core_api::rooms::{RoomAccess, SpaceChild};
 use iced::alignment::Vertical;
 use iced::widget::text::Wrapping;
 use iced::widget::{Column, Row, Space, column, container, row};
 use iced::{Element, Length};
-use lattice_core::api::rooms::{RoomAccess, SpaceChild};
 
 use super::{AddExisting, Candidate, CreateSpace, Explored, Footer, Message, State, Step, bar};
 use crate::screens::extras::streamer;
@@ -575,7 +575,7 @@ fn tags(child: &SpaceChild) -> String {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::RoomId;
+    use core_api::RoomId;
 
     use super::*;
 

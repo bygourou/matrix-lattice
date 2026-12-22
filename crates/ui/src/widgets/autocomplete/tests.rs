@@ -1,7 +1,7 @@
 use super::*;
 use crate::widgets::composer::{Decoration, Severity, Stroke};
+use core_api::MxcUri;
 use iced::widget::text_editor::{Action, Motion};
-use lattice_core::api::MxcUri;
 
 fn users(names: &[&str]) -> Vec<Item> {
     names

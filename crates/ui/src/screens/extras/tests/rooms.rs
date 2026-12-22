@@ -57,7 +57,7 @@ fn error_for_pending_request_sets_error_and_refetches() {
     state.on_event(&Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     });
     assert!(state.error);
     let refetch = match state.take_outbox().as_slice() {
@@ -105,7 +105,7 @@ fn failed_refetch_shows_switches_as_loading() {
     let error = |request| Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     };
     state.on_event(&error(request));
     let refetch = match state.take_outbox().as_slice() {
@@ -141,7 +141,7 @@ fn error_for_other_request_is_ignored() {
     state.on_event(&Event::Error {
         area: Area::Extras,
         request: Some(RequestId(u64::MAX)),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     });
     assert!(!state.error);
     assert!(state.take_outbox().is_empty());
@@ -228,7 +228,7 @@ fn hidden_error_for_pending_request_sets_error() {
     state.on_event(&Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     });
     assert!(state.hidden_error);
     // The stored list is read again, once; its answer keeps the error shown.
@@ -251,7 +251,7 @@ fn failed_refetch_of_hidden_rooms_is_not_retried() {
     let error = |request| Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     };
     let ExtrasCmd::UnhideRoom { request, .. } = only_hidden(&mut state) else {
         panic!("expected UnhideRoom");
@@ -524,7 +524,7 @@ fn error_on_latest_pin_queues_one_refetch_and_failing_refetch_queues_none() {
     let error = |request| Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     };
     state.on_event(&error(request));
     let refetch = match only_pinned(&mut state) {
@@ -564,7 +564,7 @@ pub(super) fn section_error(request: RequestId) -> Event {
     Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     }
 }
 
@@ -745,13 +745,13 @@ fn shows_latest_chip_needs_feature_on_and_latest_not_hidden() {
 }
 
 /// A user theme that paints the canvas, `enabled` or not.
-fn stored_theme(enabled: bool) -> lattice_core::api::extras::StoredTheme {
-    lattice_core::api::extras::StoredTheme {
+fn stored_theme(enabled: bool) -> core_api::extras::StoredTheme {
+    core_api::extras::StoredTheme {
         id: "user-a".to_owned(),
         name: "Mine".to_owned(),
         enabled,
         bundled: false,
-        json: lattice_core::api::extras::ThemeText(
+        json: core_api::extras::ThemeText(
             r##"{"id":"user-a","name":"Mine","overrides":[{"token":"cpd-color-bg-canvas-default","value":"#111"}]}"##
                 .to_owned(),
         ),
@@ -808,7 +808,7 @@ fn themes_stop_when_the_features_become_unknown() {
     let error = |request| Event::Error {
         area: Area::Extras,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     };
     state.on_event(&error(request));
     let refetch = match state.take_outbox().as_slice() {

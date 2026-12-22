@@ -23,7 +23,7 @@ pub(super) fn room_summary(id: &str, membership: Membership) -> RoomSummary {
 
 /// A timeline item holding one message with the event ID `id`.
 pub(super) fn message_item(id: &str) -> TimelineItem {
-    use lattice_core::api::timeline::{
+    use core_api::timeline::{
         EventItem, EventKey, MessageContent, MessageKind, TimelineContent, TimelineItemId,
         TimelineItemKind,
     };
@@ -557,9 +557,9 @@ fn a_failed_leave_keeps_the_open_room() {
     .expect("the room was left");
 
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Rooms,
+        area: core_api::Area::Rooms,
         request: Some(leave),
-        kind: lattice_core::api::ErrorKind::Forbidden,
+        kind: core_api::ErrorKind::Forbidden,
     }));
     assert_eq!(app.room.current(), Some(&room));
 }
@@ -582,9 +582,9 @@ fn a_failed_leave_forgets_nothing() {
     .expect("the room was left");
 
     let _ = app.update(core_event(Event::Error {
-        area: lattice_core::api::Area::Rooms,
+        area: core_api::Area::Rooms,
         request: Some(leave),
-        kind: lattice_core::api::ErrorKind::Forbidden,
+        kind: core_api::ErrorKind::Forbidden,
     }));
     assert!(app.leave_forgets.is_empty());
     assert!(
@@ -784,8 +784,8 @@ fn verification_close_closes_only_its_own_dialog() {
 }
 
 /// A space of the rail, invited or joined.
-fn rail_space(id: &str, invited: bool) -> lattice_core::api::rooms::SpaceSummary {
-    lattice_core::api::rooms::SpaceSummary {
+fn rail_space(id: &str, invited: bool) -> core_api::rooms::SpaceSummary {
+    core_api::rooms::SpaceSummary {
         id: RoomId::from(id),
         name: "Club".to_owned(),
         avatar: None,
@@ -838,7 +838,7 @@ fn accepted_space_invite_closes_the_invite_and_selects_the_space() {
     assert!(app.room.current().is_none());
     assert_eq!(
         app.spaces.scope(),
-        &lattice_core::api::rooms::SpaceScope::Space(RoomId::from("!club:lattice.test"))
+        &core_api::rooms::SpaceScope::Space(RoomId::from("!club:lattice.test"))
     );
 }
 
@@ -857,7 +857,7 @@ fn accepted_space_invite_closes_when_the_spaces_list_came_first() {
     assert!(app.room.current().is_none());
     assert_eq!(
         app.spaces.scope(),
-        &lattice_core::api::rooms::SpaceScope::Space(RoomId::from("!club:lattice.test"))
+        &core_api::rooms::SpaceScope::Space(RoomId::from("!club:lattice.test"))
     );
 }
 
@@ -871,7 +871,7 @@ fn declined_space_invite_closes_the_invite_and_keeps_the_home() {
     assert!(app.room.current().is_none());
     assert!(matches!(
         app.spaces.scope(),
-        lattice_core::api::rooms::SpaceScope::Home { .. }
+        core_api::rooms::SpaceScope::Home { .. }
     ));
 }
 
@@ -996,7 +996,7 @@ fn quick_switcher_choice_of_a_joined_space_selects_the_space() {
     )));
     assert_eq!(
         app.spaces.scope(),
-        &lattice_core::api::rooms::SpaceScope::Space(RoomId::from("!club:lattice.test"))
+        &core_api::rooms::SpaceScope::Space(RoomId::from("!club:lattice.test"))
     );
 }
 

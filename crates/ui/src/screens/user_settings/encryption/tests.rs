@@ -1,5 +1,5 @@
-use lattice_core::api::crypto::CrossSigningStatus;
-use lattice_core::api::{Area, ErrorKind};
+use core_api::crypto::CrossSigningStatus;
+use core_api::{Area, ErrorKind};
 
 use super::*;
 

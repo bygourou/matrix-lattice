@@ -24,10 +24,10 @@ use iced::alignment::Vertical;
 use iced::widget::{column, container, row};
 use std::path::PathBuf;
 
+use core_api::crypto::CryptoStatus;
+use core_api::session::ServerCapabilities;
+use core_api::{Command, Event, RoomId, SessionCmd, SessionEvt, UserId};
 use iced::{Color, Element, Length, Padding, Task};
-use lattice_core::api::crypto::CryptoStatus;
-use lattice_core::api::session::ServerCapabilities;
-use lattice_core::api::{Command, Event, RoomId, SessionCmd, SessionEvt, UserId};
 
 use crate::app;
 use crate::extensions::{ExtCtx, Extensions, SettingsScope, SettingsTarget};

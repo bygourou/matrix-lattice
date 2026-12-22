@@ -7,9 +7,9 @@ mod people;
 mod pinned;
 mod threads;
 
-use lattice_core::api::rooms::{Membership, PinnedEvent};
-use lattice_core::api::timeline::{FileInfo, MessageKind};
-use lattice_core::api::{Area, ErrorKind, MxcUri};
+use core_api::rooms::{Membership, PinnedEvent};
+use core_api::timeline::{FileInfo, MessageKind};
+use core_api::{Area, ErrorKind, MxcUri};
 
 use super::*;
 

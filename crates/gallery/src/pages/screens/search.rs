@@ -2,12 +2,12 @@
 //! rooms, and its states (idle, loading, results, no results, error, indexing). The page keeps the
 //! search state: its messages are applied to it, and the commands it queues are answered by a fake
 //! core, as the app would answer them (the answers come from the fixtures, filtered by scope and
-//! query). Fixtures are plain `lattice_core::api` data; no network. The dark look is the gallery's
+//! query). Fixtures are plain `core_api` data; no network. The dark look is the gallery's
 //! `--dark` flag.
 
+use core_api::search::{IndexState, SearchCmd, SearchEvt, SearchHit, SearchScope};
+use core_api::{Area, Command, ErrorKind, Event};
 use iced::Element;
-use lattice_core::api::search::{IndexState, SearchCmd, SearchEvt, SearchHit, SearchScope};
-use lattice_core::api::{Area, Command, ErrorKind, Event};
 use ui::screens::search::{Message, State};
 
 use crate::fixtures::screens::search as fixtures;

@@ -21,13 +21,13 @@ mod threads_centre;
 
 use std::collections::{HashMap, HashSet};
 
-use iced::{Element, Point, Task};
-use lattice_core::api::rooms::{
+use core_api::rooms::{
     HierarchyPage, Membership, Permissions, RoomAccess, RoomSummary, RoomsCmd, RoomsEvt,
     SpaceChild, SpaceScope, SpaceSummary, UnreadThreadRoom,
 };
-use lattice_core::api::settings::{ALL_ROOMS_IN_HOME, SettingLevel, SettingsCmd, SettingsEvt};
-use lattice_core::api::{Command, Event, ListDiff, RequestId, RoomId, UserId};
+use core_api::settings::{ALL_ROOMS_IN_HOME, SettingLevel, SettingsCmd, SettingsEvt};
+use core_api::{Command, Event, ListDiff, RequestId, RoomId, UserId};
+use iced::{Element, Point, Task};
 
 use dialogs::{AddExisting, Candidate, CreateSpace, Step};
 use drag::Drag;

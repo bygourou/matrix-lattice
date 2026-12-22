@@ -7,7 +7,7 @@ use crate::theme::fonts::text;
 use iced::widget::{column, row};
 use iced::{Element, Length};
 
-use lattice_core::api::extras::{LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN};
+use core_api::extras::{LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN};
 
 use super::{LimitNote, Message, State};
 use crate::t;

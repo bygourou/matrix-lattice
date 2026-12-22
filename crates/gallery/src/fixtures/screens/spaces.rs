@@ -1,9 +1,9 @@
 //! Fixtures for the space bar and the explore page (W6, task 6.9a; W11 F1b): joined spaces, one of
 //! them with a child space, the hierarchy of the explored space, and the joined rooms the picker
-//! offers. Plain `lattice_core::api` data, no network.
+//! offers. Plain `core_api` data, no network.
 
-use lattice_core::api::RoomId;
-use lattice_core::api::rooms::{
+use core_api::RoomId;
+use core_api::rooms::{
     Membership, Permissions, PowerDefaults, RoomSummary, SpaceChild, SpaceSummary, ThreadLevel,
     UnreadThreadRoom,
 };

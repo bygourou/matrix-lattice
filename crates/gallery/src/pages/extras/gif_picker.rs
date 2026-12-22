@@ -2,7 +2,7 @@
 //! provider, the search, the favourites, the key editor) are applied to it, and the commands the
 //! screen queues are answered by a fake core that keeps the settings and the favourites, as the
 //! app would answer them. The page shows the picker's body, as the app shows it in its popover.
-//! Fixtures are plain `lattice_core::api` data; no network.
+//! Fixtures are plain `core_api` data; no network.
 //!
 //! The gallery has no runtime and does not run the decodes: the previews of the grid stay on
 //! their placeholder. The debounce of the search has no clock either: the page applies its due
@@ -11,12 +11,12 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use iced::widget::container;
-use iced::{Element, Length};
-use lattice_core::api::extras::{Gif, GifBytes, GifProvider};
-use lattice_core::api::{
+use core_api::extras::{Gif, GifBytes, GifProvider};
+use core_api::{
     Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId, RoomId,
 };
+use iced::widget::container;
+use iced::{Element, Length};
 use ui::screens::extras::{Message, State, gif_picker};
 
 use crate::fixtures::extras as fixtures;
@@ -304,7 +304,7 @@ impl PageView for GifPickerPage {
 mod tests {
     use super::*;
     use crate::harness;
-    use lattice_core::api::extras::Secret;
+    use core_api::extras::Secret;
     use ui::screens::extras::Intent;
 
     fn dump(fixture: &str) -> String {

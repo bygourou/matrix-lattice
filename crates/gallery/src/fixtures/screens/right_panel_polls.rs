@@ -1,8 +1,8 @@
 //! Fixtures of the polls page of the right panel (W11): the polls the history lists, active and
-//! ended, newest first, and a poll with a long question. Plain `lattice_core::api` data; no network.
+//! ended, newest first, and a poll with a long question. Plain `core_api` data; no network.
 
-use lattice_core::api::EventId;
-use lattice_core::api::timeline::PollSummary;
+use core_api::EventId;
+use core_api::timeline::PollSummary;
 
 use crate::fixtures::screens::right_panel::{ALICE, BOB, CAROL};
 
@@ -22,7 +22,7 @@ and say which of the three options we can keep.";
 fn poll(event: &str, sender: &str, question: &str, ts: u64, ended: bool) -> PollSummary {
     PollSummary {
         event: EventId::from(event),
-        sender: lattice_core::api::UserId::from(sender),
+        sender: core_api::UserId::from(sender),
         question: question.to_owned(),
         ts,
         ended,

@@ -1,6 +1,6 @@
 [package]
 name = "ui"
-description = "iced screens and widgets. Depends on `lattice_core::api` only, never on matrix-sdk."
+description = "iced screens and widgets. Depends on `core_api` only, never on matrix-sdk."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,7 +19,7 @@ drive = ["dep:iced_test"]
 
 [dependencies]
 brand.workspace = true
-core.workspace = true
+core-api.workspace = true
 iced.workspace = true
 iced_aw = { workspace = true, optional = true }
 iced_test = { workspace = true, optional = true }
@@ -41,7 +41,7 @@ gstreamer = { workspace = true, optional = true }
 gstreamer-app = { workspace = true, optional = true }
 gstreamer-video = { workspace = true, optional = true }
 
-# Rich text (5.5a, w5-2): parses the ammonia-sanitised HTML bodies from core::api.
+# Rich text (5.5a, w5-2): parses the ammonia-sanitised HTML bodies from core_api.
 html5ever.workspace = true
 # Local-time formatting of timestamps (shared helper in W5).
 chrono.workspace = true

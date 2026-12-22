@@ -1,5 +1,5 @@
-use lattice_core::api::timeline::LiveLocationError;
-use lattice_core::api::{Area, ErrorKind};
+use core_api::timeline::LiveLocationError;
+use core_api::{Area, ErrorKind};
 
 use super::*;
 

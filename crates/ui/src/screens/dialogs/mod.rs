@@ -18,8 +18,8 @@ pub mod share_room;
 pub mod sign_out;
 pub mod start_dm;
 
+use core_api::{Command, Event};
 use iced::{Element, Task};
-use lattice_core::api::{Command, Event};
 
 /// A dialog that talks to the core: names the dialog a command or a failure belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

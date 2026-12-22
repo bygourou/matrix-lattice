@@ -31,6 +31,8 @@ jobs:
           persist-credentials: false
       - run: rustup show active-toolchain
       - run: cargo fmt --all --check
+      - name: Layering (ui never depends on core, D5)
+        run: tools/check-layering
       - name: Translations are up to date (docs/rules/ui.md)
         run: python3 tools/import_element_i18n.py --check
 

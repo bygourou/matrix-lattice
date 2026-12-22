@@ -1,15 +1,13 @@
 //! Gallery page of the Features settings page (W10.2). The page keeps the screen state: its
 //! messages (switches, page tabs) are applied to it, and the commands the screen queues are
 //! answered by a fake core that keeps the enabled set, as the app would answer them. Fixtures
-//! are plain `lattice_core::api` data; no network.
+//! are plain `core_api` data; no network.
 
 use std::collections::BTreeSet;
 
+use core_api::extras::ModChoice;
+use core_api::{Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId};
 use iced::Element;
-use lattice_core::api::extras::ModChoice;
-use lattice_core::api::{
-    Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId,
-};
 use ui::screens::extras::{Message, State};
 
 use crate::fixtures::extras as fixtures;
@@ -199,7 +197,7 @@ impl PageView for FeaturesPage {
 
 #[cfg(test)]
 mod tests {
-    use lattice_core::api::extras::PreloadAggressiveness;
+    use core_api::extras::PreloadAggressiveness;
 
     use super::*;
     use crate::harness;

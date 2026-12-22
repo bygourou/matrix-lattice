@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 
-use lattice_core::ports::PortError;
+use core_api::ports::PortError;
 use zbus::blocking::Connection;
 use zbus::zvariant::Value;
 

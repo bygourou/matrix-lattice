@@ -2,7 +2,7 @@
 //! message quotes under its body (see `room::tiles::quote_card`). The room, user and alias
 //! links keep their own handling, so only the event links are read here.
 
-use lattice_core::api::EventId;
+use core_api::EventId;
 
 /// A link to an event: the room as the link names it (an id or an alias), and the event.
 #[derive(Debug, Clone, PartialEq, Eq)]

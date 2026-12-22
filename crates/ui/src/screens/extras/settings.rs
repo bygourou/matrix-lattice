@@ -5,11 +5,11 @@
 use std::sync::Arc;
 
 use crate::theme::fonts::text;
+use core_api::FeatureId;
+use core_api::extras::PreloadAggressiveness;
 use iced::widget::column;
 use iced::widget::scrollable::{self, Scrollable};
 use iced::{Element, Length};
-use lattice_core::api::FeatureId;
-use lattice_core::api::extras::PreloadAggressiveness;
 
 use super::{
     Message, SettingsPage, State, blur_media, hidden_rooms, message_logger, sections, subscriptions,

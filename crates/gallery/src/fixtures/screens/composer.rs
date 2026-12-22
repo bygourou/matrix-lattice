@@ -1,11 +1,9 @@
-//! Fixtures for the composer page (W6, task 6.5a): plain `lattice_core::api` data, no network.
+//! Fixtures for the composer page (W6, task 6.5a): plain `core_api` data, no network.
 //! The page opens a room, fills the composer or starts a reply or an edit on one of the two
 //! messages below.
 
-use lattice_core::api::timeline::{
-    EventItem, EventKey, MessageContent, MessageKind, TimelineContent,
-};
-use lattice_core::api::{EventId, RoomId, UserId};
+use core_api::timeline::{EventItem, EventKey, MessageContent, MessageKind, TimelineContent};
+use core_api::{EventId, RoomId, UserId};
 use ui::screens::composer::RecordingView;
 
 /// The room the composer writes to.

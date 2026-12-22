@@ -32,7 +32,7 @@ const ZOOM_RESET: f32 = 1.0;
 
 /// Device-level setting: start with the window hidden. Lattice's own key (Element Desktop
 /// only has the `--hidden` argument, which `auto-launch` passes).
-pub const SETTING_START_MINIMISED: &str = lattice_core::api::settings::START_MINIMISED.key;
+pub const SETTING_START_MINIMISED: &str = core_api::settings::START_MINIMISED.key;
 
 /// Name of the saved window state file inside the config directory.
 const STATE_FILE: &str = "window-state.json";

@@ -29,14 +29,14 @@ use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use lattice_core::ports::PortError;
+use core_api::ports::PortError;
 
 use crate::badge::Badge;
 
 /// Device-level settings key for "show the tray icon and hide the window to it on close".
 /// Same key as Element Desktop's setting (its store key is `minimizeToTray`). On macOS it is
 /// the menu-bar icon.
-pub const SETTING_MINIMISE_TO_TRAY: &str = lattice_core::api::settings::MINIMISE_TO_TRAY.key;
+pub const SETTING_MINIMISE_TO_TRAY: &str = core_api::settings::MINIMISE_TO_TRAY.key;
 
 /// What the tray icon shows. Derived from the unread [`Badge`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

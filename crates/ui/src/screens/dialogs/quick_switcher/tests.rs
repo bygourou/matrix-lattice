@@ -111,9 +111,9 @@ fn directory_answer(request: RequestId, rooms: Vec<DirectoryRoom>) -> Event {
 
 fn search_error(request: RequestId) -> Event {
     Event::Error {
-        area: lattice_core::api::Area::Rooms,
+        area: core_api::Area::Rooms,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     }
 }
 
@@ -480,9 +480,9 @@ fn failed_opening_shows_error_and_keeps_dialog() {
         other => panic!("expected one CreateDm, got {other:?}"),
     };
     state.on_event(&Event::Error {
-        area: lattice_core::api::Area::Rooms,
+        area: core_api::Area::Rooms,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Network,
+        kind: core_api::ErrorKind::Network,
     });
     assert!(state.is_open());
     assert!(state.failed);

@@ -7,12 +7,12 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{LazyLock, PoisonError, RwLock};
 
+use core_api::media::{MediaRef, ThumbnailSize};
+use core_api::rooms::{Member, RoomSummary, SpaceChild, SpaceSummary, UnreadThreadRoom};
+use core_api::timeline::{TimelineItem, TimelineItemKind};
+use core_api::{Command, Event, ListDiff, MediaCmd, MediaEvt, MxcUri, RequestId};
 use iced::Task;
 use iced::widget::image::Handle;
-use lattice_core::api::media::{MediaRef, ThumbnailSize};
-use lattice_core::api::rooms::{Member, RoomSummary, SpaceChild, SpaceSummary, UnreadThreadRoom};
-use lattice_core::api::timeline::{TimelineItem, TimelineItemKind};
-use lattice_core::api::{Command, Event, ListDiff, MediaCmd, MediaEvt, MxcUri, RequestId};
 
 use crate::widgets::media::image::decode_first_frame;
 
@@ -322,9 +322,9 @@ pub fn list_avatars<T: HasAvatar>(diff: &ListDiff<T>) -> Vec<MxcUri> {
 /// The avatars an event brings in: our own, the previews of rooms and invites, the directory and
 /// the user search, the pinned rooms and the saved messages.
 pub fn event_avatars(event: &Event) -> Vec<MxcUri> {
-    use lattice_core::api::extras::ExtrasEvt;
-    use lattice_core::api::rooms::RoomsEvt;
-    use lattice_core::api::session::SessionEvt;
+    use core_api::extras::ExtrasEvt;
+    use core_api::rooms::RoomsEvt;
+    use core_api::session::SessionEvt;
 
     let mut uris: Vec<Option<MxcUri>> = Vec::new();
     match event {
@@ -501,7 +501,7 @@ mod tests {
     #[test]
     fn a_reset_list_brings_the_avatars_of_its_items() {
         let room = |name: &str, avatar: Option<&str>| RoomSummary {
-            id: lattice_core::api::RoomId::from(format!("!{name}:h").as_str()),
+            id: core_api::RoomId::from(format!("!{name}:h").as_str()),
             name: name.to_owned(),
             avatar: avatar.map(|a| MxcUri::from(format!("mxc://h/{a}").as_str())),
             last_message: None,
@@ -516,7 +516,7 @@ mod tests {
             is_low_priority: false,
             is_space: false,
             member_count: 2,
-            membership: lattice_core::api::rooms::Membership::Joined,
+            membership: core_api::rooms::Membership::Joined,
         };
         let diff = ListDiff::Reset(vec![room("a", Some("pic")), room("b", None)]);
         assert_eq!(list_avatars(&diff), uris(&["pic"]));
@@ -525,7 +525,7 @@ mod tests {
 
     #[test]
     fn an_own_profile_brings_our_avatar() {
-        use lattice_core::api::session::SessionEvt;
+        use core_api::session::SessionEvt;
         let event = Event::Session(SessionEvt::OwnProfile {
             request: RequestId::next(),
             display_name: None,

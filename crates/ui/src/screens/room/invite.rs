@@ -4,12 +4,12 @@
 //! screen. Colours and sizes come from the active tokens ([`theme::active`]).
 
 use crate::theme::fonts::text;
+use core_api::rooms::{InvitePreview, Membership, Removal, RoomSummary};
+use core_api::{Command, Event, RequestId, RoomId, RoomsCmd, RoomsEvt};
 use iced::alignment::Horizontal;
 use iced::widget::text::Wrapping;
 use iced::widget::{Column, Row, container};
 use iced::{Element, Length};
-use lattice_core::api::rooms::{InvitePreview, Membership, Removal, RoomSummary};
-use lattice_core::api::{Command, Event, RequestId, RoomId, RoomsCmd, RoomsEvt};
 
 use crate::screens::extras::streamer;
 use crate::t;
@@ -382,8 +382,8 @@ fn error<'a>(label: &str) -> Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_core::api::UserId;
-    use lattice_core::api::rooms::Inviter;
+    use core_api::UserId;
+    use core_api::rooms::Inviter;
 
     #[test]
     fn via_is_the_server_of_the_room_id() {

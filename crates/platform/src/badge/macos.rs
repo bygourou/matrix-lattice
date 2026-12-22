@@ -8,8 +8,8 @@
 //! on its own (the whole crate needs the macOS SDK for its C dependencies) and has not run on
 //! macOS.
 
+use core_api::ports::PortError;
 use dispatch2::DispatchQueue;
-use lattice_core::ports::PortError;
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSApplication;
 use objc2_foundation::NSString;

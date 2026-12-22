@@ -3,8 +3,8 @@
 //! failure of those steps.
 
 use crate::theme::fonts::text;
+use core_api::crypto::{RecoveryStep, SecretString};
 use iced::{Element, Font};
-use lattice_core::api::crypto::{RecoveryStep, SecretString};
 
 use super::{
     Finished, KeyProblem, Message, State, Step, actions, cancel, close, hint, line, warning,

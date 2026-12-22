@@ -5,10 +5,10 @@
 //! "Mentions" chips show every notification, or the highlights only.
 
 use crate::theme::fonts::text;
+use core_api::rooms::NotificationEntry;
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row, space};
 use iced::{Element, Length};
-use lattice_core::api::rooms::NotificationEntry;
 
 use super::{Kind, Message, Paged, divided, is_last, paged_footer};
 use crate::screens::extras::streamer;

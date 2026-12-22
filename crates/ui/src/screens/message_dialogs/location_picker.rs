@@ -10,10 +10,10 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::f64::consts::PI;
 
+use core_api::{Command, MediaCmd, MediaEvt, RequestId};
 use iced::widget::image::Handle;
 use iced::widget::{Space, column, container, image, mouse_area, row, stack};
 use iced::{Element, Length, Padding, Point, Rectangle, Task, mouse};
-use lattice_core::api::{Command, MediaCmd, MediaEvt, RequestId};
 
 use crate::host::MapTiles;
 use crate::screens::room::tiles::location::{Coordinates, TILE_SIZE, tile_url};
@@ -509,7 +509,7 @@ async fn decode_in_background(bytes: Vec<u8>) -> Option<Handle> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lattice_core::api::media::MapTileError;
+    use core_api::media::MapTileError;
 
     fn config() -> Option<MapTiles> {
         Some(MapTiles {

@@ -5,10 +5,10 @@
 use std::sync::Arc;
 
 use crate::theme::fonts::text;
+use core_api::ErrorKind;
+use core_api::session::{LoginFlow, ServerInfo};
 use iced::widget::{column, container, row};
 use iced::{Color, Element, Length};
-use lattice_core::api::ErrorKind;
-use lattice_core::api::session::{LoginFlow, ServerInfo};
 
 use super::{Message, State, Status};
 use crate::t;

@@ -1,4 +1,4 @@
-use lattice_core::api::rooms::Membership;
+use core_api::rooms::Membership;
 
 use super::*;
 use crate::extensions::Extension;
@@ -398,7 +398,7 @@ fn unread_thread(id: &str) -> UnreadThreadRoom {
         room: RoomId::from(id),
         name: id.to_owned(),
         avatar: None,
-        level: lattice_core::api::rooms::ThreadLevel::Activity,
+        level: core_api::rooms::ThreadLevel::Activity,
         unread_threads: 1,
     }
 }
@@ -1024,8 +1024,8 @@ fn unread_neighbour_none_without_unread() {
 }
 
 /// A joined space, as the `SpaceTargets` answer lists it.
-fn space(id: &str) -> lattice_core::api::rooms::SpaceSummary {
-    lattice_core::api::rooms::SpaceSummary {
+fn space(id: &str) -> core_api::rooms::SpaceSummary {
+    core_api::rooms::SpaceSummary {
         id: RoomId::from(id),
         name: id.to_owned(),
         avatar: None,
@@ -1134,7 +1134,7 @@ fn space_picker_failure_keeps_it_open_and_success_closes_it() {
     state.on_event(&Event::Error {
         area: Area::Rooms,
         request: Some(request),
-        kind: lattice_core::api::ErrorKind::Forbidden,
+        kind: core_api::ErrorKind::Forbidden,
     });
     assert!(
         state

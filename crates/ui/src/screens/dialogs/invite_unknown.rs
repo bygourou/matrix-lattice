@@ -4,9 +4,9 @@
 //! The dialog never talks to the core: the app takes its outcome and sends (or not) the invite.
 
 use crate::theme::fonts::text;
+use core_api::{RoomId, UserId};
 use iced::widget::column;
 use iced::{Element, Length};
-use lattice_core::api::{RoomId, UserId};
 
 use crate::t;
 use crate::theme;
