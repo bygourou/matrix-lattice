@@ -649,6 +649,8 @@ fn light_dwell_waits_longer_before_preloading() {
     state.set_preload_on_hover(true);
     state.set_preload_aggressiveness(PreloadAggressiveness::Light);
     state.open(&rooms, &[]);
+    state.query = "a".to_owned();
+    state.refresh();
     let since = state.dwell.as_ref().expect("a dwell runs").since;
 
     let _ = state.update(Message::DwellTick(since + PRELOAD_DWELL));
@@ -674,6 +676,8 @@ fn aggressive_highlight_preloads_at_once() {
     state.set_preload_on_hover(true);
     state.set_preload_aggressiveness(PreloadAggressiveness::Aggressive);
     state.open(&rooms, &[]);
+    state.query = "a".to_owned();
+    state.refresh();
     assert!(
         state.dwell.is_none(),
         "an aggressive highlight keeps a dwell"
