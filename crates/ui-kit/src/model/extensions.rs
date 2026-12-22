@@ -241,11 +241,7 @@ impl<T> Registry<T> {
 
     /// Renders every entry that applies to `target`, in registration order.
     /// Entries returning `None` are skipped.
-    pub fn views<'a>(
-        &'a self,
-        ctx: &ExtCtx<'a>,
-        target: &T,
-    ) -> Vec<Element<'a, ExtMessage>> {
+    pub fn views<'a>(&'a self, ctx: &ExtCtx<'a>, target: &T) -> Vec<Element<'a, ExtMessage>> {
         self.entries
             .iter()
             .filter_map(|entry| entry.view(ctx, target))
