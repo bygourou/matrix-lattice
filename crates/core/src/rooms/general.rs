@@ -17,12 +17,14 @@ const URL_PREVIEWS_EVENT: &str = "org.matrix.room.preview_urls";
 /// Answers `RoomsEvt::RoomSummary` with the live summary of `room`, or `None` when the client
 /// does not know it. Reads local state only: no network.
 pub(super) async fn summary(request: RequestId, room: RoomId, ctx: &CoreCtx) {
-    let summary = ctx.client().and_then(|client| {
+    let summary = match ctx.client().and_then(|client| {
         matrix_sdk::ruma::RoomId::parse(room.as_str())
             .ok()
             .and_then(|id| client.get_room(&id))
-            .map(|room| super::room_list::to_vm(&room))
-    });
+    }) {
+        Some(room) => Some(super::room_list::to_vm(&room).await),
+        None => None,
+    };
     ctx.emit(Event::Rooms(RoomsEvt::RoomSummary {
         request,
         room,
