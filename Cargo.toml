@@ -51,7 +51,9 @@ ammonia = "4.2.4"
 # Local time for timestamps in ui (W6 request): already in Cargo.lock via matrix-sdk-ui.
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 html5ever = "0.40.1"
-syntect = "5.3.0"
+# Syntaxes only (rich text code blocks); fancy-regex is pure Rust and avoids onig. The iced
+# highlighter feature is off, so themes/plist/yaml are not needed.
+syntect = { version = "5.3.0", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
 wysiwyg = { git = "https://github.com/matrix-org/matrix-rich-text-editor", tag = "2.37.9" }
 spellbook = "0.4.2"
 fluent = "0.17.0"
@@ -74,7 +76,10 @@ gstreamer-app = "0.25.2"
 gstreamer-video = "0.25.4"
 
 # UI (D1)
-iced = { version = "0.14.0", features = ["tokio", "image", "svg", "canvas", "advanced", "highlighter", "qr_code", "lazy"] }
+# `image-without-codecs`: the workspace `image` dependency supplies only png/jpeg/gif/webp/bmp/ico;
+# iced's `image` feature would turn on image/default (all formats: avif/rav1e, exr, tiff, qoi...).
+# No iced highlighter/markdown API is used; rich text highlighting is our own syntect code.
+iced = { version = "0.14.0", features = ["tokio", "image-without-codecs", "svg", "canvas", "advanced", "qr_code", "lazy"] }
 iced_aw = "0.14.1"
 iced_test = "0.14.0"
 
@@ -138,3 +143,20 @@ split-debuginfo = "unpacked"
 [profile.dev.package."*"]
 opt-level = 1
 debug = false
+
+# Release binary size: strip symbols, thin LTO and one codegen unit. Unwind stays (platform
+# and core catch_unwind around FFI/plugin calls).
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+
+# The workspace crates are huge with one codegen unit and exceed the 5 GB build cap
+# (OOM-killed while compiling ui). Eight units keep peak memory down; thin LTO still
+# optimizes across crates.
+[profile.release.package.core]
+codegen-units = 8
+[profile.release.package.ui]
+codegen-units = 8
+[profile.release.package.platform]
+codegen-units = 8
