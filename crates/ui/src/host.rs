@@ -297,7 +297,7 @@ pub struct AccountsPort {
 }
 
 /// The OS services the UI uses, given to [`crate::run`]. Headless when built with
-/// [`Default`]: no events, no-op callbacks, no clipboard image.
+/// [`Default`]: no events, no-op callbacks, no clipboard image reader or writer.
 pub struct Host {
     /// Starts and stops accounts. `None` when the host runs one account only (headless, tests,
     /// gallery): adding and signing out accounts is then not offered.
@@ -324,6 +324,8 @@ pub struct Host {
     pub on_unread: Arc<dyn Fn(u32, bool) + Send + Sync>,
     /// Reads the clipboard image. Blocking: the UI calls it off the UI thread.
     pub read_clipboard_image: Arc<dyn Fn() -> Option<ClipboardImage> + Send + Sync>,
+    /// Writes an image to the clipboard. Blocking: the UI calls it off the UI thread.
+    pub write_clipboard_image: Arc<dyn Fn(ClipboardImage) -> Result<(), String> + Send + Sync>,
     /// Called with each desktop notification the UI wants shown. Must not block the UI thread.
     pub on_notification: Arc<dyn Fn(HostNotification) + Send + Sync>,
     /// Whether closing the window hides it (the app keeps running) instead of quitting.
@@ -463,6 +465,9 @@ impl Default for Host {
             on_geometry: Arc::new(|_| {}),
             on_unread: Arc::new(|_, _| {}),
             read_clipboard_image: Arc::new(|| None),
+            write_clipboard_image: Arc::new(|_| {
+                Err("writing an image to the clipboard is not supported".to_owned())
+            }),
             on_notification: Arc::new(|_| {}),
             close_to_tray: false,
             pick_files: Arc::new(|_| Box::pin(async { Vec::new() })),

@@ -280,6 +280,33 @@ pub(super) fn menu_item(
             ),
             _ => return None,
         },
+        MenuEntry::CopyImage => match &event.content {
+            TimelineContent::Message(message) => match &message.kind {
+                MessageKind::Image(info) => item(
+                    t!("w11-action-copy-image"),
+                    Some(Icon::Copy),
+                    Message::CopyImage(info.source.clone()),
+                    false,
+                ),
+                _ => return None,
+            },
+            _ => return None,
+        },
+        MenuEntry::SaveImage => match &event.content {
+            TimelineContent::Message(message) => match &message.kind {
+                MessageKind::Image(info) => item(
+                    t!("w11-action-save-image"),
+                    Some(Icon::Download),
+                    Message::SaveImage {
+                        source: info.source.clone(),
+                        name: message.body.clone(),
+                    },
+                    false,
+                ),
+                _ => return None,
+            },
+            _ => return None,
+        },
         MenuEntry::CopyLink => match &event.key {
             EventKey::Remote(id) => item(
                 t!("w6-actions-copy-link"),

@@ -489,6 +489,7 @@ impl App {
             },
             Intent::Quote(text) => self.composer.quote(&text).map(Message::Composer),
             Intent::SaveMedia { source, name } => self.save_media(source, name),
+            Intent::CopyImage(source) => self.copy_image(source),
             Intent::OpenImage(picture) => self.open_lightbox(picture),
             Intent::OpenVideo(clip) => self.open_video(clip),
             Intent::Voice {

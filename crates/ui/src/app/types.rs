@@ -125,6 +125,8 @@ pub enum Message {
     WindowResized(iced::Size, bool),
     /// The clipboard image read for the composer, as PNG bytes; `None` when there is none.
     ClipboardImage(Option<Vec<u8>>),
+    /// The copy of an image to the clipboard finished; `Err` carries the reason it failed.
+    ImageCopied(Result<(), String>),
     /// Dropped files were read: the attachments, then the names of the files that could not be
     /// read or are too big.
     FilesRead(Vec<Attachment>, Vec<String>),

@@ -301,6 +301,50 @@ fn an_opened_player_for_a_closed_video_is_dropped() {
 }
 
 #[test]
+fn copy_image_intent_fetches_the_full_file() {
+    let (handle, mut endpoint) = CoreHandle::channel();
+    let mut app = App::new(Some(handle));
+    let _ = sent(&mut endpoint);
+    let _ = app.room_intent(screens::room::Intent::CopyImage(media_ref()));
+    let commands = sent(&mut endpoint);
+    let fetches: Vec<(RequestId, MediaRef, bool)> = commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Media(MediaCmd::Fetch {
+                request,
+                source,
+                thumbnail,
+            }) => Some((*request, source.clone(), thumbnail.is_none())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fetches.len(), 1, "{commands:?}");
+    assert_eq!(fetches[0].1, media_ref());
+    assert!(fetches[0].2, "the full file is asked");
+    assert_eq!(app.copy_image, Some(fetches[0].0));
+
+    let _ = app.update(core_event(Event::Error {
+        area: lattice_core::api::Area::Media,
+        request: Some(fetches[0].0),
+        kind: lattice_core::api::ErrorKind::NotFound,
+    }));
+    assert_eq!(app.copy_image, None);
+}
+
+#[test]
+fn an_image_to_copy_decodes_to_clipboard_rgba() {
+    let image = image::RgbaImage::from_pixel(2, 1, image::Rgba([10, 20, 30, 255]));
+    let mut png = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("a PNG");
+    let got = crate::app::media::clipboard_image_of(&png).expect("decoded");
+    assert_eq!((got.width, got.height), (2, 1));
+    assert_eq!(got.rgba, vec![10, 20, 30, 255, 10, 20, 30, 255]);
+    assert!(crate::app::media::clipboard_image_of(b"not an image").is_err());
+}
+
+#[test]
 fn cancelled_save_dialog_sends_nothing() {
     let (handle, mut endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));

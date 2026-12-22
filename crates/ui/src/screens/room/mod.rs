@@ -365,6 +365,8 @@ pub enum Intent {
         /// The name it is saved under.
         name: String,
     },
+    /// Copy an image of the timeline to the clipboard.
+    CopyImage(MediaRef),
     /// Open a picture or a sticker of the timeline in the lightbox (the app fetches the file).
     OpenImage(Picture),
     /// Open a video of the timeline in the video view (the app fetches the file).

@@ -242,6 +242,7 @@ fn main() -> anyhow::Result<()> {
         }),
         on_unread: glue::unread_reporter(runtime.handle(), tray.clone()),
         read_clipboard_image: glue::clipboard_reader(),
+        write_clipboard_image: glue::clipboard_writer(),
         on_notification,
         close_to_tray,
         pick_files: Arc::new(|title| SystemDialogs.pick_files(&title, &[])),

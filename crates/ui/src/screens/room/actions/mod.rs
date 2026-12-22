@@ -18,8 +18,11 @@ use crate::theme::fonts::text;
 use iced::widget::text::{LineHeight, Shaping};
 use iced::widget::{Space, container, row};
 use iced::{Border, Element, Length, Point, Task};
+use lattice_core::api::media::MediaRef;
 use lattice_core::api::rooms::RoomsCmd;
-use lattice_core::api::timeline::{EventItem, EventKey, SendState, TimelineCmd, TimelineContent};
+use lattice_core::api::timeline::{
+    EventItem, EventKey, MessageKind, SendState, TimelineCmd, TimelineContent,
+};
 use lattice_core::api::{Command, EventId, RequestId, RoomId, UserId};
 
 use crate::app;
@@ -139,6 +142,15 @@ pub enum Message {
     },
     /// Copies this text to the clipboard.
     Copy(String),
+    /// Copies the image of an image message to the clipboard.
+    CopyImage(MediaRef),
+    /// Saves the image of an image message under `name`.
+    SaveImage {
+        /// The image file.
+        source: MediaRef,
+        /// The name it is saved under.
+        name: String,
+    },
     /// The user asked to remove the event: the confirmation opens.
     AskRemove(Target),
     /// The user confirmed the removal.
@@ -187,6 +199,15 @@ pub enum Intent {
     ViewSource(MessageRef),
     /// Show the earlier versions of the edited event (the edit history dialog).
     EditHistory(MessageRef),
+    /// Save an image of the timeline under `name` (the save dialog is the app's).
+    SaveMedia {
+        /// The image file.
+        source: MediaRef,
+        /// The name it is saved under.
+        name: String,
+    },
+    /// Copy an image of the timeline to the clipboard.
+    CopyImage(MediaRef),
     /// Report the event, sent by `sender` (the report dialog).
     Report {
         /// The event reported.
@@ -233,6 +254,10 @@ enum MenuEntry {
     CopyText,
     /// Quotes the body of a message in the composer.
     Quote,
+    /// Copies the image of an image message to the clipboard.
+    CopyImage,
+    /// Saves the image of an image message.
+    SaveImage,
     /// Copies the `matrix.to` link of a remote event.
     CopyLink,
     /// Forwards the body of a message to another room.
@@ -357,6 +382,13 @@ fn actions_for(event: &EventItem) -> Actions {
         actions.menu.push(MenuEntry::Quote);
     }
     if let EventKey::Remote(_) = &event.key {
+        if matches!(
+            &event.content,
+            TimelineContent::Message(message) if matches!(message.kind, MessageKind::Image(_))
+        ) {
+            actions.menu.push(MenuEntry::CopyImage);
+            actions.menu.push(MenuEntry::SaveImage);
+        }
         actions.menu.push(MenuEntry::CopyLink);
         actions.menu.push(MenuEntry::Forward);
         actions.menu.push(MenuEntry::Pin);

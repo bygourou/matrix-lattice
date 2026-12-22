@@ -73,6 +73,14 @@ impl State {
             Message::Copy(text) => {
                 self.task = Some(iced::clipboard::write(text));
             }
+            Message::CopyImage(source) => {
+                self.intents.push(Intent::CopyImage(source));
+                self.close_menus();
+            }
+            Message::SaveImage { source, name } => {
+                self.intents.push(Intent::SaveMedia { source, name });
+                self.close_menus();
+            }
             Message::AskRemove(target) => {
                 self.pending_remove = Some(target);
                 self.remove_reason.clear();
