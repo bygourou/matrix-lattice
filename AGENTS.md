@@ -9,7 +9,8 @@ the OS layer. Goal: fast and smooth (lists are diffs, nothing blocks the UI).
 crates/brand     APP_NAME / APP_ID / APP_SCHEME (Lattice, D17)
 crates/core-api  THE CONTRACT (D5): plain data, commands, events, list streams, OS ports. No matrix-sdk
 crates/core      Matrix logic, no UI deps. Re-exports `core-api` as `core::api`
-crates/ui        iced screens + widgets; depends on core-api only, never on matrix-sdk
+crates/ui-kit    theme, i18n, widgets, host, keymap, permalink, message_ref, display_prefs; core-api + brand only
+crates/ui        iced screens + app; re-exports ui-kit at the old paths; core-api + ui-kit only, never matrix-sdk
 crates/platform  OS integration (the only place with #[cfg(target_os)] and unsafe)
 crates/app       binary wiring core <-> ui <-> platform
 crates/gallery   renders every screen with fixtures, no network (UI tests, screenshots)
@@ -27,7 +28,7 @@ reference/       element-web checkout, read-only (tools/fetch-reference)
    `Cargo.toml`. Nobody but W9 edits a `Cargo.toml`.
 3. Never guess a matrix-sdk API. Read `plan/sdk-notes/<area>.md`; if a function is
    missing, open only that function in `~/.cargo/registry/src/*/matrix-sdk*-<ver>/`.
-4. `ui` uses `core_api` types only. Lists travel as `ListDiff` streams, never full lists.
+4. `ui` and `ui-kit` use `core_api` types only. Lists travel as `ListDiff` streams, never full lists.
 5. No `unwrap()`/`expect()` outside tests. Errors: `thiserror` (libs), `anyhow` (app).
 6. Verify with `tools/check -p <crate> [test-filter]`. Other heavy cargo commands go through
    `tools/cargo <args>`; a hook blocks direct `cargo build/test/clippy/check/run`. Slots, timeouts

@@ -1,5 +1,5 @@
 //! Icons (W5.3a): the Compound icons the screens use, drawn as SVG and tinted with a colour
-//! from the active tokens. Each icon is a file in `ui/assets/icons/` (Compound, 24x24,
+//! from the active tokens. Each icon is a file in `ui-kit/assets/icons/` (Compound, 24x24,
 //! `fill="currentColor"`), so the tint applies to the whole glyph.
 
 use std::sync::OnceLock;

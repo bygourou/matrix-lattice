@@ -10,6 +10,10 @@
   `view` is pure (no I/O, no locking, no allocation-heavy work per frame).
 - Talk to core only by sending `core_api::Command` and handling `core_api::Event`.
 - Use widgets from `ui::widgets` only. A missing widget is a W5 task, not a local copy.
+- Shared chrome lives in `crates/ui-kit` (theme, i18n and `t!`, widgets, host, keymap,
+  permalink, message_ref, display_prefs); `ui` re-exports it under the old paths
+  (`ui::widgets`, `ui::theme::Tokens`, `crate::widgets` …), so keep importing them unchanged.
+  A change to a widget, token or translation belongs in `ui-kit`.
 - Menus, settings tabs, composer buttons, space-bar slots and tile overlays must also
   render the entries of the extension registries (`ui/src/extensions/mod.rs`); a
   workstream adds entries only in its own `ui/src/extensions/<ws>.rs`.
@@ -21,7 +25,8 @@ the reference slice), registered in that
 ## Look and text
 
 - Colours, spacing, radii and fonts come from the active `ui::theme::Tokens` value. **No colour literals**
-  (`tools/check -p ui` greps for them):
+  (the `tools/check` colour grep scans `crates/ui*/src` and `crates/gallery/src`, skipping
+  `crates/ui-kit/src/theme/`):
   themes (W10.13) override tokens, so a literal breaks theming.
 - Every user-visible string through `t!("key")`, keys added to your workstream's
   `i18n/en/<ws>.ftl`; reuse element-web key names

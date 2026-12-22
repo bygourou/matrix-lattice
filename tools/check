@@ -8,7 +8,7 @@
 #   --full     hand-off: fmt, clippy --all-targets -D warnings, full cargo test (doctests and
 #              integration tests too). Heavy slot. Not together with --ship.
 #   --ship     the features that ship by default for the crate, like --full (fmt, clippy, full
-#              test): core calls,search-index; ui video; platform tray,audio,camera,screen-capture;
+#              test): core calls,search-index; ui/ui-kit video; platform tray,audio,camera,screen-capture;
 #              app its own defaults (no flag). Other crates: defaults. Heavy slot.
 #   --features: any features instead (e.g. audio, video). Not together with --ship.
 #   --target: clippy only (tests not run).
@@ -42,6 +42,7 @@ if [ "$ship" = 1 ]; then
   [ "$full" = 0 ] || { echo "tools/check: --ship and --full are exclusive"; exit 2; }
   case "$crate" in
     core) features=calls,search-index ;;
+    ui-kit) features=video ;;
     ui) features=video ;;
     platform) features=tray,audio,camera,screen-capture ;;
   esac
@@ -82,9 +83,9 @@ if [ "$types" = 0 ]; then
   [ -n "$changed" ] && echo "formatted: $(echo "$changed" | tr '\n' ' ' | sed 's/ $//')"
 fi
 
-if { [ "$crate" = ui ] || [ "$crate" = gallery ]; } && grep -rnE 'Color::from_rgb|Color::from_rgba|Color::from_rgb8|Color::new\(|#[0-9a-fA-F]{6}\b' crates/ui/src crates/gallery/src --include=*.rs \
-     | grep -v '^crates/ui/src/theme/' | head -5 | grep . ; then
-  echo "FAIL ui: colour literal outside ui/src/theme (use Tokens, see docs/rules/ui.md)"; exit 1
+if { [ "$crate" = ui ] || [ "$crate" = gallery ] || [[ "$crate" == ui-* ]]; } && grep -rnE 'Color::from_rgb|Color::from_rgba|Color::from_rgb8|Color::new\(|#[0-9a-fA-F]{6}\b' crates/ui*/src crates/gallery/src --include=*.rs \
+     | grep -v '^crates/ui-kit/src/theme/' | head -5 | grep . ; then
+  echo "FAIL ui: colour literal outside ui-kit/src/theme (use Tokens, see docs/rules/ui.md)"; exit 1
 fi
 
 case "$crate" in
