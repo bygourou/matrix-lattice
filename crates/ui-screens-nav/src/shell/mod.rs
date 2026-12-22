@@ -34,7 +34,7 @@ const RIGHT_PANEL_KEY: &str = "shell.right_panel_width";
 const RIGHT_PANEL_OPEN_KEY: &str = "lattice_right_panel_open";
 /// Prefix of the account setting that snoozes "Verify this device" for one device: the key is
 /// this prefix and the device ID, the value the Unix time in milliseconds the snooze ends.
-pub(crate) const VERIFY_SNOOZE_PREFIX: &str = "lattice_verify_device_later.";
+pub const VERIFY_SNOOZE_PREFIX: &str = "lattice_verify_device_later.";
 /// How long "Later" hides "Verify this device" (Element reminds again after two days).
 const VERIFY_SNOOZE_MS: u64 = 2 * 24 * 60 * 60 * 1000;
 
@@ -612,8 +612,8 @@ impl State {
     }
 
     /// How many toasts are raised (shown or queued), for tests.
-    #[cfg(test)]
-    pub(crate) fn toast_count(&self) -> usize {
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn toast_count(&self) -> usize {
         self.toasts.len()
     }
 

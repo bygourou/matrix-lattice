@@ -12,6 +12,7 @@
 - Split screen crates: `crates/ui-extras` holds `screens/extras` (native mods: Extensions tab, mod UIs); `crates/ui-screens-misc` holds `screens/{auth, call, dialogs, misc, search, server_info}`; `ui` re-exports them under `ui::screens::*`.
 - Split screen crates: `crates/ui-screens-settings` holds `screens/{user_settings,room_settings,verification}`; `ui` re-exports them as `ui::screens::{user_settings,room_settings,verification}`.
 - `crates/ui-screens-room` holds `screens/{room,composer,message_dialogs,thread}`; `ui` re-exports them under `ui::screens::*`.
+- `crates/ui-screens-nav` holds `screens/{spaces,room_list,right_panel,shell}`; `ui` re-exports them under `ui::screens::*`.
 - Use widgets from `ui::widgets` only. A missing widget is a W5 task, not a local copy.
 - Shared chrome lives in `crates/ui-kit` (theme, i18n and `t!`, widgets, host, keymap,
   permalink, message_ref, display_prefs); `ui` re-exports it under the old paths

@@ -172,7 +172,7 @@ impl State {
     }
 
     /// Whether "Mark all as read" sends private read receipts.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn private_receipts(&self) -> bool {
         self.private_receipts
     }

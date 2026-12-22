@@ -25,6 +25,7 @@ ui-extras.workspace = true
 ui-screens-misc.workspace = true
 ui-screens-settings.workspace = true
 ui-screens-room.workspace = true
+ui-screens-nav.workspace = true
 iced.workspace = true
 iced_aw = { workspace = true, optional = true }
 iced_test = { workspace = true, optional = true }
@@ -50,6 +51,7 @@ ui-kit = { workspace = true, features = ["test-util"] }
 # Settings tests read a test-only helper on user settings.
 ui-screens-settings = { workspace = true, features = ["test-util"] }
 ui-screens-room = { workspace = true, features = ["test-util"] }
+ui-screens-nav = { workspace = true, features = ["test-util"] }
 
 # Virtualised list benchmark (5.4c, w5-3).
 [[bench]]

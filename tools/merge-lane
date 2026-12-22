@@ -97,6 +97,7 @@ if [ -z "$crates" ]; then
   git diff --quiet "$start" HEAD -- crates/ui-screens-misc || crates="ui-screens-misc $crates"
   git diff --quiet "$start" HEAD -- crates/ui-screens-settings || crates="ui-screens-settings $crates"
   git diff --quiet "$start" HEAD -- crates/ui-screens-room || crates="ui-screens-room $crates"
+  git diff --quiet "$start" HEAD -- crates/ui-screens-nav || crates="ui-screens-nav $crates"
   git diff --quiet "$start" HEAD -- crates/app || crates="$crates app"
   git diff --quiet "$start" HEAD -- crates/platform || crates="$crates platform"
 fi
