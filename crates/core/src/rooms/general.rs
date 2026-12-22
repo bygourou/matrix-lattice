@@ -15,14 +15,17 @@ use crate::ctx::CoreCtx;
 const URL_PREVIEWS_EVENT: &str = "org.matrix.room.preview_urls";
 
 /// Answers `RoomsEvt::RoomSummary` with the live summary of `room`, or `None` when the client
-/// does not know it. Reads local state only: no network.
+/// does not know it. Local state, except the member lookup for a DM avatar.
 pub(super) async fn summary(request: RequestId, room: RoomId, ctx: &CoreCtx) {
-    let summary = ctx.client().and_then(|client| {
+    let found = ctx.client().and_then(|client| {
         matrix_sdk::ruma::RoomId::parse(room.as_str())
             .ok()
             .and_then(|id| client.get_room(&id))
-            .map(|room| super::room_list::to_vm(&room))
     });
+    let summary = match found {
+        Some(found) => Some(super::room_list::to_vm(&found).await),
+        None => None,
+    };
     ctx.emit(Event::Rooms(RoomsEvt::RoomSummary {
         request,
         room,
