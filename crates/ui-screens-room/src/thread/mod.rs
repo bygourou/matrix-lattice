@@ -249,7 +249,7 @@ impl State {
     }
 
     /// Whether the thread sends its read receipts as public ones (the app's display prefs).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn send_read_receipts(&self) -> bool {
         self.send_read_receipts
     }

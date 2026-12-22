@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/brand", "crates/core-api", "crates/core", "crates/ui-kit", "crates/ui-extras", "crates/ui", "crates/platform", "crates/app", "crates/gallery", "crates/hack"]
+members = ["crates/brand", "crates/core-api", "crates/core", "crates/ui-kit", "crates/ui-extras", "crates/ui-screens-room", "crates/ui", "crates/platform", "crates/app", "crates/gallery", "crates/hack"]
 
 [workspace.package]
 version = "1.0.0"
@@ -18,6 +18,7 @@ core-api = { path = "crates/core-api" }
 core = { path = "crates/core" }
 ui-kit = { path = "crates/ui-kit" }
 ui-extras = { path = "crates/ui-extras" }
+ui-screens-room = { path = "crates/ui-screens-room" }
 ui = { path = "crates/ui" }
 platform = { path = "crates/platform" }
 hack = { path = "crates/hack" }

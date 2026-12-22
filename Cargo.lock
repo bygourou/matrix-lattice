@@ -11630,6 +11630,7 @@ dependencies = [
  "tracing",
  "ui-extras",
  "ui-kit",
+ "ui-screens-room",
  "url",
 ]
 
@@ -11677,6 +11678,25 @@ dependencies = [
  "unic-langid",
  "url",
  "wysiwyg",
+]
+
+[[package]]
+name = "ui-screens-room"
+version = "1.0.0"
+dependencies = [
+ "brand",
+ "chrono",
+ "core-api",
+ "hack",
+ "iced",
+ "iced_test",
+ "image",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "ui-extras",
+ "ui-kit",
+ "url",
 ]
 
 [[package]]
