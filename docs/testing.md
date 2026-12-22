@@ -55,6 +55,48 @@ pool (`../lattice-pool-1..N`, N = `LATTICE_POOL_SIZE`, default 4) instead:
 
 The busy marker is `.pool-busy`, listed in the repo's `.git/info/exclude`.
 
+## Windows/macOS cross-check (local first pass)
+
+The GitHub repo is private: Windows CI minutes count x2 and macOS x10 against a small free
+quota. `tools/cross-check windows` is the local equivalent of the `clippy-windows-macos`
+Windows step (`clippy --workspace --all-targets --locked -- -D warnings` for
+`x86_64-pc-windows-msvc`) to catch Windows-only mistakes before spending CI time.
+
+- It goes through `tools/cargo` and builds in `target/xwin` (separate from `target/debug`,
+  non-incremental), log: `target/check/cross-windows.log`. Needs user-level tools: `cargo-xwin`
+  (`tools/cargo install --locked cargo-xwin`; its MSVC CRT/SDK is cached under
+  `~/.cache/cargo-xwin/xwin`, under Microsoft's licence), LLVM >= 21 (`clang-cl`, `lld-link`,
+  `llvm-lib`, found on PATH or `/usr/lib/llvm-*/bin`, `LIBCLANG_PATH` set from it), `ninja`
+  (cmake C deps such as opusic-sys) and Windows OpenSSL headers/`libcrypto.lib` in
+  `~/.cache/lattice-cross/openssl` (copied into the Wine prefix's `C:\openssl`).
+- GStreamer's MSVC devel package is installed once into `target/xwin/wineprefix` from
+  `packaging/gstreamer.json` (installer cached under `~/.cache/lattice-cross`; it is a 32-bit
+  Inno Setup exe, so the flatpak Bottles Wine runner is used when system Wine is 64-bit only).
+- `tools/cross-check windows --exe` builds the `app` binary in the dev profile (default
+  features; release thin LTO is too slow locally, so it is not used) and runs it for ~20 s
+  under Wine (`WINEPREFIX=target/xwin/wineprefix`, `WINEDEBUG=-all`) on a private X display
+  (`Xvfb` if installed, else nested `Xephyr`). It checks the app writes its log, captures a
+  screenshot with ffmpeg x11grab when available, and saves the app log, Wine output and
+  screenshot to `/home/guerin/qa-evidence/2026-12-22/wine/` (override with
+  `CROSS_CHECK_EVIDENCE`). The build sets `-C target-feature=+crt-static` because livekit's
+  prebuilt Windows libwebrtc is static CRT (`/MT`) and cc-rs only passes `/MT` to the cxx
+  bridge when the Rust target has `crt-static`; CI's Windows release job does not set it.
+  `--exe` therefore does not reuse the clippy artifacts (and vice versa): the first run of
+  each rebuilds the target. Under Wine the default wgpu backend selection picks DX12, whose
+  FXC shader compile is unimplemented in Wine (the app panics in
+  `Device::create_render_pipeline`), so the script sets `WGPU_BACKEND=vulkan`: wgpu then runs
+  on Vulkan through `winevulkan` (llvmpipe software Vulkan here). `ICED_BACKEND=tiny-skia` in
+  the environment forces the tiny-skia software renderer instead; the log's
+  `Selected: AdapterInfo` line names the backend and adapter that ran.
+- `tools/cross-check macos` only prints that macOS is checked by CI (`clippy-windows-macos`,
+  `workflow_dispatch`): cross clippy to `aarch64-apple-darwin` cannot link locally and the C
+  build scripts need the Apple SDK, which may not be downloaded outside a Mac.
+- Not covered locally: the actual Windows link is only attempted by `--exe` (not by the clippy
+  command), tests are not run under Windows, and installers/packaging/signing, real MSVC
+  `cl.exe` quirks, macOS everything and runtime OS behaviour beyond a ~20 s startup stay CI-only.
+  `target/xwin` holds the cross artifacts plus a ~2.5 GB Wine prefix (GStreamer + OpenSSL);
+  delete it freely to reclaim disk (the next run reinstalls GStreamer).
+
 ## What to test where
 
 - **core**: behaviour against `MatrixMockServer` (mock only the endpoints used); one

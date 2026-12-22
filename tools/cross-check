@@ -1,0 +1,288 @@
+#!/usr/bin/env bash
+# Local first pass for the Windows/macOS checks that normally need GitHub CI minutes
+# (private repo: Windows x2, macOS x10). Windows only, by cross-compiling with
+# cargo-xwin (MSVC CRT/SDK cached under ~/.cache/cargo-xwin) and running under Wine.
+# Usage: tools/cross-check windows          clippy --workspace --all-targets --locked -- -D warnings
+#                                           for x86_64-pc-windows-msvc, like CI's clippy job.
+#        tools/cross-check windows --exe    build app (dev profile, default features) and run it
+#                                           under Wine for ~20 s; logs + screenshot go to
+#                                           /home/guerin/qa-evidence/2026-12-22/wine/ (override
+#                                           with CROSS_CHECK_EVIDENCE).
+#        tools/cross-check macos            macOS is checked by CI only (no Apple SDK locally).
+# Everything cargo-related goes through tools/cargo (build slots, memory/disk guards).
+# Builds use target/xwin (separate from target/debug, non-incremental) so the native cache
+# stays warm; the Wine prefix is target/xwin/wineprefix. Full output: target/check/cross-windows.log
+# (grep it, don't cat). GStreamer's MSVC devel package is installed once into that Wine prefix
+# from packaging/gstreamer.json (needs a 32-bit-capable Wine for the Inno Setup installer: the
+# flatpak Bottles runner is preferred, else the system wine). clang-cl/lld-link/llvm-lib come
+# from PATH or /usr/lib/llvm-*/bin (>= 21); LIBCLANG_PATH is set to its lib dir. sqlcipher
+# (libsqlite3-sys) wants OpenSSL: Windows headers/libcrypto are taken from
+# ~/.cache/lattice-cross/openssl (OPENSSL_DIR; a "crypto.lib" copy of libcrypto.lib covers
+# libsqlite3-sys's cross-host "crypto" link name) and copied into the Wine prefix.
+set -uo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+target=x86_64-pc-windows-msvc
+target_dir="$root/target/xwin"
+prefix="$target_dir/wineprefix"
+gst_root="$prefix/drive_c/gstreamer/1.0/msvc_x86_64"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/lattice-cross"
+log="$root/target/check/cross-windows.log"
+evidence="${CROSS_CHECK_EVIDENCE:-/home/guerin/qa-evidence/2026-12-22/wine}"
+
+usage="usage: tools/cross-check windows [--exe] | tools/cross-check macos"
+case "${1:-}" in
+  windows) ;;
+  macos)
+    echo "macOS is checked by CI only (ci.yml clippy-windows-macos, workflow_dispatch): clippy --target aarch64-apple-darwin cannot link locally and C build scripts need the Apple SDK, which may not be downloaded outside a Mac."
+    exit 0 ;;
+  -h|--help) echo "$usage"; exit 0 ;;
+  *) echo "$usage"; exit 2 ;;
+esac
+shift
+exe=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --exe) exe=1; shift ;;
+    *) echo "$usage"; exit 2 ;;
+  esac
+done
+
+# ── toolchain ────────────────────────────────────────────────────────────────────────────────
+if ! command -v cargo-xwin >/dev/null; then
+  echo "tools/cross-check: cargo-xwin is not installed: run tools/cargo install --locked cargo-xwin" >&2
+  exit 1
+fi
+if ! command -v ninja >/dev/null; then
+  echo "tools/cross-check: ninja not found (needed by cmake C deps such as opusic-sys)" >&2
+  exit 1
+fi
+if ! command -v clang-cl >/dev/null || ! command -v lld-link >/dev/null || ! command -v llvm-lib >/dev/null; then
+  best=""; best_v=0
+  for d in /usr/lib/llvm-*/bin /opt/llvm*/bin "$HOME"/.local/llvm*/bin; do
+    [ -x "$d/clang-cl" ] && [ -x "$d/lld-link" ] && [ -x "$d/llvm-lib" ] || continue
+    v=$("$d/clang" -dumpversion 2>/dev/null | cut -d. -f1)
+    case "$v" in ''|*[!0-9]*) continue ;; esac
+    if [ "$v" -ge "$best_v" ]; then best="$d"; best_v="$v"; fi
+  done
+  if [ -z "$best" ]; then
+    echo "tools/cross-check: no clang-cl/lld-link/llvm-lib found (need LLVM >= 21; rustup llvm-tools has no clang)" >&2
+    exit 1
+  fi
+  export PATH="$best:$PATH"
+  [ -n "${LIBCLANG_PATH:-}" ] || export LIBCLANG_PATH="$(dirname "$best")/lib"
+fi
+if [ -z "${LIBCLANG_PATH:-}" ]; then
+  llvm_bin="$(dirname "$(command -v clang-cl)")"
+  [ -d "$llvm_bin/../lib" ] && export LIBCLANG_PATH="$(cd "$llvm_bin/../lib" && pwd)"
+fi
+clang_major=$(clang -dumpversion 2>/dev/null | cut -d. -f1)
+if [ -n "$clang_major" ] && [ "$clang_major" -lt 21 ] 2>/dev/null; then
+  echo "tools/cross-check: clang $clang_major is older than 21 (CI requires >= 21)" >&2
+  exit 1
+fi
+
+# Installer wine: the GStreamer installer is a 32-bit Inno Setup exe; system wine 9 here is
+# 64-bit only, so prefer the flatpak Bottles runner (soda, wow64) when present.
+installer_wine=""
+while IFS= read -r w; do installer_wine="$w"; break; done < <(
+  ls -d "$HOME/.var/app/com.usebottles.bottles/data/bottles/runners"/*/bin/wine 2>/dev/null | sort -Vr)
+[ -n "$installer_wine" ] || installer_wine="$(command -v wine 2>/dev/null)"
+run_wine="$(command -v wine 2>/dev/null)"
+[ -n "$run_wine" ] || run_wine="$installer_wine"
+
+# ── GStreamer (MSVC devel headers/libs) in the Wine prefix ───────────────────────────────────
+if [ ! -f "$gst_root/lib/pkgconfig/gstreamer-1.0.pc" ]; then
+  if [ -z "$installer_wine" ]; then
+    echo "tools/cross-check: wine is needed to install the Windows GStreamer package" >&2
+    exit 1
+  fi
+  read -r gst_version gst_url gst_sha < <(python3 - "$root/packaging/gstreamer.json" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1]))
+w = c["windows"]
+print(c["version"], c["baseUrl"] + "/" + w["installer"].format(version=c["version"]), w["sha256"])
+PY
+)
+  installer="$cache/gstreamer-setup-$gst_version.exe"
+  mkdir -p "$cache"
+  if [ ! -f "$installer" ]; then
+    echo "cross-check: downloading GStreamer $gst_version for Windows (one-time, ~540 MB)"
+    curl -fL --retry 3 -o "$installer.part" "$gst_url" || { rm -f "$installer.part"; exit 1; }
+    mv "$installer.part" "$installer"
+  fi
+  echo "$gst_sha  $installer" | sha256sum -c --quiet - || {
+    echo "tools/cross-check: sha256 mismatch for $installer" >&2; exit 1; }
+  echo "cross-check: installing GStreamer $gst_version into target/xwin/wineprefix (one-time, ~2 min)"
+  mkdir -p "$prefix"
+  if ! WINEPREFIX="$prefix" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" \
+       "$installer_wine" "$installer" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART \
+       '/DIR=C:\gstreamer\1.0\msvc_x86_64' >"$root/target/check/gstreamer-install.log" 2>&1 ||
+     [ ! -f "$gst_root/lib/pkgconfig/gstreamer-1.0.pc" ]; then
+    echo "tools/cross-check: GStreamer install failed (log: target/check/gstreamer-install.log)" >&2
+    tail -5 "$root/target/check/gstreamer-install.log" >&2
+    exit 1
+  fi
+fi
+export PKG_CONFIG_ALLOW_CROSS=1
+export PKG_CONFIG_PATH="$gst_root/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export GSTREAMER_1_0_ROOT_MSVC_X86_64='C:\gstreamer\1.0\msvc_x86_64'
+
+# ── cargo environment ────────────────────────────────────────────────────────────────────────
+# mozjpeg-sys 2.2.3 (image's jpeg backend) sees _MSC_VER under clang-cl and uses
+# _BitScanForward64 without HAVE_INTRIN_H, so jcphuff.c does not include <intrin.h>.
+# Defining it for the C build scripts fixes the cross compile; MSVC cl.exe defines it itself.
+export CFLAGS="${CFLAGS:+$CFLAGS }-DHAVE_INTRIN_H"
+# Windows OpenSSL (headers + libcrypto.lib + libcrypto-3-x64.dll), prepared user-level in the
+# cache; libsqlite3-sys's bundled SQLCipher needs OPENSSL_DIR on Windows targets.
+if [ -z "${OPENSSL_DIR:-}" ] || [ ! -f "${OPENSSL_DIR:-}/include/openssl/crypto.h" ]; then
+  if [ -f "$cache/openssl/include/openssl/crypto.h" ]; then
+    if [ ! -f "$prefix/drive_c/openssl/include/openssl/crypto.h" ]; then
+      mkdir -p "$prefix/drive_c/openssl"
+      cp -a "$cache/openssl/." "$prefix/drive_c/openssl/"
+    fi
+    export OPENSSL_DIR="$prefix/drive_c/openssl"
+  else
+    echo "tools/cross-check: Windows OpenSSL dev files not found in $cache/openssl (set OPENSSL_DIR or see docs/testing.md)" >&2
+    exit 1
+  fi
+fi
+export CARGO_TARGET_DIR="$target_dir"
+export CARGO_INCREMENTAL=0
+export XWIN_ARCH="${XWIN_ARCH:-x86_64}"
+# A cold cross build of the workspace (clippy --all-targets or app) takes longer than the default
+# 1800 s under the build caps.
+export LATTICE_BUILD_TIMEOUT="${LATTICE_BUILD_TIMEOUT:-7200}"
+mkdir -p "$target_dir" "$root/target/check"
+
+fail_excerpt() {
+  grep -E '^(error|warning)|^[^ ]+\.rs:[0-9]+|^tools/cargo:' "$log" |
+    grep -v -E '^error: could not compile|crates/hack/Cargo.toml' | head -30
+}
+
+if [ "$exe" = 0 ]; then
+  t0=$SECONDS
+  : > "$log"
+  if ! tools/cargo xwin clippy --workspace --all-targets --locked --target "$target" \
+       -- -D warnings >>"$log" 2>&1; then
+    echo "FAIL cross-check windows (clippy):"
+    fail_excerpt
+    echo "log: target/check/cross-windows.log"
+    exit 1
+  fi
+  t=$((SECONDS - t0))
+  echo "time: windows clippy ${t}s" >>"$log"
+  echo "OK cross-check windows clippy ${t}s (target/xwin; log: target/check/cross-windows.log)"
+  exit 0
+fi
+
+# ── windows --exe: dev-profile binary + Wine run ─────────────────────────────────────────────
+t0=$SECONDS
+: > "$log"
+# livekit's prebuilt Windows libwebrtc is static CRT (/MT); cc-rs only passes /MT to the cxx
+# bridge when the Rust target has crt-static, otherwise lld-link fails with a RuntimeLibrary
+# /FAILIFMISMATCH (MD vs MT). CI's Windows release build does not set it; --exe uses it to link.
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C target-feature=+crt-static"
+# Dev profile: release has thin LTO and one codegen unit for deps, too slow for a local pass.
+if ! tools/cargo xwin build --locked -p app --target "$target" >>"$log" 2>&1; then
+  echo "FAIL cross-check windows --exe (build):"
+  fail_excerpt
+  echo "log: target/check/cross-windows.log"
+  exit 1
+fi
+t_build=$((SECONDS - t0))
+exe_path="$target_dir/$target/debug/lattice.exe"
+[ -f "$exe_path" ] || { echo "FAIL cross-check windows --exe: $exe_path missing"; exit 1; }
+
+mkdir -p "$evidence"
+run_log="$root/target/check/wine-run.log"
+: > "$run_log"
+# Fresh server logs so the check proves this launch wrote them.
+find "$prefix/drive_c/users" -type f -path '*Lattice*logs*' -name '*.log' -delete 2>/dev/null
+rm -f "$evidence/lattice.log" "$evidence/wine-run.log" "$evidence/screenshot.png"
+
+# Display: Xvfb if installed, else Xephyr nested on the current X display (keeps the app off
+# the real root window). Capture with ffmpeg x11grab when available.
+display=""; display_pid=""; use_display=0
+for n in $(seq 97 115); do
+  [ -e "/tmp/.X11-unix/X$n" ] || { display=":$n"; break; }
+done
+grab=0
+command -v ffmpeg >/dev/null && ffmpeg -hide_banner -devices 2>/dev/null | grep -q x11grab && grab=1
+if command -v Xvfb >/dev/null; then
+  Xvfb "$display" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
+  display_pid=$!
+elif command -v Xephyr >/dev/null && [ -n "${DISPLAY:-}" ]; then
+  Xephyr "$display" -screen 1280x800x24 -ac -nolisten tcp >/dev/null 2>&1 &
+  display_pid=$!
+fi
+if [ -n "$display_pid" ]; then
+  for _ in $(seq 1 50); do
+    xwd -display "$display" -root -silent -out /dev/null 2>/dev/null && { use_display=1; break; }
+    sleep 0.1
+  done
+  if [ "$use_display" = 0 ]; then
+    echo "cross-check: note: could not start an X display ($display); Wine will use the current one" >&2
+    kill "$display_pid" 2>/dev/null; display_pid=""
+  fi
+fi
+cleanup() {
+  if [ -n "$display_pid" ]; then kill "$display_pid" 2>/dev/null; wait "$display_pid" 2>/dev/null; fi
+}
+trap cleanup EXIT
+
+run_env=(WINEPREFIX="$prefix" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml="
+  WINEPATH='C:\gstreamer\1.0\msvc_x86_64\bin;C:\openssl\bin'
+  GST_PLUGIN_SYSTEM_PATH_1_0='C:\gstreamer\1.0\msvc_x86_64\lib\gstreamer-1.0'
+  # Wine's DX12 D3DCompile/FXC is unimplemented and panics wgpu; winevulkan + llvmpipe works.
+  # (ICED_BACKEND=tiny-skia in the environment still selects the software renderer.)
+  WGPU_BACKEND=vulkan)
+[ "$use_display" = 1 ] && run_env+=(DISPLAY="$display")
+t0=$SECONDS
+env "${run_env[@]}" timeout --kill-after=3 20 "$run_wine" "$exe_path" >>"$run_log" 2>&1 &
+app_pid=$!
+# Give iced/wgpu time to open the window, then grab the virtual display.
+for _ in $(seq 1 12); do
+  sleep 1
+  if [ "$use_display" = 1 ] && command -v xwininfo >/dev/null &&
+     xwininfo -display "$display" -root -tree 2>/dev/null | grep -qi lattice; then
+    break
+  fi
+done
+sleep 1
+if [ "$use_display" = 1 ] && [ "$grab" = 1 ]; then
+  ffmpeg -loglevel error -f x11grab -draw_mouse 0 -video_size 1280x800 -i "$display" \
+    -frames:v 1 -y "$evidence/screenshot.png" </dev/null >/dev/null 2>&1 || rm -f "$evidence/screenshot.png"
+fi
+wait "$app_pid"; rc=$?
+t_run=$((SECONDS - t0))
+"$(dirname "$run_wine")/wineserver" -k >/dev/null 2>&1 || wineserver -k >/dev/null 2>&1
+cleanup; trap - EXIT
+
+# Collect the server log this launch wrote and the console output.
+find "$prefix/drive_c/users" -type f -path '*Lattice*logs*' -name '*.log' -exec cp {} "$evidence/lattice.log" \; 2>/dev/null
+cp "$run_log" "$evidence/wine-run.log"
+have_log=0
+if [ -s "$evidence/lattice.log" ]; then have_log=1; fi
+renderer="unknown"
+adapter=$(sed -n '/Selected: AdapterInfo/,/}/p' "$evidence/lattice.log" 2>/dev/null | tr '\n' ' ' |
+  sed -n 's/.*name: "\([^"]*\)".*backend: \([A-Za-z0-9]*\).*/\2, \1/p' | head -1)
+if [ -n "$adapter" ]; then
+  renderer="wgpu ($adapter)"
+elif grep -qiE 'tiny-skia|tiny_skia' "$evidence/lattice.log" "$run_log" 2>/dev/null; then
+  renderer="tiny-skia"
+fi
+echo "time: windows exe build ${t_build}s wine run ${t_run}s" >>"$log"
+if [ "$rc" != 124 ] && [ "$rc" != 0 ]; then
+  echo "FAIL cross-check windows --exe: app exited with code $rc under Wine (evidence: $evidence)"
+  tail -15 "$evidence/wine-run.log" 2>/dev/null
+  exit 1
+fi
+if [ "$have_log" = 0 ]; then
+  echo "FAIL cross-check windows --exe: app ran but wrote no log under $prefix (evidence: $evidence)"
+  tail -15 "$evidence/wine-run.log" 2>/dev/null
+  exit 1
+fi
+shot=""
+[ -f "$evidence/screenshot.png" ] && shot=", screenshot: $evidence/screenshot.png"
+echo "OK cross-check windows --exe: build ${t_build}s, wine ${t_run}s (rc $rc), log: $evidence/lattice.log, renderer: $renderer$shot"
