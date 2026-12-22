@@ -1,7 +1,7 @@
 //! Timeline commands (the UI to core).
 
 use super::*;
-use crate::api::extras::PreloadAggressiveness;
+use crate::extras::PreloadAggressiveness;
 
 /// Commands for the timeline area.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

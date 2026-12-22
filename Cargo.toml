@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/brand", "crates/core", "crates/ui", "crates/platform", "crates/app", "crates/gallery", "crates/hack"]
+members = ["crates/brand", "crates/core-api", "crates/core", "crates/ui", "crates/platform", "crates/app", "crates/gallery", "crates/hack"]
 
 [workspace.package]
 version = "1.0.0"
@@ -14,6 +14,7 @@ publish = false
 [workspace.dependencies]
 # Internal. The `core` package's lib is `lattice_core` (a crate can't be named `core`).
 brand = { path = "crates/brand" }
+core-api = { path = "crates/core-api" }
 core = { path = "crates/core" }
 ui = { path = "crates/ui" }
 platform = { path = "crates/platform" }

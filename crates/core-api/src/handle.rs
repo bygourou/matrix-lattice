@@ -144,9 +144,9 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::api::calls::{VideoFrameVm, VideoKey, VideoSource};
-    use crate::api::{ListDiff, RequestId, RoomId, SessionCmd, SessionEvt, SinkState};
-    use crate::api::ports::{CameraCapture, PortError, RgbaFrame};
+    use crate::calls::{VideoFrameVm, VideoKey, VideoSource};
+    use crate::{ListDiff, RequestId, RoomId, SessionCmd, SessionEvt, SinkState};
+    use crate::ports::{CameraCapture, PortError, RgbaFrame};
 
     #[tokio::test]
     async fn command_round_trips_through_stub_core() {
@@ -267,7 +267,7 @@ mod tests {
     struct NoScreen;
 
     impl ScreenSource for NoScreen {
-        fn sources(&self) -> Vec<crate::api::calls::ScreenSourceInfo> {
+        fn sources(&self) -> Vec<crate::calls::ScreenSourceInfo> {
             Vec::new()
         }
 

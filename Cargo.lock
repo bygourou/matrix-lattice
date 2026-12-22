@@ -1584,6 +1584,7 @@ dependencies = [
  "ammonia",
  "blurhash",
  "brand",
+ "core-api",
  "eyeball-im",
  "eyeball-im-util",
  "futures-util",
@@ -1610,6 +1611,19 @@ dependencies = [
  "url",
  "wiremock",
  "zip",
+]
+
+[[package]]
+name = "core-api"
+version = "1.0.0"
+dependencies = [
+ "futures-util",
+ "hack",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
 ]
 
 [[package]]
@@ -4064,15 +4078,18 @@ dependencies = [
  "half",
  "hashbrown 0.15.5",
  "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
  "hmac",
  "hyper",
  "hyper-rustls",
+ "hyper-util",
  "iced_graphics",
  "iced_renderer",
  "image",
  "itertools 0.15.0",
  "khronos-egl",
  "libc",
+ "libsqlite3-sys",
  "linux-raw-sys 0.12.1",
  "log",
  "lru 0.16.4",
@@ -4094,10 +4111,12 @@ dependencies = [
  "regex",
  "regex-automata",
  "regex-syntax",
+ "reqwest 0.13.5",
  "rgb",
  "ruma",
  "ruma-client-api",
  "ruma-events",
+ "rusqlite",
  "rustix 0.38.44",
  "rustix 1.1.6",
  "rustls",
@@ -4116,6 +4135,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-stream",
  "toml 1.2.0+spec-1.1.0",
+ "tracing",
  "tracing-core",
  "tracing-subscriber",
  "uuid",
