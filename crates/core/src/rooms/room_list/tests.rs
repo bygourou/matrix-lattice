@@ -1827,9 +1827,10 @@ async fn classic_dm_avatar_falls_back_to_the_other_member() {
     const GROUP: &str = "!group:b.c";
     let member = |room: &str, user: &str, name: &str, avatar: Option<&str>| {
         let stem = room.trim_start_matches('!').replace([':', '.'], "_");
+        let who = user.trim_start_matches('@').replace([':', '.'], "_");
         json!({
             "type": "m.room.member",
-            "event_id": format!("$member_{user}_{stem}:b.c"),
+            "event_id": format!("$member_{who}_{stem}:b.c"),
             "sender": user,
             "origin_server_ts": 1,
             "state_key": user,
