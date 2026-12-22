@@ -112,14 +112,33 @@ pub fn evict(dir: &Path, max_bytes: u64, keep: &Path) -> io::Result<()> {
     let now = SystemTime::now();
     let mut files = Vec::new();
     let mut total = 0_u64;
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let meta = entry.metadata()?;
+    // Another fetch may store or evict a file at the same time: a file that is already gone is
+    // skipped instead of failing the whole pass.
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        };
+        let meta = match entry.metadata() {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        };
         if !meta.is_file() {
             continue;
         }
         let path = entry.path();
-        let modified = meta.modified()?;
+        let modified = match meta.modified() {
+            Ok(modified) => modified,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        };
         if entry.file_name().to_string_lossy().ends_with(TMP_SUFFIX) {
             if now
                 .duration_since(modified)
@@ -145,6 +164,7 @@ pub fn evict(dir: &Path, max_bytes: u64, keep: &Path) -> io::Result<()> {
         }
         match std::fs::remove_file(&path) {
             Ok(()) => total -= len,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => total -= len,
             Err(err) => tracing::debug!(error = %err, "cannot evict cached media"),
         }
     }
@@ -359,6 +379,24 @@ mod tests {
     fn lookup_misses_without_directory() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(lookup(&dir.path().join("missing"), "k").unwrap(), None);
+    }
+
+    #[test]
+    fn evict_ignores_a_missing_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        evict(&dir.path().join("missing"), 1, &dir.path().join("keep")).unwrap();
+    }
+
+    #[test]
+    fn evict_skips_a_file_already_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        // A broken symlink reports NotFound on metadata, as a file removed between the
+        // directory read and its metadata does.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path().join("gone"), dir.path().join("vanished")).unwrap();
+        file_used_at(dir.path(), "kept", 10, 1);
+        evict(dir.path(), 100, &dir.path().join("none")).unwrap();
+        assert!(dir.path().join("kept").exists());
     }
 
     #[test]
