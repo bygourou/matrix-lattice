@@ -95,7 +95,7 @@ async fn load_preview(
         .await
         .map_err(|err| RoomsError::Sdk(err.to_string()))?;
     let details = room.invite_details().await.map_err(RoomsError::from_sdk)?;
-    Ok(to_vm(&room, name, is_dm, Some(inviter_to_vm(&details))))
+    Ok(to_vm(&room, name, is_dm, Some(inviter_to_vm(&details))).await)
 }
 
 async fn accept_room(room_id: &RoomId, ctx: &CoreCtx) -> Result<(), RoomsError> {
@@ -134,14 +134,14 @@ async fn ignore_inviter_of(room: &Room) -> Result<(), RoomsError> {
 }
 
 /// Builds the view-model of an invite. The name is computed by the caller (it is async).
-fn to_vm(room: &Room, name: String, is_dm: bool, inviter: Option<Inviter>) -> InvitePreview {
+async fn to_vm(room: &Room, name: String, is_dm: bool, inviter: Option<Inviter>) -> InvitePreview {
     // Before the room is joined the SDK may only know a few members; 0 means unknown.
     let joined = room.joined_members_count();
     InvitePreview {
         room: room.room_id().to_string().into(),
         name,
         topic: room.topic().filter(|topic| !topic.is_empty()),
-        avatar: room.avatar_url().map(|url| url.to_string().into()),
+        avatar: super::room_avatar(room).await,
         alias: room.canonical_alias().map(|alias| alias.to_string()),
         is_dm,
         member_count: (joined > 0).then_some(joined),

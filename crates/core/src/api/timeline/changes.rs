@@ -34,6 +34,8 @@ pub struct ReplyPreview {
     pub sender: UserId,
     /// Display name, if known.
     pub sender_name: Option<String>,
+    /// Avatar of the sender, once known.
+    pub sender_avatar: Option<MediaRef>,
     /// Plain-text excerpt.
     pub body: String,
 }

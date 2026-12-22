@@ -378,7 +378,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
             }));
             ctx.emit(Event::Extras(ExtrasEvt::PinnedRooms {
                 request: None,
-                rooms: pinned::summaries(state, ctx, &ids),
+                rooms: pinned::summaries(state, ctx, &ids).await,
             }));
             ctx.emit(Event::Extras(ExtrasEvt::RoomListSections {
                 request: None,

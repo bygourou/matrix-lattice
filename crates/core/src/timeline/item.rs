@@ -282,6 +282,7 @@ fn embedded_preview(event: &TimelineDetails<Box<EmbeddedEvent>>) -> Option<Reply
         TimelineDetails::Ready(embedded) => Some(ReplyPreview {
             sender: UserId::from(embedded.sender.to_string()),
             sender_name: profile_name(&embedded.sender_profile),
+            sender_avatar: profile_avatar(&embedded.sender_profile),
             // A poll shows its question, as the room list does; other kinds show no text.
             body: embedded
                 .content
