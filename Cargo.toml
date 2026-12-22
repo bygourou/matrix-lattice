@@ -158,8 +158,6 @@ codegen-units = 1
 # optimizes across crates.
 [profile.release.package.core]
 codegen-units = 8
-[profile.release.package.ui-kit]
-codegen-units = 8
 [profile.release.package.ui]
 codegen-units = 8
 [profile.release.package.platform]
