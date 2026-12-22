@@ -15,8 +15,8 @@ use view::*;
 use std::collections::HashSet;
 
 use crate::theme::fonts::text;
-use core_api::rooms::RoomsCmd;
 use core_api::media::MediaRef;
+use core_api::rooms::RoomsCmd;
 use core_api::timeline::{
     EventItem, EventKey, MessageKind, SendState, TimelineCmd, TimelineContent,
 };
