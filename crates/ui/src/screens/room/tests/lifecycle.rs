@@ -619,3 +619,112 @@ fn call_view_sits_under_the_room_header() {
         "header {header:?} must be above the call view {tiles:?}"
     );
 }
+
+/// A layout change resizes the timeline rows; a scrolled timeline keeps its reading position
+/// (the row at the top and its inset) across the new measurements.
+#[test]
+fn layout_change_keeps_the_reading_position() {
+    use crate::display_prefs::MessageLayout;
+
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let items: Vec<TimelineItem> = (0..40)
+        .map(|i| text_item(&format!("$e{i}"), &format!("message {i}")))
+        .collect();
+    let _ = state.on_diff(ListDiff::Reset(items));
+    let generation = state.list.generation();
+    for index in 0..40 {
+        let _ = state.update(Message::Timeline(virtual_list::Message::Measured {
+            generation,
+            index,
+            height: 100.0,
+        }));
+    }
+    let _ = state.list.scroll_to(20);
+    let before = state.list.offset();
+    assert_eq!(state.list.anchor(), Anchor::Free);
+
+    state.set_prefs(DisplayPrefs {
+        layout: MessageLayout::Bubble,
+        ..DisplayPrefs::default()
+    });
+    assert!(
+        state.layout_anchor.is_some(),
+        "the reading position is kept"
+    );
+
+    let generation = state.list.generation();
+    for index in 15..30 {
+        let _ = state.update(Message::Timeline(virtual_list::Message::Measured {
+            generation,
+            index,
+            height: 60.0,
+        }));
+    }
+    assert_eq!(state.list.anchor(), Anchor::Free);
+    let (row, inset) = state.list.top_anchor();
+    assert_eq!(row, 20);
+    assert!(inset.abs() < 1.0, "inset {inset}");
+    assert!(
+        state.list.offset() < before,
+        "offset followed the shorter rows"
+    );
+}
+
+/// The scrollable reports its old offset clamped to the shorter content after a layout change;
+/// that report must not pin the timeline to the bottom.
+#[test]
+fn layout_change_ignores_the_old_offset_clamped_to_the_bottom() {
+    use crate::display_prefs::MessageLayout;
+
+    let mut sim: iced_test::Simulator<'_, iced::widget::scrollable::Viewport> =
+        iced_test::simulator(
+            iced::widget::scrollable(
+                iced::widget::column![iced::widget::space().height(2000.0)]
+                    .width(iced::Length::Fill),
+            )
+            .width(iced::Length::Fill)
+            .height(400.0)
+            .on_scroll(|viewport| viewport),
+        );
+    sim.point_at(iced::Point::new(50.0, 50.0));
+    let _ = sim.simulate([iced::Event::Mouse(iced::mouse::Event::WheelScrolled {
+        delta: iced::mouse::ScrollDelta::Lines { x: 0.0, y: -100.0 },
+    })]);
+    let viewport = sim
+        .into_messages()
+        .last()
+        .expect("the scroll reports its viewport");
+    let offset = viewport.absolute_offset().y;
+    let max = (viewport.content_bounds().height - viewport.bounds().height).max(0.0);
+    assert!(
+        (offset - max).abs() < 1.0,
+        "the dummy scrollable is at the bottom"
+    );
+
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let items: Vec<TimelineItem> = (0..40)
+        .map(|i| text_item(&format!("$e{i}"), &format!("message {i}")))
+        .collect();
+    let _ = state.on_diff(ListDiff::Reset(items));
+    let generation = state.list.generation();
+    for index in 0..40 {
+        let _ = state.update(Message::Timeline(virtual_list::Message::Measured {
+            generation,
+            index,
+            height: 100.0,
+        }));
+    }
+    let _ = state.list.scroll_to(20);
+    state.set_prefs(DisplayPrefs {
+        layout: MessageLayout::Bubble,
+        ..DisplayPrefs::default()
+    });
+
+    let _ = state.update(Message::Timeline(virtual_list::Message::Scrolled(viewport)));
+
+    assert_eq!(state.list.anchor(), Anchor::Free);
+    assert_eq!(state.list.offset(), 2000.0);
+    assert!(state.layout_anchor.is_some(), "the stale clamp is ignored");
+}

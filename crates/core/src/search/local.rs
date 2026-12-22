@@ -1,12 +1,20 @@
 //! Query of the local index (4.11b).
 
+use std::collections::HashSet;
+
 use futures_util::{Stream, StreamExt};
+use matrix_sdk::deserialized_responses::TimelineEvent;
+use matrix_sdk::ruma::events::AnySyncTimelineEvent;
+use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{OwnedEventId, UInt};
 use matrix_sdk::{Client, Room, RoomState};
 use matrix_sdk_search::error::IndexError;
 use serde_json::Value;
 
-use super::resolve::{latest_message, message_body, still_matches, text_of};
+use super::resolve::{
+    Text, latest_message, latest_message_with_edit, message_body, original_of, still_matches,
+    text_of,
+};
 use super::{LocalPage, SearchError};
 use crate::api::search::{HitSource, SearchHit, SearchLine, SearchScope};
 use crate::api::{EventId, RoomId};
@@ -35,6 +43,7 @@ pub(super) async fn search(
             if limit == 0 {
                 return Ok(LocalPage::default());
             }
+            restore_redacted_edits(&client, &room).await;
             let raw = room
                 .search(&index_query, limit, Some(offset))
                 .await
@@ -54,6 +63,9 @@ pub(super) async fn search(
             };
             if limit == 0 {
                 return Ok(LocalPage::default());
+            }
+            for room in client.joined_rooms() {
+                restore_redacted_edits(&client, &room).await;
             }
             let pages = Box::pin(client.search_messages(index_query).build());
             let raw = collect_window(pages, offset, limit)
@@ -144,13 +156,137 @@ pub(super) fn map_index_error(err: &IndexError) -> SearchError {
     }
 }
 
-/// The original event an edit replaces, when `value` is a replacement event.
-fn original_of(value: &Value) -> Option<OwnedEventId> {
-    let relates = value.get("content")?.get("m.relates_to")?;
-    if relates.get("rel_type")?.as_str()? != "m.replace" {
-        return None;
+/// Puts back the text of messages whose latest edit was redacted.
+///
+/// matrix-sdk 0.19.1 handles a redaction of an edit without finding the original message
+/// (the redacted edit loses its `m.relates_to`), so it leaves the redacted edit's document in
+/// the index and the previous text is no longer searchable. We re-add the latest visible text
+/// under the original event id, as a plain document of the index, whenever the index no longer
+/// has the document that stands for that message. Only rooms with a redaction in the event
+/// cache are scanned; the check is idempotent.
+async fn restore_redacted_edits(client: &Client, room: &Room) {
+    let Ok((cache, _handles)) = room.event_cache().await else {
+        return;
+    };
+    let Ok(events) = cache.events().await else {
+        return;
+    };
+    let mut has_redaction = false;
+    let mut originals: Vec<OwnedEventId> = Vec::new();
+    for event in &events {
+        let raw = event.raw().json().get();
+        if raw.contains("\"m.room.redaction\"") {
+            has_redaction = true;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(raw) else {
+            continue;
+        };
+        if original_of(&value).is_some() || message_body(&value).is_none() {
+            continue;
+        }
+        let Some(id) = value
+            .get("event_id")
+            .and_then(Value::as_str)
+            .and_then(|id| OwnedEventId::try_from(id).ok())
+        else {
+            continue;
+        };
+        if !originals.contains(&id) {
+            originals.push(id);
+        }
     }
-    OwnedEventId::try_from(relates.get("event_id")?.as_str()?).ok()
+    if !has_redaction || originals.is_empty() {
+        return;
+    }
+    let Some(present) = index_has_ids(room, &originals).await else {
+        return;
+    };
+    let missing: Vec<OwnedEventId> = originals
+        .into_iter()
+        .filter(|id| !present.contains(id))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    let mut restorations: Vec<(OwnedEventId, Text)> = Vec::new();
+    let mut edits: Vec<(OwnedEventId, OwnedEventId, Text)> = Vec::new();
+    for original_id in missing {
+        let Ok(Some((text, edit))) = latest_message_with_edit(room, &original_id).await else {
+            continue;
+        };
+        match edit {
+            Some(edit_id) => edits.push((edit_id, original_id, text)),
+            None => restorations.push((original_id, text)),
+        }
+    }
+    if !edits.is_empty() {
+        let edit_ids: Vec<OwnedEventId> = edits.iter().map(|(id, _, _)| id.clone()).collect();
+        let Some(present) = index_has_ids(room, &edit_ids).await else {
+            return;
+        };
+        for (edit_id, original_id, text) in edits {
+            if !present.contains(&edit_id) {
+                restorations.push((original_id, text));
+            }
+        }
+    }
+    if restorations.is_empty() {
+        return;
+    }
+    let rules = room.clone_info().room_version_rules_or_default().redaction;
+    let mut index = client.search_index().lock().await;
+    for (original_id, text) in restorations {
+        let Some(event) = restored_event(&original_id, &text) else {
+            continue;
+        };
+        if let Err(err) = index
+            .handle_timeline_event(event, &cache, room.room_id(), &rules)
+            .await
+        {
+            tracing::warn!(
+                room = %room.room_id(),
+                event = %original_id,
+                error = %err,
+                "search: restoring a redacted edit failed"
+            );
+        }
+    }
+}
+
+/// Which of `ids` are primary keys of documents of the room's index.
+async fn index_has_ids(room: &Room, ids: &[OwnedEventId]) -> Option<HashSet<OwnedEventId>> {
+    let mut present = HashSet::new();
+    for chunk in ids.chunks(50) {
+        let query = chunk
+            .iter()
+            .map(|id| {
+                let escaped = id.as_str().replace('\\', "\\\\").replace('"', "\\\"");
+                format!("event_id:\"{escaped}\"")
+            })
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let found = room.search(&query, chunk.len(), None).await.ok()?;
+        present.extend(found.into_iter().map(|(_, id)| id));
+    }
+    Some(present)
+}
+
+/// A timeline event the SDK indexer files under `original_id` with `text`, without resolving
+/// the room's edit relations: a sticker event is indexed from its own body alone.
+fn restored_event(original_id: &OwnedEventId, text: &Text) -> Option<TimelineEvent> {
+    let value = serde_json::json!({
+        "type": "m.sticker",
+        "event_id": original_id.as_str(),
+        "sender": text.sender.as_str(),
+        "origin_server_ts": text.ts_ms,
+        "content": {
+            "body": text.body,
+            "info": {},
+            "url": "mxc://lattice.invalid/restored",
+        },
+    });
+    let raw = serde_json::from_value::<Raw<AnySyncTimelineEvent>>(value).ok()?;
+    Some(TimelineEvent::from_plaintext(raw))
 }
 
 /// One hit, or `None` when its event cannot be loaded, is redacted, or its latest text no
@@ -1057,6 +1193,16 @@ mod tests {
         assert_eq!(old.len(), 1, "{old:?}");
         assert_eq!(old[0].event, EventId::from("$e1:localhost"));
         assert_eq!(old[0].body, "rq6-30 oldword-alpha");
+
+        let local_new = local_hits(dir.path(), client.clone(), "newword-beta").await;
+        assert!(
+            local_new.is_empty(),
+            "redacted edit still indexed: {local_new:?}"
+        );
+        let local_old = local_hits(dir.path(), client, "oldword-alpha").await;
+        assert_eq!(local_old.len(), 1, "{local_old:?}");
+        assert_eq!(local_old[0].event, EventId::from("$e1:localhost"));
+        assert_eq!(local_old[0].body, "rq6-30 oldword-alpha");
     }
 
     #[tokio::test]

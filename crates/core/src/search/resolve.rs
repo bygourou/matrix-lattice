@@ -29,6 +29,15 @@ pub(super) fn is_redacted(event: &Value) -> bool {
     redacted_because.is_some_and(|value| !value.is_null())
 }
 
+/// The original event an edit replaces, when `value` is a replacement event.
+pub(super) fn original_of(value: &Value) -> Option<OwnedEventId> {
+    let relates = value.get("content")?.get("m.relates_to")?;
+    if relates.get("rel_type")?.as_str()? != "m.replace" {
+        return None;
+    }
+    OwnedEventId::try_from(relates.get("event_id")?.as_str()?).ok()
+}
+
 /// Whether every word of `query` appears in `body`, using the same simple tokenization as the
 /// index (letters and digits, case-insensitive, punctuation splits tokens). A word is a phrase:
 /// its tokens must appear consecutively. Words without a letter or digit are ignored, as in
@@ -115,6 +124,18 @@ pub(super) async fn latest_message(
     room: &Room,
     original_id: &OwnedEventId,
 ) -> Result<Option<Text>, matrix_sdk::Error> {
+    Ok(latest_message_with_edit(room, original_id)
+        .await?
+        .map(|(text, _)| text))
+}
+
+/// [`latest_message`], with the event id of the edit that supplies the text (`None` when the
+/// original event itself is the latest visible version). The local search index uses it to know
+/// which document should stand for the message.
+pub(super) async fn latest_message_with_edit(
+    room: &Room,
+    original_id: &OwnedEventId,
+) -> Result<Option<(Text, Option<OwnedEventId>)>, matrix_sdk::Error> {
     let (original_event, relations) = load_with_relations(room, original_id).await?;
     let original_value: Value = match serde_json::from_str(original_event.raw().json().get()) {
         Ok(value) => value,
@@ -127,7 +148,7 @@ pub(super) async fn latest_message(
         return Ok(None);
     };
 
-    let mut latest_edit: Option<(u64, String)> = None;
+    let mut latest_edit: Option<(u64, String, OwnedEventId)> = None;
     for relation in relations {
         if relation.kind.is_utd() {
             continue;
@@ -159,24 +180,37 @@ pub(super) async fn latest_message(
         let Some(body) = message_body(&edit_value) else {
             continue;
         };
+        let Some(edit_id) = edit_value
+            .get("event_id")
+            .and_then(Value::as_str)
+            .and_then(|id| OwnedEventId::try_from(id).ok())
+        else {
+            continue;
+        };
         let ts = edit_value
             .get("origin_server_ts")
             .and_then(Value::as_u64)
             .unwrap_or(0);
         if latest_edit
             .as_ref()
-            .is_none_or(|(latest_ts, _)| ts >= *latest_ts)
+            .is_none_or(|(latest_ts, _, _)| ts >= *latest_ts)
         {
-            latest_edit = Some((ts, body));
+            latest_edit = Some((ts, body, edit_id));
         }
     }
 
-    let body = latest_edit.map(|(_, body)| body).unwrap_or(original.body);
-    Ok(Some(Text {
-        sender: original.sender,
-        ts_ms: original.ts_ms,
-        body,
-    }))
+    let (body, edit_id) = match latest_edit {
+        Some((_, body, edit_id)) => (body, Some(edit_id)),
+        None => (original.body, None),
+    };
+    Ok(Some((
+        Text {
+            sender: original.sender,
+            ts_ms: original.ts_ms,
+            body,
+        },
+        edit_id,
+    )))
 }
 
 /// The sender, time and text of a raw event. `None` without a sender or without text.

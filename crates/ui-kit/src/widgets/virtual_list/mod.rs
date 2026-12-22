@@ -155,6 +155,37 @@ impl<T> State<T> {
         self.offset
     }
 
+    /// The row at the top of the viewport, and how far above the viewport top it starts.
+    pub fn top_anchor(&self) -> (usize, f32) {
+        let row = self.heights.index_at(self.offset);
+        (row, self.offset - self.heights.offset_of(row))
+    }
+
+    /// Keeps `row` at the top of the viewport (its top `inset` pixels above the viewport
+    /// top), scrolled away from the bottom. Used to restore the reading position after a
+    /// relayout changed the row heights. Returns the task that moves the scrollable.
+    pub fn restore_anchor(&mut self, row: usize, inset: f32) -> Task<Message> {
+        if self.mode != Mode::Timeline || self.items.is_empty() {
+            return Task::none();
+        }
+        self.timeline.anchor = Anchor::Free;
+        let row = row.min(self.items.len() - 1);
+        let offset = (self.heights.offset_of(row) + inset)
+            .min(self.bottom_offset())
+            .max(0.0);
+        if offset == self.offset {
+            return Task::none();
+        }
+        self.offset = offset;
+        operation::scroll_to(
+            self.id.clone(),
+            AbsoluteOffset {
+                x: None,
+                y: Some(offset),
+            },
+        )
+    }
+
     /// The items, in list order.
     pub fn items(&self) -> &[T] {
         &self.items

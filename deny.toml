@@ -34,9 +34,23 @@ ignore = [
   { id = "RUSTSEC-2026-0543", reason = "2026-11-29: chrono 0.4.45 is unmaintained, not vulnerable (a direct dependency of ui and hack, and of matrix-sdk-ui, livekit, oauth2). Swapping it for jiff/time in ui is a refactor with no security gain today; revisit if upstream chrono gets a real advisory." },
   { id = "RUSTSEC-2026-0588", reason = "2026-11-29: ruma-identifiers-validation 0.9.5, only through wysiwyg 2.37.9 -> matrix_mentions -> ruma-common 0.13.0 (git tag in Cargo.toml). mxc_uri::validate panics on a >249-byte server name; wysiwyg only builds and parses user/room mention links typed by the local user and never validates mxc:// URIs from the network. Our other copy (0.14.0, via matrix-sdk) is patched. Gone when wysiwyg moves to a newer ruma." },
   { id = "RUSTSEC-2026-0589", reason = "2026-11-29: same copy and same path as RUSTSEC-2026-0588: key_id::validate (key IDs with a >255-byte non-ASCII algorithm) is never fed network data by wysiwyg." },
+  # --- Reachable, fixed only in matrix-sdk 0.20.1 (a 0.x minor bump): Cargo.toml pins the
+  # matrix-sdk family to =0.19.1 and only W9 edits Cargo.toml. The 2026-12-17 advisories below
+  # stay until W9 bumps matrix-sdk/matrix-sdk-crypto/base/sqlite/ui/search together. ---
+  { id = "RUSTSEC-2026-0699", reason = "2026-12-22: matrix-sdk-crypto 0.19.1 lets a homeserver inject an extra master-signing key during emoji verification; Lattice runs SAS verification (crypto/sas.rs). Fixed in matrix-sdk-crypto 0.20.1; requires the matrix-sdk 0.20 bump." },
+  { id = "RUSTSEC-2026-0700", reason = "2026-12-22: matrix-sdk-crypto 0.19.1 lets a homeserver replace an in-progress emoji (SAS) verification; Lattice runs SAS verification (crypto/sas.rs). Fixed in matrix-sdk-crypto 0.20.1; requires the matrix-sdk 0.20 bump." },
+  { id = "RUSTSEC-2026-0701", reason = "2026-12-22: matrix-sdk-crypto 0.19.1 lets a homeserver inject its master-signing key during QR verification of own devices; Lattice runs QR verification (crypto/qr.rs). Fixed in matrix-sdk-crypto 0.20.1; requires the matrix-sdk 0.20 bump." },
+  { id = "RUSTSEC-2026-0702", reason = "2026-12-22: matrix-sdk-crypto 0.19.1 can mark a server-supplied cross-signing identity as verified on recovery-key entry; Lattice enters recovery keys (crypto/restore.rs). Fixed in matrix-sdk-crypto 0.20.1; requires the matrix-sdk 0.20 bump." },
+  { id = "RUSTSEC-2026-0703", reason = "2026-12-22: matrix-sdk 0.19.1 can invite a malicious user into an existing room when requesting their verification, and history sharing on invite is on by default; Lattice requests verification (crypto/verification.rs). Fixed in matrix-sdk 0.20.1; requires the matrix-sdk 0.20 bump." },
+  { id = "RUSTSEC-2026-0704", reason = "2026-12-22: matrix-sdk 0.19.1 does not record a newly created encrypted room as encrypted locally when the server withholds m.room.encryption; Lattice creates encrypted rooms with initial_state (rooms/create.rs). Fixed in matrix-sdk 0.20.1; requires the matrix-sdk 0.20 bump." },
+  # --- Yanked crate versions pinned by Cargo.toml (W9 only edits Cargo.toml) ---
+  { crate = "serde@1.0.229", reason = "2026-12-22: yanked on crates.io; the workspace requires serde 1.0.229 and crates/hack pins =1.0.229 exactly (W9 edits Cargo.toml). No RUSTSEC advisory affects this version; remove it with the W9 serde bump." },
+  { crate = "serde_core@1.0.229", reason = "2026-12-22: yanked with serde 1.0.229; pulled by serde =1.0.229 pinned in crates/hack/Cargo.toml (W9). No RUSTSEC advisory affects this version; remove it with the W9 serde bump." },
+  { crate = "serde_derive@1.0.229", reason = "2026-12-22: yanked with serde 1.0.229; pulled by serde =1.0.229 pinned in crates/hack/Cargo.toml (W9). No RUSTSEC advisory affects this version; remove it with the W9 serde bump." },
   # Not ignored on purpose (fixed by `cargo update -p <crate>`, lockfile only): vodozemac
   # RUSTSEC-2026-0445/0451/0510 (0510 is reachable: remote device keys), ammonia
-  # RUSTSEC-2026-0533 (chat export HTML), url RUSTSEC-2026-0592.
+  # RUSTSEC-2026-0533 (chat export HTML), url RUSTSEC-2026-0592, curve25519-dalek
+  # RUSTSEC-2026-0620 and serde_json RUSTSEC-2026-0649/0650/0659 (bumped in Cargo.lock).
 ]
 
 [licenses]
