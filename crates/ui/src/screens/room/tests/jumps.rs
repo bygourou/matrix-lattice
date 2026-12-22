@@ -695,10 +695,10 @@ fn opened_with_unread(rows: usize) -> (State, RequestId) {
     (state, requests[0].0)
 }
 
-/// Opening a room with unread messages above the fold shows the bar, and it stays once the
-/// bottom is read: the read marker moves then, and the unread count drops to 0.
+/// Opening a room with unread messages above the fold shows the bar until the room is read
+/// to the bottom: the read marker moved then, and the unread count dropped to 0.
 #[test]
-fn unread_bar_shows_on_open_and_survives_the_read_receipt() {
+fn unread_bar_clears_once_the_room_is_read_to_the_bottom() {
     let (mut state, request) = opened_with_unread(200);
     let _ = state.on_event(&Event::Timeline(TimelineEvt::FullyRead {
         request,
@@ -709,12 +709,10 @@ fn unread_bar_shows_on_open_and_survives_the_read_receipt() {
     // The bottom was read: the room list reports no unread messages any more.
     state.set_summary(joined("!design:lattice.test"));
     assert!(
-        state.unread_above_view(),
-        "the bar outlives the read receipt"
+        !state.unread_above_view(),
+        "the read receipt cleared the bar"
     );
-    // The jump scrolls to the marker and the bar goes.
-    let _ = state.update(Message::JumpToUnread);
-    assert!(!state.unread_above_view());
+    assert!(state.jump_pills().is_none());
     assert!(fully_read_requests(&state.take_outbox()).is_empty());
 }
 
@@ -727,14 +725,84 @@ fn unread_bar_on_open_jumps_to_an_unloaded_marker() {
         room: design_room(),
         event: Some(EventId::from("$far")),
     }));
-    state.set_summary(joined("!design:lattice.test"));
     assert!(state.unread_above_view());
     state.take_outbox();
     let _ = state.update(Message::JumpToUnread);
     let focuses = focus_requests(&state.take_outbox());
     assert_eq!(focuses.len(), 1, "{focuses:?}");
     assert_eq!(focuses[0].2, Some(EventId::from("$far")));
+    assert!(state.first_unread.is_none());
+}
+
+/// A focused timeline at its live end shows no "Jump to present" pill at the bottom: there is
+/// nothing to return to and nothing unread above.
+#[test]
+fn focused_live_bottom_shows_no_present_pill() {
+    let (mut state, request) = focus_pending("$target");
+    focused(&mut state, request);
+    let _ = state.on_diff(ListDiff::Reset(vec![message_item("$before")]));
+    assert_eq!(state.list.anchor(), Anchor::Bottom);
+    assert!(state.focused_at_live_end());
+    assert!(state.jump_pills().is_none());
+}
+
+/// A first unread message already in view shows no unread pill.
+#[test]
+fn unread_pill_hides_when_the_marker_is_in_view() {
+    let (mut state, request) = opened_with_unread(2);
+    let _ = state.on_event(&Event::Timeline(TimelineEvt::FullyRead {
+        request,
+        room: design_room(),
+        event: Some(EventId::from("$e0")),
+    }));
     assert!(!state.unread_above_view());
+    assert!(state.jump_pills().is_none());
+}
+
+/// Clicking the unread pill when the marker is loaded only scrolls to it: no focus command.
+#[test]
+fn unread_jump_to_a_loaded_marker_scrolls_without_focus() {
+    let (mut state, request) = opened_with_unread(200);
+    let _ = state.on_event(&Event::Timeline(TimelineEvt::FullyRead {
+        request,
+        room: design_room(),
+        event: Some(EventId::from("$e2")),
+    }));
+    let _ = state.list.scroll_to(100);
+    assert!(state.unread_above_view());
+    state.take_outbox();
+    let _ = state.update(Message::JumpToUnread);
+    assert!(focus_requests(&state.take_outbox()).is_empty());
+    assert!(state.first_unread.is_none());
+    assert!(state.list.visible_range().contains(&2));
+}
+
+/// Pressing "Jump to present" twice while its focus request is in flight sends one command.
+#[test]
+fn jump_to_present_is_not_sent_twice() {
+    let (mut state, request) = focus_pending("$target");
+    focused(&mut state, request);
+    state.take_outbox();
+    let _ = state.update(Message::JumpToPresent);
+    let focuses = focus_requests(&state.take_outbox());
+    assert_eq!(focuses.len(), 1, "{focuses:?}");
+    let _ = state.update(Message::JumpToPresent);
+    assert!(focus_requests(&state.take_outbox()).is_empty());
+}
+
+/// "Jump to present" on an already live timeline scrolls without sending a focus command.
+#[test]
+fn jump_to_present_when_live_only_scrolls() {
+    let mut state = State::default();
+    state.open(joined("!design:lattice.test"));
+    let items = (0..50).map(|i| message_item(&format!("$e{i}"))).collect();
+    let _ = state.on_diff(ListDiff::Reset(items));
+    let _ = state.list.scroll_to(0);
+    assert!(!state.list.at_bottom());
+    state.take_outbox();
+    let _ = state.update(Message::JumpToPresent);
+    assert!(focus_requests(&state.take_outbox()).is_empty());
+    assert_eq!(state.list.anchor(), Anchor::Bottom);
 }
 
 /// A marker in view on open (few unread messages) shows no bar, and no marker at all neither.

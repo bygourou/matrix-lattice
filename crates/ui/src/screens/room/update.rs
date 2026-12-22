@@ -343,6 +343,9 @@ impl State {
         self.highlighted = None;
         self.focused = false;
         self.focus = Focus::default();
+        self.list_live = true;
+        self.live_tip = None;
+        self.present_scroll = false;
         self.fully_read = None;
         self.unread_request = None;
         self.first_unread = None;
@@ -373,6 +376,10 @@ impl State {
                 TimelineItemKind::Virtual(VirtualItem::ReadMarker)
             )
         });
+        if self.room.as_ref().is_none_or(|room| room.unread_count == 0) {
+            self.first_unread = None;
+            self.first_unread_index = None;
+        }
         self.first_unread_index = self
             .first_unread
             .as_ref()
@@ -485,7 +492,7 @@ impl State {
         let Some(room) = self.timeline_room().cloned() else {
             return;
         };
-        if self.list.anchor() != Anchor::Bottom {
+        if !self.list_live || self.list.anchor() != Anchor::Bottom {
             return;
         }
         let newest = self

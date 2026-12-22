@@ -164,6 +164,12 @@ pub struct State {
     focused: bool,
     /// The focus requests to the core: one in flight, and the latest target waiting after it.
     focus: Focus,
+    /// Whether the open list is the live timeline (not a timeline focused on an event).
+    list_live: bool,
+    /// The newest remote event of the live timeline: its key and timestamp.
+    live_tip: Option<(EventId, u64)>,
+    /// Whether a "Jump to present" asked to scroll to the newest message once answered.
+    present_scroll: bool,
     /// The request for the event of the read marker, sent when the marker is not loaded.
     fully_read: Option<RequestId>,
     /// The request for the read marker sent on open, when the room had unread messages.
@@ -247,6 +253,9 @@ impl Default for State {
             highlight_generation: 0,
             focused: false,
             focus: Focus::default(),
+            list_live: true,
+            live_tip: None,
+            present_scroll: false,
             fully_read: None,
             unread_request: None,
             first_unread: None,
@@ -542,28 +551,52 @@ impl State {
     }
 
     /// Returns the open joined room to its live end. The core is asked to re-open the timeline
-    /// without a focus; a jump still pending is dropped. The highlight and the button go when
-    /// the core answers, and the list scrolls to the newest message now.
+    /// without a focus, unless it is already live; a jump still pending is dropped. The
+    /// highlight and the button go when the core answers, and the list then scrolls to the
+    /// newest message if it is not there yet.
     fn jump_to_present(&mut self) -> Task<Message> {
         let Some(room) = self.timeline_room().cloned() else {
             return Task::none();
         };
         self.jump = None;
+        if !self.focused && self.focus.in_flight.is_none() && self.focus.queued.is_none() {
+            if self.list.at_bottom() {
+                return Task::none();
+            }
+            let task = self.list.scroll_to_end().map(Message::Timeline);
+            return self.after_list_change(task);
+        }
+        self.present_scroll = true;
         self.request_focus(
             room,
             Target::Present {
                 keep_highlight: false,
             },
         );
-        let task = self.list.scroll_to_end().map(Message::Timeline);
-        self.after_list_change(task)
+        Task::none()
     }
 
     /// Asks the core for `target` in `room`: sent now when no focus request is in flight, else
-    /// kept as the latest target to send once the request in flight answers.
+    /// kept as the latest target to send once the request in flight answers. A target equal to
+    /// the one in flight is not sent twice.
     fn request_focus(&mut self, room: RoomId, target: Target) {
-        if self.focus.in_flight.is_some() {
-            self.focus.queued = Some(target);
+        if let Some((_, current)) = self.focus.in_flight.as_mut() {
+            match (current, target) {
+                (
+                    Target::Present { keep_highlight },
+                    Target::Present {
+                        keep_highlight: next,
+                    },
+                ) => {
+                    *keep_highlight |= next;
+                }
+                (Target::Event(current), Target::Event(next)) if *current == next => {}
+                (_, next) => {
+                    if self.focus.queued.as_ref() != Some(&next) {
+                        self.focus.queued = Some(next);
+                    }
+                }
+            }
         } else {
             self.send_focus(room, target);
         }
@@ -618,6 +651,7 @@ impl State {
                 if superseded {
                     Task::none()
                 } else {
+                    self.list_live = false;
                     self.land_focused_jump(&event)
                 }
             }
@@ -630,13 +664,23 @@ impl State {
                 Task::none()
             }
             (Target::Present { keep_highlight }, None) => {
+                let at_live_end = self.focused_at_live_end();
                 self.focused = false;
+                if at_live_end {
+                    self.list_live = true;
+                }
                 if !keep_highlight {
                     self.highlighted = None;
                 }
-                Task::none()
+                let scroll = std::mem::take(&mut self.present_scroll);
+                if scroll && !self.list.at_bottom() {
+                    self.list.scroll_to_end().map(Message::Timeline)
+                } else {
+                    Task::none()
+                }
             }
             (Target::Present { .. }, Some(kind)) => {
+                self.present_scroll = false;
                 if !is_superseded(kind) {
                     self.intents
                         .push(Intent::JumpNotice(jump::Notice::PresentFailed));
@@ -750,8 +794,15 @@ impl State {
             && matches!(room.membership, Membership::Left | Membership::Banned);
         let id = room.id.clone();
         self.tiles.set_encrypted(room.is_encrypted);
+        let read = room.unread_count == 0;
         self.room = Some(room);
         self.listed = true;
+        if read {
+            // The room was read to its newest message: the marker moved past the first
+            // unread one, so the jump-to-unread pill has nothing left to do.
+            self.first_unread = None;
+            self.first_unread_index = None;
+        }
         if removed {
             let command = self.invite.request_removal(id.clone());
             self.outbox.push(command);
@@ -900,6 +951,7 @@ impl State {
             self.request_successor(room);
         }
         self.refresh_derived();
+        self.refresh_list_kind();
         Task::batch([self.after_list_change(Task::batch(tasks)), tiles])
     }
 
@@ -935,6 +987,39 @@ impl State {
         };
         if jump.confirmed && self.event_index(&jump.event).is_none() {
             self.jump = None;
+        }
+    }
+
+    /// The newest remote event of the open timeline: its key and timestamp.
+    fn newest_remote_event(&self) -> Option<(EventId, u64)> {
+        self.list
+            .items()
+            .iter()
+            .rev()
+            .find_map(|item| match &item.kind {
+                TimelineItemKind::Event(event) => match &event.key {
+                    EventKey::Remote(id) => Some((id.clone(), event.timestamp_ms)),
+                    EventKey::Local(_) => None,
+                },
+                TimelineItemKind::Virtual(_) => None,
+            })
+    }
+
+    /// Records whether the list is the live timeline or an event-focused one, and keeps the
+    /// live tip up to date from live lists only. A list whose focus request is in flight is
+    /// attributed to that target: an event focus change resets it to that event; a return to
+    /// live resets it to the live timeline.
+    fn refresh_list_kind(&mut self) {
+        let focused_list = match self.focus.in_flight.as_ref().map(|(_, target)| target) {
+            Some(Target::Event(_)) => true,
+            Some(Target::Present { .. }) => false,
+            None => self.focused,
+        };
+        self.list_live = !focused_list;
+        if self.list_live
+            && let Some(tip) = self.newest_remote_event()
+        {
+            self.live_tip = Some(tip);
         }
     }
 
@@ -1057,8 +1142,36 @@ impl State {
 
     /// Applies a core event.
     pub fn on_event(&mut self, event: &Event) -> Task<Message> {
+        let mut skip_own = false;
+        match event {
+            Event::Timeline(TimelineEvt::ReturnedToLive { room })
+                if self.current() == Some(room) =>
+            {
+                self.focused = false;
+                self.list_live = true;
+                if let Some(tip) = self.newest_remote_event() {
+                    self.live_tip = Some(tip);
+                }
+            }
+            Event::Timeline(TimelineEvt::FullyRead { request, .. })
+                if self.unread_request == Some(*request)
+                    && self
+                        .room
+                        .as_ref()
+                        .is_some_and(|room| room.unread_count == 0) =>
+            {
+                // Already read to the bottom: the answer carries the old marker.
+                self.unread_request = None;
+                skip_own = true;
+            }
+            _ => {}
+        }
         let tiles = self.tiles.on_event(event).map(Message::Tile);
-        let own = self.on_own_event(event);
+        let own = if skip_own {
+            Task::none()
+        } else {
+            self.on_own_event(event)
+        };
         let picker = self.on_picker_emoji(event);
         Task::batch([tiles, own, picker])
     }

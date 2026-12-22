@@ -285,6 +285,9 @@ impl State {
     /// loaded yet. Else, with the marker loaded, that is the marker scrolled past. Without it, the
     /// marker is above the loaded rows, so the room has unread messages and the list has rows.
     pub(super) fn unread_above_view(&self) -> bool {
+        if !self.room.as_ref().is_some_and(|room| room.unread_count > 0) {
+            return false;
+        }
         if self.first_unread.is_some() {
             return match self.first_unread_index {
                 Some(index) => self.list.visible_range().start > index,
@@ -293,11 +296,27 @@ impl State {
         }
         match self.read_marker {
             Some(index) => self.list.visible_range().start > index,
-            None => {
-                !self.list.items().is_empty()
-                    && self.room.as_ref().is_some_and(|room| room.unread_count > 0)
-            }
+            None => !self.list.items().is_empty(),
         }
+    }
+
+    /// Whether the focused timeline already contains the live end: its newest remote event is
+    /// the live tip and the room has no newer event.
+    pub(super) fn focused_at_live_end(&self) -> bool {
+        let Some((tip, _)) = self.live_tip.as_ref() else {
+            return false;
+        };
+        let Some((newest, newest_ms)) = self.newest_remote_event() else {
+            return false;
+        };
+        if &newest != tip {
+            return false;
+        }
+        !self
+            .room
+            .as_ref()
+            .and_then(|room| room.timestamp_ms)
+            .is_some_and(|timestamp_ms| timestamp_ms > newest_ms)
     }
 
     /// The jump pills: to the first unread message while it is above the view, and
@@ -309,7 +328,10 @@ impl State {
         let tokens = theme::active();
         let unread = self.unread_above_view();
         let latest = !self.focused && self.list.anchor() == Anchor::Free && !self.list.at_bottom();
-        if !unread && !self.focused && !latest {
+        // At the live bottom of a focused timeline that already contains the live end, there
+        // is nothing to return to; the core only needs to re-subscribe on the next message.
+        let present = self.focused && !(self.list.at_bottom() && self.focused_at_live_end());
+        if !unread && !present && !latest {
             return None;
         }
         let mut pills = Column::new()
@@ -321,7 +343,7 @@ impl State {
                 Some(app::Message::Room(Message::JumpToUnread)),
             ));
         }
-        if self.focused {
+        if present {
             pills = pills.push(button::secondary(
                 &t!("w11-jump-present"),
                 Some(app::Message::Room(Message::JumpToPresent)),

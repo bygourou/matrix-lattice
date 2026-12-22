@@ -3,7 +3,9 @@
 use super::*;
 
 /// The producer of the list of `source`. It re-opens the timeline and sends a fresh
-/// `Reset` whenever the focus changes or the sink asks for a reset.
+/// `Reset` when the focus changes or the sink asks for a reset. A smooth re-subscribe (a
+/// return from an event focus to live) sends only the diffs from the old snapshot to the new
+/// one, so the list is not rebuilt for items it already shows.
 pub(super) async fn produce(
     reg: Registry,
     ctx: CoreCtx,
@@ -22,10 +24,13 @@ pub(super) async fn produce(
     // The checks of the poll ends run as this producer's tasks: they outlive the re-subscribes
     // and end with the list.
     let tasks = CheckTasks::default();
+    // The timeline and conversion of the previous iteration, to diff a smooth re-subscribe.
+    let mut previous: Option<(Arc<Timeline>, OwnedUserId, bool)> = None;
     loop {
         // Read before the timeline is looked up: a focus change from here on is seen by
         // `relay`, which then restarts the loop.
         let generation = *run.requested.borrow_and_update();
+        let smooth = *run.smooth.borrow();
         // Read on every (re)subscribe, so a changed setting applies from the next snapshot.
         let strict = exclude_insecure_devices(&ctx).await;
         let opened = async {
@@ -43,7 +48,7 @@ pub(super) async fn produce(
                 return;
             }
         };
-        // `_timeline` stays alive for the whole relay: the diff stream ends with it.
+        // `timeline` stays alive for the whole relay: the diff stream ends with it.
         let checks = EndChecks::new(&reg, &key, timeline.room().clone(), &tasks);
         // Kept until the next re-subscribe: a stable poll is read again when it gets a response.
         let _stable_watch = checks.watch_stable();
@@ -61,11 +66,48 @@ pub(super) async fn produce(
             return;
         };
         let mut rows = ThreadRows::new(matches!(source, Source::Thread { .. }), &snapshot);
-        if sink.reset(snapshot).await == SinkState::Closed {
+        let old = match previous.take() {
+            Some((old_timeline, old_own, old_strict)) if smooth => {
+                let old_items = old_timeline.items().await;
+                let mut old_snapshot = ListDiff::Reset(
+                    old_items
+                        .iter()
+                        .map(|item| item::to_vm_strict(item, &old_own, old_strict, checks.ends()))
+                        .collect(),
+                );
+                item::fill_redactions(old_timeline.room(), &mut old_snapshot).await;
+                match old_snapshot {
+                    ListDiff::Reset(items) => Some(items),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let reset = match old {
+            Some(old) => match swap_diffs(old, &snapshot) {
+                Some(diffs) => {
+                    let mut needs_reset = false;
+                    for diff in diffs {
+                        match sink.send(diff) {
+                            SinkState::Sent => {}
+                            SinkState::NeedsReset => {
+                                needs_reset = true;
+                                break;
+                            }
+                            SinkState::Closed => return,
+                        }
+                    }
+                    needs_reset
+                }
+                None => true,
+            },
+            None => true,
+        };
+        if reset && sink.reset(snapshot).await == SinkState::Closed {
             return;
         }
         run.applied.send_replace(generation);
-        if relay(
+        let next = relay(
             &mut sink,
             diffs,
             &mut run.requested,
@@ -78,12 +120,97 @@ pub(super) async fn produce(
             },
             timeline.room(),
         )
-        .await
-            == Next::Stop
-        {
-            return;
+        .await;
+        previous = match next {
+            Next::Stop => return,
+            Next::Restart => Some((timeline, own, strict)),
+            Next::NeedsReset => None,
+        };
+    }
+}
+
+/// Whether two timeline items stand for the same row across timelines: the same event
+/// (its key does not change between timelines) or the same virtual separator. The SDK's
+/// internal item ids differ from one timeline to another.
+fn same_slot(left: &TimelineItem, right: &TimelineItem) -> bool {
+    use crate::api::timeline::{EventKey, TimelineItemKind, VirtualItem};
+    match (&left.kind, &right.kind) {
+        (TimelineItemKind::Event(left), TimelineItemKind::Event(right)) => {
+            matches!((&left.key, &right.key), (EventKey::Remote(a), EventKey::Remote(b)) if a == b)
+                || matches!((&left.key, &right.key), (EventKey::Local(a), EventKey::Local(b)) if a == b)
+        }
+        (TimelineItemKind::Virtual(left), TimelineItemKind::Virtual(right)) => {
+            matches!(
+                (left, right),
+                (VirtualItem::DayDivider { timestamp_ms: a }, VirtualItem::DayDivider { timestamp_ms: b }) if a == b
+            ) || matches!(
+                (left, right),
+                (VirtualItem::ReadMarker, VirtualItem::ReadMarker)
+                    | (VirtualItem::TimelineStart, VirtualItem::TimelineStart)
+            )
+        }
+        _ => false,
+    }
+}
+
+/// Diffs turning `old` into `new` without a `Reset`, when the two share a common prefix or
+/// suffix of items. Items in the same slot but with changed content are sent as `Set`. Returns
+/// `None` when there is nothing to share: a `Reset` is cheaper then.
+pub(super) fn swap_diffs(
+    old: Vec<TimelineItem>,
+    new: &[TimelineItem],
+) -> Option<Vec<ListDiff<TimelineItem>>> {
+    let prefix = old
+        .iter()
+        .zip(new)
+        .take_while(|(left, right)| same_slot(left, right))
+        .count();
+    let max_suffix = old.len().min(new.len()) - prefix;
+    let mut suffix = 0;
+    while suffix < max_suffix
+        && same_slot(&old[old.len() - 1 - suffix], &new[new.len() - 1 - suffix])
+    {
+        suffix += 1;
+    }
+    if prefix == 0 && suffix == 0 && !old.is_empty() && !new.is_empty() {
+        return None;
+    }
+    let old_mid = &old[prefix..old.len() - suffix];
+    let new_mid = &new[prefix..new.len() - suffix];
+    let mut diffs = Vec::new();
+    for (index, item) in new[..prefix].iter().enumerate() {
+        if old[index] != *item {
+            diffs.push(ListDiff::Set {
+                index,
+                value: item.clone(),
+            });
         }
     }
+    if suffix == 0 {
+        if prefix < old.len() {
+            diffs.push(ListDiff::Truncate { length: prefix });
+        }
+    } else {
+        for _ in 0..old_mid.len() {
+            diffs.push(ListDiff::Remove { index: prefix });
+        }
+    }
+    for (offset, item) in new_mid.iter().enumerate() {
+        diffs.push(ListDiff::Insert {
+            index: prefix + offset,
+            value: item.clone(),
+        });
+    }
+    let base = new.len() - suffix;
+    for (offset, item) in new[base..].iter().enumerate() {
+        if old[old.len() - suffix + offset] != *item {
+            diffs.push(ListDiff::Set {
+                index: base + offset,
+                value: item.clone(),
+            });
+        }
+    }
+    Some(diffs)
 }
 
 /// Asks the timeline for the members of its room when an item shows a sender whose profile the
@@ -151,8 +278,10 @@ pub(in crate::timeline) async fn hidden_events_shown(ctx: &CoreCtx) -> bool {
 /// What the producer does after a relay ends.
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::timeline) enum Next {
-    /// Open the timeline again and send a `Reset`.
+    /// Open the timeline again; a smooth re-subscribe sends only the diffs.
     Restart,
+    /// Open the timeline again and send a fresh `Reset`.
+    NeedsReset,
     /// The list is over.
     Stop,
 }
@@ -194,7 +323,7 @@ pub(in crate::timeline) async fn relay(
                         // The sink's snapshot could not be taken from `items()`: it would
                         // already hold the diffs still queued here. A fresh subscription
                         // gives a consistent snapshot and stream.
-                        SinkState::NeedsReset => return Next::Restart,
+                        SinkState::NeedsReset => return Next::NeedsReset,
                         SinkState::Closed => return Next::Stop,
                     }
                 }
@@ -237,5 +366,65 @@ pub(in crate::timeline) fn list_diff(
         VectorDiff::Reset { values } => {
             ListDiff::Reset(values.iter().map(|item| convert(item)).collect())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::timeline::{TimelineItemId, TimelineItemKind, VirtualItem};
+
+    fn item(id: &str, timestamp_ms: u64) -> TimelineItem {
+        TimelineItem {
+            id: TimelineItemId(id.to_owned()),
+            kind: TimelineItemKind::Virtual(VirtualItem::DayDivider { timestamp_ms }),
+        }
+    }
+
+    fn apply(mut list: Vec<TimelineItem>, diffs: Vec<ListDiff<TimelineItem>>) -> Vec<TimelineItem> {
+        for diff in diffs {
+            diff.apply(&mut list).expect("diff applies");
+        }
+        list
+    }
+
+    #[test]
+    fn swap_same_list_sends_nothing() {
+        let old = vec![item("a", 1), item("b", 2)];
+        assert_eq!(swap_diffs(old.clone(), &old), Some(Vec::new()));
+    }
+
+    #[test]
+    fn swap_drops_old_front_items() {
+        let old = vec![item("a", 1), item("b", 2), item("c", 3)];
+        let new = vec![item("b", 2), item("c", 3)];
+        let diffs = swap_diffs(old.clone(), &new).expect("a diff");
+        assert!(!diffs.iter().any(|diff| matches!(diff, ListDiff::Reset(_))));
+        assert_eq!(apply(old, diffs), new);
+    }
+
+    #[test]
+    fn swap_adds_new_front_items() {
+        let old = vec![item("b", 2), item("c", 3)];
+        let new = vec![item("a", 1), item("b", 2), item("c", 3)];
+        let diffs = swap_diffs(old.clone(), &new).expect("a diff");
+        assert!(!diffs.iter().any(|diff| matches!(diff, ListDiff::Reset(_))));
+        assert_eq!(apply(old, diffs), new);
+    }
+
+    #[test]
+    fn swap_replaces_a_middle_item_and_sets_changed_content() {
+        let old = vec![item("a", 1), item("x", 2), item("c", 3)];
+        let new = vec![item("a", 1), item("y", 2), item("c", 4)];
+        let diffs = swap_diffs(old.clone(), &new).expect("a diff");
+        assert!(!diffs.iter().any(|diff| matches!(diff, ListDiff::Reset(_))));
+        assert_eq!(apply(old, diffs), new);
+    }
+
+    #[test]
+    fn swap_gives_up_without_a_shared_end_or_start() {
+        let old = vec![item("a", 1)];
+        let new = vec![item("b", 2)];
+        assert_eq!(swap_diffs(old, &new), None);
     }
 }

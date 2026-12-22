@@ -884,7 +884,7 @@ async fn paginate_backwards_reports_hit_start() {
 }
 
 #[tokio::test]
-async fn focus_resets_the_list_before_focused() {
+async fn focus_already_live_answers_without_reset() {
     let (_server, client) = logged_in_room().await;
     let (_dir, ctx, mut rx) = context(&client);
     let reg = Registry::default();
@@ -899,14 +899,71 @@ async fn focus_resets_the_list_before_focused() {
     assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
     let request = RequestId::next();
 
-    // Live focus needs no network: the new timeline is built at once.
+    // Live focus is already applied: the list is not rebuilt.
     focus(&reg, request, room.clone(), None, &ctx).await;
 
-    // `focus` returns only after the list confirmed: its new Reset is already queued.
     let queued = stream.next().now_or_never();
+    assert!(queued.is_none(), "unexpected Reset: {queued:?}");
+    let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Timeline(TimelineEvt::Focused { request: got, .. }) if *got == request)
+        })
+        .await;
+    assert!(got.is_some(), "no Focused event");
+}
+
+#[tokio::test]
+async fn focus_back_to_live_diffs_without_reset() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, mut rx) = context(&client);
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    sync_events(
+        &server,
+        &client,
+        json!([
+            text("$target:localhost", "target"),
+            text("$new:localhost", "new"),
+        ]),
+    )
+    .await;
+    mock_context(&server, "$target:localhost").await;
+    let (sink, mut stream) = list_channel::<TimelineItem>(LIST_CAPACITY);
+    subscribe(
+        &reg,
+        ListSubscription::new(ListKey::Timeline(room.clone()), sink),
+        &ctx,
+    )
+    .await;
+    assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
+
+    let target = EventId::from("$target:localhost");
+    let request = RequestId::next();
+    focus(&reg, request, room.clone(), Some(target), &ctx).await;
+    // A live diff may still arrive before the focused snapshot.
+    let mut list = None;
+    for _ in 0..10 {
+        if let ListDiff::Reset(items) = next_diff(&mut stream).await {
+            list = Some(items);
+            break;
+        }
+    }
+    let mut list = list.expect("the focused snapshot");
+
+    let request = RequestId::next();
+    focus(&reg, request, room.clone(), None, &ctx).await;
+    let mut diffs = 0;
+    while let Some(diff) = stream.try_next() {
+        assert!(
+            !matches!(diff, ListDiff::Reset(_)),
+            "returning to live reset the list: {diff:?}"
+        );
+        diff.apply(&mut list).expect("diff applies");
+        diffs += 1;
+    }
+    assert!(diffs > 0, "returning to live sent no diff at all");
     assert!(
-        matches!(queued, Some(Some(ListDiff::Reset(_)))),
-        "no Reset queued before Focused: {queued:?}"
+        has_event(&list, "$new:localhost"),
+        "the live event did not reach the list"
     );
     let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(evt, Event::Timeline(TimelineEvt::Focused { request: got, .. }) if *got == request)

@@ -143,6 +143,12 @@ pub(in crate::timeline) async fn focus(
         );
         return;
     }
+    // Already at this focus: nothing to build or re-open, and no list reset.
+    if reg.cached(&room).is_some() && reg.focus_of(&room) == target {
+        reg.record_focus(&room, request);
+        ctx.emit(Event::Timeline(TimelineEvt::Focused { request, room }));
+        return;
+    }
     match set_focus(reg, ctx, &room, target).await {
         Ok(ack) => {
             reg.record_focus(&room, request);

@@ -295,7 +295,10 @@ struct Producer {
     id: u64,
     /// Bumped by `replace`: the list must re-subscribe.
     requested: watch::Sender<u64>,
-    /// Last `requested` generation the list has sent a `Reset` for.
+    /// Whether the next re-subscribe may keep the list in place by sending only the diffs
+    /// from the old timeline to the new one (a return from an event focus to live).
+    smooth: watch::Sender<bool>,
+    /// Last `requested` generation the list has sent a `Reset` or its diffs for.
     applied: Arc<watch::Sender<u64>>,
 }
 
@@ -303,6 +306,7 @@ struct Producer {
 struct Run {
     id: u64,
     requested: watch::Receiver<u64>,
+    smooth: watch::Receiver<bool>,
     applied: Arc<watch::Sender<u64>>,
 }
 
@@ -327,11 +331,12 @@ fn publish_watched(reg: &Registry, ctx: &CoreCtx) {
 }
 
 /// Asks the running list `key`, if any, to re-subscribe. The ack tells when it has sent its
-/// new `Reset`.
-fn request_resubscribe(state: &State, key: &ListKey) -> Option<Ack> {
+/// new `Reset` (or, for a smooth re-subscribe, the diffs from the old timeline to the new one).
+fn request_resubscribe(state: &State, key: &ListKey, smooth: bool) -> Option<Ack> {
     let producer = state.producers.get(key)?;
     let applied = producer.applied.subscribe();
     let mut generation = 0;
+    producer.smooth.send_replace(smooth);
     producer.requested.send_modify(|requested| {
         *requested = requested.wrapping_add(1);
         generation = *requested;
@@ -643,12 +648,15 @@ impl Registry {
         show_hidden: bool,
     ) -> Option<Ack> {
         let mut state = lock(&self.state);
+        // Returning from an event focus to the live timeline keeps the list in place: the
+        // producer sends only the differences between the old and the new snapshot.
+        let smooth = target.is_none() && state.focus.contains_key(room);
         match target {
             Some(target) => state.focus.insert(room.clone(), target),
             None => state.focus.remove(room),
         };
         state.store(room, timeline, show_hidden);
-        request_resubscribe(&state, &ListKey::Timeline(room.clone()))
+        request_resubscribe(&state, &ListKey::Timeline(room.clone()), smooth)
     }
 
     /// `replace` for a rebuild: stores `timeline` only while the registry is still under
@@ -672,7 +680,7 @@ impl Registry {
             None => state.focus.remove(room),
         };
         state.store(room, timeline, show_hidden);
-        request_resubscribe(&state, &ListKey::Timeline(room.clone()));
+        request_resubscribe(&state, &ListKey::Timeline(room.clone()), false);
         true
     }
 
@@ -692,7 +700,7 @@ impl Registry {
             return false;
         }
         state.store_thread(room, root, timeline, show_hidden);
-        request_resubscribe(&state, &thread_key(room, root));
+        request_resubscribe(&state, &thread_key(room, root), false);
         true
     }
 
@@ -750,10 +758,12 @@ impl Registry {
         state.next_id += 1;
         let id = state.next_id;
         let requested = watch::Sender::new(0);
+        let smooth = watch::Sender::new(false);
         let applied = Arc::new(watch::Sender::new(0));
         let run = Run {
             id,
             requested: requested.subscribe(),
+            smooth: smooth.subscribe(),
             applied: Arc::clone(&applied),
         };
         state.producers.insert(
@@ -761,6 +771,7 @@ impl Registry {
             Producer {
                 id,
                 requested,
+                smooth,
                 applied,
             },
         );
@@ -790,7 +801,7 @@ impl Registry {
     /// Asks the running list `key`, if any, to open its timeline again: its snapshot is read
     /// anew, with the poll ends checked since. Does not wait for the new `Reset`.
     pub(super) fn restart(&self, key: &ListKey) {
-        request_resubscribe(&lock(&self.state), key);
+        request_resubscribe(&lock(&self.state), key, false);
     }
 
     /// The verdicts on the poll ends of the registry. Clones share the same verdicts.
