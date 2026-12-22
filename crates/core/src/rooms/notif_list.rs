@@ -4,6 +4,7 @@
 //! The Mentions tab also merges the highlights the client counts in the encrypted rooms. The
 //! server cannot read the content of an encrypted event, so a pill there never reaches its list.
 
+use crate::event_cache_ext::RoomEventCacheExt as _;
 use std::cmp::Reverse;
 use std::collections::HashSet;
 
@@ -515,7 +516,6 @@ mod tests {
             .logged_in_with_token("1234".to_owned(), user, device)
             .build()
             .await;
-        client.event_cache().subscribe().unwrap();
         let state = vec![
             json!({
                 "type": "m.room.create", "event_id": "$create:b.c", "sender": BOB,

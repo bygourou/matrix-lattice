@@ -1,6 +1,7 @@
 //! Applying matched taps, and backfilling a room's history for a subscription from the caches and the index.
 
 use super::*;
+use crate::event_cache_ext::RoomEventCacheExt as _;
 
 /// Applies a batch of taps, in the order given, on a connection. Returns whether a match was
 /// written or removed. Nothing is written while the feature is off. The batch is applied in one
@@ -354,7 +355,7 @@ pub(super) async fn index_taps(room: &Room, words: &[String], owner: &str) -> Ve
             tracing::debug!("search index query failed, the word is skipped");
             continue;
         };
-        for (_score, event_id) in hits {
+        for (_ts, event_id) in hits.events {
             let Ok(Some(cached)) = cache.find_event(&event_id).await else {
                 continue;
             };

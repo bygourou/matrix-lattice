@@ -12,9 +12,9 @@ use matrix_sdk::config::RequestConfig;
 use matrix_sdk::ruma::api::FeatureFlag;
 use matrix_sdk::ruma::api::client::delayed_events::{
     DelayParameters,
-    delayed_message_event::unstable as create,
-    get_delayed_event::unstable as get,
-    update_delayed_event::{UpdateAction, unstable_v2 as act},
+    delayed_message_event::msc4140 as create,
+    get_delayed_event::msc4140 as get,
+    update_delayed_event::{UpdateAction, msc4140_v2 as act},
 };
 use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
 use matrix_sdk::ruma::{OwnedRoomId, OwnedTransactionId};

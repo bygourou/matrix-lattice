@@ -1,6 +1,7 @@
 //! Latest visible version of a message for search hits: follows edits and rejects redacted
 //! messages, so a hit always agrees with what the timeline shows.
 
+use crate::event_cache_ext::RoomEventCacheExt as _;
 use matrix_sdk::deserialized_responses::TimelineEvent;
 use matrix_sdk::ruma::OwnedEventId;
 use matrix_sdk::ruma::events::relation::RelationType;

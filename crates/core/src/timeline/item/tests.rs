@@ -1029,7 +1029,8 @@ async fn local_echo_is_sending_then_sent() {
     Box::pin(
         server
             .mock_room_send()
-            .ok_with_delay(event_id!("$sent:localhost"), Duration::from_millis(300))
+            .with_delay(Duration::from_millis(300))
+            .ok(event_id!("$sent:localhost"))
             .expect(1)
             .mount(),
     )

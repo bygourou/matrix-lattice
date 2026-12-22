@@ -3,6 +3,7 @@
 //! The registry is shared: the producer task of a list holds a clone, so every clone
 //! reads and writes the same state.
 
+use crate::event_cache_ext::RoomEventCacheExt as _;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1001,7 +1002,7 @@ impl Registry {
                 }
             };
             let focus = TimelineFocus::Thread {
-                root_event_id: root.clone(),
+                thread_id: root.clone(),
             };
             let built = build_focused(
                 &sdk_room,

@@ -17,6 +17,7 @@ pub mod test_util;
 
 pub mod calls;
 pub mod crypto;
+mod event_cache_ext;
 pub mod extras;
 pub mod media;
 pub mod rooms;

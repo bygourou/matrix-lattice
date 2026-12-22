@@ -357,7 +357,7 @@ mod tests {
         let room_id = OwnedRoomId::try_from(ROOM).unwrap();
         h.server
             .mock_room_leave()
-            .ok(&room_id)
+            .ok(&*room_id)
             .mock_once()
             .mount()
             .await;
@@ -387,7 +387,7 @@ mod tests {
         let room_id = OwnedRoomId::try_from(ROOM).unwrap();
         h.server
             .mock_room_leave()
-            .ok(&room_id)
+            .ok(&*room_id)
             .mock_once()
             .mount()
             .await;

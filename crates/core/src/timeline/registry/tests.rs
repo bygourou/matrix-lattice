@@ -1185,7 +1185,8 @@ async fn send_while_focused_returns_to_live_and_emits_event() {
     server.mock_room_state_encryption().plain().mount().await;
     server
         .mock_room_send()
-        .ok_with_delay(event_id!("$sent:localhost"), Duration::from_millis(0))
+        .with_delay(Duration::from_millis(0))
+        .ok(event_id!("$sent:localhost"))
         .mount()
         .await;
     let (_dir, ctx, mut rx) = context(&client);
@@ -1383,7 +1384,7 @@ async fn thread_built_during_logout_is_not_stored() {
     let sdk_room = sdk_room(&client, &room).expect("room is known");
     let utd = reg.utd_hook(&ctx, &client);
     let focus = TimelineFocus::Thread {
-        root_event_id: root.clone(),
+        thread_id: root.clone(),
     };
     let timeline = build_focused(&sdk_room, focus, utd, false, None)
         .await
@@ -2955,10 +2956,10 @@ async fn second_preload_abandons_the_first_in_flight_one() {
     // Every first page is slow, so a preload stays in flight while the next is asked.
     server
         .mock_room_messages()
+        .with_delay(Duration::from_millis(300))
         .ok(
             matrix_sdk::test_utils::mocks::RoomMessagesResponseTemplate::default()
-                .events(vec![raw_event("$msg:localhost", "hi")])
-                .with_delay(Duration::from_millis(300)),
+                .events(vec![raw_event("$msg:localhost", "hi")]),
         )
         .mount()
         .await;

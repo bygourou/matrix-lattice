@@ -1,5 +1,6 @@
 //! Query of the local index (4.11b).
 
+use crate::event_cache_ext::RoomEventCacheExt as _;
 use std::collections::HashSet;
 
 use futures_util::{Stream, StreamExt};
@@ -48,10 +49,10 @@ pub(super) async fn search(
                 .search(&index_query, limit, Some(offset))
                 .await
                 .map_err(|err| map_index_error(&err))?;
-            let next_offset = next_offset(offset, raw.len(), limit);
-            let mut hits = Vec::with_capacity(raw.len());
-            for (score, event_id) in raw {
-                if let Some(hit) = load_hit(&room, score, &event_id, query, context).await {
+            let next_offset = next_offset(offset, raw.events.len(), limit);
+            let mut hits = Vec::with_capacity(raw.events.len());
+            for (_ts, event_id) in raw.events {
+                if let Some(hit) = load_hit(&room, &event_id, query, context).await {
                     hits.push(hit);
                 }
             }
@@ -73,12 +74,12 @@ pub(super) async fn search(
                 .map_err(|err| map_index_error(&err))?;
             let next_offset = next_offset(offset, raw.len(), limit);
             let mut hits = Vec::with_capacity(raw.len());
-            for (room_id, score, event_id) in raw {
+            for (room_id, _ts, event_id) in raw {
                 // A room that left since the index was read: its hit is dropped.
                 let Some(room) = client.get_room(&room_id) else {
                     continue;
                 };
-                if let Some(hit) = load_hit(&room, score, &event_id, query, context).await {
+                if let Some(hit) = load_hit(&room, &event_id, query, context).await {
                     hits.push(hit);
                 }
             }
@@ -266,7 +267,7 @@ async fn index_has_ids(room: &Room, ids: &[OwnedEventId]) -> Option<HashSet<Owne
             .collect::<Vec<_>>()
             .join(" OR ");
         let found = room.search(&query, chunk.len(), None).await.ok()?;
-        present.extend(found.into_iter().map(|(_, id)| id));
+        present.extend(found.events.into_iter().map(|(_, id)| id));
     }
     Some(present)
 }
@@ -293,7 +294,6 @@ fn restored_event(original_id: &OwnedEventId, text: &Text) -> Option<TimelineEve
 /// longer matches the query.
 async fn load_hit(
     room: &Room,
-    score: f32,
     event_id: &OwnedEventId,
     query: &str,
     context: u8,
@@ -336,7 +336,8 @@ async fn load_hit(
         sender_name: None,
         ts_ms: text.ts_ms,
         body: text.body,
-        score: Some(score),
+        // Since matrix-sdk 0.20 the index gives timestamps, not relevance scores.
+        score: None,
         source: HitSource::Local,
         before,
         after,
@@ -899,7 +900,6 @@ mod tests {
     #[tokio::test]
     async fn live_edit_replaces_the_original_text_and_id() {
         let (server, client) = mock_client().await;
-        client.event_cache().subscribe().unwrap();
         let dir = tempfile::tempdir().unwrap();
         sync_timeline(&server, &client, vec![text_event(1, "rescfind old")]).await;
         let edited_ts = 1_700_100_000_000u64;
@@ -928,7 +928,6 @@ mod tests {
     #[tokio::test]
     async fn edit_seen_before_original_is_indexed_once_with_latest_text() {
         let (server, client) = mock_client().await;
-        client.event_cache().subscribe().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let edited_ts = 1_700_100_000_000u64;
         sync_timeline(
@@ -955,7 +954,6 @@ mod tests {
     #[tokio::test]
     async fn redaction_removes_an_edited_message() {
         let (server, client) = mock_client().await;
-        client.event_cache().subscribe().unwrap();
         let dir = tempfile::tempdir().unwrap();
         sync_timeline(&server, &client, vec![text_event(1, "rescfind old")]).await;
         sync_timeline_batch(
@@ -989,7 +987,6 @@ mod tests {
     #[tokio::test]
     async fn edited_message_old_word_dropped_from_server_hits() {
         let (server, client) = mock_client().await;
-        client.event_cache().subscribe().unwrap();
         let dir = tempfile::tempdir().unwrap();
         sync_timeline(
             &server,
@@ -1060,7 +1057,6 @@ mod tests {
     #[tokio::test]
     async fn redacted_original_drops_edited_message_for_both_words() {
         let (server, client) = mock_client().await;
-        client.event_cache().subscribe().unwrap();
         let dir = tempfile::tempdir().unwrap();
         sync_timeline(
             &server,
@@ -1134,7 +1130,6 @@ mod tests {
     #[tokio::test]
     async fn redacted_edit_falls_back_to_the_previous_text() {
         let (server, client) = mock_client().await;
-        client.event_cache().subscribe().unwrap();
         let dir = tempfile::tempdir().unwrap();
         sync_timeline(
             &server,
@@ -1208,7 +1203,6 @@ mod tests {
     #[tokio::test]
     async fn backfill_after_an_edit_keeps_one_hit_with_the_latest_text() {
         let (server, client) = mock_client().await;
-        client.event_cache().subscribe().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let body = json!({
             "next_batch": "s1",
@@ -1261,7 +1255,6 @@ mod tests {
     #[tokio::test]
     async fn crawl_after_a_live_edit_keeps_one_hit() {
         let (server, client) = mock_client().await;
-        client.event_cache().subscribe().unwrap();
         let dir = tempfile::tempdir().unwrap();
         sync_timeline(&server, &client, vec![text_event(1, "rescfind old")]).await;
         sync_timeline_batch(
@@ -1299,7 +1292,6 @@ mod tests {
     #[tokio::test]
     async fn index_holds_every_message_of_one_sync() {
         let (server, client) = mock_client().await;
-        client.event_cache().subscribe().unwrap();
         let events = (1..=4)
             .map(|n| text_event(n, &format!("rescfind {n}")))
             .collect();
@@ -1310,13 +1302,12 @@ mod tests {
 
         let hits = room.search("rescfind", 20, None).await.unwrap();
 
-        assert_eq!(hits.len(), 4, "{hits:?}");
+        assert_eq!(hits.events.len(), 4, "{hits:?}");
     }
 
     #[tokio::test]
     async fn index_holds_every_message_after_back_pagination() {
         let (server, client) = mock_client().await;
-        client.event_cache().subscribe().unwrap();
         let body = json!({
             "next_batch": "s1",
             "rooms": { "join": { ROOM: {
@@ -1353,7 +1344,7 @@ mod tests {
 
         let hits = room.search("rescfind", 20, None).await.unwrap();
 
-        assert_eq!(hits.len(), 4, "{hits:?}");
+        assert_eq!(hits.events.len(), 4, "{hits:?}");
     }
 
     /// Events the room cache already holds when the index does not (a lost update, an index
@@ -1368,7 +1359,6 @@ mod tests {
             .on_builder(|b| b.sqlite_store(&store, None))
             .build()
             .await;
-        first.event_cache().subscribe().unwrap();
         let events = (1..=4)
             .map(|n| text_event(n, &format!("rescfind {n}")))
             .collect();
@@ -1394,7 +1384,6 @@ mod tests {
             .on_builder(|b| b.sqlite_store(&store, None))
             .build()
             .await;
-        client.event_cache().subscribe().unwrap();
         let room_id = matrix_sdk::ruma::RoomId::parse(ROOM).unwrap();
         let room = client
             .get_room(&room_id)
@@ -1406,12 +1395,18 @@ mod tests {
             })))
             .mount(server.server())
             .await;
-        assert!(room.search("rescfind", 20, None).await.unwrap().is_empty());
+        assert!(
+            room.search("rescfind", 20, None)
+                .await
+                .unwrap()
+                .events
+                .is_empty()
+        );
 
         super::super::crawler::crawl_room_for_test(&client, &room).await;
 
         let hits = room.search("rescfind", 20, None).await.unwrap();
-        assert_eq!(hits.len(), 4, "{hits:?}");
+        assert_eq!(hits.events.len(), 4, "{hits:?}");
     }
 
     const ROOM: &str = "!room:localhost";

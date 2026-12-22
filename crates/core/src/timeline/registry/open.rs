@@ -254,7 +254,7 @@ pub(in crate::timeline) async fn open_thread(
     }
     let sdk_room = sdk_room(&client, room)?;
     let focus = TimelineFocus::Thread {
-        root_event_id: root.clone(),
+        thread_id: root.clone(),
     };
     let show_hidden = hidden_events_shown(ctx).await;
     let timeline = build_focused(

@@ -69,7 +69,7 @@ pub(super) async fn start(request: RequestId, pending: &Pending, nudge: &Nudge, 
                 Reset {
                     handle,
                     step: Step::Password {
-                        session: info.session,
+                        session: Some(info.session().to_owned()),
                     },
                 },
             );
@@ -153,8 +153,17 @@ fn spawn_poll(
     ctx: CoreCtx,
 ) -> AbortHandle {
     tokio::spawn(async move {
+        // matrix-sdk 0.20 wants the OAuth session back (it used to poll with no auth at all).
+        let auth = match handle.auth_type() {
+            CrossSigningResetAuthType::OAuth(info) => info.as_auth_data(),
+            CrossSigningResetAuthType::Uiaa(info) => AuthData::FallbackAcknowledgement(
+                matrix_sdk::ruma::api::client::uiaa::FallbackAcknowledgement::new(
+                    info.session().to_owned(),
+                ),
+            ),
+        };
         let outcome = tokio::select! {
-            outcome = handle.reset(None) => outcome,
+            outcome = handle.reset(auth) => outcome,
             () = client_changed(changes) => {
                 pending.remove(request);
                 return;
@@ -204,7 +213,7 @@ pub(super) async fn password(
     };
     let mut auth = Password::new(user_id.to_owned().into(), password.expose().to_owned());
     auth.session = session;
-    match handle.reset(Some(AuthData::Password(auth))).await {
+    match handle.reset(AuthData::Password(auth)).await {
         Ok(()) => {
             if pending.remove(request) {
                 after_trust_change(&client, nudge).await;

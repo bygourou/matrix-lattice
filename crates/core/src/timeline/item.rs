@@ -1,6 +1,7 @@
 //! SDK timeline item → `api::timeline::TimelineItem` (W3.1, messages and media; reactions,
 //! receipts and send state included). State events come from `state.rs` (W3.9).
 
+use crate::event_cache_ext::RoomEventCacheExt as _;
 use matrix_sdk::Room;
 use matrix_sdk::ruma::events::room::ImageInfo as SdkImageInfo;
 use matrix_sdk::ruma::events::room::MediaSource;
@@ -80,9 +81,7 @@ fn event_to_vm(
     ends: &PollEnds,
 ) -> EventItem {
     let content = event.content();
-    let reactions = content
-        .reactions()
-        .map_or_else(Vec::new, |r| reactions_to_vm(r, own_user));
+    let reactions = reactions_to_vm(event.reactions(), own_user);
     let encrypted = event.encryption_info().is_some();
     // A poll whose end is not checked yet keeps the SDK's view.
     let end_valid = event
@@ -449,6 +448,7 @@ fn megolm_utd(cause: &UtdCause) -> (String, UtdReason) {
 fn utd_cause_text(cause: UtdCause) -> &'static str {
     match cause {
         UtdCause::Unknown => "The message could not be decrypted",
+        UtdCause::Malformed => "The encrypted message is malformed",
         UtdCause::SentBeforeWeJoined => "Sent before you joined the room",
         UtdCause::VerificationViolation => "The sender's verified identity has changed",
         UtdCause::UnsignedDevice => "Sent from a device its owner has not verified",

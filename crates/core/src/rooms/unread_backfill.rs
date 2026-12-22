@@ -25,6 +25,7 @@
 //! takes the larger of the client and server counts, so those rooms already
 //! show the server's (correct, in classic `/sync`) number.
 
+use crate::event_cache_ext::RoomEventCacheExt as _;
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;

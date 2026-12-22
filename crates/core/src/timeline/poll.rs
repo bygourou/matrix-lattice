@@ -104,7 +104,7 @@ struct PollTarget {
 /// that does not is not shown as closing it.
 pub(super) fn to_vm(poll: &PollState, own_user: Option<&SdkUserId>, end_valid: bool) -> Poll {
     let results = poll.results();
-    let voters: HashSet<&String> = results.votes.values().flatten().collect();
+    let voters: HashSet<&_> = results.votes.values().flatten().collect();
     let total_votes = count(voters.len());
     let answers: Vec<PollAnswer> = results
         .answers
