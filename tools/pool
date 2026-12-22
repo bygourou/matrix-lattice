@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Worktree pool: warm worktrees (kept target/) for leads, instead of `git worktree add` which
+# starts cold and leaves a target/ behind. Pool worktrees live next to the repo checkout as
+# ../lattice-pool-1..N (N = LATTICE_POOL_SIZE, default 4).
+# Usage: tools/pool take <branch> [base]   take an idle pool worktree (created if missing), mark
+#                                          it busy, clean checkout -B <branch> <base> (base
+#                                          default ws/qa2-int); prints its path. Refuses a dirty tree.
+#        tools/pool release <path>         free a pool worktree; refuses if the branch has
+#                                          uncommitted changes; deletes incremental dirs older
+#                                          than 3 days (target stays warm)
+#        tools/pool list                   path, branch, busy/idle, target size
+#        tools/pool adopt <worktree-path>  move an existing worktree into the pool (git worktree move)
+# The busy marker is `.pool-busy`, listed in the repo's .git/info/exclude.
+set -uo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+parent="$(dirname "$root")"
+size=${LATTICE_POOL_SIZE:-4}
+case "$size" in ''|*[!0-9]*|0) echo "tools/pool: LATTICE_POOL_SIZE must be a positive number" >&2; exit 2 ;; esac
+common="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)"
+lock="$common/pool.lock"
+die() { echo "tools/pool: $*" >&2; exit 1; }
+usage() {
+  echo "usage: tools/pool take <branch> [base] | release <path> | list | adopt <worktree-path>" >&2
+  exit 2
+}
+ensure_exclude() {
+  local ex="$common/info/exclude"
+  mkdir -p "$common/info"
+  grep -qxF '.pool-busy' "$ex" 2>/dev/null || printf '%s\n' '.pool-busy' >> "$ex"
+}
+dirty() { [ -n "$(git -C "$1" status --porcelain 2>/dev/null)" ]; }
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+case "$cmd" in
+  take)
+    branch=${1:-}; base=${2:-ws/qa2-int}
+    [ -n "$branch" ] || usage
+    git -C "$root" check-ref-format --branch "$branch" >/dev/null 2>&1 || die "invalid branch name: $branch"
+    git -C "$root" rev-parse --verify -q "${base}^{commit}" >/dev/null || die "unknown base: $base"
+    exec 9>"$lock"; flock 9
+    bad=()
+    for ((i = 1; i <= size; i++)); do
+      p="$parent/lattice-pool-$i"
+      if [ ! -d "$p" ]; then
+        ensure_exclude
+        git -C "$root" worktree add -q --detach "$p" "$base" || die "git worktree add failed: $p"
+        : > "$p/.pool-busy"
+        if ! git -C "$p" checkout -q -B "$branch" "$base"; then
+          rm -f "$p/.pool-busy"
+          git -C "$root" worktree remove --force "$p" >/dev/null 2>&1
+          die "checkout -B $branch $base failed in $p (branch checked out elsewhere?)"
+        fi
+        echo "$p"; exit 0
+      fi
+      [ -e "$p/.pool-busy" ] && continue
+      if ! git -C "$p" rev-parse --is-inside-work-tree >/dev/null 2>&1 || dirty "$p"; then
+        bad+=("$p"); continue
+      fi
+      ensure_exclude
+      : > "$p/.pool-busy"
+      if ! git -C "$p" checkout -q -B "$branch" "$base"; then
+        rm -f "$p/.pool-busy"
+        die "checkout -B $branch $base failed in $p (branch checked out elsewhere?)"
+      fi
+      echo "$p"; exit 0
+    done
+    [ ${#bad[@]} -eq 0 ] || echo "tools/pool: dirty (not usable): ${bad[*]}" >&2
+    die "no idle worktree in $parent/lattice-pool-1..$size (release one or raise LATTICE_POOL_SIZE)" ;;
+  release)
+    [ $# -ge 1 ] || usage
+    [ -d "$1" ] || die "no such worktree: $1"
+    p="$(cd "$1" && pwd)"
+    git -C "$p" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "not a git worktree: $p"
+    if dirty "$p"; then
+      echo "tools/pool: refusing to release $p: uncommitted changes" >&2
+      git -C "$p" status --short | head -10 >&2
+      exit 1
+    fi
+    exec 9>"$lock"; flock 9
+    rm -f "$p/.pool-busy"
+    find "$p/target/debug/incremental" -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} + 2>/dev/null
+    echo "released $p" ;;
+  list)
+    for ((i = 1; i <= size; i++)); do
+      p="$parent/lattice-pool-$i"
+      if [ ! -d "$p" ]; then printf '%-34s %s\n' "$p" "missing"; continue; fi
+      br=$(git -C "$p" branch --show-current 2>/dev/null) || br=""
+      [ -n "$br" ] || br="(detached)"
+      if [ -e "$p/.pool-busy" ]; then st=busy; else st=idle; fi
+      sz=$(du -sh "$p/target" 2>/dev/null | cut -f1)
+      [ -n "$sz" ] || sz="-"
+      printf '%-34s %-28s %-5s %s\n' "$p" "$br" "$st" "$sz"
+    done ;;
+  adopt)
+    [ $# -ge 1 ] || usage
+    [ -d "$1" ] || die "no such worktree: $1"
+    src="$(cd "$1" && pwd)"
+    git -C "$src" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "not a git worktree: $src"
+    git -C "$root" worktree list --porcelain | grep -qxF "worktree $src" || die "not a registered worktree: $src"
+    exec 9>"$lock"; flock 9
+    dest=""
+    for ((i = 1; i <= size; i++)); do
+      cand="$parent/lattice-pool-$i"
+      [ "$src" = "$cand" ] && { echo "tools/pool: already a pool worktree: $src"; exit 0; }
+      if [ ! -e "$cand" ]; then dest="$cand"; break; fi
+    done
+    [ -n "$dest" ] || die "all $size pool slots exist (see tools/pool list)"
+    ensure_exclude
+    git -C "$root" worktree move "$src" "$dest" || die "git worktree move failed: $src -> $dest"
+    rm -f "$dest/.pool-busy"
+    echo "$dest" ;;
+  *) usage ;;
+esac

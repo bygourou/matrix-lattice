@@ -1,40 +1,54 @@
 #!/usr/bin/env bash
-# Compact check for agents: fmt (formats the crate and lists what changed), clippy, tests.
+# Compact check for agents: fmt (formats the crate and lists what changed) + tests, or more.
 # One line when green, with the seconds each step took.
-# Usage: tools/check -p <crate> [test-filter] [--ship | --features <f,..>] [--target <triple>]
-#   --ship: the features that ship by default for the crate, so the code the default build
-#           skips gets checked too: core calls,search-index; ui video; platform tray,audio,
-#           camera,screen-capture; app its own defaults (no flag). Other crates: defaults.
+# Usage: tools/check -p <crate> [test-filter] [--types | --full | --ship | --features <f,..>] [--target <triple>]
+#   (default)  inner loop: fmt, then ONE compile+run of the crate's unit tests only (no clippy,
+#              no doctests, no integration tests/examples): --lib, or --bins for bin-only crates.
+#   --types    type errors only and fastest: cargo check --tests, no fmt, no tests run.
+#   --full     hand-off: fmt, clippy --all-targets -D warnings, full cargo test (doctests and
+#              integration tests too). Heavy slot. Not together with --ship.
+#   --ship     the features that ship by default for the crate, like --full (fmt, clippy, full
+#              test): core calls,search-index; ui video; platform tray,audio,camera,screen-capture;
+#              app its own defaults (no flag). Other crates: defaults. Heavy slot.
 #   --features: any features instead (e.g. audio, video). Not together with --ship.
 #   --target: clippy only (tests not run).
 # Full output: target/check/<crate>.log (grep it, don't cat it). Formatting: cargo fmt -p <crate>
 # rewrites the crate's files and the result names them ("formatted: a.rs b.rs").
-# The whole check runs under one build slot (tools/cargo --exec), so clippy and test
-# don't queue twice; LATTICE_SLOT_HELD=1 means a slot is already held (no re-exec).
+# The whole check runs under one build slot (tools/cargo --exec), so its steps don't queue twice;
+# LATTICE_SLOT_HELD=1 means a slot is already held (no re-exec). --ship and --full are heavy
+# (LATTICE_HEAVY=1): tools/cargo lets only one heavy build run at a time.
 # Plain runs compile workspace crates incrementally (tools/cargo); --ship, --features and
 # --target runs don't (LATTICE_INCREMENTAL=0 turns it off everywhere).
 set -uo pipefail
 self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 orig=("$@")
 cd "$(dirname "$0")/.."
-crate=""; filter=""; target=""; features=""; ship=0; custom=0
+crate=""; filter=""; target=""; features=""; ship=0; custom=0; full=0; types=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -p) crate="$2"; shift 2 ;;
     --target) target="$2"; shift 2 ;;
     --features) features="$2"; custom=1; shift 2 ;;
     --ship) ship=1; shift ;;
+    --full) full=1; shift ;;
+    --types) types=1; shift ;;
     *) filter="$1"; shift ;;
   esac
 done
-[ -n "$crate" ] || { echo "usage: tools/check -p <crate> [filter] [--ship | --features <f,..>] [--target <triple>]"; exit 2; }
+usage="usage: tools/check -p <crate> [filter] [--types | --full | --ship | --features <f,..>] [--target <triple>]"
+[ -n "$crate" ] || { echo "$usage"; exit 2; }
 if [ "$ship" = 1 ]; then
   [ -z "$features" ] || { echo "tools/check: --ship and --features are exclusive"; exit 2; }
+  [ "$full" = 0 ] || { echo "tools/check: --ship and --full are exclusive"; exit 2; }
   case "$crate" in
     core) features=calls,search-index ;;
     ui) features=video ;;
     platform) features=tray,audio,camera,screen-capture ;;
   esac
+fi
+if [ "$types" = 1 ]; then
+  [ "$full" = 0 ] && [ "$ship" = 0 ] && [ -z "$target" ] || {
+    echo "tools/check: --types is exclusive with --full, --ship and --target"; exit 2; }
 fi
 # app's default features include calls (clang + libwebrtc, the slowest build): a plain app check
 # builds without them; --ship builds the release set (the defaults).
@@ -42,24 +56,31 @@ nodefault=0
 if [ "$crate" = app ] && [ -z "$features" ]; then
   [ "$ship" = 1 ] || { nodefault=1; features=tray,audio; }
 fi
-if [ "${LATTICE_SLOT_HELD:-}" != 1 ]; then exec tools/cargo --exec "$self" "${orig[@]}"; fi
+if [ "${LATTICE_SLOT_HELD:-}" != 1 ]; then
+  # --ship and --full are heavy for the slot policy (tools/cargo: at most one heavy build at a time).
+  if [ "$ship" = 1 ] || [ "$full" = 1 ]; then export LATTICE_HEAVY=1; fi
+  exec tools/cargo --exec "$self" "${orig[@]}"
+fi
 # Incremental (tools/cargo) only for the plain feature set, the inner loop: every other feature set
 # would add its own ~4 GB of incremental data. Dirs unused for 3 days (old feature/lock hashes) go.
-[ "$ship" = 1 ] || [ -n "$target" ] || [ "$custom" = 1 ] && export CARGO_INCREMENTAL=0
+if [ "$ship" = 1 ] || [ -n "$target" ] || [ "$custom" = 1 ]; then export CARGO_INCREMENTAL=0; fi
 find target/debug/incremental -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} + 2>/dev/null
 mkdir -p target/check; log="target/check/$crate${target:+-$target}${features:+-${features//,/-}}.log"; : > "$log"
 
-# fmt runs once: snapshot the crate's .rs hashes, rewrite, and name the files whose hash changed.
-src_snapshot() { find "crates/$crate" -name '*.rs' -exec sha1sum {} + | sort -k2; }
-t0=$SECONDS
-before=$(src_snapshot)
-if ! cargo fmt -p "$crate" >>"$log" 2>&1; then
-  echo "FAIL fmt ($crate):"; grep -E '^error' "$log" | head -10
-  exit 1
+t_fmt=0; t_clippy=0; t_test=0
+if [ "$types" = 0 ]; then
+  # fmt runs once: snapshot the crate's .rs hashes, rewrite, and name the files whose hash changed.
+  src_snapshot() { find "crates/$crate" -name '*.rs' -exec sha1sum {} + | sort -k2; }
+  t0=$SECONDS
+  before=$(src_snapshot)
+  if ! cargo fmt -p "$crate" >>"$log" 2>&1; then
+    echo "FAIL fmt ($crate):"; grep -E '^error' "$log" | head -10
+    exit 1
+  fi
+  changed=$(diff <(echo "$before") <(src_snapshot) | sed -n 's/^> [0-9a-f]\+ \+//p')
+  t_fmt=$((SECONDS - t0))
+  [ -n "$changed" ] && echo "formatted: $(echo "$changed" | tr '\n' ' ' | sed 's/ $//')"
 fi
-changed=$(diff <(echo "$before") <(src_snapshot) | sed -n 's/^> [0-9a-f]\+ \+//p')
-t_fmt=$((SECONDS - t0))
-[ -n "$changed" ] && echo "formatted: $(echo "$changed" | tr '\n' ' ' | sed 's/ $//')"
 
 if { [ "$crate" = ui ] || [ "$crate" = gallery ]; } && grep -rnE 'Color::from_rgb|Color::from_rgba|Color::from_rgb8|Color::new\(|#[0-9a-fA-F]{6}\b' crates/ui/src crates/gallery/src --include=*.rs \
      | grep -v '^crates/ui/src/theme/' | head -5 | grep . ; then
@@ -69,20 +90,41 @@ fi
 tflag=(); [ -n "$target" ] && tflag=(--target "$target")
 fflag=(); [ "$nodefault" = 1 ] && fflag=(--no-default-features)
 [ -n "$features" ] && fflag+=(--features "$features")
-t0=$SECONDS
-if ! tools/cargo clippy --locked -p "$crate" --all-targets "${tflag[@]}" "${fflag[@]}" --message-format=short -q -- -D warnings >>"$log" 2>&1; then
-  echo "FAIL clippy ($crate):"
-  grep -E '^(error|warning)|^[^ ]+\.rs:[0-9]+|^tools/cargo:' "$log" | grep -v '^error: could not compile' | head -30
-  exit 1
+
+if [ "$types" = 1 ]; then
+  t0=$SECONDS
+  if ! tools/cargo check --locked -p "$crate" --tests "${fflag[@]}" --message-format=short -q >>"$log" 2>&1; then
+    echo "FAIL check ($crate):"
+    grep -E '^(error|warning)|^[^ ]+\.rs:[0-9]+|^tools/cargo:' "$log" | grep -v '^error: could not compile' | head -30
+    exit 1
+  fi
+  t_check=$((SECONDS - t0))
+  echo "time: check ${t_check}s" >>"$log"
+  echo "OK check ${t_check}s ($crate${features:+ +$features}; types only)"; exit 0
 fi
-t_clippy=$((SECONDS - t0))
+
+if [ "$full" = 1 ] || [ -n "$target" ]; then
+  t0=$SECONDS
+  if ! tools/cargo clippy --locked -p "$crate" --all-targets "${tflag[@]}" "${fflag[@]}" --message-format=short -q -- -D warnings >>"$log" 2>&1; then
+    echo "FAIL clippy ($crate):"
+    grep -E '^(error|warning)|^[^ ]+\.rs:[0-9]+|^tools/cargo:' "$log" | grep -v '^error: could not compile' | head -30
+    exit 1
+  fi
+  t_clippy=$((SECONDS - t0))
+fi
 if [ -n "$target" ]; then
   echo "time: fmt ${t_fmt}s clippy ${t_clippy}s" >>"$log"
   echo "OK fmt ${t_fmt}s clippy ${t_clippy}s ($crate, $target; tests not run)"; exit 0
 fi
 
+# --full/--ship: every test target (doctests and integration tests too). Inner loop: only the
+# crate's unit tests -- the lib target, or the bin target(s) for bin-only crates (app, gallery).
+kflag=()
+if [ "$full" = 0 ] && [ "$ship" = 0 ]; then
+  if [ -f "crates/$crate/src/lib.rs" ]; then kflag=(--lib); else kflag=(--bins); fi
+fi
 t0=$SECONDS
-if ! tools/cargo test --locked -p "$crate" "${fflag[@]}" -q ${filter:+"$filter"} >>"$log" 2>&1; then
+if ! tools/cargo test --locked -p "$crate" "${kflag[@]}" "${fflag[@]}" -q ${filter:+"$filter"} >>"$log" 2>&1; then
   echo "FAIL test ($crate):"
   grep -E "^test .* FAILED$|panicked at|^error(\[|:)" "$log" | head -15
   awk '/^---- .* stdout ----$/{n=12} n-->0' "$log" | head -40
@@ -93,5 +135,10 @@ passed=$(grep -oE '[0-9]+ passed' "$log" | awk '{s+=$1} END{print s+0}')
 if [ -n "$filter" ] && [ "$passed" -eq 0 ]; then
   echo "FAIL test ($crate): no test matched '$filter'"; exit 1
 fi
-echo "time: fmt ${t_fmt}s clippy ${t_clippy}s test ${t_test}s" >>"$log"
-echo "OK fmt ${t_fmt}s clippy ${t_clippy}s test ${t_test}s ($crate${features:+ +$features}${filter:+, filter $filter}: $passed passed)"
+if [ "$full" = 1 ] || [ "$ship" = 1 ]; then
+  echo "time: fmt ${t_fmt}s clippy ${t_clippy}s test ${t_test}s" >>"$log"
+  echo "OK fmt ${t_fmt}s clippy ${t_clippy}s test ${t_test}s ($crate${features:+ +$features}${filter:+, filter $filter}: $passed passed)"
+else
+  echo "time: fmt ${t_fmt}s test ${t_test}s" >>"$log"
+  echo "OK fmt ${t_fmt}s test ${t_test}s ($crate${features:+ +$features}${filter:+, filter $filter}: $passed passed)"
+fi

@@ -85,7 +85,7 @@ alive() {
 
 case "${1:-}" in
   build)
-    tools/cargo build -p app --features drive 2>&1 | tail -5
+    LATTICE_HEAVY=1 tools/cargo build -p app --features drive 2>&1 | tail -5
     exit "${PIPESTATUS[0]}" ;;
   ls)
     for d in "$base"/*/; do

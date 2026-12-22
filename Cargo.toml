@@ -160,3 +160,7 @@ codegen-units = 8
 codegen-units = 8
 [profile.release.package.platform]
 codegen-units = 8
+
+# Test binaries: no line tables either (smaller binaries, faster link); [profile.dev] stays.
+[profile.test]
+debug = 0

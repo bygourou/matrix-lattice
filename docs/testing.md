@@ -5,7 +5,7 @@ and a short excerpt when red; the full output is in a log file you grep, never c
 
 | Step | Command | Cost | Use for |
 |---|---|---|---|
-| 1 | `tools/check -p <crate> [filter]` | ~1 line | always: fmt (formats the crate and names the files it changed), clippy `-D warnings`, tests (fails if the filter matches no test; the filter is a substring of the full test path, e.g. `rooms::` or `ping_is_answered`). Log: `target/check/<crate>.log` |
+| 1 | `tools/check -p <crate> [filter]` | ~1 line | inner loop: fmt (formats the crate and names the files it changed) + ONE compile+run of the crate's unit tests only (no clippy, no doctests, no integration tests/examples; fails if the filter matches no test; the filter is a substring of the full test path, e.g. `rooms::` or `ping_is_answered`). `--types`: `cargo check --tests` only (fastest). `--full`: fmt, clippy `--all-targets -D warnings`, full `cargo test` incl. doctests (hand-off). Log: `target/check/<crate>.log` |
 | 2 | `tools/ui-dump <page> [--fixture <name>]` | ~20–80 lines | UI: text tree of the rendered gallery page (widgets, labels, values, focus) |
 | 3 | `tools/ui-dump <page> --script <file>` | same | UI interaction: scripted clicks/keys via `iced_test`, dump after each step |
 | 4 | `tools/shot <page> [--dark]` | ~1k tokens | only when the task is about looks; 800 px PNG, look once |
@@ -16,6 +16,11 @@ and a short excerpt when red; the full output is in a log file you grep, never c
 | 9 | `tools/prune-targets [--all] [--dry-run]` | ~5 lines | free disk: build output of idle merged worktrees (`tools/cargo` refuses to build under 20 GB free) |
 | 10 | `tools/pi-session start <model> <brief>` | 1 line | lead only: a top-level Pi Web session that can run its own subagents (`status`, `result`, `send`) |
 
+Inner loop: batch your edits, then one plain `tools/check -p <crate> [filter]` (or `--types` for
+type errors only) per batch. Hand-off: `tools/check -p <crate> --full` once at the end (fmt,
+clippy `--all-targets -D warnings`, full `cargo test`); use `--ship` instead when the change
+touches shipped features.
+
 `tools/check -p core --ship` and `tools/check -p ui --ship` also check the features that ship by default
 (core: calls, search-index; ui: video), which the plain run skips. Run both before merging changes under them.
 
@@ -23,13 +28,32 @@ Never run the app by hand. Bare cargo and `cargo build --workspace` are blocked 
 (AGENTS rule 6); W9 and CI do the full runs. Heavy commands share the machine-wide build slots
 (`tools/cargo`, 2 by default; waiters queue in arrival order, and `tools/check` holds one slot for
 all its steps): use a 600000 ms Bash timeout, and on `BUSY` (exit 75) just run the command again.
+Heavy commands (`--release` builds, `tools/check --ship`/`--full`, `tools/drive build`,
+`LATTICE_HEAVY=1`) also hold `heavy.lock`, so at most one heavy build runs at a time and a light
+check finds a free slot after at most one light job.
 
 Plain `tools/check` runs compile the workspace crates incrementally (dependencies stay sccache hits through
 `tools/sccache-wrap`): after a one-file edit, core clippy ~15–20 s instead of ~55 s and its test build ~35–40 s
 instead of ~120 s. It costs ~4 GB of `target/debug/incremental` per crate checked; `--ship`, `--features` and
 `--target` runs stay non-incremental, and dirs unused for 3 days are deleted. `LATTICE_INCREMENTAL=0` turns it off
 (a suspected incremental bug: also `rm -rf target/debug/incremental`). Never export `CARGO_INCREMENTAL=1` in a shell:
-a bare `sccache` refuses to build with it.
+a bare `sccache` refuses to build with it. `[profile.test] debug = 0` (no line tables in test binaries,
+faster link); `[profile.dev]` is unchanged.
+
+## Worktree pool (leads)
+
+`git worktree add` starts cold and leaves a `target/` behind. Leads take a warm worktree from the
+pool (`../lattice-pool-1..N`, N = `LATTICE_POOL_SIZE`, default 4) instead:
+
+- `tools/pool take <branch> [base]` — idle worktree (created if missing), marked busy, clean
+  checkout `-B <branch> <base>` (base default `ws/qa2-int`); prints the path. Refuses a dirty tree.
+- `tools/pool release <path>` — refuses if the branch has uncommitted changes, marks it idle,
+  deletes `target/debug/incremental` dirs older than 3 days (target stays warm).
+- `tools/pool list` — path, branch, busy/idle, target size.
+- `tools/pool adopt <worktree-path>` — moves an existing warm worktree into a free slot
+  (`git worktree move`), e.g. once its branch is merged.
+
+The busy marker is `.pool-busy`, listed in the repo's `.git/info/exclude`.
 
 ## What to test where
 
@@ -109,6 +133,3 @@ Host port 8018 is also `tools/faultproxy`'s default: don't run both at once.
 - `tools/drive stop --fresh` wipes shots and logs. Copy the evidence a report cites to a durable place (not `/tmp`)
   before stopping.
 
-The build-speed pilot (`cb1e4c9a`) landed only its incremental change (see the "Plain `tools/check` runs" paragraph).
-The pilot's other measurements (fast check mode, CPU and job A/B, dev-profile flags, merge-lane skip) are not
-recorded in the repo.
