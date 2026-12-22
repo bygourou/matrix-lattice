@@ -29,8 +29,8 @@ use core_api::session::ServerCapabilities;
 use core_api::{Command, Event, RoomId, SessionCmd, SessionEvt, UserId};
 use iced::{Color, Element, Length, Padding, Task};
 
-use crate::app;
-use crate::extensions::{ExtCtx, Extensions, SettingsScope, SettingsTarget};
+use crate::model::extensions::{ExtCtx, ExtMessage, Extensions, SettingsScope, SettingsTarget};
+use crate::screens::user_settings;
 use crate::screens::verification::Entry;
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
@@ -176,6 +176,8 @@ impl Section {
 /// Screen messages.
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// A message of an extension's settings view, for the app.
+    Ext(ExtMessage),
     /// Shows another tab.
     Select(Section),
     /// A message of the Account tab.
@@ -398,10 +400,15 @@ impl State {
 
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // The app takes these before the screen (see `app::lift`).
+        if let Message::Ext(_) = message {
+            return Task::none();
+        }
         let Some(session) = self.session.as_mut() else {
             return Task::none();
         };
         match message {
+            Message::Ext(_) => {}
             Message::Select(section) => {
                 // The list is read each time the tab is entered, so it is never stale.
                 if matches!(section, Section::Preferences | Section::Sidebar) {
@@ -512,17 +519,22 @@ impl State {
         &'a self,
         extensions: &'a Extensions,
         ctx: &ExtCtx<'a>,
-    ) -> Element<'a, app::Message> {
+    ) -> Element<'a, user_settings::Message> {
         let Some(session) = self.session.as_ref() else {
-            return column(Vec::<Element<'a, app::Message>>::new()).into();
+            return column(Vec::<Element<'a, user_settings::Message>>::new()).into();
         };
         let tokens = theme::active();
-        let extension_views = extensions.settings_tabs.views(
-            ctx,
-            &SettingsTarget {
-                scope: SettingsScope::User,
-            },
-        );
+        let extension_views: Vec<Element<'a, user_settings::Message>> = extensions
+            .settings_tabs
+            .views(
+                ctx,
+                &SettingsTarget {
+                    scope: SettingsScope::User,
+                },
+            )
+            .into_iter()
+            .map(|view| view.map(user_settings::Message::Ext))
+            .collect();
         let mut sections = vec![
             Section::Account,
             Section::Notifications,
@@ -549,19 +561,16 @@ impl State {
             .iter()
             .map(|(section, label)| Tab::new(*section, label.as_str(), section.icon()))
             .collect();
-        let sidebar: Element<'a, app::Message> = scroll::vertical(
-            tabs::vertical(&items, &session.section, Message::Select)
-                .map(app::Message::UserSettings),
-        )
-        .height(Length::Fill)
-        .into();
+        let sidebar: Element<'a, user_settings::Message> =
+            scroll::vertical(tabs::vertical(&items, &session.section, Message::Select))
+                .height(Length::Fill)
+                .into();
 
-        let body: Element<'a, app::Message> = match session.section {
+        let body: Element<'a, user_settings::Message> = match session.section {
             Section::Account => session
                 .account
                 .view(session.own_user.as_ref())
-                .map(Message::Account)
-                .map(app::Message::UserSettings),
+                .map(Message::Account),
             Section::Notifications => {
                 let desktop = toggle(
                     t!("w6-user-settings-notif-desktop-session"),
@@ -574,61 +583,27 @@ impl State {
                 ]
                 .spacing(theme::active().space.x2)
                 .into();
-                tab.map(app::Message::UserSettings)
+                tab
             }
             Section::Preferences => session
                 .preferences
                 .view_preferences()
-                .map(Message::Preferences)
-                .map(app::Message::UserSettings),
-            Section::Sidebar => session
-                .preferences
-                .view_sidebar()
-                .map(Message::Preferences)
-                .map(app::Message::UserSettings),
-            Section::Security => session
-                .security
-                .view()
-                .map(Message::Security)
-                .map(app::Message::UserSettings),
-            Section::Encryption => session
-                .encryption
-                .view()
-                .map(Message::Encryption)
-                .map(app::Message::UserSettings),
-            Section::Sessions => session
-                .sessions
-                .view()
-                .map(Message::Sessions)
-                .map(app::Message::UserSettings),
-            Section::Appearance => session
-                .appearance
-                .view()
-                .map(Message::Appearance)
-                .map(app::Message::UserSettings),
-            Section::Desktop => session
-                .desktop
-                .view()
-                .map(Message::Desktop)
-                .map(app::Message::UserSettings),
-            Section::Voice => session
-                .voice
-                .view()
-                .map(Message::Voice)
-                .map(app::Message::UserSettings),
-            Section::Keyboard => keyboard::view::<Message>().map(app::Message::UserSettings),
-            Section::Labs => session
-                .labs
-                .view()
-                .map(Message::Labs)
-                .map(app::Message::UserSettings),
+                .map(Message::Preferences),
+            Section::Sidebar => session.preferences.view_sidebar().map(Message::Preferences),
+            Section::Security => session.security.view().map(Message::Security),
+            Section::Encryption => session.encryption.view().map(Message::Encryption),
+            Section::Sessions => session.sessions.view().map(Message::Sessions),
+            Section::Appearance => session.appearance.view().map(Message::Appearance),
+            Section::Desktop => session.desktop.view().map(Message::Desktop),
+            Section::Voice => session.voice.view().map(Message::Voice),
+            Section::Keyboard => keyboard::view::<Message>(),
+            Section::Labs => session.labs.view().map(Message::Labs),
             Section::Help => help::view(
                 self.rageshake,
                 self.update.as_ref(),
                 self.homeserver.as_deref(),
             )
-            .map(Message::Help)
-            .map(app::Message::UserSettings),
+            .map(Message::Help),
             Section::Extensions => column(extension_views)
                 .spacing(tokens.space.x4)
                 .width(Length::Fill)

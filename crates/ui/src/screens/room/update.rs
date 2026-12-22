@@ -4,6 +4,8 @@ impl State {
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            // The app takes these before the screen (see `app::lift`).
+            Message::Ext(_) => Task::none(),
             Message::Action(actions::Message::ReactMore(target)) => {
                 self.actions.update(actions::Message::CloseMenu);
                 // The React button toggles the picker of its event: a press while it is open
@@ -231,21 +233,20 @@ impl State {
         }
     }
 
-    /// Renders the screen. Extension entries (tile overlays) render as app messages, so the
-    /// whole view is in `app::Message`; the room's own messages are `app::Message::Room`.
-    /// `composer` is drawn under the timeline of a joined room (6.5a; the app builds it).
-    /// `composer_popup` is whether a popup of the composer is open (see
-    /// `composer::State::popup_open`): the rows behind it then get no hover bar. `call` is the
-    /// call view of the room (the app builds it, sized for the pane): it sits between the header
-    /// and the timeline, and the timeline takes what it leaves.
-    pub fn view<'a>(
+    /// Renders the screen, in the host's message type `M`: the room's own messages (and the
+    /// extension entries it hosts) are `M::from(room::Message)`. `composer` is drawn under the
+    /// timeline of a joined room (6.5a; the app builds it). `composer_popup` is whether a popup
+    /// of the composer is open (see `composer::State::popup_open`): the rows behind it then get
+    /// no hover bar. `call` is the call view of the room (the app builds it, sized for the pane):
+    /// it sits between the header and the timeline, and the timeline takes what it leaves.
+    pub fn view<'a, M: From<Message> + 'a>(
         &'a self,
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
-        composer: Element<'a, app::Message>,
+        composer: Element<'a, M>,
         composer_popup: bool,
-        call: Option<Element<'a, app::Message>>,
-    ) -> Element<'a, app::Message> {
+        call: Option<Element<'a, M>>,
+    ) -> Element<'a, M> {
         let Some(room) = self.room.as_ref() else {
             return home::view(
                 Message::StartChat,
@@ -253,7 +254,7 @@ impl State {
                 Message::NewRoom,
                 self.me.as_ref(),
             )
-            .map(app::Message::Room);
+            .map(M::from);
         };
         let header = header::view(
             room,
@@ -264,12 +265,12 @@ impl State {
             Message::OpenSearch,
             Message::ToggleRightPanel,
         )
-        .map(app::Message::Room);
+        .map(M::from);
         let joined = room.membership == Membership::Joined;
         let body = if joined {
             self.timeline_view(room, ext, ctx, composer_popup)
         } else {
-            invite::view(room, &self.invite).map(|m| app::Message::Room(Message::Invite(m)))
+            invite::view(room, &self.invite).map(Message::Invite)
         };
         // The timeline takes the height the call view leaves (its share is set by the app).
         let body_height = if call.is_some() {
@@ -277,34 +278,37 @@ impl State {
         } else {
             Length::Fill
         };
-        let body = container(body).width(Length::Fill).height(body_height);
+        let body = container(body.map(M::from))
+            .width(Length::Fill)
+            .height(body_height);
         let mut content = Column::new().width(Length::Fill).height(Length::Fill);
         content = content.push(header);
         if let Some(call) = call {
             content = content.push(call);
         }
         if let (true, Some(banner)) = (joined, self.live_share) {
-            content = content.push(live_share_bar(banner));
+            content = content.push(live_share_bar(banner).map(M::from));
         }
         if self.successor.is_some() {
-            content = content.push(replaced_banner());
+            content = content.push(replaced_banner().map(M::from));
         }
         content = content.push(body);
         if joined {
             content = content.push(composer);
         }
-        let content: Element<'a, app::Message> = content.into();
+        let content: Element<'a, M> = content.into();
         // The same root stack whether or not a dialog is open: a changed root rebuilds the
         // content's widget tree, and the timeline's scroll offset would reset to the top.
         let mut layers = vec![content];
         if let Some(overlay) = self.actions.overlay() {
-            layers.push(overlay);
+            layers.push(overlay.map(M::from));
         }
         if let Some(entry) = self.date_entry.as_ref() {
-            layers.push(crate::widgets::modal::layer(
+            let dialog = crate::widgets::modal::layer(
                 jump::dialog(entry),
-                Some(app::Message::Room(Message::Date(jump::Message::Dismiss))),
-            ));
+                Some(Message::Date(jump::Message::Dismiss)),
+            );
+            layers.push(dialog.map(M::from));
         }
         stack(layers).into()
     }

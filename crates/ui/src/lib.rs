@@ -9,4 +9,6 @@ pub mod presence;
 pub mod screens;
 
 pub use app::run;
-pub use ui_kit::{display_prefs, host, i18n, keymap, message_ref, permalink, t, theme, widgets};
+pub use ui_kit::{
+    display_prefs, host, i18n, keymap, message_ref, model, permalink, t, theme, widgets,
+};

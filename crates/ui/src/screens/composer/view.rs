@@ -35,7 +35,7 @@ pub(super) fn html_text(text: &str) -> String {
 
 /// The format bar (F14b): one labelled icon button per format, above the editor. Disabled
 /// buttons when the composer takes no input.
-pub(super) fn format_bar<'a>(enabled: bool) -> Element<'a, app::Message> {
+pub(super) fn format_bar<'a>(enabled: bool) -> Element<'a, composer::Message> {
     let tokens = theme::active();
     let formats = [
         (
@@ -73,7 +73,7 @@ pub(super) fn format_bar<'a>(enabled: bool) -> Element<'a, app::Message> {
         icon::icon_button_labelled(
             icon,
             ICON_SIZE,
-            enabled.then_some(app::Message::Composer(Message::Format(action))),
+            enabled.then_some(Message::Format(action)),
             &label,
         )
     });
@@ -97,9 +97,9 @@ pub(super) enum RichGlyph {
 pub(super) fn rich_button<'a>(
     glyph: RichGlyph,
     active: bool,
-    press: Option<app::Message>,
+    press: Option<composer::Message>,
     label: &str,
-) -> Element<'a, app::Message> {
+) -> Element<'a, composer::Message> {
     let tokens = theme::active();
     let colours = &tokens.colors;
     let enabled = press.is_some();
@@ -108,7 +108,7 @@ pub(super) fn rich_button<'a>(
     } else {
         colours.icon_disabled
     };
-    let content: Element<'a, app::Message> = match glyph {
+    let content: Element<'a, composer::Message> = match glyph {
         RichGlyph::Icon(icon) => icon::icon(icon, ICON_SIZE, colour),
         RichGlyph::Text(glyph_text) => text(glyph_text)
             .size(tokens.font.size_body_sm)
@@ -152,11 +152,10 @@ pub(super) fn rich_button<'a>(
 pub(super) fn rich_format_bar<'a>(
     states: ActionStates,
     enabled: bool,
-) -> Element<'a, app::Message> {
+) -> Element<'a, composer::Message> {
     let tokens = theme::active();
     let press = |state: ActionState, action: RichAction| {
-        (enabled && state != ActionState::Disabled)
-            .then(|| app::Message::Composer(Message::RichFormat(action)))
+        (enabled && state != ActionState::Disabled).then(|| Message::RichFormat(action))
     };
     let actions = [
         (
@@ -235,8 +234,7 @@ pub(super) fn rich_format_bar<'a>(
         )
     });
     // The link button opens the link dialog (see `link_form_view`), so it is not a `RichAction`.
-    let link_press = (enabled && states.link != ActionState::Disabled)
-        .then(|| app::Message::Composer(Message::LinkOpen));
+    let link_press = (enabled && states.link != ActionState::Disabled).then(|| Message::LinkOpen);
     let link = rich_button(
         RichGlyph::Icon(Icon::Link),
         states.link == ActionState::Reversed,
@@ -256,9 +254,9 @@ pub(super) fn link_form_view<'a>(
     form: &LinkForm,
     text_id: Id,
     url_id: Id,
-) -> Element<'a, app::Message> {
+) -> Element<'a, composer::Message> {
     let tokens = theme::active();
-    let msg = |message: Message| app::Message::Composer(message);
+    let msg = |message: Message| message;
     let title = if form.editing {
         t!("w16-rt-link-title-edit")
     } else {
@@ -324,7 +322,9 @@ pub(super) fn spelling_items(popup: &SpellingPopup) -> Vec<menu::Item<Message>> 
 /// The composer box: one rounded frame, with the field and its buttons inside it, inset from the
 /// edges of the pane by the space margin. The frame has no fill of its own: the pane behind it
 /// already has one, and a second fill would double a translucent one (glass themes).
-pub(super) fn composer_box<'a>(contents: Element<'a, app::Message>) -> Element<'a, app::Message> {
+pub(super) fn composer_box<'a>(
+    contents: Element<'a, composer::Message>,
+) -> Element<'a, composer::Message> {
     let tokens = theme::active();
     let edge = tokens.colors.border_interactive_secondary;
     let radius = tokens.radius.lg;
@@ -375,7 +375,11 @@ const NARROW_WIDTH: f32 = 600.0;
 impl State {
     /// Renders the composer area, with the W0.7 composer buttons of the room. Empty while no
     /// room is open.
-    pub fn view<'a>(&'a self, ext: &'a Extensions, ctx: &ExtCtx<'a>) -> Element<'a, app::Message> {
+    pub fn view<'a>(
+        &'a self,
+        ext: &'a Extensions,
+        ctx: &ExtCtx<'a>,
+    ) -> Element<'a, composer::Message> {
         let Some(room) = self.room.as_ref() else {
             return Column::new().into();
         };
@@ -389,15 +393,13 @@ impl State {
 
         // The toolbar depends on the width the box gets: narrow, its secondary actions fold into
         // the overflow menu so the editor keeps a usable width. Build the contents in `responsive`.
-        // The closure keeps the context's inner references, not the local `ExtCtx` borrow.
-        let (extras, call) = (ctx.extras, ctx.call);
-        let contents: Element<'_, app::Message> = iced::widget::responsive(move |size| {
-            let ctx = ExtCtx { extras, call };
-            self.box_contents(ext, &ctx, room, size.width)
-        })
-        .width(Length::Fill)
-        .height(Length::Shrink)
-        .into();
+        // The closure keeps a copy of the context, not the local `ExtCtx` borrow.
+        let ctx = *ctx;
+        let contents: Element<'_, composer::Message> =
+            iced::widget::responsive(move |size| self.box_contents(ext, &ctx, room, size.width))
+                .width(Length::Fill)
+                .height(Length::Shrink)
+                .into();
         let bar = Column::new()
             .push(editor::rule())
             .push(composer_box(contents));
@@ -414,8 +416,7 @@ impl State {
         }
         if self.autocomplete.is_open() && recording.is_none() {
             let popup = autocomplete::view(&self.autocomplete, Arc::clone(&tokens))
-                .map(Message::Autocomplete)
-                .map(app::Message::Composer);
+                .map(Message::Autocomplete);
             stack = stack.push(popup);
         }
         if self.format_bar_shown() {
@@ -454,10 +455,10 @@ impl State {
         ctx: &ExtCtx<'a>,
         room: &'a RoomId,
         width: f32,
-    ) -> Element<'a, app::Message> {
+    ) -> Element<'a, composer::Message> {
         let tokens = theme::active();
         let recording = self.recording.as_ref();
-        let input: Element<'_, app::Message> = match recording {
+        let input: Element<'_, composer::Message> = match recording {
             Some(recording) => self.recording_bar(recording),
             None => {
                 let input: Element<'_, Message> =
@@ -465,7 +466,7 @@ impl State {
                         .width(Length::Fill)
                         .into();
                 let input = self.external_popover(self.spelling_popover(input));
-                input.map(app::Message::Composer)
+                input
             }
         };
         if recording.is_some() {
@@ -474,18 +475,18 @@ impl State {
         let can_send = send_enabled(&self.editor, false);
         let emoji = editor::toolbar_button(
             Icon::Emoji,
-            Some(app::Message::Composer(Message::TogglePicker)),
+            Some(Message::TogglePicker),
             &t!("w6-composer-emoji"),
             Position::Top,
         );
         let emoji = self.emoji_popover(emoji, true);
         let send = editor::send_button(
-            can_send.then_some(app::Message::Composer(Message::Send)),
+            can_send.then_some(Message::Send),
             &t!("w6-panel-send-message"),
             Position::Top,
         );
         let narrow = width < NARROW_WIDTH;
-        let tools: Element<'_, app::Message> = if narrow {
+        let tools: Element<'_, composer::Message> = if narrow {
             let more = self.more_button(ext, ctx, room);
             Row::new()
                 .spacing(tokens.space.x1_5)
@@ -504,16 +505,14 @@ impl State {
                 Icon::TextFormatting,
                 self.editor
                     .is_enabled()
-                    .then_some(app::Message::Composer(Message::ToggleFormatting)),
+                    .then_some(Message::ToggleFormatting),
                 &formatting_label,
                 Position::Bottom,
             );
             let rich_toggle = rich_button(
                 RichGlyph::Text("Aa"),
                 self.editor.is_rich(),
-                self.editor
-                    .is_enabled()
-                    .then_some(app::Message::Composer(Message::ToggleRich)),
+                self.editor.is_enabled().then_some(Message::ToggleRich),
                 &t!("w11-composer-rich-mode-toggle"),
             );
             let mut tools = Row::new()
@@ -523,7 +522,7 @@ impl State {
                 .push(rich_toggle)
                 .push(emoji);
             if self.can_attach() {
-                tools = tools.push(self.attach_button().map(app::Message::Composer));
+                tools = tools.push(self.attach_button());
             }
             if !ext.composer_buttons.is_empty() {
                 let target = ComposerTarget {
@@ -532,34 +531,34 @@ impl State {
                     text: self.editor.text(),
                 };
                 for button in ext.composer_buttons.views(ctx, &target) {
-                    tools = tools.push(button);
+                    tools = tools.push(button.map(composer::Message::Ext));
                 }
             }
             if self.thread.is_none() {
                 let can_schedule = self.schedulable();
-                tools = tools.push(
-                    self.schedule_button(can_schedule)
-                        .map(app::Message::Composer),
-                );
+                tools = tools.push(self.schedule_button(can_schedule));
             }
             tools = tools.push(send);
             tools.into()
         };
-        let row: Element<'_, app::Message> = Row::new()
+        let row: Element<'_, composer::Message> = Row::new()
             .align_y(Alignment::Center)
             .push(container(input).width(Length::Fill))
             .push(tools)
             .into();
         // The GIF button sits in the overflow menu when narrow, so its view (which carries the
         // picker popover) is not in the bar: show the picker over the bar itself while open.
-        if narrow && ctx.extras.gif_picker_open_for(room, self.thread.as_ref()) {
-            let picker: Element<'_, app::Message> =
-                extras::gif_picker::view(ctx.extras).map(app::Message::Extras);
+        let gif_picker = ctx
+            .get::<extras::State>()
+            .filter(|extras| extras.gif_picker_open_for(room, self.thread.as_ref()));
+        if let (true, Some(extras)) = (narrow, gif_picker) {
+            let picker: Element<'_, composer::Message> =
+                extras::gif_picker::view(extras).map(composer::Message::Extras);
             menu::popover_end(
                 row,
                 picker,
                 true,
-                app::Message::Extras(extras::Message::CloseGifPicker),
+                composer::Message::Extras(extras::Message::CloseGifPicker),
             )
         } else {
             row
@@ -573,20 +572,20 @@ impl State {
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
         room: &'a RoomId,
-    ) -> Element<'a, app::Message> {
+    ) -> Element<'a, composer::Message> {
         let label = t!("w6-composer-more-options");
         let enabled = self.editor.is_enabled();
         let trigger = icon::round_icon_button(
             Icon::Plus,
             IconButtonSize::Small,
-            enabled.then_some(app::Message::Composer(Message::MoreMenu(true))),
+            enabled.then_some(Message::MoreMenu(true)),
         );
         let menu = menu::menu_button(
             trigger,
             menu::Menu::new(self.more_items(ext, ctx, room)),
             self.more_open,
             enabled,
-            |open| app::Message::Composer(Message::MoreMenu(open)),
+            |open| Message::MoreMenu(open),
         );
         tooltip::tooltip(accessible::labelled(menu, &label), &label, Position::Top)
     }
@@ -599,10 +598,10 @@ impl State {
         ext: &Extensions,
         ctx: &ExtCtx<'_>,
         room: &RoomId,
-    ) -> Vec<menu::Item<app::Message>> {
+    ) -> Vec<menu::Item<composer::Message>> {
         let enabled = self.editor.is_enabled();
-        let msg = |message: Message| app::Message::Composer(message);
-        let action = |label: String, icon: Option<Icon>, on_select: Option<app::Message>| {
+        let msg = |message: Message| message;
+        let action = |label: String, icon: Option<Icon>, on_select: Option<composer::Message>| {
             menu::Item::Action {
                 label,
                 icon,
@@ -655,7 +654,12 @@ impl State {
             thread: self.thread.clone(),
             text: self.editor.text(),
         };
-        items.extend(ext.composer_buttons.menu_items(ctx, &target));
+        items.extend(
+            ext.composer_buttons
+                .menu_items(ctx, &target)
+                .into_iter()
+                .map(|item| item.map(composer::Message::Ext)),
+        );
         if self.thread.is_none() {
             let can_schedule = self.schedulable();
             items.push(action(
@@ -670,7 +674,10 @@ impl State {
     /// The recording bar, in place of the text field while a voice message is recorded (Element's
     /// recording tile): a red dot with the accessible name "Recording", the elapsed time, a level
     /// meter, then Cancel and Send.
-    pub(super) fn recording_bar(&self, recording: &RecordingView) -> Element<'_, app::Message> {
+    pub(super) fn recording_bar(
+        &self,
+        recording: &RecordingView,
+    ) -> Element<'_, composer::Message> {
         let tokens = theme::active();
         let colors = &tokens.colors;
         let space = tokens.space.x2;
@@ -724,14 +731,8 @@ impl State {
                 ..container::Style::default()
             });
 
-        let cancel = button::tertiary(
-            &t!("w10-voice-cancel"),
-            Some(app::Message::Composer(Message::CancelRecording)),
-        );
-        let send = button::primary(
-            &t!("w10-voice-send"),
-            Some(app::Message::Composer(Message::SendRecording)),
-        );
+        let cancel = button::tertiary(&t!("w10-voice-cancel"), Some(Message::CancelRecording));
+        let send = button::primary(&t!("w10-voice-send"), Some(Message::SendRecording));
         let row = Row::new()
             .spacing(space)
             .align_y(Alignment::Center)
@@ -754,7 +755,7 @@ impl State {
 
     /// The line that says why the last send was refused, above the editor. An unknown command
     /// has a button that sends the text as a message. `None` when nothing was refused.
-    pub(super) fn command_error_view(&self) -> Option<Element<'_, app::Message>> {
+    pub(super) fn command_error_view(&self) -> Option<Element<'_, composer::Message>> {
         let error = self.command_error.as_ref()?;
         let tokens = theme::active();
         let colors = &tokens.colors;
@@ -765,7 +766,7 @@ impl State {
             CommandError::Unknown(name) => {
                 line = line.push(button::tertiary(
                     &t!("w11-composer-send-as-message"),
-                    Some(app::Message::Composer(Message::SendAsMessage)),
+                    Some(Message::SendAsMessage),
                 ));
                 t!("w11-composer-unknown-command", command = name.as_str())
             }

@@ -33,9 +33,13 @@ use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{Row, column, container};
 use iced::{Element, Length, Point, Subscription, Task};
 
-use crate::app;
-use crate::extensions::{ExtCtx, Extensions, MenuItem, RoomListTarget, RoomTarget};
-use crate::screens::extras::streamer;
+use crate::model::AppRequest;
+use crate::model::extensions::{ExtCtx, ExtMessage, Extensions, RoomListTarget, RoomTarget};
+use crate::screens::room_list;
+
+/// An item of a menu of this screen.
+pub(crate) type MenuItem = crate::widgets::menu::Item<room_list::Message>;
+use crate::screens::extras::{self, streamer};
 use crate::t;
 use crate::theme;
 use crate::widgets::checkbox::checkbox;
@@ -162,6 +166,10 @@ impl Default for State {
 /// Screen messages.
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// A request to the app (the quick switcher button).
+    App(AppRequest),
+    /// A message of an extension entry (a filter chip, a context menu item), for the app.
+    Ext(ExtMessage),
     /// A message of the list (scroll, row measures).
     List(virtual_list::Message),
     /// A row was clicked: selects its room.
@@ -276,6 +284,8 @@ impl State {
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            // The app takes these before the screen (see `app::lift`).
+            Message::App(_) | Message::Ext(_) => Task::none(),
             Message::List(message) => {
                 let task = self.list.update(message).map(Message::List);
                 self.request_more_if_near_end();
@@ -779,7 +789,7 @@ impl State {
         self.list.items()
     }
 
-    /// Renders the screen. Its messages are wrapped as [`app::Message::RoomList`]. The context
+    /// Renders the screen. Its messages are wrapped as [`room_list::Message::RoomList`]. The context
     /// menu of the open row lists its own entries, then the entries of the room menu
     /// extensions (`ext.room_menu`) after a separator. `title` is the header's title: the name
     /// of the selected space, "Home" when none is selected.
@@ -788,7 +798,7 @@ impl State {
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
         title: String,
-    ) -> Element<'a, app::Message> {
+    ) -> Element<'a, room_list::Message> {
         let now = time::now_ms();
         let selected = self.selected.as_ref();
         let context_room = self.context_room.as_ref();
@@ -823,8 +833,7 @@ impl State {
                     on_press,
                     Some(Message::HoverEnter(room.id.clone())),
                     Some(Message::HoverExit(room.id.clone())),
-                )
-                .map(app::Message::RoomList);
+                );
                 if !context_menu::offers_menu(room) {
                     return row;
                 }
@@ -841,18 +850,26 @@ impl State {
                     row,
                     Menu::new(items),
                     &state,
-                    move |at| app::Message::RoomList(Message::OpenMenu(id.clone(), at)),
-                    app::Message::RoomList(Message::CloseMenu),
+                    move |at| Message::OpenMenu(id.clone(), at),
+                    Message::CloseMenu,
                 )
             },
-            |message| app::Message::RoomList(Message::List(message)),
+            |message| Message::List(message),
         );
-        let hidden = ctx.extras.hidden_room_filters();
+        let hidden = ctx
+            .get::<extras::State>()
+            .map(extras::State::hidden_room_filters)
+            .unwrap_or_default();
         let target = RoomListTarget {
             query: self.query.clone(),
         };
-        let extra_chips = ext.room_list_sections.views(ctx, &target);
-        let base: Element<'a, app::Message> = column![
+        let extra_chips = ext
+            .room_list_sections
+            .views(ctx, &target)
+            .into_iter()
+            .map(|chip| chip.map(room_list::Message::Ext))
+            .collect();
+        let base: Element<'a, room_list::Message> = column![
             header::view(
                 &self.query,
                 self.sort_menu_open,
@@ -875,7 +892,7 @@ impl State {
             return modal::modal(
                 base,
                 space_picker::dialog(picker),
-                Some(app::Message::RoomList(Message::CancelSpacePicker)),
+                Some(Message::CancelSpacePicker),
             );
         }
         match &self.leave {
@@ -883,7 +900,7 @@ impl State {
             Some((_, name)) => modal::modal(
                 base,
                 leave_dialog(name, self.leave_forget),
-                Some(app::Message::RoomList(Message::CancelLeave)),
+                Some(Message::CancelLeave),
             ),
         }
     }
@@ -957,6 +974,10 @@ fn menu_entries(
             room: room.id.clone(),
         },
     );
+    let extra: Vec<MenuItem> = extra
+        .into_iter()
+        .map(|item| item.map(room_list::Message::Ext))
+        .collect();
     if !extra.is_empty() {
         entries.push(Item::Separator);
         entries.extend(extra);
@@ -966,7 +987,7 @@ fn menu_entries(
 
 /// The leave confirmation for the room called `name`: the question, and a box to forget the room
 /// as well once it is left. Its buttons: Cancel, then Leave.
-fn leave_dialog<'a>(name: &str, forget: bool) -> modal::Dialog<'a, app::Message> {
+fn leave_dialog<'a>(name: &str, forget: bool) -> modal::Dialog<'a, room_list::Message> {
     let body = column![
         text(t!(
             "w6-room-list-leave-body",
@@ -975,19 +996,13 @@ fn leave_dialog<'a>(name: &str, forget: bool) -> modal::Dialog<'a, app::Message>
         checkbox(
             t!("w6-room-list-leave-forget"),
             forget,
-            Some(|on: bool| app::Message::RoomList(Message::ToggleLeaveForget(on))),
+            Some(|on: bool| Message::ToggleLeaveForget(on)),
         ),
     ]
     .spacing(theme::active().space.x2);
     modal::Dialog::new(t!("w6-room-list-leave-title"), body)
-        .secondary(
-            t!("w6-room-list-cancel"),
-            Some(app::Message::RoomList(Message::CancelLeave)),
-        )
-        .primary(
-            t!("w6-room-list-leave"),
-            Some(app::Message::RoomList(Message::ConfirmLeave)),
-        )
+        .secondary(t!("w6-room-list-cancel"), Some(Message::CancelLeave))
+        .primary(t!("w6-room-list-leave"), Some(Message::ConfirmLeave))
         .destructive_primary(true)
 }
 
@@ -997,7 +1012,7 @@ fn has_thread(threads: &[UnreadThreadRoom], room: &RoomId) -> bool {
 }
 
 /// What an empty list shows while the first sync response is awaited: a spinner and "Syncing…".
-fn syncing_placeholder<'a>() -> Element<'a, app::Message> {
+fn syncing_placeholder<'a>() -> Element<'a, room_list::Message> {
     let tokens = theme::active();
     container(
         Row::with_children([

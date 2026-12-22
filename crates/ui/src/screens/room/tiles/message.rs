@@ -14,8 +14,8 @@ use iced::{Background, Color, Element, Length, Padding};
 
 use super::media::Custom;
 use super::{GUTTER, decorations, state};
-use crate::app;
 use crate::display_prefs::{DisplayPrefs, MessageLayout};
+use crate::screens::room;
 use crate::t;
 use crate::theme::Tokens;
 use crate::theme::fonts;
@@ -86,13 +86,13 @@ pub struct Place {
 pub fn view<'a>(
     event: &'a EventItem,
     place: Place,
-    body: Element<'a, app::Message>,
+    body: Element<'a, room::Message>,
     upload: Option<u32>,
     prefs: &DisplayPrefs,
     emoji: &dyn Fn(&str) -> Custom,
     avatars: &HashMap<String, MxcUri>,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     match prefs.layout {
         MessageLayout::Group => group(event, place, body, upload, prefs, emoji, avatars, tokens),
         MessageLayout::Irc => irc(event, place, body, upload, prefs, emoji, avatars, tokens),
@@ -106,13 +106,13 @@ pub fn view<'a>(
 fn group<'a>(
     event: &'a EventItem,
     place: Place,
-    body: Element<'a, app::Message>,
+    body: Element<'a, room::Message>,
     upload: Option<u32>,
     prefs: &DisplayPrefs,
     emoji: &dyn Fn(&str) -> Custom,
     avatars: &HashMap<String, MxcUri>,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     let compact = prefs.compact_layout;
     let (top, avatar_size) = group_metrics(compact, place.continuation);
     let show_time = place.hovered || prefs.always_show_timestamps;
@@ -201,16 +201,16 @@ fn group_metrics(compact: bool, continuation: bool) -> (f32, f32) {
 fn irc<'a>(
     event: &'a EventItem,
     place: Place,
-    body: Element<'a, app::Message>,
+    body: Element<'a, room::Message>,
     upload: Option<u32>,
     prefs: &DisplayPrefs,
     emoji: &dyn Fn(&str) -> Custom,
     avatars: &HashMap<String, MxcUri>,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     // The time leads every row, as the IRC layout shows it.
     let time = time_text(event, prefs, tokens);
-    let icon: Element<'a, app::Message> =
+    let icon: Element<'a, room::Message> =
         Avatar::new(event.sender.as_str(), event.sender_name.as_deref())
             .mxc(event.sender_avatar.as_ref().map(|media| &media.uri))
             .size(IRC_ICON)
@@ -254,13 +254,13 @@ fn irc<'a>(
 fn bubble<'a>(
     event: &'a EventItem,
     place: Place,
-    body: Element<'a, app::Message>,
+    body: Element<'a, room::Message>,
     upload: Option<u32>,
     prefs: &DisplayPrefs,
     emoji: &dyn Fn(&str) -> Custom,
     avatars: &HashMap<String, MxcUri>,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     let own = event.is_own;
     let show_time = place.hovered || prefs.always_show_timestamps;
     let colours = &tokens.colors;
@@ -319,7 +319,7 @@ fn bubble<'a>(
         .width(Length::FillPortion(BUBBLE_PORTION))
         .align_x(align);
 
-    let time: Element<'a, app::Message> = if show_time {
+    let time: Element<'a, room::Message> = if show_time {
         time_text(event, prefs, tokens)
     } else {
         Space::new().width(Length::Fixed(TIMESTAMP_WIDTH)).into()
@@ -333,7 +333,7 @@ fn bubble<'a>(
     } else {
         // The avatar sits in the gutter beside the first bubble of a run, the gutter is kept by
         // the others.
-        let gutter: Element<'a, app::Message> = if place.continuation {
+        let gutter: Element<'a, room::Message> = if place.continuation {
             Space::new().width(Length::Fixed(GUTTER)).into()
         } else {
             let avatar = Avatar::new(event.sender.as_str(), event.sender_name.as_deref())
@@ -375,7 +375,7 @@ fn time_text<'a>(
     event: &EventItem,
     prefs: &DisplayPrefs,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     let clock = if prefs.twelve_hour_timestamps {
         ClockFormat::H12
     } else {
@@ -396,10 +396,10 @@ fn time_text<'a>(
 
 /// A row's line: `content` with the hover background when `hovered`, between the line spacings.
 fn hover_line<'a>(
-    content: Element<'a, app::Message>,
+    content: Element<'a, room::Message>,
     hovered: bool,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     let hovered_background = hovered.then(|| Background::Color(hover_background(tokens)));
     let radius = tokens.radius.md;
     container(content)
@@ -626,7 +626,7 @@ mod tests {
 
     /// Builds the tile of `event` in `prefs` (the view is built, not drawn).
     fn render(event: &EventItem, place: Place, prefs: &DisplayPrefs) {
-        let body: Element<'_, app::Message> = crate::theme::fonts::text("Hello").into();
+        let body: Element<'_, room::Message> = crate::theme::fonts::text("Hello").into();
         let _ = view(
             event,
             place,
@@ -733,7 +733,7 @@ mod tests {
             thread_link: false,
             waiting: false,
         };
-        let body: Element<'_, app::Message> = iced::widget::text("hi").into();
+        let body: Element<'_, room::Message> = iced::widget::text("hi").into();
         let tile = view(
             event,
             place,
@@ -744,7 +744,7 @@ mod tests {
             &HashMap::new(),
             &Tokens::light(),
         );
-        let framed: Element<'_, app::Message> = container(tile).width(Length::Fixed(width)).into();
+        let framed: Element<'_, room::Message> = container(tile).width(Length::Fixed(width)).into();
         let mut sim = iced_test::Simulator::with_size(
             iced::Settings::default(),
             iced::Size::new(width, 600.0),
@@ -798,7 +798,7 @@ mod tests {
             waiting: false,
         };
         let tokens = Tokens::light();
-        let body: Element<'_, app::Message> = iced::widget::text("hi").into();
+        let body: Element<'_, room::Message> = iced::widget::text("hi").into();
         let tile = view(
             event,
             place,
@@ -812,7 +812,7 @@ mod tests {
             &HashMap::new(),
             &tokens,
         );
-        let framed: Element<'_, app::Message> = container(tile).width(Length::Fixed(width)).into();
+        let framed: Element<'_, room::Message> = container(tile).width(Length::Fixed(width)).into();
         let mut sim = iced_test::simulator(framed);
         sim.find(long.as_str())
             .expect("the name is shown")

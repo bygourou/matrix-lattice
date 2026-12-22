@@ -38,11 +38,11 @@ use core_api::{
 use iced::widget::{self, Column, container, row, stack};
 use iced::{Element, Length, Subscription, Task, event, window};
 
-use crate::app;
 use crate::display_prefs::DisplayPrefs;
-use crate::extensions::{ExtCtx, Extensions};
-use crate::screens::extras::streamer;
-use crate::screens::message_dialogs::MessageRef;
+use crate::message_ref::MessageRef;
+use crate::model::extensions::{ExtCtx, ExtMessage, Extensions};
+use crate::screens::extras::{self, streamer};
+use crate::screens::room;
 use crate::t;
 use crate::theme;
 use crate::widgets::button;
@@ -295,6 +295,8 @@ impl Default for State {
 /// Screen messages.
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// A message of an extension entry (tile overlay, message menu item), for the app.
+    Ext(ExtMessage),
     /// A message of a tile (6.4b2).
     Tile(tiles::Message),
     /// A message of the tile actions (6.4c1).

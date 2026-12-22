@@ -10,7 +10,6 @@ use core_api::{Area, Command, ErrorKind, Event, RequestId};
 use iced::Element;
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
-use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::room_settings::{Intent, Message, Section, State, advanced, general};
 
@@ -146,9 +145,8 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     }
     let mut page = SettingsPage {
         state,
-        ext: Extensions::new(),
+        ext: ui::extensions::new(),
         extras: extras::State::default(),
-        call: call::State,
         log: Vec::new(),
     };
     page.drain();
@@ -284,7 +282,6 @@ struct SettingsPage {
     state: State,
     ext: Extensions,
     extras: extras::State,
-    call: call::State,
     /// Commands and intents queued since the last [`PageView::take_log`].
     log: Vec<String>,
 }
@@ -308,11 +305,9 @@ impl SettingsPage {
 
 impl PageView for SettingsPage {
     fn view(&self) -> Element<'_, PageMsg> {
-        let ctx = ExtCtx {
-            extras: &self.extras,
-            call: &self.call,
-        };
-        let element: Element<'_, app::Message> = self.state.view(&self.ext, &ctx);
+        let ctx = ExtCtx::new(&self.extras);
+        let element: Element<'_, app::Message> =
+            self.state.view(&self.ext, &ctx).map(app::Message::from);
         element.map(PageMsg::new)
     }
 

@@ -9,10 +9,9 @@ use iced::widget::button as iced_button;
 use iced::widget::{Space, column, container, mouse_area, opaque, row, stack};
 use iced::{Background, Border, Color, Element, Length, Padding, mouse};
 
+use super::MenuItem;
 use super::{AccountsMenu, Banner, Message, Panes, Splitter, State};
-use crate::app;
-use crate::app::accounts::AccountSummary;
-use crate::extensions::MenuItem;
+use crate::model::{AccountSummary, AppRequest};
 use crate::screens::extras::streamer;
 use crate::screens::user_settings::Section as SettingsSection;
 use crate::t;
@@ -48,7 +47,7 @@ const TOAST_ICON_SIZE: f32 = 20.0;
 /// The whole shell: the offline bar on top, then the space bar, the room list, the room and the
 /// right panel when it is open, with a splitter between the resizable panes. The banner cards
 /// float over the panes.
-pub fn layout<'a>(state: &'a State, panes: Panes<'a>) -> Element<'a, app::Message> {
+pub fn layout<'a, M: From<Message> + 'a>(state: &'a State, panes: Panes<'a, M>) -> Element<'a, M> {
     let tokens = theme::active();
     let Panes {
         user_menu,
@@ -59,15 +58,15 @@ pub fn layout<'a>(state: &'a State, panes: Panes<'a>) -> Element<'a, app::Messag
     } = panes;
 
     let fit = state.fit_panes();
-    let mut items: Vec<Element<'a, app::Message>> = vec![
+    let mut items: Vec<Element<'a, M>> = vec![
         space_bar(&tokens, user_menu, space_bar_slots),
         pane(&tokens, room_list).width(fit.room_list).into(),
-        splitter(&tokens, Splitter::RoomList),
+        splitter(&tokens, Splitter::RoomList).map(M::from),
         pane(&tokens, room).width(Length::Fill).into(),
     ];
     // The right panel is drawn only where the window has room for it (see `State::right_panel_shown`).
     if let (Some(right_panel), Some(width)) = (right_panel, fit.right_panel) {
-        items.push(splitter(&tokens, Splitter::RightPanel));
+        items.push(splitter(&tokens, Splitter::RightPanel).map(M::from));
         items.push(pane(&tokens, right_panel).width(width).into());
     }
 
@@ -82,14 +81,14 @@ pub fn layout<'a>(state: &'a State, panes: Panes<'a>) -> Element<'a, app::Messag
         }
     }
 
-    let body: Element<'a, app::Message> = row(items).height(Length::Fill).into();
+    let body: Element<'a, M> = row(items).height(Length::Fill).into();
     let body = match card_banner {
-        Some(banner) => stack([body, banner_card(&tokens, banner)]).into(),
+        Some(banner) => stack([body, banner_card(&tokens, banner).map(M::from)]).into(),
         None => body,
     };
-    let mut column_items: Vec<Element<'a, app::Message>> = Vec::new();
+    let mut column_items: Vec<Element<'a, M>> = Vec::new();
     if offline {
-        column_items.push(offline_bar(&tokens));
+        column_items.push(offline_bar(&tokens).map(M::from));
     }
     column_items.push(body);
     column(column_items).height(Length::Fill).into()
@@ -97,10 +96,7 @@ pub fn layout<'a>(state: &'a State, panes: Panes<'a>) -> Element<'a, app::Messag
 
 /// A pane of the body: its content on the canvas colour, as the space bar is. A glass theme makes
 /// that colour translucent, so the backdrop shows through every pane alike, not only the space bar.
-fn pane<'a>(
-    tokens: &Tokens,
-    content: Element<'a, app::Message>,
-) -> iced::widget::Container<'a, app::Message> {
+fn pane<'a, M: 'a>(tokens: &Tokens, content: Element<'a, M>) -> iced::widget::Container<'a, M> {
     let canvas = tokens.colors.bg_canvas_default;
     container(content)
         .height(Length::Fill)
@@ -117,11 +113,11 @@ fn pane_style(canvas: Color) -> container::Style {
 
 /// The left column: the user menu at the top, then the slots of the space bar, then the settings
 /// button at the bottom. The right panel toggle is in the room header.
-fn space_bar<'a>(
+fn space_bar<'a, M: From<Message> + 'a>(
     tokens: &Tokens,
-    user_menu: Element<'a, app::Message>,
-    slots: Vec<Element<'a, app::Message>>,
-) -> Element<'a, app::Message> {
+    user_menu: Element<'a, M>,
+    slots: Vec<Element<'a, M>>,
+) -> Element<'a, M> {
     let mut items = vec![user_menu];
     items.extend(slots);
     items.push(Space::new().height(Length::Fill).into());
@@ -133,7 +129,7 @@ fn space_bar<'a>(
             &t!("shell-settings"),
             Position::Right,
         )
-        .map(app::Message::Shell),
+        .map(M::from),
     );
     let background = tokens.colors.bg_canvas_default;
     let edge = tokens.colors.bg_subtle_primary;
@@ -163,15 +159,15 @@ fn space_bar<'a>(
 /// (in order), then the dot of the background accounts; the menu of the account, its accounts, then
 /// `extra_items` after a separator. Closing the menu (Escape, a press outside, a chosen item) is
 /// sent by the menu itself.
-pub(super) fn user_menu<'a>(
+pub(super) fn user_menu<'a, M: From<Message> + Clone + 'a>(
     open: bool,
     user_id: &str,
     name: Option<&str>,
     avatar: Option<&MxcUri>,
     accounts: AccountsMenu<'_>,
     extra_items: Vec<MenuItem>,
-    mut badges: Vec<Element<'a, app::Message>>,
-) -> Element<'a, app::Message> {
+    mut badges: Vec<Element<'a, M>>,
+) -> Element<'a, M> {
     let tokens = theme::active();
     let hovered = tokens.colors.bg_action_tertiary_hovered;
     let pressed = tokens.colors.bg_action_tertiary_selected;
@@ -181,11 +177,11 @@ pub(super) fn user_menu<'a>(
         badges.push(dot);
     }
 
-    let avatar: Element<'a, app::Message> = Avatar::new(user_id, name)
+    let avatar: Element<'a, M> = Avatar::new(user_id, name)
         .mxc(avatar)
         .size(USER_MENU_AVATAR_SIZE)
         .view();
-    let face: Element<'a, app::Message> = if badges.is_empty() {
+    let face: Element<'a, M> = if badges.is_empty() {
         avatar
     } else {
         let layer = container(row(badges))
@@ -219,11 +215,14 @@ pub(super) fn user_menu<'a>(
         });
 
     let label = t!("w11-user-menu");
-    let items = user_menu_items(user_id, name, &accounts, extra_items);
+    let items = user_menu_items(user_id, name, &accounts, extra_items)
+        .into_iter()
+        .map(|item| item.map(M::from))
+        .collect();
     tooltip::tooltip(
         accessible::labelled(
             menu::menu_button(trigger, Menu::new(items).fit_window(), open, true, |open| {
-                app::Message::Shell(Message::UserMenu(open))
+                M::from(Message::UserMenu(open))
             }),
             &label,
         ),
@@ -277,7 +276,7 @@ pub(super) fn user_menu_items(
     items.push(Item::Action {
         label: t!("w11-user-menu-sign-out"),
         icon: Some(Icon::SignOut),
-        on_select: Some(app::Message::Shell(Message::OpenSignOut)),
+        on_select: Some(Message::OpenSignOut),
         destructive: true,
     });
     items
@@ -296,7 +295,7 @@ fn accounts_items(accounts: &AccountsMenu<'_>) -> Vec<MenuItem> {
         items.push(Item::Action {
             label: t!("w14-add-account"),
             icon: Some(Icon::Plus),
-            on_select: (!accounts.blocked).then_some(app::Message::AddAccount),
+            on_select: (!accounts.blocked).then_some(Message::App(AppRequest::AddAccount)),
             destructive: false,
         });
     }
@@ -332,7 +331,7 @@ fn account_item(account: &AccountSummary) -> MenuItem {
         checked: account.active,
         enabled,
         hint: (!enabled).then(|| t!("w14-switch-blocked")),
-        on_select: enabled.then_some(app::Message::SwitchAccount(account.key)),
+        on_select: enabled.then_some(Message::App(AppRequest::SwitchAccount(account.key))),
     }
 }
 
@@ -350,14 +349,14 @@ fn settings_item(label: String, icon: Icon, message: Message) -> MenuItem {
     Item::Action {
         label,
         icon: Some(icon),
-        on_select: Some(app::Message::Shell(message)),
+        on_select: Some(message),
         destructive: false,
     }
 }
 
 /// The bar between two panes. A press starts the drag; the cursor is then followed by the
 /// state's drag subscription.
-fn splitter<'a>(tokens: &Tokens, splitter: Splitter) -> Element<'a, app::Message> {
+fn splitter<'a>(tokens: &Tokens, splitter: Splitter) -> Element<'a, Message> {
     let colour = tokens.colors.border_interactive_secondary;
     let bar = container(Space::new())
         .width(SPLITTER_WIDTH)
@@ -367,13 +366,13 @@ fn splitter<'a>(tokens: &Tokens, splitter: Splitter) -> Element<'a, app::Message
             ..container::Style::default()
         });
     mouse_area(bar)
-        .on_press(app::Message::Shell(Message::DragStart(splitter)))
+        .on_press(Message::DragStart(splitter))
         .interaction(mouse::Interaction::ResizingHorizontally)
         .into()
 }
 
 /// The offline bar: a slim full-width bar over the panes, its text centred.
-fn offline_bar<'a>(tokens: &Tokens) -> Element<'a, app::Message> {
+fn offline_bar<'a>(tokens: &Tokens) -> Element<'a, Message> {
     let colors = &tokens.colors;
     let glyph = colors.text_critical_primary;
     let background = colors.bg_critical_subtle;
@@ -396,7 +395,7 @@ fn offline_bar<'a>(tokens: &Tokens) -> Element<'a, app::Message> {
 /// A banner card, floating over the panes at the top left like Element's toasts: a title with
 /// its icon, the description when there is one, and the button, aligned right, when it has an
 /// action. The layer around it takes no clicks, so the panes under it keep them.
-fn banner_card<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, app::Message> {
+fn banner_card<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, Message> {
     let colors = &tokens.colors;
     let (glyph, title, description, action) = banner_text(banner);
 
@@ -410,7 +409,7 @@ fn banner_card<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, app::Message>
     ]
     .spacing(tokens.space.x3)
     .align_y(Vertical::Center);
-    let mut items: Vec<Element<'a, app::Message>> = vec![heading.into()];
+    let mut items: Vec<Element<'a, Message>> = vec![heading.into()];
     if let Some(description) = description {
         items.push(
             text(description)
@@ -426,12 +425,9 @@ fn banner_card<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, app::Message>
                 Space::new().width(Length::Fill),
                 button::secondary(
                     &t!("w11-banner-later"),
-                    Some(app::Message::Shell(Message::DismissBanner(banner))),
+                    Some(Message::DismissBanner(banner)),
                 ),
-                button::primary(
-                    &action,
-                    Some(app::Message::Shell(Message::BannerAction(banner))),
-                ),
+                button::primary(&action, Some(Message::BannerAction(banner)),),
             ]
             .spacing(tokens.space.x2)
             .align_y(Vertical::Center)
@@ -497,7 +493,7 @@ mod tests {
     use core_api::UserId;
 
     use super::*;
-    use crate::app::accounts::AccountKey;
+    use crate::model::AccountKey;
 
     /// A translucent canvas (a glass theme's panel) stays translucent in a pane: the backdrop shows
     /// through the room list, the room and the right panel as through the space bar.
@@ -603,7 +599,7 @@ mod tests {
             rows[1],
             Item::Account {
                 enabled: true,
-                on_select: Some(app::Message::SwitchAccount(AccountKey(1))),
+                on_select: Some(Message::App(AppRequest::SwitchAccount(AccountKey(1)))),
                 ..
             }
         ));
@@ -647,7 +643,7 @@ mod tests {
             matches!(
                 item,
                 Item::Action {
-                    on_select: Some(app::Message::AddAccount),
+                    on_select: Some(Message::App(AppRequest::AddAccount)),
                     ..
                 }
             )

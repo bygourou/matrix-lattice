@@ -8,9 +8,7 @@ use core_api::RoomId;
 use iced::alignment::Horizontal;
 use iced::widget::{column, container, stack, text};
 use iced::{Element, Length, Point};
-use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
-use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::room::actions::Message as ActionMessage;
 use ui::screens::room::actions::{State, Target};
@@ -58,9 +56,8 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     }
     Box::new(ActionsPage {
         state,
-        extensions: Extensions::new(),
+        extensions: ui::extensions::new(),
         extras: extras::State::default(),
-        call: call::State,
         room: scene.room,
         tiles: scene.tiles,
         bars: fixture == "bar",
@@ -74,7 +71,6 @@ struct ActionsPage {
     state: State,
     extensions: Extensions,
     extras: extras::State,
-    call: call::State,
     room: RoomId,
     tiles: Vec<Tile>,
     /// Whether the hover bars are drawn above every tile (the `bar` fixture).
@@ -92,12 +88,9 @@ enum Msg {
 
 impl PageView for ActionsPage {
     fn view(&self) -> Element<'_, PageMsg> {
-        let ctx = ExtCtx {
-            extras: &self.extras,
-            call: &self.call,
-        };
+        let ctx = ExtCtx::new(&self.extras);
         let spacing = theme::active().space.x3;
-        let rows: Vec<Element<'_, app::Message>> = self
+        let rows: Vec<Element<'_, ui::screens::room::Message>> = self
             .tiles
             .iter()
             .map(|tile| {
@@ -123,7 +116,7 @@ impl PageView for ActionsPage {
             .spacing(spacing)
             .padding(spacing)
             .width(Length::Fill);
-        let mut layers: Vec<Element<'_, app::Message>> = vec![timeline.into()];
+        let mut layers: Vec<Element<'_, ui::screens::room::Message>> = vec![timeline.into()];
         if let Some(overlay) = self.state.overlay() {
             layers.push(overlay);
         }
@@ -152,7 +145,7 @@ impl PageView for ActionsPage {
 }
 
 /// A plain tile: the sender, the body and the send status. The actions wrap it.
-fn tile_view(tile: &Tile) -> Element<'_, app::Message> {
+fn tile_view(tile: &Tile) -> Element<'_, ui::screens::room::Message> {
     column![
         text(tile.sender.as_str()).size(13),
         text(tile.body.as_str()),
@@ -162,11 +155,9 @@ fn tile_view(tile: &Tile) -> Element<'_, app::Message> {
 }
 
 /// Turns an app message of the page into a page message.
-fn map_message(message: app::Message) -> PageMsg {
+fn map_message(message: ui::screens::room::Message) -> PageMsg {
     match message {
-        app::Message::Room(ui::screens::room::Message::Action(action)) => {
-            PageMsg::new(Msg::Action(action))
-        }
+        ui::screens::room::Message::Action(action) => PageMsg::new(Msg::Action(action)),
         _ => PageMsg::new(Msg::Other),
     }
 }

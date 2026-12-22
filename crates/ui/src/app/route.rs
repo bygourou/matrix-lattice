@@ -183,7 +183,7 @@ impl App {
                 let dismissed = self
                     .shell
                     .update(screens::shell::Message::DismissToast(id))
-                    .map(Message::Shell);
+                    .map(Message::from);
                 Task::batch([dismissed, self.route(*message)])
             }
             Message::CoreStopped(key) => {
@@ -193,6 +193,10 @@ impl App {
                     self.dialogs.sign_out.core_stopped();
                 }
                 self.core_stopped(key)
+            }
+            Message::Ext(message) => {
+                tracing::warn!(?message, "extension message of an unknown type dropped");
+                Task::none()
             }
             Message::SystemTheme(variant) => {
                 self.system_variant = variant;
@@ -205,7 +209,7 @@ impl App {
             Message::Avatar(msg) => self.avatars.update(msg).map(Message::Avatar),
             Message::RoomListDiff(key, diff) if self.accounts.routes(key) => {
                 self.want_avatars(list_avatars(&diff));
-                let task = self.room_list.on_diff(diff).map(Message::RoomList);
+                let task = self.room_list.on_diff(diff).map(Message::from);
                 self.end_shares_of_unjoined_rooms();
                 if self.search.is_open() {
                     self.search.set_rooms(self.room_list.rooms());
@@ -623,7 +627,7 @@ impl App {
                 if let screens::shell::Message::DismissToast(id) = &m {
                     self.silence_toast(*id);
                 }
-                self.shell.update(m).map(Message::Shell)
+                self.shell.update(m).map(Message::from)
             }
             Message::RoomList(m) => {
                 // Opening a room from the list leaves the space home shown in the room pane.
@@ -631,7 +635,7 @@ impl App {
                     self.close_explore();
                     self.pending_open = None;
                 }
-                self.room_list.update(m).map(Message::RoomList)
+                self.room_list.update(m).map(Message::from)
             }
             Message::Room(m) => self.room.update(m).map(Message::Room),
             Message::Composer(m) => self.composer.update(m).map(Message::Composer),
@@ -679,8 +683,8 @@ impl App {
                 self.live_shares.on_position(ask, result, Instant::now());
                 Task::none()
             }
-            Message::RoomSettings(m) => self.room_settings.update(m).map(Message::RoomSettings),
-            Message::UserSettings(m) => self.user_settings.update(m).map(Message::UserSettings),
+            Message::RoomSettings(m) => self.room_settings.update(m).map(Message::from),
+            Message::UserSettings(m) => self.user_settings.update(m).map(Message::from),
             Message::Search(m) => self.search.update(m).map(Message::Search),
             Message::Misc(m) => self.misc.update(m).map(Message::Misc),
             Message::Call(m) => self.call.update(m).map(Message::Call),

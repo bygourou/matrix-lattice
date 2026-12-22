@@ -112,6 +112,48 @@ pub enum Item<M> {
     UserId(String),
 }
 
+impl<M> Item<M> {
+    /// The same item, with its message turned by `f` (the screens build their items in their
+    /// own message type, the host of the menu may draw them in another).
+    pub fn map<N>(self, f: impl FnOnce(M) -> N) -> Item<N> {
+        match self {
+            Item::Action {
+                label,
+                icon,
+                on_select,
+                destructive,
+            } => Item::Action {
+                label,
+                icon,
+                on_select: on_select.map(f),
+                destructive,
+            },
+            Item::Account {
+                avatar,
+                label,
+                sub,
+                dot,
+                checked,
+                enabled,
+                hint,
+                on_select,
+            } => Item::Account {
+                avatar,
+                label,
+                sub,
+                dot,
+                checked,
+                enabled,
+                hint,
+                on_select: on_select.map(f),
+            },
+            Item::Separator => Item::Separator,
+            Item::Header(text) => Item::Header(text),
+            Item::UserId(text) => Item::UserId(text),
+        }
+    }
+}
+
 /// The entries of a menu, in order.
 #[derive(Clone)]
 pub struct Menu<M> {

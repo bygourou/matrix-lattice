@@ -463,7 +463,7 @@ impl App {
     fn dismiss_toast(&mut self, id: u64) -> Task<Message> {
         self.shell
             .update(screens::shell::Message::DismissToast(id))
-            .map(Message::Shell)
+            .map(Message::from)
     }
 
     /// The ring of `notification` is over: its toast goes and its ringtone stops.
@@ -729,7 +729,7 @@ impl App {
                 // An error toast stays until dismissed by default: this one goes on its own.
                 let id = self.next_toast_id;
                 self.next_toast_id = self.next_toast_id.wrapping_add(1);
-                let toast = Toast::new(id, Kind::Error, t!("w16-voip-ended-failed"))
+                let toast = Toast::<Message>::new(id, Kind::Error, t!("w16-voip-ended-failed"))
                     .duration(Some(std::time::Duration::from_secs(8)));
                 self.shell.push_toast(toast);
             }

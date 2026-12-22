@@ -7,9 +7,8 @@
 
 use core_api::rooms::{Membership, NotifyMode, RoomSummary};
 
+use super::MenuItem;
 use super::Message;
-use crate::app;
-use crate::extensions::MenuItem;
 use crate::t;
 use crate::widgets::icon::Icon;
 use crate::widgets::menu::{Item, Menu};
@@ -150,7 +149,7 @@ pub(super) fn items_with_threads(
 }
 
 /// The entries of `menu` as entries of the app: each message is wrapped as
-/// [`app::Message::RoomList`], so they can sit next to the extension entries.
+/// [`room_list::Message::RoomList`], so they can sit next to the extension entries.
 pub(super) fn to_app(menu: Menu<Message>) -> Vec<MenuItem> {
     menu.items()
         .iter()
@@ -164,7 +163,7 @@ pub(super) fn to_app(menu: Menu<Message>) -> Vec<MenuItem> {
             } => Item::Action {
                 label,
                 icon,
-                on_select: on_select.map(app::Message::RoomList),
+                on_select: on_select,
                 destructive,
             },
             // The room list never builds account rows; if one arrives it keeps its shape and
@@ -186,7 +185,7 @@ pub(super) fn to_app(menu: Menu<Message>) -> Vec<MenuItem> {
                 checked,
                 enabled,
                 hint,
-                on_select: on_select.map(app::Message::RoomList),
+                on_select: on_select,
             },
             Item::Separator => Item::Separator,
             Item::Header(label) => Item::Header(label),

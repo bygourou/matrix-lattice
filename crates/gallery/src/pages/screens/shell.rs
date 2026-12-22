@@ -67,9 +67,21 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         let _ = state.update(Message::ToggleRightPanel);
     }
     if fixture == "toasts" {
-        state.push_toast(Toast::new(1, toast::Kind::Info, "Message sent"));
-        state.push_toast(Toast::new(2, toast::Kind::Success, "Backup is up to date"));
-        state.push_toast(Toast::new(3, toast::Kind::Error, "Could not load the room"));
+        state.push_toast(Toast::<app::Message>::new(
+            1,
+            toast::Kind::Info,
+            "Message sent",
+        ));
+        state.push_toast(Toast::<app::Message>::new(
+            2,
+            toast::Kind::Success,
+            "Backup is up to date",
+        ));
+        state.push_toast(Toast::<app::Message>::new(
+            3,
+            toast::Kind::Error,
+            "Could not load the room",
+        ));
     }
     if fixture == "user_menu_open" || fixture == "user_menu_accounts" || fixture == "user_menu_long"
     {
@@ -80,7 +92,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         vec![ui::widgets::menu::Item::Action {
             label: fixtures::LONG_STATUS.to_owned(),
             icon: Some(ui::widgets::icon::Icon::Shield),
-            on_select: Some(app::Message::Shell(Message::OpenFeedback)),
+            on_select: Some(Message::OpenFeedback),
             destructive: false,
         }]
     } else {
@@ -108,7 +120,7 @@ struct ShellPage {
     /// Whether the user menu offers "Add account".
     can_add: bool,
     /// Extra entries of the user menu, after the built-in ones.
-    extra_items: Vec<ui::widgets::menu::Item<app::Message>>,
+    extra_items: Vec<ui::widgets::menu::Item<Message>>,
     /// Commands and intents queued since the last [`PageView::take_log`].
     log: Vec<String>,
 }
@@ -117,7 +129,7 @@ impl PageView for ShellPage {
     fn view(&self) -> Element<'_, PageMsg> {
         let panes = Panes {
             space_bar_slots: Vec::new(),
-            user_menu: self.state.user_menu(
+            user_menu: self.state.user_menu::<app::Message>(
                 &self.own_user,
                 self.own_name.as_deref(),
                 None,

@@ -25,7 +25,6 @@ use iced::Element;
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::host::{AutostartState, MediaDevice, MediaList, SpellLanguages};
-use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::user_settings::account;
 use ui::screens::user_settings::desktop::{self, DesktopHost};
@@ -360,9 +359,8 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     }
     let mut page = SettingsPage {
         state,
-        ext: Extensions::new(),
+        ext: ui::extensions::new(),
         extras: extras::State::default(),
-        call: call::State,
         listing: None,
         log: Vec::new(),
     };
@@ -699,7 +697,6 @@ struct SettingsPage {
     state: State,
     ext: Extensions,
     extras: extras::State,
-    call: call::State,
     /// The generation of the Voice & Video listing the tab asked for, once it asked.
     listing: Option<u64>,
     /// Intents queued since the last [`PageView::take_log`].
@@ -877,11 +874,9 @@ fn request_of(command: &Command) -> Option<RequestId> {
 
 impl PageView for SettingsPage {
     fn view(&self) -> Element<'_, PageMsg> {
-        let ctx = ExtCtx {
-            extras: &self.extras,
-            call: &self.call,
-        };
-        let element: Element<'_, app::Message> = self.state.view(&self.ext, &ctx);
+        let ctx = ExtCtx::new(&self.extras);
+        let element: Element<'_, app::Message> =
+            self.state.view(&self.ext, &ctx).map(app::Message::from);
         element.map(PageMsg::new)
     }
 

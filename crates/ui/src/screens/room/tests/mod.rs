@@ -48,3 +48,35 @@ fn joined(id: &str) -> RoomSummary {
 fn invited(id: &str) -> RoomSummary {
     summary(id, Membership::Invited)
 }
+
+/// A message menu extension with one "Save message" entry, standing in for the app's (the host
+/// tests need an extension entry in the menu, not the app's contributor).
+struct TestSaveMessage;
+
+impl crate::model::extensions::Extension<crate::model::extensions::MessageTarget>
+    for TestSaveMessage
+{
+    fn key(&self) -> &'static str {
+        "test.save-message"
+    }
+
+    fn menu_items(
+        &self,
+        _ctx: &ExtCtx<'_>,
+        _target: &crate::model::extensions::MessageTarget,
+    ) -> Vec<crate::model::extensions::MenuItem> {
+        vec![crate::widgets::menu::Item::Action {
+            label: "Save message".to_owned(),
+            icon: None,
+            on_select: Some(crate::model::extensions::ExtMessage::new(())),
+            destructive: false,
+        }]
+    }
+}
+
+/// The extension registries with a message menu entry (see [`TestSaveMessage`]).
+pub(in crate::screens::room) fn ext_with_save_message() -> Extensions {
+    let mut ext = Extensions::default();
+    ext.message_menu.register(Box::new(TestSaveMessage));
+    ext
+}

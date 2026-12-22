@@ -15,10 +15,10 @@ use iced::alignment::Vertical;
 use iced::widget::{self, Column, container, row, space};
 use iced::{Element, Length, Subscription, Task};
 
-use crate::app;
 use crate::display_prefs::DisplayPrefs;
-use crate::extensions::{ExtCtx, Extensions};
-use crate::screens::message_dialogs::MessageRef;
+use crate::message_ref::MessageRef;
+use crate::model::extensions::{ExtCtx, Extensions};
+use crate::screens::extras;
 use crate::screens::room::{self, tiles};
 use crate::t;
 use crate::theme::{self, fonts};
@@ -110,6 +110,9 @@ impl Default for State {
 /// Screen messages.
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// A message of the room screen that the thread does not handle (an extension entry of a
+    /// reply's tile or menu): the app routes it as the room's.
+    Room(room::Message),
     /// A message of a tile of the thread.
     Tile(tiles::Message),
     /// A message of the tile actions of a reply (the hover bar and the menu).
@@ -384,6 +387,8 @@ impl State {
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            // The app takes these before the screen (see `app::lift`).
+            Message::Room(_) => Task::none(),
             Message::Tile(tiles::Message::Download(key)) => {
                 if let Some((source, name)) = self.event(&key).and_then(tiles::download_of) {
                     self.intents.push(Intent::SaveMedia { source, name });
@@ -479,20 +484,21 @@ impl State {
     /// Renders the thread: the header, the timeline (or the loading or failed notice while it
     /// is empty), and `composer` at the bottom. `popup_open` is whether a popup of a composer is
     /// open over the timeline panes: the rows then get no hover bar. Empty while no thread is open.
-    pub fn view<'a>(
+    /// Drawn in the host's message type `M`: the thread's own messages are `M::from(Message)`.
+    pub fn view<'a, M: From<Message> + 'a>(
         &'a self,
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
-        composer: Element<'a, app::Message>,
+        composer: Element<'a, M>,
         popup_open: bool,
-    ) -> Element<'a, app::Message> {
+    ) -> Element<'a, M> {
         let Some(room) = self.room.as_ref() else {
             return Column::new()
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into();
         };
-        let body: Element<'a, app::Message> = match self.empty_notice() {
+        let body: Element<'a, Message> = match self.empty_notice() {
             Some(label) => {
                 let tokens = theme::active();
                 container(text(label).color(tokens.colors.text_secondary))
@@ -501,16 +507,16 @@ impl State {
             }
             None => self.timeline_view(room, ext, ctx, popup_open),
         };
-        let content: Element<'a, app::Message> = Column::new()
+        let content: Element<'a, M> = Column::new()
             .width(Length::Fill)
             .height(Length::Fill)
-            .push(header())
-            .push(body)
+            .push(header().map(M::from))
+            .push(body.map(M::from))
             .push(composer)
             .into();
         // The remove confirmation of a reply, as the room view draws it.
         match self.actions.overlay() {
-            Some(overlay) => widget::stack(vec![content, overlay.map(remap)]).into(),
+            Some(overlay) => widget::stack(vec![content, overlay.map(remap).map(M::from)]).into(),
             None => content,
         }
     }
@@ -718,18 +724,19 @@ impl State {
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
         composer_popup: bool,
-    ) -> Element<'a, app::Message> {
-        let extras = ctx.extras;
-        let call = ctx.call;
+    ) -> Element<'a, Message> {
+        let ctx = *ctx;
         // A popup over the timeline: a composer's, or the GIF picker of the thread's composer.
-        let popup_open = composer_popup || extras.gif_picker_open_for(room, self.root.as_ref());
+        let popup_open = composer_popup
+            || ctx
+                .get::<extras::State>()
+                .is_some_and(|extras| extras.gif_picker_open_for(room, self.root.as_ref()));
         let tiles = &self.tiles;
         let actions = &self.actions;
         let reaction_picker = self.reaction_picker.as_ref();
         let picker_images = &self.picker_emoji;
-        let row = move |item: &'a TimelineItem| -> Element<'a, app::Message> {
-            let ctx = ExtCtx { extras, call };
-            let tile = tiles.view(item, room, ext, &ctx).map(remap);
+        let row = move |item: &'a TimelineItem| -> Element<'a, Message> {
+            let tile = tiles.view(item, room, ext, &ctx);
             match &item.kind {
                 TimelineItemKind::Event(event) => {
                     // The picker is drawn on the reply it is open for, from its React button.
@@ -737,9 +744,7 @@ impl State {
                         .filter(|(target, _)| target.room == *room && target.key == event.key)
                         .map(|(_, picker)| {
                             let images = |mxc: &str| picker_images.image(mxc);
-                            emoji_picker::view(picker, &images).map(|message| {
-                                app::Message::Thread(Message::ReactionPicker(message))
-                            })
+                            emoji_picker::view(picker, &images).map(room::Message::ReactionPicker)
                         });
                     if room::bar_covered(popup_open, picker.is_some()) {
                         return actions
@@ -750,19 +755,17 @@ impl State {
                         .decorate_with_picker(room, event, tile, ext, &ctx, picker)
                         .map(remap)
                 }
-                TimelineItemKind::Virtual(_) => tile,
+                TimelineItemKind::Virtual(_) => tile.map(remap),
             }
         };
-        virtual_list::virtual_list(&self.list, row, |message| {
-            app::Message::Thread(Message::Timeline(message))
-        })
+        virtual_list::virtual_list(&self.list, row, |message| Message::Timeline(message))
     }
 }
 
 /// The header of the thread: its title and the close button, over a 1 px rule. It is the right
 /// panel's card header: 64 px, the title with the same size, weight and colour, the same round
 /// close button at the same place.
-fn header<'a>() -> Element<'a, app::Message> {
+fn header<'a>() -> Element<'a, Message> {
     let tokens = theme::active();
     let title = text(t!("w6-thread-title"))
         .size(tokens.font.size_heading_sm)
@@ -773,7 +776,7 @@ fn header<'a>() -> Element<'a, app::Message> {
     let close = round_icon_button_labelled(
         Icon::Close,
         IconButtonSize::Small,
-        Some(app::Message::Thread(Message::Close)),
+        Some(Message::Close),
         &t!("w6-thread-close"),
         Position::Bottom,
     );
@@ -804,15 +807,15 @@ fn header<'a>() -> Element<'a, app::Message> {
         .into()
 }
 
-/// Tile messages are built for the room view; in the thread they go to the thread's tiles.
-fn remap(message: app::Message) -> app::Message {
+/// Tile messages are built for the room view; in the thread they go to the thread's tiles. The
+/// other room messages (extension entries) go to the app as the room's.
+fn remap(message: room::Message) -> Message {
     match message {
-        app::Message::Room(room::Message::Tile(m)) => app::Message::Thread(Message::Tile(m)),
-        app::Message::Room(room::Message::Action(m)) => app::Message::Thread(Message::Action(m)),
-        app::Message::Room(room::Message::CloseReactionPicker) => {
-            app::Message::Thread(Message::CloseReactionPicker)
-        }
-        other => other,
+        room::Message::Tile(m) => Message::Tile(m),
+        room::Message::Action(m) => Message::Action(m),
+        room::Message::CloseReactionPicker => Message::CloseReactionPicker,
+        room::Message::ReactionPicker(m) => Message::ReactionPicker(m),
+        other => Message::Room(other),
     }
 }
 

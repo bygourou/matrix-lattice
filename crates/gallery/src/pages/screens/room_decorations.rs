@@ -12,7 +12,6 @@ use iced::widget::column;
 use ui::app;
 use ui::display_prefs::{DisplayPrefs, MessageLayout};
 use ui::extensions::{ExtCtx, Extensions};
-use ui::screens::call;
 use ui::screens::extras;
 use ui::screens::room;
 use ui::screens::room::tiles;
@@ -74,9 +73,8 @@ fn decorations_page(fixture: &str) -> DecorationsPage {
         room: RoomId::from("!room:example.org"),
         items,
         state,
-        ext: Extensions::new(),
+        ext: ui::extensions::new(),
         extras: extras::State::default(),
-        call: call::State,
         log: Vec::new(),
     }
 }
@@ -88,21 +86,21 @@ struct DecorationsPage {
     state: tiles::State,
     ext: Extensions,
     extras: extras::State,
-    call: call::State,
     /// Messages received since the last [`PageView::take_log`].
     log: Vec<String>,
 }
 
 impl PageView for DecorationsPage {
     fn view(&self) -> Element<'_, PageMsg> {
-        let ctx = ExtCtx {
-            extras: &self.extras,
-            call: &self.call,
-        };
+        let ctx = ExtCtx::new(&self.extras);
         let rows: Vec<Element<'_, app::Message>> = self
             .items
             .iter()
-            .map(|item| self.state.view(item, &self.room, &self.ext, &ctx))
+            .map(|item| {
+                self.state
+                    .view(item, &self.room, &self.ext, &ctx)
+                    .map(app::Message::from)
+            })
             .collect();
         let content: Element<'_, app::Message> = column(rows).into();
         content.map(PageMsg::new)

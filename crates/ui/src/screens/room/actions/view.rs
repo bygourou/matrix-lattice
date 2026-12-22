@@ -9,15 +9,15 @@ pub(super) fn bar_content<'a>(
     actions: &Actions,
     options_open: bool,
     extra: &[MenuItem],
-    mut picker: Option<Element<'a, app::Message>>,
-) -> Element<'a, app::Message> {
+    mut picker: Option<Element<'a, room::Message>>,
+) -> Element<'a, room::Message> {
     let tokens = theme::active();
     let padding = tokens.space.x1;
     let radius = tokens.radius.md;
     let background = tokens.colors.bg_canvas_default;
     let text_color = tokens.colors.text_primary;
     let border_color = tokens.colors.border_disabled;
-    let buttons: Vec<Element<'a, app::Message>> = actions
+    let buttons: Vec<Element<'a, room::Message>> = actions
         .bar
         .iter()
         .map(|action| {
@@ -62,8 +62,8 @@ pub(super) fn bar_button<'a>(
     menu: &[MenuEntry],
     options_open: bool,
     extra: &[MenuItem],
-    picker: Option<Element<'a, app::Message>>,
-) -> Element<'a, app::Message> {
+    picker: Option<Element<'a, room::Message>>,
+) -> Element<'a, room::Message> {
     match action {
         BarAction::React { emoji, label } => {
             let message = Message::React {
@@ -110,7 +110,7 @@ pub(super) fn bar_button<'a>(
                     trigger,
                     content,
                     open,
-                    app::Message::Room(crate::screens::room::Message::CloseReactionPicker),
+                    crate::screens::room::Message::CloseReactionPicker,
                 ),
                 &label,
                 Position::Top,
@@ -174,10 +174,10 @@ pub(super) fn bar_button<'a>(
 /// The options button: its menu opens anchored to the button. The trigger is an icon trigger
 /// (the look of the icon buttons); it is enabled, so its press is the menu's toggle.
 pub(super) fn options_button<'a>(
-    items: Menu<app::Message>,
+    items: Menu<room::Message>,
     open: bool,
-    on_toggle: impl Fn(bool) -> app::Message + 'a,
-) -> Element<'a, app::Message> {
+    on_toggle: impl Fn(bool) -> room::Message + 'a,
+) -> Element<'a, room::Message> {
     // The press is replaced by `menu_button`; it is set only for the enabled glyph colour.
     let trigger = icon::icon_trigger(Icon::OverflowHorizontal, ICON_SIZE, Some(on_toggle(!open)));
     menu::menu_button(trigger, items, open, true, on_toggle)
@@ -203,20 +203,25 @@ pub(super) fn extension_items(
     target: &Target,
 ) -> Vec<MenuItem> {
     match &target.key {
-        EventKey::Remote(event) => ext.message_menu.menu_items(
-            ctx,
-            &MessageTarget {
-                room: target.room.clone(),
-                event: event.clone(),
-            },
-        ),
+        EventKey::Remote(event) => ext
+            .message_menu
+            .menu_items(
+                ctx,
+                &MessageTarget {
+                    room: target.room.clone(),
+                    event: event.clone(),
+                },
+            )
+            .into_iter()
+            .map(|item| item.map(room::Message::Ext))
+            .collect(),
         EventKey::Local(_) => Vec::new(),
     }
 }
 
 /// The menu of a message: its entries, with the list allowed the window's height. The entries of
 /// the extensions come last, so a list capped at `MAX_HEIGHT` would cut them off (Save message).
-pub(super) fn message_menu(items: Vec<MenuItem>) -> Menu<app::Message> {
+pub(super) fn message_menu(items: Vec<MenuItem>) -> Menu<room::Message> {
     Menu::new(items).fit_window()
 }
 
@@ -235,7 +240,7 @@ pub(super) fn menu_item(
     target: &Target,
     entry: MenuEntry,
     event: &EventItem,
-) -> Option<Item<app::Message>> {
+) -> Option<Item<room::Message>> {
     let item =
         |label: String, icon: Option<Icon>, message: Message, destructive: bool| Item::Action {
             label,

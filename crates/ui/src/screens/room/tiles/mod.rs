@@ -53,11 +53,10 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{Column, container, image as picture, mouse_area, row, stack};
 use iced::{Background, Border, ContentFit, Element, Length, Subscription, Task};
 
-use crate::app;
 use crate::display_prefs::DisplayPrefs;
-use crate::extensions::{ExtCtx, Extensions, TileTarget};
+use crate::message_ref::MessageRef;
+use crate::model::extensions::{ExtCtx, Extensions, TileTarget};
 use crate::screens::extras::streamer;
-use crate::screens::message_dialogs::MessageRef;
 use crate::screens::room;
 use crate::screens::room::jump;
 use crate::t;
@@ -459,8 +458,8 @@ pub fn video_of(event: &EventItem) -> Option<VideoClip> {
 }
 
 /// Wraps a tile message as an app message, the way the room view forwards it.
-fn wrap(message: Message) -> app::Message {
-    app::Message::Room(room::Message::Tile(message))
+fn wrap(message: Message) -> room::Message {
+    room::Message::Tile(message)
 }
 
 /// Whether the event is an image or a video message: the pictures the BlurMedia mod blurs.
@@ -671,7 +670,7 @@ fn plain_body<'a>(event: &EventItem, tokens: &Tokens) -> Element<'a, Message> {
 
 /// The "New messages" divider. The room draws it above the first unread message, the thread
 /// view where its read marker is.
-pub(super) fn read_marker_divider<'a>(tokens: &Tokens) -> Element<'a, app::Message> {
+pub(super) fn read_marker_divider<'a>(tokens: &Tokens) -> Element<'a, room::Message> {
     container(separator::with_label(t!("w6-tile-read-marker")))
         .padding(tokens.space.x1)
         .into()
@@ -684,7 +683,7 @@ fn virtual_row<'a>(
     open_day: Option<u64>,
     jumps: bool,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     match marker {
         VirtualItem::DayDivider { timestamp_ms } => day_divider(
             *timestamp_ms,
@@ -705,7 +704,7 @@ fn day_divider<'a>(
     open: bool,
     jumps: bool,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     let label = notice::day_label(timestamp_ms, now_ms(), &local_zone());
     let items = if open {
         jump::Choice::MENU
@@ -727,9 +726,9 @@ fn day_divider<'a>(
     // Element's date separator: a rule on each side of the label, the label in the middle.
     container(
         row![
-            separator::horizontal::<app::Message>(),
+            separator::horizontal::<room::Message>(),
             menu,
-            separator::horizontal::<app::Message>(),
+            separator::horizontal::<room::Message>(),
         ]
         .spacing(tokens.space.x6)
         .align_y(iced::Alignment::Center)
@@ -844,7 +843,7 @@ fn is_redacted(event: &EventItem) -> bool {
 
 /// The message of a redaction being sent, under a veil of the canvas colour: it reads as removed
 /// until the server confirms. The veil only covers the row, not the overlays under it.
-fn dimmed<'a>(main: Element<'a, app::Message>, tokens: &Tokens) -> Element<'a, app::Message> {
+fn dimmed<'a>(main: Element<'a, room::Message>, tokens: &Tokens) -> Element<'a, room::Message> {
     let veil = pending_veil(tokens.colors.bg_canvas_default);
     let layer = container(iced::widget::Space::new())
         .width(Length::Fill)
@@ -867,13 +866,13 @@ fn pending_veil(canvas: iced::Color) -> iced::Color {
 /// Adds the W0.7 tile overlays of the event below its tile. Local echoes have no event id yet
 /// and get no overlays.
 fn with_overlays<'a>(
-    main: Element<'a, app::Message>,
+    main: Element<'a, room::Message>,
     event: &EventItem,
     room: &RoomId,
     ext: &'a Extensions,
     ctx: &ExtCtx<'a>,
     redacted: bool,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     let EventKey::Remote(id) = &event.key else {
         return main;
     };
@@ -884,7 +883,7 @@ fn with_overlays<'a>(
     };
     let mut column = Column::new().push(main);
     for overlay in ext.tile_overlays.views(ctx, &target) {
-        column = column.push(overlay);
+        column = column.push(overlay.map(room::Message::Ext));
     }
     column.into()
 }
@@ -895,7 +894,7 @@ fn overlays_only<'a>(
     room: &RoomId,
     ext: &'a Extensions,
     ctx: &ExtCtx<'a>,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     with_overlays(
         Column::new().into(),
         event,

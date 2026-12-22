@@ -238,8 +238,8 @@ pub(super) fn thread_sub(source: &ThreadSource) -> impl Stream<Item = Message> +
 
 /// Maps a message of the thread's composer to its own variant, so the app can tell it from the
 /// composer of the main timeline.
-pub(super) fn thread_composer_message(message: Message) -> Message {
-    match message {
+pub(super) fn thread_composer_message(message: screens::composer::Message) -> Message {
+    match Message::from(message) {
         Message::Composer(message) => Message::ThreadComposer(message),
         other => other,
     }

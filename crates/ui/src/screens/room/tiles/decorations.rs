@@ -23,7 +23,6 @@ use iced::{Alignment, Border, Color, Element, Length, Padding};
 
 use super::Message as TileMessage;
 use super::media::Custom;
-use crate::app;
 use crate::screens::extras::streamer;
 use crate::screens::room;
 use crate::t;
@@ -98,14 +97,14 @@ pub fn command(message: Message, room: &RoomId) -> Option<Command> {
 }
 
 /// Wraps a decoration message as an app message, the way the room view forwards it.
-fn wrap(message: Message) -> app::Message {
-    app::Message::Room(room::Message::Tile(TileMessage::Decoration(message)))
+fn wrap(message: Message) -> room::Message {
+    room::Message::Tile(TileMessage::Decoration(message))
 }
 
 /// The reply preview, drawn above the body. A button: a click opens the replied-to event.
-pub fn above<'a>(event: &EventItem, tokens: &Tokens) -> Option<Element<'a, app::Message>> {
+pub fn above<'a>(event: &EventItem, tokens: &Tokens) -> Option<Element<'a, room::Message>> {
     let reply = event.in_reply_to.as_ref()?;
-    let content: Element<'a, app::Message> = match &reply.preview {
+    let content: Element<'a, room::Message> = match &reply.preview {
         Some(preview) => quote(preview, tokens),
         None => text(t!("w6-deco-reply-unloaded"))
             .size(tokens.font.size_body_xs)
@@ -117,7 +116,7 @@ pub fn above<'a>(event: &EventItem, tokens: &Tokens) -> Option<Element<'a, app::
 }
 
 /// The quote of a loaded reply: a bar on the left, the sender and a one-line excerpt.
-fn quote<'a>(preview: &ReplyPreview, tokens: &Tokens) -> Element<'a, app::Message> {
+fn quote<'a>(preview: &ReplyPreview, tokens: &Tokens) -> Element<'a, room::Message> {
     let name = preview
         .sender_name
         .clone()
@@ -153,8 +152,8 @@ fn quote<'a>(preview: &ReplyPreview, tokens: &Tokens) -> Element<'a, app::Messag
 
 /// The edited marker and the shield, drawn on the line of the body. A click on a remote event's
 /// marker opens its edit history; the marker keeps the look of plain text.
-pub fn inline<'a>(event: &EventItem, tokens: &Tokens) -> Option<Element<'a, app::Message>> {
-    let mut parts: Vec<Element<'a, app::Message>> = Vec::new();
+pub fn inline<'a>(event: &EventItem, tokens: &Tokens) -> Option<Element<'a, room::Message>> {
+    let mut parts: Vec<Element<'a, room::Message>> = Vec::new();
     if event.edited {
         let marker = text(t!("w6-deco-edited"))
             .size(tokens.font.size_body_xs)
@@ -224,8 +223,8 @@ pub fn below<'a>(
     emoji: &dyn Fn(&str) -> Custom,
     avatars: &HashMap<String, MxcUri>,
     tokens: &Tokens,
-) -> Option<Element<'a, app::Message>> {
-    let mut lines: Vec<Element<'a, app::Message>> = Vec::new();
+) -> Option<Element<'a, room::Message>> {
+    let mut lines: Vec<Element<'a, room::Message>> = Vec::new();
     if !event.reactions.is_empty() {
         lines.push(reactions(&event.key, &event.reactions, emoji, tokens));
     }
@@ -252,8 +251,8 @@ fn reactions<'a>(
     groups: &[ReactionGroup],
     emoji: &dyn Fn(&str) -> Custom,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
-    let pills: Vec<Element<'a, app::Message>> = groups
+) -> Element<'a, room::Message> {
+    let pills: Vec<Element<'a, room::Message>> = groups
         .iter()
         .map(|group| reaction_pill(key, group, emoji, tokens))
         .collect();
@@ -268,10 +267,10 @@ fn reaction_pill<'a>(
     group: &ReactionGroup,
     emoji: &dyn Fn(&str) -> Custom,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     let toggle = wrap(Message::ToggleReaction(key.clone(), group.key.clone()));
     let ink = tokens.colors.text_primary;
-    let picture: Element<'a, app::Message> = if group.key.starts_with("mxc://") {
+    let picture: Element<'a, room::Message> = if group.key.starts_with("mxc://") {
         match reaction_image(&group.key, emoji) {
             Some(handle) => image(handle).height(Length::Fixed(REACTION_LINE)).into(),
             None => match reaction_name(&group.key, emoji) {
@@ -327,7 +326,7 @@ pub fn reaction_name(key: &str, emoji: &dyn Fn(&str) -> Custom) -> Option<String
 
 /// The neutral stand-in of a custom emoji that is not loaded: a rounded square the size of the
 /// image, on a subtle background, named "Custom emoji" for accessibility.
-fn emoji_placeholder<'a>(tokens: &Tokens) -> Element<'a, app::Message> {
+fn emoji_placeholder<'a>(tokens: &Tokens) -> Element<'a, room::Message> {
     let side = REACTION_LINE;
     let background = tokens.colors.bg_subtle_primary;
     let radius = tokens.radius.md;
@@ -347,11 +346,11 @@ fn emoji_placeholder<'a>(tokens: &Tokens) -> Element<'a, app::Message> {
 /// the hover strengthens the outline of the first, and keeps the tint of the second. A click
 /// sends `on_press`.
 fn reaction_button<'a>(
-    content: impl Into<Element<'a, app::Message>>,
+    content: impl Into<Element<'a, room::Message>>,
     reacted: bool,
-    on_press: app::Message,
+    on_press: room::Message,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     let colours = &tokens.colors;
     let (rest_fill, rest_edge, hover_fill, hover_edge) = if reacted {
         (
@@ -456,7 +455,7 @@ fn send_status<'a>(
     upload: Option<u32>,
     waiting: bool,
     tokens: &Tokens,
-) -> Option<Element<'a, app::Message>> {
+) -> Option<Element<'a, room::Message>> {
     match state {
         // An attachment shows its Cancel from the moment it is sent, before the first progress
         // update (the thumbnail upload, a slow start): the progress then reads 0%.
@@ -476,13 +475,13 @@ fn send_status<'a>(
             let failed = text(t!("w6-deco-failed"))
                 .size(tokens.font.size_body_md)
                 .color(tokens.colors.text_critical_primary);
-            let failed: Element<'a, app::Message> = if reason.is_empty() {
+            let failed: Element<'a, room::Message> = if reason.is_empty() {
                 failed.into()
             } else {
                 tooltip::tooltip(failed, reason, Position::Top)
             };
             let (retry, cancel) = failed_actions();
-            let mut line: Vec<Element<'a, app::Message>> = vec![failed];
+            let mut line: Vec<Element<'a, room::Message>> = vec![failed];
             if retry {
                 line.push(
                     button::link(
@@ -533,7 +532,7 @@ fn uploading_row<'a>(
     event: &EventItem,
     percent: u32,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     let bar = progress_bar(0.0..=1.0, percent as f32 / 100.0)
         .length(Length::Fill)
         .girth(4.0);
@@ -609,7 +608,7 @@ fn thread_card<'a>(
     summary: &ThreadSummary,
     avatars: &HashMap<String, MxcUri>,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     let colours = &tokens.colors;
     let semibold = crate::theme::fonts::weight(tokens.font.weight_semibold);
     let count = text(thread_link_label(summary.replies))
@@ -699,10 +698,10 @@ fn receipts<'a>(
     readers: &[UserId],
     avatars: &HashMap<String, MxcUri>,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     let (shown, more) = receipt_overflow(readers.len());
     let tip = receipts_tooltip(readers);
-    let mut line: Vec<Element<'a, app::Message>> = vec![space().width(Length::Fill).into()];
+    let mut line: Vec<Element<'a, room::Message>> = vec![space().width(Length::Fill).into()];
     for reader in readers.iter().take(shown) {
         let avatar = Avatar::new(reader.as_str(), None)
             .mxc(avatars.get(reader.as_str()))

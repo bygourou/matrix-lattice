@@ -21,7 +21,6 @@ use core_api::{Command, ErrorKind, ExtrasCmd, RequestId};
 use iced::widget::{column, row};
 use iced::{Element, Length, Task};
 
-use crate::screens::composer::Message as ComposerMessage;
 use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::button;
@@ -30,6 +29,19 @@ use crate::widgets::menu;
 use crate::widgets::scroll;
 use crate::widgets::text_field::text_field;
 use crate::widgets::toggle::toggle;
+
+/// What a choice of the match popover does, for the composer that shows it: replace the matched
+/// range, or send a message back to the extras screen (Ignore, Disable rule).
+#[derive(Debug, Clone)]
+pub enum Choice {
+    /// Replaces the characters `range` of the composer text with `with`.
+    Replace {
+        range: std::ops::Range<usize>,
+        with: ComposerText,
+    },
+    /// A message for the extras screen.
+    Mod(super::Message),
+}
 
 /// The pause after the last change of a composer text, before its check is sent.
 const DEBOUNCE: Duration = Duration::from_millis(500);
@@ -350,7 +362,7 @@ impl State {
         slot: ComposerSlot,
         id: u64,
         text: &str,
-    ) -> Option<Vec<menu::Item<ComposerMessage>>> {
+    ) -> Option<Vec<menu::Item<Choice>>> {
         let state = self.slot(slot);
         if state.checked.as_ref()?.0 != text {
             return None;
@@ -362,7 +374,7 @@ impl State {
             items.push(menu::Item::Action {
                 label: replacement.clone(),
                 icon: None,
-                on_select: Some(ComposerMessage::ReplaceRange {
+                on_select: Some(Choice::Replace {
                     range: found.start..found.end,
                     with: ComposerText(replacement.clone()),
                 }),
@@ -872,8 +884,8 @@ impl State {
 }
 
 /// Wraps a message of this mod for the composer, whose popover sends it back to the screen.
-fn external(message: Message) -> ComposerMessage {
-    ComposerMessage::External(super::Message::Autocorrect(message))
+fn external(message: Message) -> Choice {
+    Choice::Mod(super::Message::Autocorrect(message))
 }
 
 /// The decorations of the matches: a spelling mistake is a red squiggle, anything else a blue

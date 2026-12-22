@@ -1,7 +1,7 @@
 use super::context_menu::{composer, settle};
 use super::jumps::{design_room, fully_read_requests};
 use super::*;
-use crate::screens::{call, extras};
+use crate::screens::extras;
 use core_api::timeline::{
     MessageContent, MessageKind, TimelineContent, TimelineItemId, VirtualItem,
 };
@@ -57,13 +57,9 @@ fn opened(items: Vec<TimelineItem>, unread: u64, marker: Option<&str>) -> State 
 
 /// The vertical position of the text `text` in the settled room, `None` when it is not drawn.
 fn y_of(state: &mut State, text: &str) -> Option<f32> {
-    let ext = Extensions::new();
+    let ext = Extensions::default();
     let extras = extras::State::default();
-    let call = call::State;
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     settle(state, &ext, &ctx);
     let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
     sim.find(text).ok().map(|target| target.bounds().y)

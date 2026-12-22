@@ -1,8 +1,8 @@
 use core_api::rooms::Membership;
 
 use super::*;
-use crate::extensions::Extension;
-use crate::screens::{call, extras};
+use crate::model::extensions::Extension;
+use crate::screens::extras;
 use crate::widgets::menu::{Item, Menu};
 
 /// The labels of the actions of `menu`, in order (separators are skipped).
@@ -851,7 +851,11 @@ impl Extension<RoomTarget> for TestRoomMenu {
         "test.room_menu"
     }
 
-    fn menu_items(&self, _ctx: &ExtCtx<'_>, _target: &RoomTarget) -> Vec<MenuItem> {
+    fn menu_items(
+        &self,
+        _ctx: &ExtCtx<'_>,
+        _target: &RoomTarget,
+    ) -> Vec<crate::model::extensions::MenuItem> {
         vec![Item::Action {
             label: "Extra".to_owned(),
             icon: None,
@@ -880,11 +884,7 @@ fn room_list_menu_appends_extension_items_after_separator() {
     let mut ext = Extensions::default();
     ext.room_menu.register(Box::new(TestRoomMenu));
     let extras = extras::State::default();
-    let call = call::State;
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     let target = room("!a:x");
     let own = context_menu::items(&target, false, None)
         .map(context_menu::to_app)
@@ -901,11 +901,7 @@ fn room_list_menu_appends_extension_items_after_separator() {
 fn room_list_menu_without_extension_items_has_no_separator() {
     let ext = Extensions::default();
     let extras = extras::State::default();
-    let call = call::State;
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
+    let ctx = ExtCtx::new(&extras);
     let target = room("!a:x");
     let own = context_menu::items(&target, false, None)
         .map(context_menu::to_app)

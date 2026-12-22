@@ -8,8 +8,8 @@ use core_api::rooms::{RoomsCmd, SpaceSummary};
 use core_api::{Command, ErrorKind, RequestId, RoomId};
 
 use super::Message;
-use crate::app;
 use crate::screens::extras::streamer;
+use crate::screens::room_list;
 use crate::t;
 use crate::widgets::error_text::error_text;
 use crate::widgets::modal;
@@ -119,7 +119,7 @@ impl SpacePicker {
 }
 
 /// The dialog for `picker`. Its buttons: Cancel, then the action (Add or Move).
-pub(super) fn dialog(picker: &SpacePicker) -> modal::Dialog<'_, app::Message> {
+pub(super) fn dialog(picker: &SpacePicker) -> modal::Dialog<'_, room_list::Message> {
     let title = match picker.mode {
         Mode::Add => t!("w16-space-add-title"),
         Mode::Move => t!("w16-space-move-title"),
@@ -128,20 +128,15 @@ pub(super) fn dialog(picker: &SpacePicker) -> modal::Dialog<'_, app::Message> {
         (Mode::Move, Some(_)) => t!("w16-space-move-action"),
         _ => t!("w16-space-add-action"),
     };
-    let confirm = picker
-        .can_confirm()
-        .then_some(app::Message::RoomList(Message::ConfirmSpacePicker));
+    let confirm = picker.can_confirm().then_some(Message::ConfirmSpacePicker);
     let body = column_body(picker);
     modal::Dialog::new(title, body)
-        .secondary(
-            t!("w16-space-cancel"),
-            Some(app::Message::RoomList(Message::CancelSpacePicker)),
-        )
+        .secondary(t!("w16-space-cancel"), Some(Message::CancelSpacePicker))
         .primary(action, confirm)
 }
 
 /// The body: the spaces as radio buttons, or the note, empty or loading state, then the failure.
-fn column_body(picker: &SpacePicker) -> iced::Element<'_, app::Message> {
+fn column_body(picker: &SpacePicker) -> iced::Element<'_, room_list::Message> {
     use iced::widget::column;
 
     let mut body = column![].spacing(8);
@@ -164,7 +159,7 @@ fn column_body(picker: &SpacePicker) -> iced::Element<'_, app::Message> {
             .map(|(index, name)| (index, name.as_str()))
             .collect();
         body = body.push(radio_group(&options, picker.selected, |index| {
-            app::Message::RoomList(Message::PickSpace(index))
+            Message::PickSpace(index)
         }));
     }
     if let Some(kind) = &picker.error {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::screens::{call, extras};
+use crate::screens::extras;
 use core_api::timeline::{FileInfo, MessageContent, MessageKind, TimelineContent, TimelineItemId};
 use core_api::{Area, ErrorKind, MxcUri, UserId};
 
@@ -194,20 +194,15 @@ fn close_resets_state() {
 #[test]
 fn remap_routes_tile_messages_to_thread() {
     let id = TimelineItemId("$r1".to_owned());
-    let mapped = remap(app::Message::Room(room::Message::Tile(
-        tiles::Message::ToggleGroup(id),
-    )));
+    let mapped = remap(room::Message::Tile(tiles::Message::ToggleGroup(id)));
     assert!(
-        matches!(
-            mapped,
-            app::Message::Thread(Message::Tile(tiles::Message::ToggleGroup(_)))
-        ),
+        matches!(mapped, Message::Tile(tiles::Message::ToggleGroup(_))),
         "{mapped:?}"
     );
-    let close = remap(app::Message::Thread(Message::Close));
+    let other = remap(room::Message::ToggleRightPanel);
     assert!(
-        matches!(close, app::Message::Thread(Message::Close)),
-        "{close:?}"
+        matches!(other, Message::Room(room::Message::ToggleRightPanel)),
+        "{other:?}"
     );
 }
 
@@ -647,14 +642,11 @@ fn thread_mark_read_not_repeated_for_same_event() {
 
 #[test]
 fn remap_routes_tile_actions_to_thread() {
-    let mapped = remap(app::Message::Room(room::Message::Action(
-        room::actions::Message::Forward(reply_target("$r1")),
+    let mapped = remap(room::Message::Action(room::actions::Message::Forward(
+        reply_target("$r1"),
     )));
     assert!(
-        matches!(
-            mapped,
-            app::Message::Thread(Message::Action(room::actions::Message::Forward(_)))
-        ),
+        matches!(mapped, Message::Action(room::actions::Message::Forward(_))),
         "{mapped:?}"
     );
 }
@@ -781,12 +773,9 @@ fn reply_and_edit_actions_queue_thread_intents_with_the_key() {
 fn bar_in_thread_view(state: &State, popup: bool) -> bool {
     let ext = Extensions::default();
     let extras = extras::State::default();
-    let call = call::State;
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
-    let mut sim = iced_test::simulator(state.view(&ext, &ctx, Column::new().into(), popup));
+    let ctx = ExtCtx::new(&extras);
+    let mut sim =
+        iced_test::simulator(state.view::<Message>(&ext, &ctx, Column::new().into(), popup));
     assert!(sim.find("Hello").is_ok(), "the reply is in the view");
     // The React buttons of the bar are the quick reactions' glyphs.
     sim.find("👍").is_ok()

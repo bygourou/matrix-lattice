@@ -2,9 +2,9 @@
 
 use super::picker::{PICKER_ROOM, open_picker};
 use super::*;
+use crate::screens::extras;
 use crate::screens::room::bar_covered;
 use crate::screens::room::tiles::testing::item_with_id;
-use crate::screens::{call, extras};
 use core_api::timeline::{MessageContent, MessageKind, TimelineContent};
 
 /// A text message with the event id `$message`, as the reaction picker tests target it.
@@ -27,12 +27,9 @@ fn text_row() -> TimelineItem {
 fn bar_in_view(state: &State, popup: bool) -> bool {
     let ext = Extensions::default();
     let extras = extras::State::default();
-    let call = call::State;
-    let ctx = ExtCtx {
-        extras: &extras,
-        call: &call,
-    };
-    let mut sim = iced_test::simulator(state.view(&ext, &ctx, Column::new().into(), popup, None));
+    let ctx = ExtCtx::new(&extras);
+    let mut sim =
+        iced_test::simulator(state.view::<Message>(&ext, &ctx, Column::new().into(), popup, None));
     assert!(sim.find("Hello there").is_ok(), "the row is in the view");
     // The React buttons of the bar are the quick reactions' glyphs.
     sim.find("👍").is_ok()

@@ -9,7 +9,7 @@ use iced::{Element, Length};
 
 use core_api::crypto::UtdReason;
 
-use crate::app;
+use crate::screens::room;
 use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::rich_text::emoji;
@@ -21,7 +21,7 @@ pub fn view<'a>(
     main: String,
     detail: Option<String>,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     let colour = tokens.colors.text_secondary;
     let mut lines = column![
         emoji::text(&main)
@@ -58,7 +58,7 @@ pub fn utd(cause: &UtdReason, reason: &str) -> (String, Option<String>) {
 }
 
 /// A separator row: `label` centred on the line.
-pub fn centred<'a>(label: String, tokens: &Tokens) -> Element<'a, app::Message> {
+pub fn centred<'a>(label: String, tokens: &Tokens) -> Element<'a, room::Message> {
     container(
         text(label)
             .size(tokens.font.size_body_xs)

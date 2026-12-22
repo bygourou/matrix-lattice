@@ -25,11 +25,14 @@ use iced::widget::text::{LineHeight, Shaping};
 use iced::widget::{Space, container, row};
 use iced::{Border, Element, Length, Point, Task};
 
-use crate::app;
-use crate::extensions::{ExtCtx, Extensions, MenuItem, MessageTarget};
+use crate::model::extensions::{ExtCtx, Extensions, MessageTarget};
+use crate::screens::room;
+
+/// An item of a menu of this screen.
+pub(crate) type MenuItem = crate::widgets::menu::Item<room::Message>;
 use crate::i18n::tr;
+use crate::message_ref::MessageRef;
 use crate::permalink::event_link;
-use crate::screens::message_dialogs::MessageRef;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::accessible;
@@ -291,8 +294,8 @@ struct Actions {
 impl State {}
 
 /// Wraps an action message as an app message, the way the room view forwards it.
-fn wrap(message: Message) -> app::Message {
-    app::Message::Room(crate::screens::room::Message::Action(message))
+fn wrap(message: Message) -> room::Message {
+    crate::screens::room::Message::Action(message)
 }
 
 /// The message of `target`: its room, its event and, in a thread, the thread root. `None` for

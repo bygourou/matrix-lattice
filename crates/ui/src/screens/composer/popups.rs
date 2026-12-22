@@ -294,7 +294,21 @@ impl State {
 
     /// Opens the popover of an external source at `anchor`, the rectangle of the decorated text,
     /// with its `items`. The spelling popover closes. Nothing opens without items.
-    pub fn open_external_popover(&mut self, anchor: Rectangle, items: Vec<menu::Item<Message>>) {
+    pub fn open_external_popover(
+        &mut self,
+        anchor: Rectangle,
+        items: Vec<menu::Item<extras::autocorrect::Choice>>,
+    ) {
+        use extras::autocorrect::Choice;
+        let items = items
+            .into_iter()
+            .map(|item| {
+                item.map(|choice| match choice {
+                    Choice::Replace { range, with } => Message::ReplaceRange { range, with },
+                    Choice::Mod(message) => Message::External(message),
+                })
+            })
+            .collect::<Vec<_>>();
         self.spelling_popup = None;
         self.external_popup = (!items.is_empty()).then_some(ExternalPopup { anchor, items });
     }
@@ -432,23 +446,16 @@ impl State {
     /// picker is shown only when `shown` is set (not while recording).
     pub(super) fn emoji_popover<'a>(
         &'a self,
-        button: Element<'a, app::Message>,
+        button: Element<'a, composer::Message>,
         shown: bool,
-    ) -> Element<'a, app::Message> {
+    ) -> Element<'a, composer::Message> {
         let picker = self.picker.as_ref().filter(|_| shown);
         let images = |mxc: &str| self.emoji.image(mxc);
-        let content: Element<'a, app::Message> = match picker {
-            Some(picker) => emoji_picker::view(picker, &images)
-                .map(Message::Picker)
-                .map(app::Message::Composer),
+        let content: Element<'a, composer::Message> = match picker {
+            Some(picker) => emoji_picker::view(picker, &images).map(Message::Picker),
             None => Space::new().into(),
         };
-        menu::popover_end(
-            button,
-            content,
-            picker.is_some(),
-            app::Message::Composer(Message::PickerClose),
-        )
+        menu::popover_end(button, content, picker.is_some(), Message::PickerClose)
     }
 
     /// Opens the emoji picker, as a popover of the emoji button, with the saved recents and tone,

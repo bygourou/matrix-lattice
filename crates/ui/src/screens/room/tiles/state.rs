@@ -16,8 +16,8 @@ use core_api::timeline::{
 use iced::widget::{column, container, row};
 use iced::{Element, Length};
 
-use crate::app;
 use crate::screens::extras::streamer;
+use crate::screens::room;
 use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::ellipsis::ellipsis;
@@ -94,7 +94,7 @@ pub fn view<'a>(
     main: String,
     detail: Option<String>,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     let colour = tokens.colors.text_secondary;
     // Each line is cut with an ellipsis at the text column's edge: a long name (up to 200 characters)
     // would otherwise run past the window edge, as an iced text does not wrap or cut here.
@@ -110,7 +110,7 @@ pub fn view<'a>(
             .color(colour);
         lines = lines.push(detail);
     }
-    let indent: Element<'a, app::Message> = super::indent(tokens);
+    let indent: Element<'a, room::Message> = super::indent(tokens);
     // No horizontal padding: the indent alone puts the text in the text column of the messages.
     container(row![indent, lines].width(Length::Fill))
         .padding([tokens.space.x1, 0.0])
@@ -444,7 +444,7 @@ mod tests {
         let name = "n".repeat(200);
         let main = format!("{name} joined the room");
         let tokens = Tokens::light();
-        let tile: Element<'_, app::Message> = container(view(
+        let tile: Element<'_, room::Message> = container(view(
             main.clone(),
             Some("a long reason".to_owned()),
             &tokens,

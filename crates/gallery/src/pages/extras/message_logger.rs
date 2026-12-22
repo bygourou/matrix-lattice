@@ -15,7 +15,6 @@ use iced::Element;
 use iced::widget::column;
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions, TileTarget};
-use ui::screens::call;
 use ui::screens::extras::{Message, SettingsPage, State};
 
 use crate::fixtures::extras as fixtures;
@@ -49,8 +48,7 @@ pub fn page() -> Page {
 fn build(fixture: &str) -> Box<dyn PageView> {
     let mut page = LoggerPage {
         state: State::default(),
-        ext: Extensions::new(),
-        call: call::State,
+        ext: ui::extensions::new(),
         features: fixtures::message_logger_on(),
         stored: if fixture == "empty" {
             fixtures::deleted_none()
@@ -102,8 +100,6 @@ struct LoggerPage {
     state: State,
     /// The extensions of the app: the overlay of a deleted message comes from them.
     ext: Extensions,
-    /// The call state the extension context needs; no call is running in the gallery.
-    call: call::State,
     /// The enabled features the fake core stores for the account.
     features: BTreeSet<FeatureId>,
     /// The deleted messages the fake core keeps, newest first.
@@ -218,17 +214,15 @@ impl PageView for LoggerPage {
         if !self.overlay {
             return self.state.view().map(PageMsg::new);
         }
-        let ctx = ExtCtx {
-            extras: &self.state,
-            call: &self.call,
-        };
+        let ctx = ExtCtx::new(&self.state);
         let target = TileTarget {
             room: RoomId::from(TARGET_ROOM),
             event: EventId::from(TARGET_EVENT),
             redacted: true,
         };
         let content: Element<'_, app::Message> =
-            column(self.ext.tile_overlays.views(&ctx, &target)).into();
+            Element::from(column(self.ext.tile_overlays.views(&ctx, &target)))
+                .map(app::Message::from);
         content.map(PageMsg::new)
     }
 

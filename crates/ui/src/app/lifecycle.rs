@@ -68,7 +68,7 @@ impl App {
             incoming_toasts: HashMap::new(),
             screen: Screen::default(),
             overlay: None,
-            extensions: Extensions::new(),
+            extensions: crate::extensions::new(),
             server_info: Default::default(),
             auth: Default::default(),
             shell: Default::default(),
