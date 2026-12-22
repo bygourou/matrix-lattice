@@ -192,6 +192,7 @@ fn revision_to_vm(revision: &SdkRevision, own_user: Option<&SdkUserId>) -> Optio
     Some(EditRevision {
         body: message.body,
         formatted_html: message.formatted_html,
+        mentions_room: message.mentions_room,
         timestamp_ms: u64::from(timestamp.0),
     })
 }

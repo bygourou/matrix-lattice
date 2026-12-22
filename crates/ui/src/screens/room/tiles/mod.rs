@@ -31,6 +31,7 @@ pub use map::MapMsg;
 pub use media::{Emoji, EmojiMsg};
 /// The HTML a row's rich text is parsed from (see `rich`): the gallery parses the same source.
 pub use rich::source as rich_source;
+pub use rich::text_source as rich_text_source;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;

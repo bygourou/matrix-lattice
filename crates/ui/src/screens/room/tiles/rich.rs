@@ -204,10 +204,13 @@ pub fn source(item: &TimelineItem) -> Option<Source<'_>> {
     };
     let room_mention = message.mentions_room;
     let html = match &message.kind {
-        MessageKind::Text | MessageKind::Notice => match &message.formatted_html {
-            Some(html) => Cow::Borrowed(html.as_str()),
-            None => Cow::Owned(plain_html(&message.body, room_mention)?),
-        },
+        MessageKind::Text | MessageKind::Notice => {
+            return text_source(
+                &message.body,
+                message.formatted_html.as_deref(),
+                room_mention,
+            );
+        }
         MessageKind::Emote => {
             let body = match &message.formatted_html {
                 Some(html) => html.clone(),
@@ -217,6 +220,21 @@ pub fn source(item: &TimelineItem) -> Option<Source<'_>> {
             Cow::Owned(format!("* {name} {body}"))
         }
         _ => return None,
+    };
+    Some(Source { html, room_mention })
+}
+
+/// The HTML a text or notice body is parsed from: its formatted HTML when it has one, else its
+/// escaped plain body when that holds a URL or, for a message that mentions the room, a
+/// whole-word `@room`. `None` when a plain body has neither: it is drawn as plain text.
+pub fn text_source<'a>(
+    body: &'a str,
+    formatted_html: Option<&'a str>,
+    room_mention: bool,
+) -> Option<Source<'a>> {
+    let html = match formatted_html {
+        Some(html) => Cow::Borrowed(html),
+        None => Cow::Owned(plain_html(body, room_mention)?),
     };
     Some(Source { html, room_mention })
 }

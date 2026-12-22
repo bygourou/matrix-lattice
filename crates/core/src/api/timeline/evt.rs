@@ -266,6 +266,8 @@ pub struct EditRevision {
     pub body: String,
     /// Sanitised HTML of this version, if any.
     pub formatted_html: Option<String>,
+    /// Whether this version mentions the whole room (`m.mentions.room`): its `@room` is a pill.
+    pub mentions_room: bool,
     /// When this version was sent, ms since the epoch.
     pub timestamp_ms: u64,
 }

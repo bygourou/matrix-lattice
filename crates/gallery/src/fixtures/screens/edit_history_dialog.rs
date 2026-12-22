@@ -45,6 +45,25 @@ pub fn rich_versions() -> Vec<EditRevision> {
     ]
 }
 
+/// Two versions mentioning the room: the plain original and a formatted edit. Both draw `@room`
+/// as a pill like the timeline.
+pub fn mention_versions() -> Vec<EditRevision> {
+    vec![
+        EditRevision {
+            mentions_room: true,
+            ..revision("@room lunch at the usual place?", None, 0)
+        },
+        EditRevision {
+            mentions_room: true,
+            ..revision(
+                "@room lunch at Ramen Ya?",
+                Some("<p>@room lunch at <strong>Ramen Ya</strong>?</p>"),
+                5,
+            )
+        },
+    ]
+}
+
 /// Twelve versions, each a little longer than the dialog can show at once, so the list scrolls.
 pub fn long_versions() -> Vec<EditRevision> {
     (1..=12)
@@ -66,6 +85,7 @@ fn revision(body: &str, formatted_html: Option<&str>, minutes: u64) -> EditRevis
     EditRevision {
         body: body.to_owned(),
         formatted_html: formatted_html.map(str::to_owned),
+        mentions_room: false,
         timestamp_ms: SENT_MS + minutes * MINUTE_MS,
     }
 }
