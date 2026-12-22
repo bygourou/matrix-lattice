@@ -138,3 +138,10 @@ split-debuginfo = "unpacked"
 [profile.dev.package."*"]
 opt-level = 1
 debug = false
+
+# Release binary size: strip symbols, thin LTO and one codegen unit. Unwind stays (platform
+# and core catch_unwind around FFI/plugin calls).
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
