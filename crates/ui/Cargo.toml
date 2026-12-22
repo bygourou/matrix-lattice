@@ -45,6 +45,8 @@ iced_test.workspace = true
 criterion.workspace = true
 # ui-kit's streamer flag is thread-local under this feature: ui tests run in parallel.
 ui-kit = { workspace = true, features = ["test-util"] }
+# Settings tests read a test-only helper on user settings.
+ui-screens-settings = { workspace = true, features = ["test-util"] }
 
 # Virtualised list benchmark (5.4c, w5-3).
 [[bench]]

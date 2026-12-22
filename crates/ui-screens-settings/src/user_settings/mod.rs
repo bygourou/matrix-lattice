@@ -257,7 +257,7 @@ impl State {
     }
 
     /// The Updates section's status, as set by the app.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn update_status(&self) -> Option<&help::UpdateStatus> {
         self.update.as_ref()
     }

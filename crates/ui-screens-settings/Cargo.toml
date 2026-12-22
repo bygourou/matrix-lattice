@@ -11,6 +11,8 @@ publish.workspace = true
 default = []
 # In-app video player (W5.10), D28: off by default; ui enables it.
 video = ["ui-kit/video"]
+# Test-only helpers for other crates' tests (ui enables it from its dev-dependencies).
+test-util = []
 
 [dependencies]
 brand.workspace = true
