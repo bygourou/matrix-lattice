@@ -280,14 +280,13 @@ impl App {
         }
         self.pending_open = None;
         let id = summary.id.clone();
-        self.room_list
-            .update(screens::room_list::Message::Open(id.clone()));
+        let _ = self.room_list.update(screens::room_list::Message::Open(id));
         self.close_explore();
         self.extras.close_gif_picker();
         self.room.open(summary.clone());
         self.search.close();
-        self.record_viewed(&summary);
-        self.record_switcher_opening(&summary);
+        self.record_viewed(summary);
+        self.record_switcher_opening(summary);
     }
 
     /// Records `summary` as the newest room opened (the quick switcher's "Recently viewed").
