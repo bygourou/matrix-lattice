@@ -14,7 +14,7 @@ use crate::registry::{Page, PageMsg, PageView};
 /// The page, with fixtures `default` (choose a way to verify), `waiting` (the other device
 /// has not answered), `sas` (emoji), `sas_decimals`, `done`, `mismatched`, `cancelled`,
 /// `ended` (the flow was not found), `failed` (the core failed the flow), `incoming` (a
-/// request from another device, accepted),
+/// request from another device, accepted), `recovery_needed` (verified, recovery key asked),
 /// `enter_key`, `enter_key_error` (a rejected key), `enter_key_restoring` (the key was sent, the core
 /// restores the keys), `recovery_progress`, `recovery_key` (the
 /// new key, once), `reset_password` and `reset_browser`.
@@ -32,6 +32,7 @@ pub fn page() -> Page {
             "ended",
             "failed",
             "incoming",
+            "recovery_needed",
             "enter_key",
             "enter_key_error",
             "enter_key_restoring",
@@ -49,6 +50,16 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "waiting" => started(),
         "sas" => in_sas(Some(fixtures::emoji())),
         "sas_decimals" => in_sas(None),
+        "recovery_needed" => {
+            let mut state = in_sas(Some(fixtures::emoji()));
+            let _ = state.update(Message::SasMatch);
+            let _ = state.take_outbox();
+            state.on_event(&phase(VerificationPhase::Done));
+            state.on_event(&Event::Crypto(CryptoEvt::RecoveryKeyNeeded {
+                flow: fixtures::flow(),
+            }));
+            state
+        }
         "done" => {
             let mut state = in_sas(Some(fixtures::emoji()));
             let _ = state.update(Message::SasMatch);
@@ -400,6 +411,13 @@ mod tests {
     fn done_says_the_session_is_verified() {
         let out = dump("done");
         assert!(out.contains("This session is verified."), "{out}");
+    }
+
+    #[test]
+    fn recovery_needed_after_verification_asks_for_the_key() {
+        let out = dump("recovery_needed");
+        assert!(out.contains("Enter your recovery key"), "{out}");
+        assert!(!out.contains("This session is verified."), "{out}");
     }
 
     #[test]

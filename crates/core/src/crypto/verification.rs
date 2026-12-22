@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::StreamExt;
 use matrix_sdk::Client;
+use matrix_sdk::encryption::CrossSigningStatus as SdkCrossSigning;
 use matrix_sdk::encryption::identities::RequestVerificationError;
 use matrix_sdk::encryption::verification::VerificationRequestState;
 use matrix_sdk::encryption::verification::{Verification, VerificationRequest};
@@ -280,6 +281,45 @@ fn follow_client(
     *slot = client.map(|client| register(&client, trackers, ctx));
 }
 
+/// Whether the private self-signing or user-signing key is missing from the local store.
+fn private_keys_missing(status: Option<SdkCrossSigning>) -> bool {
+    status.is_some_and(|keys| !keys.has_self_signing || !keys.has_user_signing)
+}
+
+/// Whether this client lacks a private self-signing or user-signing key while secret storage
+/// exists: after verifying this device the user must enter the recovery key to fetch them.
+pub(super) async fn needs_recovery_key(client: &Client) -> bool {
+    let keys = client.encryption().cross_signing_status().await;
+    if !private_keys_missing(keys) {
+        return false;
+    }
+    matches!(
+        client.encryption().secret_storage().is_enabled().await,
+        Ok(true)
+    )
+}
+
+/// After our own user's verification succeeded, tells the UI when the recovery key is needed
+/// to fetch the missing private cross-signing keys (checked in the background).
+pub(super) fn after_verification(ctx: &CoreCtx, flow: &VerificationFlow) {
+    let Some(client) = ctx.client() else {
+        return;
+    };
+    let Some(own) = client.user_id().map(|id| id.as_str().to_owned()) else {
+        return;
+    };
+    if own != flow.user.as_str() {
+        return;
+    }
+    let ctx = ctx.clone();
+    let flow = flow.clone();
+    tokio::spawn(async move {
+        if needs_recovery_key(&client).await {
+            ctx.emit(Event::Crypto(CryptoEvt::RecoveryKeyNeeded { flow }));
+        }
+    });
+}
+
 /// The logged-in client, or an error event for `request` (or without one) when there is none.
 fn client_or_report(request: Option<RequestId>, ctx: &CoreCtx) -> Option<Client> {
     let client = ctx.client();
@@ -447,6 +487,9 @@ fn follow(
             flow: flow.clone(),
             phase: phase.clone(),
         }));
+        if matches!(phase, VerificationPhase::Done) {
+            after_verification(ctx, flow);
+        }
         *last = Some(phase);
     }
     if over { Step::Over } else { Step::Continue }

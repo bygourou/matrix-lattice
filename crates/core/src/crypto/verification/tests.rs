@@ -785,3 +785,92 @@ async fn incoming_request_never_opened_emits_cancelled_when_the_other_side_cance
         }))
     );
 }
+
+#[test]
+fn private_keys_are_missing_when_self_or_user_signing_is_absent() {
+    let keys = |master, self_signing, user_signing| {
+        Some(SdkCrossSigning {
+            has_master: master,
+            has_self_signing: self_signing,
+            has_user_signing: user_signing,
+        })
+    };
+    assert!(!private_keys_missing(None));
+    assert!(!private_keys_missing(keys(true, true, true)));
+    assert!(private_keys_missing(keys(true, false, true)));
+    assert!(private_keys_missing(keys(true, true, false)));
+    assert!(private_keys_missing(keys(false, false, false)));
+}
+
+#[tokio::test]
+async fn needs_recovery_key_when_private_keys_missing_and_secret_storage_exists() {
+    use std::collections::HashMap;
+
+    use serde_json::json;
+
+    let _dir = tempfile::tempdir().unwrap();
+    let data = AccountData::seeded(HashMap::from([(
+        "m.secret_storage.default_key".to_owned(),
+        json!({"key": "keyid"}),
+    )]));
+    let (_server, client, _data) = logged_in(data).await;
+
+    assert!(needs_recovery_key(&client).await);
+}
+
+#[tokio::test]
+async fn needs_recovery_key_is_false_without_secret_storage() {
+    let _dir = tempfile::tempdir().unwrap();
+    let (_server, client, _data) = logged_in(AccountData::default()).await;
+
+    assert!(!needs_recovery_key(&client).await);
+}
+
+#[tokio::test]
+async fn after_verification_emits_recovery_key_needed_for_own_device() {
+    use std::collections::HashMap;
+
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let data = AccountData::seeded(HashMap::from([(
+        "m.secret_storage.default_key".to_owned(),
+        json!({"key": "keyid"}),
+    )]));
+    let (_server, client, _data) = logged_in(data).await;
+    let own = client.user_id().expect("logged in").to_owned();
+    let own_flow = VerificationFlow {
+        user: UserId::from(own.as_str()),
+        flow_id: "$flow".to_owned(),
+    };
+    let (ctx, mut rx) = ctx_with_client(dir.path(), Some(client));
+
+    after_verification(&ctx, &own_flow);
+
+    let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
+        matches!(evt, Event::Crypto(CryptoEvt::RecoveryKeyNeeded { .. }))
+    })
+    .await;
+    assert_eq!(
+        got,
+        Some(Event::Crypto(CryptoEvt::RecoveryKeyNeeded {
+            flow: own_flow
+        }))
+    );
+}
+
+#[tokio::test]
+async fn after_verification_ignores_another_users_flow() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut rx) = ctx_with_client(dir.path(), None);
+
+    after_verification(
+        &ctx,
+        &VerificationFlow {
+            user: UserId::from("@bob:example.org"),
+            flow_id: "$flow".to_owned(),
+        },
+    );
+
+    assert!(drain(&mut rx).is_empty());
+}

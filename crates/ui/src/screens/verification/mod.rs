@@ -94,6 +94,9 @@ pub struct State {
     cancel_on_start: Vec<RequestId>,
     /// The core request this step waits for.
     pending: Option<RequestId>,
+    /// Verification succeeded, but the core says the recovery key is needed to fetch the
+    /// private cross-signing keys.
+    recovery_needed: bool,
     /// Progress of enabling recovery.
     progress: Option<RecoveryStep>,
     /// The new recovery key, shown once, never stored.
@@ -470,6 +473,10 @@ impl State {
                 self.key_input.clear();
                 self.step = Step::Done(Finished::RecoveredUnverified);
             }
+            CryptoEvt::RecoveryKeyNeeded { flow } if self.is_flow(flow) => {
+                self.recovery_needed = true;
+                self.prompt_recovery_key();
+            }
             CryptoEvt::IdentityResetNeedsPassword { request } if self.pending == Some(*request) => {
                 self.step = Step::ResetPassword { rejected: false };
             }
@@ -549,6 +556,7 @@ impl State {
             VerificationPhase::Done => {
                 self.pending = None;
                 self.step = Step::Done(Finished::Verified);
+                self.prompt_recovery_key();
             }
             VerificationPhase::Mismatched => self.step = Step::Mismatched,
             VerificationPhase::Cancelled {
@@ -568,6 +576,21 @@ impl State {
             VerificationPhase::Requested | VerificationPhase::Qr | VerificationPhase::QrScanned => {
             }
         }
+    }
+
+    /// After verifying this device, asks for the recovery key when the core reported that
+    /// the private cross-signing keys are missing (secret storage exists to fetch them).
+    fn prompt_recovery_key(&mut self) {
+        if !self.recovery_needed
+            || !matches!(self.entry, None | Some(Entry::VerifyDevice))
+            || !matches!(self.step, Step::Done(Finished::Verified))
+        {
+            return;
+        }
+        self.recovery_needed = false;
+        self.entry = Some(Entry::EnterRecoveryKey);
+        self.key_input.clear();
+        self.step = Step::EnterKey { problem: None };
     }
 
     /// Restarts the verification with the same target after a cancelled or ended flow.
@@ -777,6 +800,7 @@ impl State {
         self.sas_accepted = false;
         self.ended_by_user = false;
         self.pending = None;
+        self.recovery_needed = false;
         self.progress = None;
         self.recovery_key = None;
         self.key_input.clear();
