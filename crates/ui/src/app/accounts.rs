@@ -569,6 +569,12 @@ impl App {
             }
         }
         self.pending_open = None;
+        self.pending_summary = None;
+        self.switcher_room = None;
+        self.recently_viewed.clear();
+        self.recent_searches.clear();
+        self.recent_searches_read = None;
+        self.recent_searches_loaded = false;
         self.pending_threads = None;
         self.pending_alias = None;
         self.pending_link = None;

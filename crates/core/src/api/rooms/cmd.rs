@@ -216,6 +216,15 @@ pub enum RoomsCmd {
         /// Maximum number of results.
         limit: u64,
     },
+    /// Reads the live summary of a known room, whether or not the room list currently shows it
+    /// (the scope or a filter may hide it). Answered by [`RoomsEvt::RoomSummary`], with `None`
+    /// when the room is unknown.
+    GetRoomSummary {
+        /// Request echoed in the answer.
+        request: RequestId,
+        /// The room.
+        room: RoomId,
+    },
     /// Reads a room's general settings, answered by [`RoomsEvt::RoomSettings`].
     GetRoomSettings {
         /// Request echoed in the answer.

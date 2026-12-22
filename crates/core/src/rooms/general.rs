@@ -14,6 +14,22 @@ use crate::ctx::CoreCtx;
 /// Room account data event that holds the URL preview switch (`disable`).
 const URL_PREVIEWS_EVENT: &str = "org.matrix.room.preview_urls";
 
+/// Answers `RoomsEvt::RoomSummary` with the live summary of `room`, or `None` when the client
+/// does not know it. Reads local state only: no network.
+pub(super) async fn summary(request: RequestId, room: RoomId, ctx: &CoreCtx) {
+    let summary = ctx.client().and_then(|client| {
+        matrix_sdk::ruma::RoomId::parse(room.as_str())
+            .ok()
+            .and_then(|id| client.get_room(&id))
+            .map(|room| super::room_list::to_vm(&room))
+    });
+    ctx.emit(Event::Rooms(RoomsEvt::RoomSummary {
+        request,
+        room,
+        summary,
+    }));
+}
+
 /// Answers `RoomsEvt::RoomSettings`.
 pub(super) async fn get(request: RequestId, room: RoomId, ctx: &CoreCtx) {
     let outcome = match find(&room, ctx) {
@@ -270,6 +286,52 @@ mod tests {
             .expect(1)
             .mount(server.server())
             .await;
+    }
+
+    #[tokio::test]
+    async fn room_summary_of_a_known_room() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = joined_ctx(&server, dir.path()).await;
+        let request = RequestId::next();
+
+        summary(request, RoomId::from(ROOM), &ctx).await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::RoomSummary { request: got, .. }) if *got == request)
+        })
+        .await;
+        match got {
+            Some(Event::Rooms(RoomsEvt::RoomSummary {
+                room,
+                summary: Some(summary),
+                ..
+            })) => {
+                assert_eq!(room, RoomId::from(ROOM));
+                assert_eq!(summary.id, RoomId::from(ROOM));
+                assert_eq!(summary.membership, crate::api::rooms::Membership::Joined);
+            }
+            other => panic!("expected a room summary, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn room_summary_of_an_unknown_room_is_none() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = joined_ctx(&server, dir.path()).await;
+        let request = RequestId::next();
+
+        summary(request, RoomId::from(MISSING), &ctx).await;
+
+        let got = await_event(&mut rx, TIMEOUT, |evt| {
+            matches!(evt, Event::Rooms(RoomsEvt::RoomSummary { request: got, .. }) if *got == request)
+        })
+        .await;
+        assert!(matches!(
+            got,
+            Some(Event::Rooms(RoomsEvt::RoomSummary { summary: None, .. }))
+        ));
     }
 
     #[tokio::test]

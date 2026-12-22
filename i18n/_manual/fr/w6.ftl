@@ -36,6 +36,13 @@ w6-room-list-leave-body = Voulez-vous vraiment quitter { $room } ?
 w6-room-list-leave-forget = Oublier aussi ce salon
 w6-quick-switcher-error = Impossible d’ouvrir cet élément. Veuillez réessayer.
 w6-quick-switcher-alias-members = { $alias } · { $members }
+w6-quick-switcher-recently-viewed = Consultés récemment
+w6-quick-switcher-recent-searches = Recherches récentes
+w6-quick-switcher-clear = Effacer
+w6-quick-switcher-search-for = Rechercher
+w6-quick-switcher-search-for-query = Rechercher « { $query } »
+w6-quick-switcher-public-spaces = Espaces publics
+w6-quick-switcher-messages = Messages
 
 ## room view (6.4a)
 w6-room-no-room = Aucun salon sélectionné

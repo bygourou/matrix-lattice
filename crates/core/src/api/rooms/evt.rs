@@ -114,6 +114,15 @@ pub enum RoomsEvt {
         /// Matching users.
         users: Vec<UserHit>,
     },
+    /// Answer to [`RoomsCmd::GetRoomSummary`]. `summary` is `None` when the room is unknown.
+    RoomSummary {
+        /// The request being answered.
+        request: RequestId,
+        /// The room asked about.
+        room: RoomId,
+        /// The summary, when the core knows the room.
+        summary: Option<RoomSummary>,
+    },
     /// Answer to [`RoomsCmd::GetRoomSettings`].
     RoomSettings {
         /// The request being answered.

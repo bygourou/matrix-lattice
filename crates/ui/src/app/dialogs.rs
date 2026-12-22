@@ -81,16 +81,23 @@ impl App {
         );
     }
 
-    /// Applies the outcome of the quick switcher: opens the chosen room, then closes the
-    /// dialog whatever the outcome.
+    /// Applies the outcome of the quick switcher: closes the dialog first (another dialog or
+    /// screen may open in its place), then opens the chosen room, directory, start-chat dialog or
+    /// message search.
     pub(super) fn quick_switcher_outcome(&mut self, outcome: SwitcherOutcome) -> Task<Message> {
-        let task = match outcome {
+        self.dialogs.quick_switcher.close();
+        if self.overlay == Some(Overlay::QuickSwitcher) {
+            self.overlay = None;
+        }
+        self.switcher_room = None;
+        match outcome {
             // A joined space is not a room of the room list: it is selected on the space bar.
             SwitcherOutcome::OpenRoom(room) if self.is_joined_space(&room) => self
                 .spaces
                 .update(screens::spaces::Message::SelectSpace(room))
                 .map(Message::Spaces),
             SwitcherOutcome::OpenRoom(room) => {
+                self.switcher_room = Some(room.clone());
                 self.close_explore();
                 self.open_room(&room)
             }
@@ -99,13 +106,10 @@ impl App {
                 self.search.run_query(query);
                 Task::none()
             }
+            SwitcherOutcome::SearchDirectory(query) => self.open_explore_rooms_with_query(query),
+            SwitcherOutcome::SearchPeople(query) => self.open_start_dm_with_query(query),
             SwitcherOutcome::Closed => Task::none(),
-        };
-        self.dialogs.quick_switcher.close();
-        if self.overlay == Some(Overlay::QuickSwitcher) {
-            self.overlay = None;
         }
-        task
     }
 
     /// Whether `room` is a joined space of the space bar (not an invite).
@@ -346,21 +350,46 @@ impl App {
         })
     }
 
+    /// Opens the start-chat dialog with `query` prefilled and its search started.
+    pub(super) fn open_start_dm_with_query(&mut self, query: String) -> Task<Message> {
+        let prompt = self.display_prefs.prompt_before_invite_unknown;
+        self.open_dialog(Overlay::StartDm, |dialogs| {
+            dialogs.start_dm.set_prompt_unknown(prompt);
+            let search = dialogs.start_dm.open_with_query(query);
+            let focus = screens::dialogs::start_dm::State::focus_task();
+            Task::batch([focus, search]).map(screens::dialogs::Message::StartDm)
+        })
+    }
+
     /// Opens the explore-rooms dialog (the public room directory) and focuses its search field.
     /// The rooms we are in are given to it, so that their rows say View.
     pub(super) fn open_explore_rooms(&mut self) -> Task<Message> {
-        let joined: HashSet<RoomId> = self
-            .room_list
-            .rooms()
-            .iter()
-            .filter(|summary| summary.membership == Membership::Joined)
-            .map(|summary| summary.id.clone())
-            .collect();
+        let joined = self.joined_rooms();
         self.open_dialog(Overlay::ExploreRooms, |dialogs| {
             dialogs.explore_rooms.open(joined);
             screens::dialogs::explore_rooms::State::focus_task()
                 .map(screens::dialogs::Message::ExploreRooms)
         })
+    }
+
+    /// Opens the explore-rooms dialog with `query` prefilled and its search already sent.
+    pub(super) fn open_explore_rooms_with_query(&mut self, query: String) -> Task<Message> {
+        let joined = self.joined_rooms();
+        self.open_dialog(Overlay::ExploreRooms, |dialogs| {
+            dialogs.explore_rooms.open_with_query(joined, query);
+            screens::dialogs::explore_rooms::State::focus_task()
+                .map(screens::dialogs::Message::ExploreRooms)
+        })
+    }
+
+    /// The rooms we are in, as the explore-rooms dialog takes them.
+    fn joined_rooms(&self) -> HashSet<RoomId> {
+        self.room_list
+            .rooms()
+            .iter()
+            .filter(|summary| summary.membership == Membership::Joined)
+            .map(|summary| summary.id.clone())
+            .collect()
     }
 
     /// Applies how a dialog ended: closes its overlay, then opens the room it chose, if any.

@@ -15,7 +15,7 @@ use iced::keyboard::{self, Key, key::Named};
 use iced::widget::button::{self, Status};
 use iced::widget::text::Wrapping;
 use iced::widget::{Space, button as button_widget, column, container, operation, row};
-use iced::{Element, Length, Subscription, Task, widget};
+use iced::{Border, Element, Length, Subscription, Task, widget};
 use lattice_core::api::rooms::{
     DirectoryRoom, Membership, RoomSummary, RoomsCmd, RoomsEvt, SpaceSummary, UserHit,
 };
@@ -24,7 +24,9 @@ use lattice_core::api::{Command, Event, MxcUri, RequestId, RoomId, TimelineCmd, 
 use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme;
-use crate::widgets::avatar::Avatar;
+use crate::widgets::avatar::{self, Avatar};
+use crate::widgets::button as kit;
+use crate::widgets::ellipsis::ellipsis;
 use crate::widgets::error_text::error_text;
 use crate::widgets::scroll;
 use crate::widgets::spinner;
@@ -45,6 +47,15 @@ const DIRECTORY_LIMIT: u32 = 13;
 
 /// Shortest query (in characters) that is sent to the core.
 const MIN_SEARCH_CHARS: usize = 2;
+
+/// Rooms shown at most in the "Recently viewed" row.
+const MAX_RECENTLY_VIEWED: usize = 9;
+
+/// Rooms shown at most in the "Recent searches" section.
+const MAX_RECENT_SEARCHES: usize = 10;
+
+/// Width of one item of the "Recently viewed" row, in logical pixels.
+const RECENT_ITEM_WIDTH: f32 = 76.0;
 
 /// Side of the spinner shown on the row being opened, in logical pixels.
 const SPINNER_SIZE: f32 = 16.0;
@@ -105,6 +116,12 @@ pub struct State {
     open_room: Option<RoomId>,
     /// The highlighted room waiting out its preload dwell, if any.
     dwell: Option<Dwell>,
+    /// The last rooms opened, newest first: the "Recently viewed" row of an empty query.
+    recently_viewed: Vec<RoomSummary>,
+    /// The rooms last opened from the switcher, newest first: the "Recent searches" section.
+    recent_searches: Vec<RoomSummary>,
+    /// Whether the user cleared the recent searches since the app last took the change.
+    recent_searches_cleared: bool,
 }
 
 /// The state of one search: which request is the latest, and whether its answer came.
@@ -161,6 +178,16 @@ pub enum Choice {
     Public(RoomId),
     /// Search the messages for the query, in the message search.
     Messages,
+    /// A room of the "Recently viewed" row: opened at once.
+    RecentlyViewed(RoomId),
+    /// A room of the "Recent searches" list: opened at once.
+    RecentSearch(RoomId),
+    /// Search the public spaces in the room directory, with the query prefilled.
+    SearchPublicSpaces,
+    /// Search the public rooms in the room directory, with the query prefilled.
+    SearchPublicRooms,
+    /// Open the start-chat dialog with the query prefilled.
+    SearchPeople,
 }
 
 /// Dialog messages.
@@ -168,6 +195,8 @@ pub enum Choice {
 pub enum Message {
     /// The user typed in the search field.
     QueryChanged(String),
+    /// The Clear link of the "Recent searches" section was clicked.
+    ClearRecentSearches,
     /// Enter in the search field: chooses the highlighted result.
     Submit,
     /// A result was clicked.
@@ -191,6 +220,10 @@ pub enum Outcome {
     OpenRoom(RoomId),
     /// Search the messages for this query (trimmed, not empty).
     SearchMessages(String),
+    /// Open the room directory with this query prefilled.
+    SearchDirectory(String),
+    /// Open the start-chat dialog with this query prefilled.
+    SearchPeople(String),
     /// Closed without a choice (Escape).
     Closed,
 }
@@ -236,6 +269,15 @@ struct Row {
     detail: String,
 }
 
+/// How a section draws its rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SectionKind {
+    /// A vertical list of rows.
+    List,
+    /// A horizontal row of avatars and short names.
+    RecentViewed,
+}
+
 /// A group of results under one heading.
 #[derive(Debug)]
 struct Section {
@@ -243,6 +285,10 @@ struct Section {
     heading: String,
     /// The rows of the group, never empty.
     rows: Vec<Row>,
+    /// How the rows are laid out.
+    kind: SectionKind,
+    /// An optional action of the heading: its label and the message it sends.
+    action: Option<(String, Message)>,
 }
 
 impl State {
@@ -251,6 +297,7 @@ impl State {
     /// (the room list holds no joined space, and its invited ones are taken from `spaces`).
     pub fn open(&mut self, rooms: &[RoomSummary], spaces: &[SpaceSummary]) {
         self.reset();
+        self.recent_searches_cleared = false;
         self.spaces = rooms
             .iter()
             .filter(|room| room.is_space)
@@ -277,6 +324,29 @@ impl State {
     /// Whether the dialog is open.
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Gives the dialog the recently viewed rooms and the recent searches, newest first.
+    /// They stay across openings, so they are kept apart from [`State::open`].
+    pub fn set_recents(
+        &mut self,
+        recently_viewed: &[RoomSummary],
+        recent_searches: &[RoomSummary],
+    ) {
+        self.recently_viewed.clear();
+        self.recently_viewed
+            .extend(recently_viewed.iter().take(MAX_RECENTLY_VIEWED).cloned());
+        self.recent_searches.clear();
+        self.recent_searches
+            .extend(recent_searches.iter().take(MAX_RECENT_SEARCHES).cloned());
+        if self.open {
+            self.refresh();
+        }
+    }
+
+    /// Whether the user cleared the recent searches since the app last took the change.
+    pub fn take_recent_searches_cleared(&mut self) -> bool {
+        std::mem::take(&mut self.recent_searches_cleared)
     }
 
     /// Applies a core event (user search and directory results, joined rooms, DMs).
@@ -347,6 +417,12 @@ impl State {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::QueryChanged(query) => self.set_query(query),
+            Message::ClearRecentSearches => {
+                self.recent_searches.clear();
+                self.recent_searches_cleared = true;
+                self.highlight = None;
+                self.refresh();
+            }
             Message::Submit => {
                 if let Some(choice) = self.highlighted().cloned() {
                     self.activate(choice);
@@ -379,15 +455,40 @@ impl State {
         let highlighted = self.highlighted();
         let mut list = column![].spacing(tokens.space.x1);
         for section in &self.sections {
+            let heading: Element<'_, Message> = text(section.heading.clone())
+                .size(tokens.font.size_body_xs)
+                .color(colors.text_secondary)
+                .into();
+            let heading: Element<'_, Message> = match &section.action {
+                Some((label, message)) => row![
+                    container(heading).width(Length::Fill),
+                    kit::link(label.as_str(), Some(message.clone()))
+                ]
+                .align_y(Vertical::Center)
+                .into(),
+                None => heading,
+            };
             // Inset like the rows, whose padding is `space.x4` on the left.
-            list = list.push(
-                container(
-                    text(section.heading.clone())
-                        .size(tokens.font.size_body_xs)
-                        .color(colors.text_secondary),
-                )
-                .padding([0.0, tokens.space.x4]),
-            );
+            list = list.push(container(heading).padding([0.0, tokens.space.x4]));
+            if section.kind == SectionKind::RecentViewed {
+                let items: Vec<Element<'_, Message>> = section
+                    .rows
+                    .iter()
+                    .map(|entry| {
+                        let selected = highlighted == Some(&entry.choice);
+                        let on_press = self
+                            .pending
+                            .is_none()
+                            .then(|| Message::Activate(entry.choice.clone()));
+                        recent_view(entry.clone(), selected, on_press)
+                    })
+                    .collect();
+                list = list.push(
+                    container(row(items).spacing(tokens.space.x2).wrap())
+                        .padding([0.0, tokens.space.x4]),
+                );
+                continue;
+            }
             for entry in &section.rows {
                 let selected = highlighted == Some(&entry.choice);
                 let busy = self
@@ -561,9 +662,14 @@ impl State {
             && !self.searching()
     }
 
-    /// Whether a room, a person or a public room matches (the message row does not count).
+    /// Whether a room, a person or a public room matches (the shortcuts do not count).
     fn has_matches(&self) -> bool {
-        self.rows().any(|row| row.choice != Choice::Messages)
+        self.rows().any(|row| {
+            matches!(
+                row.choice,
+                Choice::Room(_) | Choice::Person(_) | Choice::Public(_)
+            )
+        })
     }
 
     /// Stores the new query and, when it is long enough, asks the core for people and public
@@ -634,6 +740,17 @@ impl State {
             Choice::Messages => {
                 let query = self.query.trim().to_owned();
                 self.finish(Outcome::SearchMessages(query));
+            }
+            Choice::RecentlyViewed(room) | Choice::RecentSearch(room) => {
+                self.finish(Outcome::OpenRoom(room));
+            }
+            Choice::SearchPublicSpaces | Choice::SearchPublicRooms => {
+                let query = self.query.trim().to_owned();
+                self.finish(Outcome::SearchDirectory(query));
+            }
+            Choice::SearchPeople => {
+                let query = self.query.trim().to_owned();
+                self.finish(Outcome::SearchPeople(query));
             }
             Choice::Person(user) => {
                 let request = RequestId::next();
@@ -718,35 +835,91 @@ impl State {
             .collect()
     }
 
-    /// The result groups, in display order; empty groups are left out.
+    /// The result groups, in display order; empty groups are left out. An empty query shows
+    /// the recently viewed row, the recent searches and the "Search for" entries; a typed query
+    /// shows the matching rooms, people and public rooms, then the same "Search for" entries.
     fn compute_sections(&self) -> Vec<Section> {
         let mut sections = Vec::new();
-
-        let rooms: Vec<Row> = self.room_hits().into_iter().map(room_row).collect();
-        push_section(&mut sections, t!("w6-quick-switcher-rooms"), rooms);
-
-        let people: Vec<Row> = self
-            .people
-            .iter()
-            .take(MAX_PEOPLE)
-            .map(person_row)
-            .collect();
-        push_section(&mut sections, t!("w6-quick-switcher-people"), people);
-
-        let public: Vec<Row> = self.public_hits().into_iter().map(public_row).collect();
-        push_section(&mut sections, t!("w6-quick-switcher-public"), public);
-
         let term = self.query.trim();
-        if !term.is_empty() {
-            let row = Row {
-                choice: Choice::Messages,
-                avatar_id: "messages".to_owned(),
-                avatar: None,
-                name: t!("w11-search-quick-messages", query = term),
-                detail: String::new(),
-            };
-            push_section(&mut sections, t!("w11-search-quick-heading"), vec![row]);
+
+        if term.is_empty() {
+            let viewed: Vec<Row> = self
+                .recently_viewed
+                .iter()
+                .take(MAX_RECENTLY_VIEWED)
+                .map(|room| recent_row(room, Choice::RecentlyViewed(room.id.clone())))
+                .collect();
+            if !viewed.is_empty() {
+                sections.push(Section {
+                    heading: t!("w6-quick-switcher-recently-viewed"),
+                    rows: viewed,
+                    kind: SectionKind::RecentViewed,
+                    action: None,
+                });
+            }
+            let searches: Vec<Row> = self
+                .recent_searches
+                .iter()
+                .take(MAX_RECENT_SEARCHES)
+                .map(|room| recent_row(room, Choice::RecentSearch(room.id.clone())))
+                .collect();
+            if !searches.is_empty() {
+                sections.push(Section {
+                    heading: t!("w6-quick-switcher-recent-searches"),
+                    rows: searches,
+                    kind: SectionKind::List,
+                    action: Some((t!("w6-quick-switcher-clear"), Message::ClearRecentSearches)),
+                });
+            }
+        } else {
+            let rooms: Vec<Row> = self.room_hits().into_iter().map(room_row).collect();
+            push_section(&mut sections, t!("w6-quick-switcher-rooms"), rooms);
+
+            let people: Vec<Row> = self
+                .people
+                .iter()
+                .take(MAX_PEOPLE)
+                .map(person_row)
+                .collect();
+            push_section(&mut sections, t!("w6-quick-switcher-people"), people);
+
+            let public: Vec<Row> = self.public_hits().into_iter().map(public_row).collect();
+            push_section(&mut sections, t!("w6-quick-switcher-public"), public);
         }
+
+        let search_rows = vec![
+            search_row(
+                Choice::SearchPublicSpaces,
+                "public-spaces",
+                t!("w6-quick-switcher-public-spaces"),
+            ),
+            search_row(
+                Choice::SearchPublicRooms,
+                "public-rooms",
+                t!("w6-quick-switcher-public"),
+            ),
+            search_row(
+                Choice::SearchPeople,
+                "search-people",
+                t!("w6-quick-switcher-people"),
+            ),
+            search_row(
+                Choice::Messages,
+                "messages",
+                t!("w6-quick-switcher-messages"),
+            ),
+        ];
+        let heading = if term.is_empty() {
+            t!("w6-quick-switcher-search-for")
+        } else {
+            t!("w6-quick-switcher-search-for-query", query = term)
+        };
+        sections.push(Section {
+            heading,
+            rows: search_rows,
+            kind: SectionKind::List,
+            action: None,
+        });
 
         sections
     }
@@ -755,7 +928,34 @@ impl State {
 /// Adds a group under `heading`, unless it has no rows.
 fn push_section(sections: &mut Vec<Section>, heading: String, rows: Vec<Row>) {
     if !rows.is_empty() {
-        sections.push(Section { heading, rows });
+        sections.push(Section {
+            heading,
+            rows,
+            kind: SectionKind::List,
+            action: None,
+        });
+    }
+}
+
+/// The row of a room in the "Recently viewed" row or the "Recent searches" list.
+fn recent_row(room: &RoomSummary, choice: Choice) -> Row {
+    Row {
+        choice,
+        avatar_id: room.id.as_str().to_owned(),
+        avatar: room.avatar.clone(),
+        name: room.name.clone(),
+        detail: room.last_message.clone().unwrap_or_default(),
+    }
+}
+
+/// A "Search for" shortcut row.
+fn search_row(choice: Choice, avatar_id: &str, name: String) -> Row {
+    Row {
+        choice,
+        avatar_id: avatar_id.to_owned(),
+        avatar: None,
+        name,
+        detail: String::new(),
     }
 }
 
@@ -841,6 +1041,51 @@ fn key_message(
         Key::Named(Named::Escape) => Some(Message::Escape),
         _ => None,
     }
+}
+
+/// One item of the "Recently viewed" row: an avatar over the room name, all clickable.
+fn recent_view<'a>(entry: Row, selected: bool, on_press: Option<Message>) -> Element<'a, Message> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
+    let avatar: Element<'a, Message> = Avatar::new(&entry.avatar_id, Some(&entry.name))
+        .mxc(entry.avatar.as_ref())
+        .size(avatar::LG)
+        .square()
+        .view();
+    let name = ellipsis(streamer::name(&entry.name).into_owned())
+        .size(tokens.font.size_body_sm)
+        .color(colors.text_primary)
+        .width(Length::Fill);
+    let content = column![avatar, name]
+        .spacing(tokens.space.x1)
+        .align_x(iced::alignment::Horizontal::Center)
+        .width(Length::Fixed(RECENT_ITEM_WIDTH));
+    let selected_background = selected.then_some(colors.bg_subtle_secondary);
+    let hovered_background = colors.bg_action_tertiary_hovered;
+    let pressed_background = colors.bg_subtle_primary;
+    button_widget(
+        container(content)
+            .padding([tokens.space.x1, tokens.space.x1])
+            .width(Length::Fixed(RECENT_ITEM_WIDTH)),
+    )
+    .on_press_maybe(on_press)
+    .padding(0)
+    .style(move |_, status: Status| {
+        let background = match status {
+            Status::Pressed => Some(pressed_background),
+            Status::Hovered => Some(hovered_background),
+            Status::Active | Status::Disabled => selected_background,
+        };
+        button::Style {
+            background: background.map(iced::Background::Color),
+            border: Border {
+                radius: tokens.radius.md.into(),
+                ..Border::default()
+            },
+            ..button::Style::default()
+        }
+    })
+    .into()
 }
 
 /// One result row: avatar, name and detail, and a spinner when it is being opened (`busy`

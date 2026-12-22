@@ -90,6 +90,13 @@ w6-quick-switcher-members =
        *[other] { $count } members
     }
 w6-quick-switcher-alias-members = { $alias } · { $members }
+w6-quick-switcher-recently-viewed = Recently viewed
+w6-quick-switcher-recent-searches = Recent searches
+w6-quick-switcher-clear = Clear
+w6-quick-switcher-search-for = Search for
+w6-quick-switcher-search-for-query = Search for “{ $query }”
+w6-quick-switcher-public-spaces = Public spaces
+w6-quick-switcher-messages = Messages
 
 ## room view (6.4a)
 w6-room-no-room = No room selected

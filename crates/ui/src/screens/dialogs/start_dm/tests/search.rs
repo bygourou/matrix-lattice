@@ -207,3 +207,16 @@ fn cancel_is_refused_while_the_direct_message_opens() {
     assert!(state.is_open());
     assert_eq!(state.take_outcome(), None);
 }
+
+#[test]
+fn quick_switcher_open_with_query_prefills_the_field_and_searches() {
+    let mut state = State::default();
+    let _ = state.open_with_query("gael".to_owned());
+    assert!(state.is_open());
+    assert_eq!(state.query, "gael");
+    let generation = state.generation();
+    let _ = state.update(Message::SearchDue(generation));
+    let searches = searches(&mut state);
+    assert_eq!(searches.len(), 1);
+    assert_eq!(searches[0].1, "gael");
+}

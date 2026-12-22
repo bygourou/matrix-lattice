@@ -347,3 +347,111 @@ fn soft_logout_event_shows_auth() {
     assert_eq!(app.screen, Screen::Auth);
     assert_eq!(app.overlay, None);
 }
+
+/// Opens `hidden` from outside the room list (a pinned room or a quick switcher choice) and
+/// answers the live summary request the core receives.
+fn answer_hidden_room(
+    app: &mut App,
+    endpoint: &mut lattice_core::api::CoreEndpoint,
+    hidden: &RoomId,
+    name: &str,
+) {
+    let request = sent(endpoint)
+        .into_iter()
+        .find_map(|cmd| match cmd {
+            Command::Rooms(RoomsCmd::GetRoomSummary { request, room }) if &room == hidden => {
+                Some(request)
+            }
+            _ => None,
+        })
+        .expect("opening a room hidden by the list asks the core for its summary");
+    let mut summary = room_summary(hidden.as_str(), Membership::Joined);
+    summary.name = name.to_owned();
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::RoomSummary {
+        request,
+        room: hidden.clone(),
+        summary: Some(summary),
+    })));
+}
+
+#[test]
+fn quick_switcher_shared_open_of_pinned_room_hidden_by_the_list() {
+    let (mut app, mut endpoint) = shell_with_core();
+    let _ = sent(&mut endpoint);
+    let pinned = RoomId::from("!pinned:lattice.test");
+
+    let _ = app.update(Message::Extras(screens::extras::Message::OpenPinnedRoom(
+        pinned.clone(),
+    )));
+
+    assert!(app.room.current().is_none());
+    answer_hidden_room(&mut app, &mut endpoint, &pinned, "Pinned");
+    assert_eq!(app.room.current(), Some(&pinned));
+}
+
+#[test]
+fn quick_switcher_dm_hidden_by_the_list_opens_and_is_remembered() {
+    let (mut app, mut endpoint) = shell_with_core();
+    let _ = app.update(Message::OpenQuickSwitcher);
+    let _ = sent(&mut endpoint);
+    let dm = RoomId::from("!dm-gael:lattice.test");
+
+    let _ = app.update(Message::Dialogs(screens::dialogs::Message::QuickSwitcher(
+        screens::dialogs::quick_switcher::Message::Activate(
+            screens::dialogs::quick_switcher::Choice::Room(dm.clone()),
+        ),
+    )));
+
+    assert!(
+        app.room.current().is_none(),
+        "the list does not hold the DM"
+    );
+    answer_hidden_room(&mut app, &mut endpoint, &dm, "Gaël");
+    assert_eq!(app.room.current(), Some(&dm));
+    assert!(app.recent_searches.iter().any(|room| room.id == dm));
+    assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
+        cmd,
+        Command::Settings(SettingsCmd::Set { key, level: SettingLevel::Device, .. })
+            if key == RECENT_SEARCHES_KEY
+    )));
+}
+
+#[test]
+fn quick_switcher_search_for_opens_the_directory_and_start_chat_screens() {
+    let (mut app, mut endpoint) = shell_with_core();
+    let _ = sent(&mut endpoint);
+    let _ = app.quick_switcher_outcome(SwitcherOutcome::SearchDirectory("gael".to_owned()));
+    let _ = app.flush();
+    assert_eq!(app.overlay, Some(Overlay::ExploreRooms));
+    assert!(app.dialogs.explore_rooms.is_open());
+    assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
+        cmd,
+        Command::Rooms(RoomsCmd::SearchDirectory { term, .. }) if term == "gael"
+    )));
+
+    let (mut app, _endpoint) = shell_with_core();
+    let _ = app.quick_switcher_outcome(SwitcherOutcome::SearchPeople("gael".to_owned()));
+    assert_eq!(app.overlay, Some(Overlay::StartDm));
+    assert!(app.dialogs.start_dm.is_open());
+}
+
+#[test]
+fn quick_switcher_clearing_recent_searches_persists_empty() {
+    let (mut app, mut endpoint) = shell_with_core();
+    app.recent_searches
+        .push(room_summary("!design:lattice.test", Membership::Joined));
+    app.recent_searches_loaded = true;
+    let _ = app.update(Message::OpenQuickSwitcher);
+    let _ = sent(&mut endpoint);
+
+    let _ = app.update(Message::Dialogs(screens::dialogs::Message::QuickSwitcher(
+        screens::dialogs::quick_switcher::Message::ClearRecentSearches,
+    )));
+
+    assert!(app.recent_searches.is_empty());
+    assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
+        cmd,
+        Command::Settings(SettingsCmd::Set { key, value, level: SettingLevel::Device, .. })
+            if key == RECENT_SEARCHES_KEY && value == &serde_json::json!([])
+    )));
+}

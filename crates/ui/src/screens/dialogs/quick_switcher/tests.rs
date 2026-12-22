@@ -46,12 +46,17 @@ fn space(id: &str, name: &str, invited: bool) -> SpaceSummary {
     }
 }
 
-/// The room, person and public room results shown, in order (not the message row).
+/// The room, person and public room results shown, in order (not the search shortcuts).
 fn choices(state: &State) -> Vec<Choice> {
     state
         .rows()
         .map(|row| row.choice.clone())
-        .filter(|choice| *choice != Choice::Messages)
+        .filter(|choice| {
+            matches!(
+                choice,
+                Choice::Room(_) | Choice::Person(_) | Choice::Public(_)
+            )
+        })
         .collect()
 }
 
@@ -171,7 +176,7 @@ fn stale_results_are_ignored() {
 #[test]
 fn enter_opens_highlighted_room() {
     let rooms = [room("!a:x", "Alpha"), room("!b:x", "Beta")];
-    let mut state = typed(&rooms, "");
+    let mut state = typed(&rooms, "a");
     let _ = state.update(Message::MoveDown);
     let _ = state.update(Message::Submit);
     assert_eq!(
@@ -184,14 +189,17 @@ fn enter_opens_highlighted_room() {
 #[test]
 fn arrow_down_wraps() {
     let rooms = [room("!a:x", "Alpha"), room("!b:x", "Beta")];
-    let mut state = typed(&rooms, "");
-    let _ = state.update(Message::MoveDown);
+    let mut state = typed(&rooms, "a");
+    // The last row is the Messages shortcut.
+    let _ = state.update(Message::MoveUp);
+    assert_eq!(state.highlighted(), Some(&Choice::Messages));
+    // Down from the last row wraps to the first room.
     let _ = state.update(Message::MoveDown);
     assert_eq!(
         state.highlighted(),
         Some(&Choice::Room(RoomId::from("!a:x")))
     );
-    let _ = state.update(Message::MoveUp);
+    let _ = state.update(Message::MoveDown);
     assert_eq!(
         state.highlighted(),
         Some(&Choice::Room(RoomId::from("!b:x")))
@@ -199,10 +207,11 @@ fn arrow_down_wraps() {
 }
 
 #[test]
-fn arrows_and_enter_only_reach_the_message_row_without_results() {
+fn arrows_and_enter_reach_the_search_shortcuts_without_results() {
     let mut state = typed(&[], "zzz");
     let _ = searches(&mut state);
-    let _ = state.update(Message::MoveDown);
+    // The shortcuts start with public spaces; one step up wraps to Messages.
+    assert_eq!(state.highlighted(), Some(&Choice::SearchPublicSpaces));
     let _ = state.update(Message::MoveUp);
     assert_eq!(state.highlighted(), Some(&Choice::Messages));
     let _ = state.update(Message::Submit);
@@ -216,13 +225,13 @@ fn arrows_and_enter_only_reach_the_message_row_without_results() {
 #[test]
 fn new_query_resets_the_highlight() {
     let rooms = [room("!a:x", "Alpha"), room("!b:x", "Beta")];
-    let mut state = typed(&rooms, "");
+    let mut state = typed(&rooms, "a");
     let _ = state.update(Message::MoveDown);
     assert_eq!(
         state.highlighted(),
         Some(&Choice::Room(RoomId::from("!b:x")))
     );
-    let _ = state.update(Message::QueryChanged("a".to_owned()));
+    let _ = state.update(Message::QueryChanged("al".to_owned()));
     assert_eq!(state.highlight, None);
     assert_eq!(
         state.highlighted(),
@@ -249,7 +258,7 @@ fn highlight_follows_the_chosen_row_when_results_arrive() {
 
     // The people answer arrives later and is shown above the public rooms.
     state.on_event(&users_answer(users, vec![user("@alice:x", Some("Alice"))]));
-    assert_eq!(state.rows().count(), 4, "three results and the message row");
+    assert_eq!(choices(&state).len(), 3, "three results");
     assert_eq!(
         state.highlighted(),
         Some(&Choice::Public(RoomId::from("!two:x")))
@@ -385,7 +394,7 @@ fn joined_rooms_come_first_and_at_most_eight() {
             summary
         })
         .collect();
-    let state = typed(&rooms, "");
+    let state = typed(&rooms, "note");
     let expected: Vec<Choice> = [4, 5, 6, 7, 8, 9, 0, 1]
         .into_iter()
         .map(|i| Choice::Room(RoomId::from(format!("!n{i}:x").as_str())))
@@ -508,15 +517,13 @@ fn no_match_and_answered_shows_no_results() {
 }
 
 #[test]
-fn message_row_searches_the_query_when_no_room_matches() {
+fn message_shortcut_searches_the_query_when_no_room_matches() {
     let mut state = typed(&[], "polish");
     let (users, directory) = searches(&mut state);
     state.on_event(&users_answer(users, Vec::new()));
     state.on_event(&directory_answer(directory, Vec::new()));
     assert!(state.shows_no_results());
-    assert!(state.rows().map(|row| &row.choice).eq([&Choice::Messages]));
-
-    let _ = state.update(Message::Submit);
+    let _ = state.update(Message::Activate(Choice::Messages));
     assert_eq!(
         state.take_outcome(),
         Some(Outcome::SearchMessages("polish".to_owned()))
@@ -535,9 +542,10 @@ fn message_row_is_not_a_match() {
 }
 
 #[test]
-fn no_message_row_for_a_blank_query() {
+fn blank_query_shows_search_for_and_no_room_or_person_results() {
     let state = typed(&[room("!a:x", "Alpha")], "   ");
-    assert!(state.rows().all(|row| row.choice != Choice::Messages));
+    assert!(choices(&state).is_empty());
+    assert!(state.rows().any(|row| row.choice == Choice::Messages));
 }
 
 #[test]
@@ -587,6 +595,9 @@ fn preload_open() -> State {
     let mut state = State::default();
     state.set_preload_on_hover(true);
     state.open(&rooms, &[]);
+    // A query long enough to show the rooms; the search commands are not needed here.
+    state.query = "a".to_owned();
+    state.refresh();
     state
 }
 
@@ -633,6 +644,8 @@ fn moving_the_highlight_restarts_the_dwell_on_the_new_room() {
 fn highlighted_room_is_not_preloaded_while_the_mod_is_off() {
     let mut state = State::default();
     state.open(&[room("!alpha:x", "Alpha")], &[]);
+    state.query = "a".to_owned();
+    state.refresh();
     assert!(state.dwell.is_none(), "a dwell runs with the mod off");
     let _ = state.update(Message::DwellTick(Instant::now() + Duration::from_secs(1)));
     assert!(state.take_outbox().is_empty());
@@ -644,6 +657,8 @@ fn the_open_room_is_not_preloaded_by_the_switcher() {
     state.set_preload_on_hover(true);
     state.set_open_room(Some(RoomId::from("!alpha:x")));
     state.open(&[room("!alpha:x", "Alpha")], &[]);
+    state.query = "a".to_owned();
+    state.refresh();
     assert!(state.dwell.is_none(), "a dwell runs for the open room");
     let _ = state.update(Message::DwellTick(Instant::now() + Duration::from_secs(1)));
     assert!(state.take_outbox().is_empty());
@@ -657,4 +672,230 @@ fn closing_the_switcher_cancels_the_dwell() {
     assert!(state.dwell.is_none());
     let _ = state.update(Message::DwellTick(since + Duration::from_secs(1)));
     assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn choosing_a_joined_room_opens_it() {
+    let rooms = [room("!design:x", "Design review")];
+    let mut state = typed(&rooms, "design");
+    let _ = state.update(Message::Activate(Choice::Room(RoomId::from("!design:x"))));
+    assert_eq!(
+        state.take_outcome(),
+        Some(Outcome::OpenRoom(RoomId::from("!design:x")))
+    );
+    assert!(!state.is_open());
+}
+
+#[test]
+fn choosing_a_person_with_an_existing_dm_opens_it() {
+    let mut state = typed(&[], "gael");
+    let (users, _) = searches(&mut state);
+    state.on_event(&users_answer(
+        users,
+        vec![user("@gael:example.org", Some("Gaël"))],
+    ));
+    let _ = state.update(Message::Activate(Choice::Person(UserId::from(
+        "@gael:example.org",
+    ))));
+    let request = match state.take_outbox().as_slice() {
+        [Command::Rooms(RoomsCmd::CreateDm { request, user })] => {
+            assert_eq!(user, &UserId::from("@gael:example.org"));
+            *request
+        }
+        other => panic!("expected one CreateDm, got {other:?}"),
+    };
+    state.on_event(&Event::Rooms(RoomsEvt::DmReady {
+        request,
+        room: RoomId::from("!dm:example.org"),
+        existed: true,
+    }));
+    assert_eq!(
+        state.take_outcome(),
+        Some(Outcome::OpenRoom(RoomId::from("!dm:example.org")))
+    );
+}
+
+#[test]
+fn choosing_a_person_without_a_dm_starts_one() {
+    let mut state = typed(&[], "gael");
+    let (users, _) = searches(&mut state);
+    state.on_event(&users_answer(
+        users,
+        vec![user("@gael:example.org", Some("Gaël"))],
+    ));
+    let _ = state.update(Message::Submit);
+    let request = match state.take_outbox().as_slice() {
+        [Command::Rooms(RoomsCmd::CreateDm { request, user })] => {
+            assert_eq!(user, &UserId::from("@gael:example.org"));
+            *request
+        }
+        other => panic!("expected one CreateDm, got {other:?}"),
+    };
+    state.on_event(&Event::Rooms(RoomsEvt::DmReady {
+        request,
+        room: RoomId::from("!new-dm:example.org"),
+        existed: false,
+    }));
+    assert_eq!(
+        state.take_outcome(),
+        Some(Outcome::OpenRoom(RoomId::from("!new-dm:example.org")))
+    );
+}
+
+#[test]
+fn choosing_a_joined_or_invited_space_opens_it() {
+    for invited in [false, true] {
+        let mut state = State::default();
+        state.open(
+            &[room("!a:x", "Design")],
+            &[space("!rv:x", "rv space", invited)],
+        );
+        let _ = state.update(Message::QueryChanged("rv".to_owned()));
+        let _ = state.update(Message::Submit);
+        assert_eq!(
+            state.take_outcome(),
+            Some(Outcome::OpenRoom(RoomId::from("!rv:x")))
+        );
+    }
+}
+
+#[test]
+fn empty_query_shows_recents_and_search_for_sections() {
+    let mut state = State::default();
+    let viewed = [room("!new:x", "Newest"), room("!old:x", "Older")];
+    let searched = [room("!searched:x", "Searched")];
+    state.set_recents(&viewed, &searched);
+    state.open(&[room("!other:x", "Other")], &[]);
+    let headings: Vec<&str> = state.sections.iter().map(|s| s.heading.as_str()).collect();
+    assert!(headings.contains(&"Recently viewed"), "{headings:?}");
+    assert!(headings.contains(&"Recent searches"), "{headings:?}");
+    assert!(headings.contains(&"Search for"), "{headings:?}");
+    let all: Vec<Choice> = state.rows().map(|row| row.choice.clone()).collect();
+    assert_eq!(
+        all,
+        vec![
+            Choice::RecentlyViewed(RoomId::from("!new:x")),
+            Choice::RecentlyViewed(RoomId::from("!old:x")),
+            Choice::RecentSearch(RoomId::from("!searched:x")),
+            Choice::SearchPublicSpaces,
+            Choice::SearchPublicRooms,
+            Choice::SearchPeople,
+            Choice::Messages,
+        ]
+    );
+}
+
+#[test]
+fn recently_viewed_is_capped_and_keeps_newest_first_order() {
+    let mut state = State::default();
+    let viewed: Vec<RoomSummary> = (0..12)
+        .map(|i| room(&format!("!r{i}:x"), &format!("Room {i}")))
+        .collect();
+    state.set_recents(&viewed, &[]);
+    state.open(&[], &[]);
+    let shown: Vec<Choice> = state
+        .rows()
+        .map(|row| row.choice.clone())
+        .filter(|choice| matches!(choice, Choice::RecentlyViewed(_)))
+        .collect();
+    assert_eq!(shown.len(), MAX_RECENTLY_VIEWED);
+    assert_eq!(shown[0], Choice::RecentlyViewed(RoomId::from("!r0:x")));
+}
+
+#[test]
+fn choosing_recents_opens_the_room() {
+    let mut state = State::default();
+    state.set_recents(
+        &[room("!viewed:x", "Viewed")],
+        &[room("!searched:x", "Searched")],
+    );
+    state.open(&[], &[]);
+    let _ = state.update(Message::Activate(Choice::RecentlyViewed(RoomId::from(
+        "!viewed:x",
+    ))));
+    assert_eq!(
+        state.take_outcome(),
+        Some(Outcome::OpenRoom(RoomId::from("!viewed:x")))
+    );
+
+    let mut state = State::default();
+    state.set_recents(&[], &[room("!searched:x", "Searched")]);
+    let _ = state.update(Message::Activate(Choice::RecentSearch(RoomId::from(
+        "!searched:x",
+    ))));
+    assert_eq!(
+        state.take_outcome(),
+        Some(Outcome::OpenRoom(RoomId::from("!searched:x")))
+    );
+}
+
+#[test]
+fn clearing_recent_searches_empties_them_and_tells_the_app() {
+    let mut state = State::default();
+    state.set_recents(&[], &[room("!searched:x", "Searched")]);
+    state.open(&[], &[]);
+    let _ = state.update(Message::ClearRecentSearches);
+    assert!(state.recent_searches.is_empty());
+    assert!(state.take_recent_searches_cleared());
+    assert!(!state.take_recent_searches_cleared());
+    assert!(
+        state
+            .rows()
+            .all(|row| !matches!(row.choice, Choice::RecentSearch(_)))
+    );
+}
+
+#[test]
+fn search_for_entries_route_with_the_query() {
+    // Choice::SearchPublicSpaces/Rooms and People carry the query; Messages does too.
+    let mut state = typed(&[], "gael");
+    let _ = state.update(Message::Activate(Choice::SearchPublicSpaces));
+    assert_eq!(
+        state.take_outcome(),
+        Some(Outcome::SearchDirectory("gael".to_owned()))
+    );
+    let mut state = typed(&[], "gael");
+    let _ = state.update(Message::Activate(Choice::SearchPublicRooms));
+    assert_eq!(
+        state.take_outcome(),
+        Some(Outcome::SearchDirectory("gael".to_owned()))
+    );
+    let mut state = typed(&[], "gael");
+    let _ = state.update(Message::Activate(Choice::SearchPeople));
+    assert_eq!(
+        state.take_outcome(),
+        Some(Outcome::SearchPeople("gael".to_owned()))
+    );
+    let mut state = typed(&[], "gael");
+    let _ = state.update(Message::Activate(Choice::Messages));
+    assert_eq!(
+        state.take_outcome(),
+        Some(Outcome::SearchMessages("gael".to_owned()))
+    );
+}
+
+#[test]
+fn keyboard_navigation_covers_recently_viewed_recent_searches_and_search_for() {
+    let mut state = State::default();
+    state.set_recents(
+        &[room("!viewed:x", "Viewed")],
+        &[room("!searched:x", "Searched")],
+    );
+    state.open(&[], &[]);
+    assert_eq!(
+        state.highlighted(),
+        Some(&Choice::RecentlyViewed(RoomId::from("!viewed:x")))
+    );
+    let _ = state.update(Message::MoveDown);
+    assert_eq!(
+        state.highlighted(),
+        Some(&Choice::RecentSearch(RoomId::from("!searched:x")))
+    );
+    let _ = state.update(Message::MoveDown);
+    assert_eq!(state.highlighted(), Some(&Choice::SearchPublicSpaces));
+    let _ = state.update(Message::MoveUp);
+    assert_eq!(
+        state.highlighted(),
+        Some(&Choice::RecentSearch(RoomId::from("!searched:x")))
+    );
 }

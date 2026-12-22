@@ -29,6 +29,8 @@ impl App {
                 }
                 self.save_answer(&event);
                 self.upgrade_invites_answer(&event);
+                self.answer_room_summary(&event);
+                self.apply_recent_searches(&event);
                 let alias = self.alias_answer(&event);
                 let link = self.link_answer(&event);
                 let lightbox = self.lightbox_answer(&event);
@@ -401,6 +403,18 @@ impl App {
             }
             // Ignored while another dialog is open, so it is never replaced.
             Message::OpenQuickSwitcher if self.overlay.is_none() => {
+                if !self.recent_searches_loaded {
+                    let request = RequestId::next();
+                    if self.send(Command::Settings(SettingsCmd::Get {
+                        request,
+                        key: RECENT_SEARCHES_KEY.to_owned(),
+                        level: SettingLevel::Device,
+                    })) {
+                        self.recent_searches_read = Some(request);
+                        self.recent_searches_loaded = true;
+                    }
+                }
+                self.push_quick_switcher_recents();
                 self.dialogs
                     .quick_switcher
                     .open(self.room_list.rooms(), self.spaces.spaces());
