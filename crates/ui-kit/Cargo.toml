@@ -1,0 +1,49 @@
+[package]
+name = "ui-kit"
+description = "Shared UI building blocks (theme, i18n, widgets, host, keymap...). Depends on `core_api` and `brand` only, never on matrix-sdk."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# In-app video player (W5.10), D28: off by default in ui-kit; app enables it (needs GStreamer system libs).
+video = ["dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
+
+[dependencies]
+brand.workspace = true
+core-api.workspace = true
+iced.workspace = true
+image.workspace = true
+blurhash.workspace = true
+syntect.workspace = true
+wysiwyg.workspace = true
+fluent.workspace = true
+unic-langid.workspace = true
+dark-light.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+gstreamer = { workspace = true, optional = true }
+gstreamer-app = { workspace = true, optional = true }
+gstreamer-video = { workspace = true, optional = true }
+
+# Rich text (5.5a, w5-2): parses the ammonia-sanitised HTML bodies from core_api.
+html5ever.workspace = true
+# Local-time formatting of timestamps (shared helper in W5).
+chrono.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+# Feature unification for checks (tools/gen-hack); never in release builds.
+hack = { workspace = true, features = ["ui"] }
+iced_test.workspace = true
+
+[lints]
+workspace = true

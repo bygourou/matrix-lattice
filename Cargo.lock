@@ -11686,6 +11686,29 @@ dependencies = [
  "chrono",
  "core-api",
  "criterion",
+ "futures-util",
+ "hack",
+ "iced",
+ "iced_aw",
+ "iced_test",
+ "image",
+ "regex",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "ui-kit",
+ "url",
+]
+
+[[package]]
+name = "ui-kit"
+version = "1.0.0"
+dependencies = [
+ "blurhash",
+ "brand",
+ "chrono",
+ "core-api",
  "dark-light",
  "fluent",
  "futures-util",
@@ -11695,7 +11718,6 @@ dependencies = [
  "hack",
  "html5ever 0.40.1",
  "iced",
- "iced_aw",
  "iced_test",
  "image",
  "regex",

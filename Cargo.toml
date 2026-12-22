@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/brand", "crates/core-api", "crates/core", "crates/ui", "crates/platform", "crates/app", "crates/gallery", "crates/hack"]
+members = ["crates/brand", "crates/core-api", "crates/core", "crates/ui-kit", "crates/ui", "crates/platform", "crates/app", "crates/gallery", "crates/hack"]
 
 [workspace.package]
 version = "1.0.0"
@@ -16,6 +16,7 @@ publish = false
 brand = { path = "crates/brand" }
 core-api = { path = "crates/core-api" }
 core = { path = "crates/core" }
+ui-kit = { path = "crates/ui-kit" }
 ui = { path = "crates/ui" }
 platform = { path = "crates/platform" }
 hack = { path = "crates/hack" }
@@ -156,6 +157,8 @@ codegen-units = 1
 # (OOM-killed while compiling ui). Eight units keep peak memory down; thin LTO still
 # optimizes across crates.
 [profile.release.package.core]
+codegen-units = 8
+[profile.release.package.ui-kit]
 codegen-units = 8
 [profile.release.package.ui]
 codegen-units = 8

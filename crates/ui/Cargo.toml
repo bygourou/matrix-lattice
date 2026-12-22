@@ -12,7 +12,7 @@ default = []
 # Extra widgets, only if W5 needs them.
 aw = ["dep:iced_aw"]
 # In-app video player (W5.10), D28: off by default in ui; app enables it (needs GStreamer system libs).
-video = ["dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
+video = ["ui-kit/video"]
 # The drive harness (W15): the headless emulator and the widget-tree dump. The app's `drive`
 # feature (`--drive <dir>`) and the gallery use it; release builds never see it.
 drive = ["dep:iced_test"]
@@ -20,29 +20,18 @@ drive = ["dep:iced_test"]
 [dependencies]
 brand.workspace = true
 core-api.workspace = true
+ui-kit.workspace = true
 iced.workspace = true
 iced_aw = { workspace = true, optional = true }
 iced_test = { workspace = true, optional = true }
 image.workspace = true
 blurhash.workspace = true
-syntect.workspace = true
-wysiwyg.workspace = true
-fluent.workspace = true
-unic-langid.workspace = true
-dark-light.workspace = true
 tokio.workspace = true
 futures-util.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 url.workspace = true
-gstreamer = { workspace = true, optional = true }
-gstreamer-app = { workspace = true, optional = true }
-gstreamer-video = { workspace = true, optional = true }
-
-# Rich text (5.5a, w5-2): parses the ammonia-sanitised HTML bodies from core_api.
-html5ever.workspace = true
 # Local-time formatting of timestamps (shared helper in W5).
 chrono.workspace = true
 regex.workspace = true
