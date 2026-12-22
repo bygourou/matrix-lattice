@@ -15,10 +15,10 @@
 # just compete for slots as before.
 # Inside a slot LATTICE_SLOT_HELD=1 is exported: a nested tools/cargo runs without a slot.
 # Exit 75 = waited LATTICE_LOCK_WAIT seconds for a slot without getting one: retry.
-# All builds share one systemd slice whose memory cap (LATTICE_BUILD_TOTAL_MEM, 7G) holds
+# All builds share one systemd slice whose memory cap (LATTICE_BUILD_TOTAL_MEM, 8G) holds
 # for every slot together: if two builds outgrow it, one is killed (exit 137), never the machine.
-# Env: LATTICE_BUILD_SLOTS (2), LATTICE_BUILD_JOBS (4), LATTICE_BUILD_MEM (5G per build),
-#      LATTICE_BUILD_CPU (400% = 4 cores, applied with systemd), LATTICE_INCREMENTAL (1; 0 = off),
+# Env: LATTICE_BUILD_SLOTS (2), LATTICE_BUILD_JOBS (12), LATTICE_BUILD_MEM (6G per build),
+#      LATTICE_BUILD_CPU (1200% = 12 cores, applied with systemd; idle priority keeps the desktop usable), LATTICE_INCREMENTAL (1; 0 = off),
 #      LATTICE_HEAVY (0; 1 = heavy command), LATTICE_LOCK_WAIT (540, stays under the 600 s Bash
 #      tool limit), LATTICE_BUILD_TIMEOUT (1800 s per command, 3600 s for --exec which covers a
 #      whole check).
@@ -114,11 +114,13 @@ if [ "${LATTICE_SLOT_HELD:-}" != 1 ]; then
   trap 'rm -f "$lockdir/slot$slot.owner"' EXIT
 fi
 export LATTICE_SLOT_HELD=1
-export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${LATTICE_BUILD_JOBS:-4}}
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${LATTICE_BUILD_JOBS:-12}}
 # Incremental compilation: cargo applies it to workspace crates only (dependencies stay sccache
 # hits); a one-file edit then rebuilds core/ui in ~1/3 of the time. tools/sccache-wrap keeps
 # CARGO_INCREMENTAL away from sccache (it aborts on =1 and hashes CARGO_* into its keys).
 # Cost: ~4 GB of target/debug/incremental per crate checked. LATTICE_INCREMENTAL=0 turns it off.
+# Release builds never: incremental would cost size and speed in the shipped binary.
+case " $* " in *" --release "*) export LATTICE_INCREMENTAL=0 ;; esac
 if [ -z "${CARGO_INCREMENTAL:-}" ]; then
   if [ "${LATTICE_INCREMENTAL:-1}" = 0 ]; then export CARGO_INCREMENTAL=0; else export CARGO_INCREMENTAL=1; fi
 fi
@@ -137,11 +139,11 @@ case " $* " in *" --release "*) default_timeout=7200 ;; *) default_timeout=$([ $
 build_timeout=${LATTICE_BUILD_TIMEOUT:-$default_timeout}
 cmd=(timeout "$build_timeout" nice -n 19 ionice -c 3 "${inner[@]}")
 if command -v systemd-run >/dev/null && systemd-run --user --scope -q true 2>/dev/null; then
-  total=${LATTICE_BUILD_TOTAL_MEM:-7G}
+  total=${LATTICE_BUILD_TOTAL_MEM:-8G}
   systemctl --user set-property --runtime lattice-build.slice "MemoryMax=$total" \
-    MemorySwapMax=1G CPUQuota=$((slots * 300))% 2>/dev/null
-  cmd=(systemd-run --user --scope -q --slice=lattice-build.slice -p "MemoryMax=${LATTICE_BUILD_MEM:-5G}" \
-       -p MemorySwapMax=512M -p "CPUQuota=${LATTICE_BUILD_CPU:-400%}" "${cmd[@]}")
+    MemorySwapMax=1G CPUQuota=${LATTICE_BUILD_TOTAL_CPU:-1200%} 2>/dev/null
+  cmd=(systemd-run --user --scope -q --slice=lattice-build.slice -p "MemoryMax=${LATTICE_BUILD_MEM:-6G}" \
+       -p MemorySwapMax=512M -p "CPUQuota=${LATTICE_BUILD_CPU:-1200%}" "${cmd[@]}")
 fi
 # The command gets no copy of the slot/heavy fds: a stray background child can't keep them.
 if [ -n "$slot_fd" ] && [ -n "$heavy_fd" ]; then
@@ -154,5 +156,5 @@ else
   "${cmd[@]}"; status=$?
 fi
 [ $status -eq 124 ] && echo "tools/cargo: timed out after ${build_timeout}s (a hung test?)" >&2
-[ $status -eq 137 ] && echo "tools/cargo: build killed at a memory cap (${LATTICE_BUILD_MEM:-5G} per build, ${LATTICE_BUILD_TOTAL_MEM:-7G} for all builds): run it again" >&2
+[ $status -eq 137 ] && echo "tools/cargo: build killed at a memory cap (${LATTICE_BUILD_MEM:-6G} per build, ${LATTICE_BUILD_TOTAL_MEM:-8G} for all builds): run it again" >&2
 exit $status

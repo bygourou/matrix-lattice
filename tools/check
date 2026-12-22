@@ -17,8 +17,9 @@
 # The whole check runs under one build slot (tools/cargo --exec), so its steps don't queue twice;
 # LATTICE_SLOT_HELD=1 means a slot is already held (no re-exec). --ship and --full are heavy
 # (LATTICE_HEAVY=1): tools/cargo lets only one heavy build run at a time.
-# Plain runs compile workspace crates incrementally (tools/cargo); --ship, --features and
-# --target runs don't (LATTICE_INCREMENTAL=0 turns it off everywhere).
+# Runs compile workspace crates incrementally (tools/cargo), --ship/--full too (each feature set
+# keeps its own cache: tools/prune-targets frees it); --target runs don't
+# (LATTICE_INCREMENTAL=0 turns it off everywhere).
 set -uo pipefail
 self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 orig=("$@")
@@ -65,7 +66,7 @@ if [ "${LATTICE_SLOT_HELD:-}" != 1 ]; then
 fi
 # Incremental (tools/cargo) only for the plain feature set, the inner loop: every other feature set
 # would add its own ~4 GB of incremental data. Dirs unused for 3 days (old feature/lock hashes) go.
-if [ "$ship" = 1 ] || [ -n "$target" ] || [ "$custom" = 1 ]; then export CARGO_INCREMENTAL=0; fi
+if [ -n "$target" ]; then export CARGO_INCREMENTAL=0; fi
 find target/debug/incremental -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} + 2>/dev/null
 mkdir -p target/check; log="target/check/$crate${target:+-$target}${features:+-${features//,/-}}.log"; : > "$log"
 
