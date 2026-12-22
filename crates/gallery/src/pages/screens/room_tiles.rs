@@ -238,15 +238,15 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     if fixture == "day_menu_open" {
         let _ = state.update(tiles::Message::DayMenu(Some(fixtures::DAY_MS)));
     }
-    if fixture == "gif" || fixture == "gif_autoplay" {
-        if let Some(id) = items.first().map(|item| item.id.clone()) {
-            let bytes = if fixture == "gif_autoplay" {
-                crate::fixtures::widgets::media::animated_gif()
-            } else {
-                crate::fixtures::widgets::media::still_png()
-            };
-            state.load_picture_now(&id, &bytes);
-        }
+    if (fixture == "gif" || fixture == "gif_autoplay")
+        && let Some(id) = items.first().map(|item| item.id.clone())
+    {
+        let bytes = if fixture == "gif_autoplay" {
+            crate::fixtures::widgets::media::animated_gif()
+        } else {
+            crate::fixtures::widgets::media::still_png()
+        };
+        state.load_picture_now(&id, &bytes);
     }
     TilesPage {
         room,
