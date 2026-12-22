@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use iced::Element;
-use lattice_core::api::extras::{ModChoice, PreloadAggressiveness};
+use lattice_core::api::extras::ModChoice;
 use lattice_core::api::{
     Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, FeatureId, RequestId,
 };
@@ -199,6 +199,8 @@ impl PageView for FeaturesPage {
 
 #[cfg(test)]
 mod tests {
+    use lattice_core::api::extras::PreloadAggressiveness;
+
     use super::*;
     use crate::harness;
     use ui::theme::{Tokens, set_active};

@@ -641,7 +641,10 @@ fn light_dwell_waits_longer_before_preloading() {
     let since = state.dwell.as_ref().expect("a dwell runs").since;
 
     let _ = state.update(Message::DwellTick(since + PRELOAD_DWELL));
-    assert!(state.take_outbox().is_empty(), "the light dwell passed early");
+    assert!(
+        state.take_outbox().is_empty(),
+        "the light dwell passed early"
+    );
 
     let _ = state.update(Message::DwellTick(since + PRELOAD_DWELL_LIGHT));
     assert_eq!(
@@ -660,7 +663,10 @@ fn aggressive_highlight_preloads_at_once() {
     state.set_preload_on_hover(true);
     state.set_preload_aggressiveness(PreloadAggressiveness::Aggressive);
     state.open(&rooms, &[]);
-    assert!(state.dwell.is_none(), "an aggressive highlight keeps a dwell");
+    assert!(
+        state.dwell.is_none(),
+        "an aggressive highlight keeps a dwell"
+    );
     assert_eq!(
         state.take_outbox(),
         [Command::Timeline(TimelineCmd::Preload {

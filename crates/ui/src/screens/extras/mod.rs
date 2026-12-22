@@ -695,7 +695,8 @@ impl State {
 
     /// Whether the preload aggressiveness was read (or changed) since the session started.
     pub fn preload_aggressiveness_loaded(&self) -> bool {
-        self.choice_value(ModChoice::PreloadOnHoverAggressiveness).is_some()
+        self.choice_value(ModChoice::PreloadOnHoverAggressiveness)
+            .is_some()
     }
 
     /// Whether the last change of the preload aggressiveness failed.

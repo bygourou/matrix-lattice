@@ -145,8 +145,7 @@ fn feature_block<'a>(state: &State, tokens: &Tokens, feature: FeatureId) -> Elem
             (PreloadAggressiveness::Balanced, balanced.as_str()),
             (PreloadAggressiveness::Aggressive, aggressive.as_str()),
         ];
-        let disabled =
-            !state.preload_on_hover_on() || !state.preload_aggressiveness_loaded();
+        let disabled = !state.preload_on_hover_on() || !state.preload_aggressiveness_loaded();
         block = block.push(
             text(t!("w10-preload-aggressiveness"))
                 .size(tokens.font.size_body_sm)

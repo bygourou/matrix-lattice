@@ -1264,7 +1264,10 @@ fn light_dwell_waits_longer_before_preloading() {
     let since = state.hover.as_ref().expect("a dwell runs").since;
 
     let _task = state.update(Message::DwellTick(since + PRELOAD_DWELL));
-    assert!(state.take_outbox().is_empty(), "the light dwell passed early");
+    assert!(
+        state.take_outbox().is_empty(),
+        "the light dwell passed early"
+    );
 
     let _task = state.update(Message::DwellTick(since + PRELOAD_DWELL_LIGHT));
     assert_eq!(

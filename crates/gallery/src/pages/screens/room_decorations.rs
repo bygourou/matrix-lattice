@@ -216,10 +216,7 @@ mod tests {
     fn thread_summary_media_shows_the_type_prefix() {
         let out = dump("thread_summary_media");
         assert!(out.contains("1 reply"), "{out}");
-        assert!(
-            out.contains("Image: les-nuls-cite-de-la-peur.gif"),
-            "{out}"
-        );
+        assert!(out.contains("Image: les-nuls-cite-de-la-peur.gif"), "{out}");
     }
 
     #[test]

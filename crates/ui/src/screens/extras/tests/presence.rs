@@ -386,11 +386,7 @@ fn preload_aggressiveness_change_queues_set_choice() {
         PreloadAggressiveness::Aggressive
     );
     match state.take_outbox().as_slice() {
-        [Command::Extras(ExtrasCmd::SetChoice {
-            choice,
-            value,
-            ..
-        })] => {
+        [Command::Extras(ExtrasCmd::SetChoice { choice, value, .. })] => {
             assert_eq!(*choice, ModChoice::PreloadOnHoverAggressiveness);
             assert_eq!(value.as_str(), "aggressive");
         }
