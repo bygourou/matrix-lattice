@@ -280,11 +280,11 @@ fn a_hovered_animation_plays_and_the_others_wait() {
     let (first, second) = (image_item("a"), image_item("b"));
     let mut media = two_animations(&first, &second);
     assert!(!media.wants_ticks());
-    media.set_motion(Some(&first.id));
+    let _ = media.set_motion(Some(&first.id));
     assert!(media.views[&first.id].is_visible());
     assert!(!media.views[&second.id].is_visible());
     assert!(media.wants_ticks(), "a hovered GIF wants the frame clock");
-    media.set_motion(None);
+    let _ = media.set_motion(None);
     assert!(!media.wants_ticks(), "leaving the row stops it");
 }
 
@@ -294,17 +294,17 @@ fn autoplay_plays_a_gif_on_screen_without_a_hover() {
     let mut media = two_animations(&first, &second);
     media.set_autoplay(false);
     media.set_on_screen(HashSet::from([first.id.clone()]));
-    media.set_motion(None);
+    let _ = media.set_motion(None);
     assert!(!media.wants_ticks(), "autoplay is off: nothing moves");
 
     media.set_autoplay(true);
-    media.set_motion(None);
+    let _ = media.set_motion(None);
     assert!(media.views[&first.id].is_visible(), "on screen: it plays");
     assert!(!media.views[&second.id].is_visible());
     assert!(media.wants_ticks());
 
     media.set_on_screen(HashSet::new());
-    media.set_motion(None);
+    let _ = media.set_motion(None);
     assert!(!media.views[&first.id].is_visible(), "off screen: it waits");
     assert!(!media.wants_ticks());
 }
@@ -313,7 +313,7 @@ fn autoplay_plays_a_gif_on_screen_without_a_hover() {
 fn a_tick_advances_the_playing_frame() {
     let first = image_item("a");
     let mut media = two_animations(&first, &image_item("b"));
-    media.set_motion(Some(&first.id));
+    let _ = media.set_motion(Some(&first.id));
     let step = Duration::from_millis(100);
     assert!(
         !media.tick(step),
@@ -321,7 +321,7 @@ fn a_tick_advances_the_playing_frame() {
     );
     assert!(media.tick(step));
     assert_eq!(media.views[&first.id].frame_index(), 1);
-    media.set_motion(None);
+    let _ = media.set_motion(None);
     assert!(!media.tick(step), "a paused GIF does not move");
     assert_eq!(
         media.views[&first.id].frame_index(),
@@ -433,4 +433,133 @@ fn stopping_the_inline_videos_empties_them() {
         .insert(video.id.clone(), Inline::Fetching(RequestId::next()));
     media.stop_inline();
     assert!(media.inline.is_empty(), "the room closed: nothing plays");
+}
+
+/// A GIF image message `id`: its thumbnail is `mxc://h/thumb`, its full file `mxc://h/loop`.
+fn gif_item(id: &str) -> TimelineItem {
+    super::super::testing::item_with_id(
+        id,
+        "@alice:x",
+        Some("Alice"),
+        TimelineContent::Message(MessageContent {
+            mentions_room: false,
+            body: "loop.gif".to_owned(),
+            formatted_html: None,
+            kind: MessageKind::Image(ImageInfo {
+                source: MediaRef {
+                    uri: MxcUri::from("mxc://h/loop"),
+                    source_json: "{}".to_owned(),
+                },
+                thumbnail: Some(MediaRef {
+                    uri: MxcUri::from("mxc://h/thumb"),
+                    source_json: "{}".to_owned(),
+                }),
+                width: Some(4),
+                height: Some(4),
+                blurhash: None,
+                mimetype: Some("image/gif".to_owned()),
+            }),
+        }),
+    )
+}
+
+#[test]
+fn a_gif_asks_for_its_full_file_only_when_it_should_play() {
+    let gif = gif_item("g");
+    let mut media = Media::default();
+    let commands = media.sync(std::slice::from_ref(&gif));
+    let [
+        Command::Media(MediaCmd::Fetch {
+            source, thumbnail, ..
+        }),
+    ] = commands.as_slice()
+    else {
+        panic!("the still fetch expected");
+    };
+    assert_eq!(source.uri, MxcUri::from("mxc://h/thumb"));
+    assert_eq!(*thumbnail, None, "a sender thumbnail is already small");
+
+    assert!(
+        media.set_motion(None).is_empty(),
+        "not hovered, autoplay off"
+    );
+    let commands = media.set_motion(Some(&gif.id));
+    let [
+        Command::Media(MediaCmd::Fetch {
+            request,
+            source,
+            thumbnail,
+        }),
+    ] = commands.as_slice()
+    else {
+        panic!("one full fetch expected, got {commands:?}");
+    };
+    assert_eq!(source.uri, MxcUri::from("mxc://h/loop"));
+    assert_eq!(*thumbnail, None, "the full file, not a thumbnail");
+    assert!(media.set_motion(Some(&gif.id)).is_empty(), "asked once");
+    assert_eq!(media.gif_requests.get(request), Some(&gif.id));
+}
+
+#[test]
+fn a_gif_badge_shows_on_the_still_frame_and_hides_while_hovered() {
+    let gif = gif_item("g");
+    let mut media = Media::default();
+    media.sync(std::slice::from_ref(&gif));
+    assert!(media.shows_gif_badge(&gif.id, None));
+    assert!(!media.shows_gif_badge(&gif.id, Some(&gif.id)));
+    media.set_autoplay(true);
+    assert!(!media.shows_gif_badge(&gif.id, None), "autoplay: no badge");
+}
+
+#[test]
+fn autoplay_fetches_the_full_file_of_an_on_screen_gif() {
+    let gif = gif_item("g");
+    let mut media = Media::default();
+    media.sync(std::slice::from_ref(&gif));
+    media.set_autoplay(true);
+    media.set_on_screen(HashSet::from([gif.id.clone()]));
+    let commands = media.set_motion(None);
+    let [
+        Command::Media(MediaCmd::Fetch {
+            source, thumbnail, ..
+        }),
+    ] = commands.as_slice()
+    else {
+        panic!("one full fetch expected, got {commands:?}");
+    };
+    assert_eq!(source.uri, MxcUri::from("mxc://h/loop"));
+    assert_eq!(*thumbnail, None);
+}
+
+#[test]
+fn a_gif_full_file_keeps_the_still_answer_from_overwriting_it() {
+    let gif = gif_item("g");
+    let mut media = Media::default();
+    let commands = media.sync(std::slice::from_ref(&gif));
+    let [Command::Media(MediaCmd::Fetch { request: still, .. })] = commands.as_slice() else {
+        panic!("the still fetch expected");
+    };
+    let full = match media.set_motion(Some(&gif.id)).as_slice() {
+        [Command::Media(MediaCmd::Fetch { request, .. })] => *request,
+        other => panic!("one full fetch expected, got {other:?}"),
+    };
+    let _ = media.on_evt(&MediaEvt::FetchedBytes {
+        request: full,
+        bytes: animated(),
+    });
+    assert!(media.gif_is_loaded(&gif.id));
+    assert_eq!(
+        media
+            .sources
+            .get(&gif.id)
+            .map(|(source, resize)| (source.uri.clone(), *resize)),
+        Some((MxcUri::from("mxc://h/loop"), false)),
+        "a reload fetches the full file again"
+    );
+    // The still answer arriving after the full one is ignored.
+    let _ = media.on_evt(&MediaEvt::FetchedBytes {
+        request: *still,
+        bytes: vec![0; 8],
+    });
+    assert!(media.gif_is_loaded(&gif.id));
 }

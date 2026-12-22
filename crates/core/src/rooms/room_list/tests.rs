@@ -1068,7 +1068,7 @@ async fn counted_mention_is_the_badge_highlight() {
     })
     .await;
     assert!(counted.is_ok(), "the SDK counts the mention");
-    assert_eq!(to_vm(&room).highlight_count, 1);
+    assert_eq!(to_vm(&room).await.highlight_count, 1);
 }
 
 /// A plain message from bob, `event_id` at `ts`, for a burst of messages.
@@ -1147,7 +1147,7 @@ async fn burst_with_a_mention_is_a_red_badge() {
         room.num_unread_messages(),
         room.num_unread_mentions(),
     );
-    let row = to_vm(&room);
+    let row = to_vm(&room).await;
     assert_eq!(row.unread_count, 10);
     assert_eq!(row.highlight_count, 1);
 }
@@ -1228,7 +1228,7 @@ async fn loaded_slice_unread_count_shows_the_server_count() {
         5,
         "the server counts landed with the sync",
     );
-    let row = to_vm(&room);
+    let row = to_vm(&room).await;
     assert_eq!(row.unread_count, 5);
     assert_eq!(row.highlight_count, 2);
 
@@ -1254,7 +1254,7 @@ async fn loaded_slice_unread_count_shows_the_server_count() {
         "the SDK counts the live message: {} messages",
         room.num_unread_messages(),
     );
-    let row = to_vm(&room);
+    let row = to_vm(&room).await;
     assert_eq!(row.unread_count, 6);
     assert_eq!(row.highlight_count, 2);
 }
@@ -1277,14 +1277,14 @@ async fn muted_room_unread_count_is_zero() {
     )
     .await;
 
-    let row = to_vm(&room);
+    let row = to_vm(&room).await;
     assert_eq!(row.unread_count, 5);
     assert_eq!(row.highlight_count, 2);
 
     room.update_cached_user_defined_notification_mode(
         matrix_sdk::notification_settings::RoomNotificationMode::Mute,
     );
-    let row = to_vm(&room);
+    let row = to_vm(&room).await;
     assert_eq!(row.unread_count, 0);
     assert_eq!(row.highlight_count, 0);
 }
@@ -1342,7 +1342,7 @@ async fn encrypted_room_unread_count_shows_the_server_count() {
         "the SDK counts the loaded encrypted event: {} messages",
         room.num_unread_messages(),
     );
-    let row = to_vm(&room);
+    let row = to_vm(&room).await;
     assert!(row.is_encrypted);
     assert_eq!(row.unread_count, 4);
     assert_eq!(row.highlight_count, 0);
@@ -1817,6 +1817,73 @@ async fn classic_people_filter_keeps_direct_rooms_only() {
     .expect("the DM filter applies within 5s");
 
     assert!(rows[0].is_dm);
+}
+
+/// A classic DM without a room avatar falls back to the other member's avatar, as Element
+/// does; a group room with the same member does not.
+#[tokio::test]
+async fn classic_dm_avatar_falls_back_to_the_other_member() {
+    const DM: &str = "!dm:b.c";
+    const GROUP: &str = "!group:b.c";
+    let member = |room: &str, user: &str, name: &str, avatar: Option<&str>| {
+        let stem = room.trim_start_matches('!').replace([':', '.'], "_");
+        let who = user.trim_start_matches('@').replace([':', '.'], "_");
+        json!({
+            "type": "m.room.member",
+            "event_id": format!("$member_{who}_{stem}:b.c"),
+            "sender": user,
+            "origin_server_ts": 1,
+            "state_key": user,
+            "content": {
+                "membership": "join",
+                "displayname": name,
+                "avatar_url": avatar,
+            },
+        })
+    };
+    let joined = |hero: &str, state: Vec<serde_json::Value>| {
+        json!({
+            "state": {"events": state},
+            "timeline": {"events": [], "limited": false, "prev_batch": "p"},
+            "summary": {
+                "m.heroes": [hero],
+                "m.joined_member_count": 2,
+                "m.invited_member_count": 0,
+            },
+            "account_data": {"events": []},
+            "ephemeral": {"events": []},
+        })
+    };
+    let body = classic_body(
+        json!({
+            DM: joined("@bob:b.c", vec![
+                member(DM, "@bob:b.c", "Bob", Some("mxc://b.c/bob")),
+                member(DM, "@alice:localhost", "Alice", None),
+            ]),
+            GROUP: joined("@bob:b.c", vec![
+                classic_name(GROUP, "Group"),
+                member(GROUP, "@bob:b.c", "Bob", Some("mxc://b.c/bob")),
+                member(GROUP, "@alice:localhost", "Alice", None),
+            ]),
+        }),
+        json!({}),
+        json!({}),
+        vec![json!({"type": "m.direct", "content": {"@bob:b.c": [DM]}})],
+    );
+    let mut list = ClassicList::with_body(body).await;
+    let mut rows = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        fold_until(&mut list.stream, &mut rows, |rows| rows.len() == 2).await;
+        fold_until(&mut list.stream, &mut rows, |rows| {
+            row(rows, DM).is_dm && row(rows, DM).avatar.is_some()
+        })
+        .await;
+    })
+    .await
+    .expect("the DM avatar arrives within 5s");
+
+    assert_eq!(row(&rows, DM).avatar, Some(MxcUri::from("mxc://b.c/bob")));
+    assert_eq!(row(&rows, GROUP).avatar, None);
 }
 
 /// The Favourites filter of a classic-fed list keeps only the `m.favourite` room.

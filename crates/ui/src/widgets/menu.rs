@@ -41,6 +41,7 @@ use super::avatar::Avatar;
 use super::badge;
 use super::ellipsis::ellipsis;
 use super::icon::{self, Icon};
+use super::input_shield;
 use super::motion;
 use super::rich_text::emoji;
 use super::separator;
@@ -520,11 +521,13 @@ fn panel<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
     let tokens = theme::active();
     let shadow = tokens.shadow.raised;
     let radius = tokens.radius.lg;
-    shadowed(
+    // The whole panel takes the pointer: a gap between its children must not reach the screen
+    // under the popover (the timeline behind the GIF picker, say).
+    input_shield::shield(shadowed(
         container(content).style(move |_| panel_style(&tokens)),
         shadow,
         radius,
-    )
+    ))
 }
 
 /// The list of `menu`, drawn with the active tokens. Shared by [`menu_button`] and
@@ -643,14 +646,14 @@ fn list<'a, M: Clone + 'a>(menu: Menu<M>) -> Element<'a, M> {
     let padding = tokens.space.x1;
     let shadow = panel.shadow.raised;
     let radius = panel.radius.lg;
-    shadowed(
+    input_shield::shield(shadowed(
         container(scrollable(column(rows).width(Length::Fill)))
             .width(MENU_WIDTH)
             .padding(padding)
             .style(move |_| panel_style(&panel)),
         shadow,
         radius,
-    )
+    ))
 }
 
 /// Where the list opens: below the trigger, or at a point.
@@ -1217,6 +1220,46 @@ mod tests {
         let row = Point::new(field.center().x, field.y + field.height + 20.0);
         let _ = press(cache, &mut renderer, window, row, &mut messages);
         assert_eq!(messages, vec!["Giphy".to_owned()]);
+    }
+
+    #[test]
+    fn a_popover_over_tiles_takes_the_pointer_over_its_whole_panel() {
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("a tiny-skia renderer");
+        let window = Size::new(400.0, 300.0);
+        let base: Element<'static, String> =
+            iced::widget::mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+                .on_move(|point| format!("base {point:?}"))
+                .into();
+        let content: Element<'static, String> =
+            container(Space::new().width(100.0).height(100.0)).into();
+        let popover: Element<'static, String> = Element::new(Popover {
+            base,
+            list: panel(content),
+            open: Some(Anchor::Point(Point::new(100.0, 100.0))),
+            dismiss: "dismissed".to_owned(),
+            on_open: None,
+            max: None,
+            align: Align::Start,
+            close_on_release: false,
+        });
+        let mut ui = UserInterface::build(popover, window, Cache::default(), &mut renderer);
+        let mut messages = Vec::new();
+        // The pointer is over the empty panel (placed at the point): its gap must not reach the
+        // base under it.
+        let at = Point::new(150.0, 150.0);
+        let _ = ui.update(
+            &[Event::Mouse(mouse::Event::CursorMoved { position: at })],
+            mouse::Cursor::Available(at),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut messages,
+        );
+        assert!(messages.is_empty(), "{messages:?}");
     }
 
     /// A context menu in a scrolled list opens at the pointer, on screen. The popover publishes

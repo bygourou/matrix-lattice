@@ -12,7 +12,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
 
 use crate::api::extras::PinnedRoom;
-use crate::api::{Area, Event, ExtrasEvt, MxcUri, RequestId, RoomId};
+use crate::api::{Area, Event, ExtrasEvt, RequestId, RoomId};
 use crate::ctx::CoreCtx;
 
 use super::error::ExtrasError;
@@ -26,7 +26,7 @@ const WATCH_TASK: &str = "extras-pinned";
 /// Handles `ExtrasCmd::PinRoom`: stores the room, then answers with the pinned rooms.
 pub(super) async fn pin(state: &Arc<StoreState>, request: RequestId, room: RoomId, ctx: &CoreCtx) {
     let result = write_then_read(state, ctx, move |store| store.pin_room(&room)).await;
-    answer(state, request, result, ctx);
+    answer(state, request, result, ctx).await;
 }
 
 /// Handles `ExtrasCmd::UnpinRoom`: removes the room, then answers with the pinned rooms.
@@ -37,13 +37,13 @@ pub(super) async fn unpin(
     ctx: &CoreCtx,
 ) {
     let result = write_then_read(state, ctx, move |store| store.unpin_room(&room)).await;
-    answer(state, request, result, ctx);
+    answer(state, request, result, ctx).await;
 }
 
 /// Handles `ExtrasCmd::GetPinnedRooms`: answers with the pinned rooms.
 pub(super) async fn get(state: &Arc<StoreState>, request: RequestId, ctx: &CoreCtx) {
     let result = read(state, ctx).await;
-    answer(state, request, result, ctx);
+    answer(state, request, result, ctx).await;
 }
 
 /// Publishes the pinned rooms of the account to the watcher, and returns them. Returns `None`
@@ -74,38 +74,50 @@ fn is_current(cached: Option<&(String, Arc<ExtrasStore>)>, ctx: &CoreCtx) -> boo
 }
 
 /// The live summaries of the joined rooms among `ids`, in the same order. A room that is not
-/// joined (left, unknown) stays stored but is left out. Reads the client cache only: no network.
-/// Empty unless the cached store belongs to the logged-in account, so the pinned rooms of one
-/// account are never summarised with the client of another. The cache lock is held meanwhile,
-/// which keeps a logout from ending between the check and the read.
-pub(super) fn summaries(state: &StoreState, ctx: &CoreCtx, ids: &[RoomId]) -> Vec<PinnedRoom> {
-    let cache = features::lock(&state.cache);
-    if !is_current(cache.as_ref(), ctx) {
-        return Vec::new();
-    }
-    let Some(client) = ctx.client() else {
-        return Vec::new();
+/// joined (left, unknown) stays stored but is left out. Reads the client cache; a DM whose
+/// member is not stored yet may fetch the member list for its avatar. Empty unless the cached
+/// store belongs to the logged-in account, so the pinned rooms of one account are never
+/// summarised with the client of another. The cache lock is held meanwhile, which keeps a logout
+/// from ending between the check and the read.
+pub(super) async fn summaries(
+    state: &StoreState,
+    ctx: &CoreCtx,
+    ids: &[RoomId],
+) -> Vec<PinnedRoom> {
+    let client = {
+        let cache = features::lock(&state.cache);
+        if !is_current(cache.as_ref(), ctx) {
+            return Vec::new();
+        }
+        let Some(client) = ctx.client() else {
+            return Vec::new();
+        };
+        client
     };
-    ids.iter()
-        .filter_map(|id| {
-            let room_id = matrix_sdk::ruma::RoomId::parse(id.as_str()).ok()?;
-            let room = client.get_room(&room_id)?;
-            if !matches!(room.state(), RoomState::Joined) {
-                return None;
-            }
-            let name = room.cached_display_name().map_or_else(
-                || id.as_str().to_owned(),
-                |name| crate::rooms::name::name_text(&name),
-            );
-            Some(PinnedRoom {
-                room: id.clone(),
-                name,
-                avatar: room.avatar_url().map(|url| MxcUri::from(url.as_str())),
-                unread_count: unread_messages(&room),
-                highlight_count: unread_mentions(&room),
-            })
-        })
-        .collect()
+    let mut rows = Vec::with_capacity(ids.len());
+    for id in ids {
+        let Ok(room_id) = matrix_sdk::ruma::RoomId::parse(id.as_str()) else {
+            continue;
+        };
+        let Some(room) = client.get_room(&room_id) else {
+            continue;
+        };
+        if !matches!(room.state(), RoomState::Joined) {
+            continue;
+        }
+        let name = room.cached_display_name().map_or_else(
+            || id.as_str().to_owned(),
+            |name| crate::rooms::name::name_text(&name),
+        );
+        rows.push(PinnedRoom {
+            room: id.clone(),
+            name,
+            avatar: crate::rooms::room_avatar(&room).await,
+            unread_count: unread_messages(&room),
+            highlight_count: unread_mentions(&room),
+        });
+    }
+    rows
 }
 
 /// Starts the watcher that pushes the summaries of the pinned rooms when they change.
@@ -138,7 +150,7 @@ async fn read(state: &Arc<StoreState>, ctx: &CoreCtx) -> Result<Vec<RoomId>, Ext
 }
 
 /// Emits the answer to a request, or the error the UI can show.
-fn answer(
+async fn answer(
     state: &StoreState,
     request: RequestId,
     result: Result<Vec<RoomId>, ExtrasError>,
@@ -147,7 +159,7 @@ fn answer(
     match result {
         Ok(ids) => ctx.emit(Event::Extras(ExtrasEvt::PinnedRooms {
             request: Some(request),
-            rooms: summaries(state, ctx, &ids),
+            rooms: summaries(state, ctx, &ids).await,
         })),
         Err(err) => ctx.error(Area::Extras, Some(request), err.kind()),
     }
@@ -163,7 +175,7 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
     let mut notable = notable_updates(&changes);
     let mut last = {
         let ids = pinned.borrow().clone();
-        summaries(&state, &ctx, &ids)
+        summaries(&state, &ctx, &ids).await
     };
     loop {
         tokio::select! {
@@ -172,23 +184,23 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                     return;
                 }
                 notable = notable_updates(&changes);
-                refresh(&state, &ctx, &pinned, &mut last);
+                refresh(&state, &ctx, &pinned, &mut last).await;
             }
             changed = pinned.changed() => {
                 if changed.is_err() {
                     return;
                 }
-                refresh(&state, &ctx, &pinned, &mut last);
+                refresh(&state, &ctx, &pinned, &mut last).await;
             }
             update = next_update(&mut notable), if notable.is_some() => {
                 match update {
                     Ok(update) => {
                         if is_pinned(&pinned.borrow(), &update.room_id) {
-                            refresh(&state, &ctx, &pinned, &mut last);
+                            refresh(&state, &ctx, &pinned, &mut last).await;
                         }
                     }
                     // Updates were missed: the summaries may have changed in any room.
-                    Err(RecvError::Lagged(_)) => refresh(&state, &ctx, &pinned, &mut last),
+                    Err(RecvError::Lagged(_)) => refresh(&state, &ctx, &pinned, &mut last).await,
                     // The client is gone: wait for the next client change instead of spinning.
                     Err(RecvError::Closed) => notable = None,
                 }
@@ -198,7 +210,7 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
 }
 
 /// Recomputes the summaries of the pinned rooms and pushes them when they differ from `last`.
-fn refresh(
+async fn refresh(
     state: &StoreState,
     ctx: &CoreCtx,
     pinned: &watch::Receiver<Vec<RoomId>>,
@@ -206,7 +218,7 @@ fn refresh(
 ) {
     // The copy releases the watch lock before the cache lock is taken in `summaries`.
     let ids = pinned.borrow().clone();
-    let fresh = summaries(state, ctx, &ids);
+    let fresh = summaries(state, ctx, &ids).await;
     if fresh != *last {
         ctx.emit(Event::Extras(ExtrasEvt::PinnedRooms {
             request: None,

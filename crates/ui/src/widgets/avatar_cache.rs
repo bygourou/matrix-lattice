@@ -237,50 +237,67 @@ async fn decode_in_background(bytes: Vec<u8>) -> Option<Handle> {
         .flatten()
 }
 
-/// Items of a list that carry an avatar.
+/// Items of a list that carry avatars.
 pub trait HasAvatar {
-    /// The avatar of the item, when it has one.
-    fn avatar(&self) -> Option<MxcUri>;
+    /// The avatars of the item, when it has any.
+    fn avatars(&self) -> Vec<MxcUri>;
 }
 
 impl HasAvatar for RoomSummary {
-    fn avatar(&self) -> Option<MxcUri> {
-        self.avatar.clone()
+    fn avatars(&self) -> Vec<MxcUri> {
+        self.avatar.clone().into_iter().collect()
     }
 }
 
 impl HasAvatar for SpaceSummary {
-    fn avatar(&self) -> Option<MxcUri> {
-        self.avatar.clone()
+    fn avatars(&self) -> Vec<MxcUri> {
+        self.avatar.clone().into_iter().collect()
     }
 }
 
 impl HasAvatar for UnreadThreadRoom {
-    fn avatar(&self) -> Option<MxcUri> {
-        self.avatar.clone()
+    fn avatars(&self) -> Vec<MxcUri> {
+        self.avatar.clone().into_iter().collect()
     }
 }
 
 impl HasAvatar for SpaceChild {
-    fn avatar(&self) -> Option<MxcUri> {
-        self.avatar.clone()
+    fn avatars(&self) -> Vec<MxcUri> {
+        self.avatar.clone().into_iter().collect()
     }
 }
 
 impl HasAvatar for Member {
-    fn avatar(&self) -> Option<MxcUri> {
-        self.avatar.clone()
+    fn avatars(&self) -> Vec<MxcUri> {
+        self.avatar.clone().into_iter().collect()
     }
 }
 
 impl HasAvatar for TimelineItem {
-    fn avatar(&self) -> Option<MxcUri> {
-        match &self.kind {
-            TimelineItemKind::Event(item) => {
-                item.sender_avatar.as_ref().map(|media| media.uri.clone())
-            }
-            TimelineItemKind::Virtual(_) => None,
+    fn avatars(&self) -> Vec<MxcUri> {
+        let TimelineItemKind::Event(item) = &self.kind else {
+            return Vec::new();
+        };
+        let mut uris: Vec<MxcUri> = item
+            .sender_avatar
+            .iter()
+            .map(|media| media.uri.clone())
+            .collect();
+        if let Some(reply) = &item.in_reply_to
+            && let Some(preview) = &reply.preview
+            && let Some(avatar) = &preview.sender_avatar
+        {
+            uris.push(avatar.uri.clone());
         }
+        if let Some(latest) = item
+            .thread_summary
+            .as_ref()
+            .and_then(|summary| summary.latest.as_ref())
+            && let Some(avatar) = &latest.sender_avatar
+        {
+            uris.push(avatar.uri.clone());
+        }
+        uris
     }
 }
 
@@ -288,12 +305,12 @@ impl HasAvatar for TimelineItem {
 pub fn list_avatars<T: HasAvatar>(diff: &ListDiff<T>) -> Vec<MxcUri> {
     match diff {
         ListDiff::Append(items) | ListDiff::Reset(items) => {
-            items.iter().filter_map(|item| item.avatar()).collect()
+            items.iter().flat_map(HasAvatar::avatars).collect()
         }
         ListDiff::PushFront(item)
         | ListDiff::PushBack(item)
         | ListDiff::Insert { value: item, .. }
-        | ListDiff::Set { value: item, .. } => item.avatar().into_iter().collect(),
+        | ListDiff::Set { value: item, .. } => item.avatars(),
         ListDiff::Clear
         | ListDiff::PopFront
         | ListDiff::PopBack

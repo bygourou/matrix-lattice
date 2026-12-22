@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::pin::pin;
 use std::sync::Arc;
 
-use eyeball_im::VectorDiff;
+use eyeball_im::{Vector, VectorDiff};
 use futures_util::StreamExt;
 use matrix_sdk::event_handler::EventHandlerHandle;
 use matrix_sdk::notification_settings::RoomNotificationMode;
@@ -14,7 +14,7 @@ use matrix_sdk::ruma::events::{
     AnyGlobalAccountDataEvent, AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
 };
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::{Client, Room, RoomDisplayName, RoomState};
+use matrix_sdk::{Client, Room, RoomDisplayName, RoomMemberships, RoomState};
 use matrix_sdk_base::latest_event::LatestEventValue;
 use matrix_sdk_ui::room_list_service::RoomListItem;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
@@ -155,19 +155,11 @@ async fn produce(
             batch = entries.next() => {
                 let Some(batch) = batch else { return };
                 prime_batch(&batch).await;
-                let diffs = batch_to_diffs(
-                    batch,
-                    |room| {
-                        let row = to_vm(&room);
-                        if is_unnamed(&room) {
-                            unnamed.insert(row.id.clone());
-                        } else {
-                            unnamed.remove(&row.id);
-                        }
-                        row
-                    },
-                    &mut snapshot,
-                );
+                let mut mapped = Vec::with_capacity(batch.len());
+                for diff in batch {
+                    mapped.push(summary_diff(diff, &mut unnamed).await);
+                }
+                let diffs = batch_to_diffs(mapped, |row| row, &mut snapshot);
                 // The name order is not the SDK order: the diffs are applied to `snapshot`
                 // above, and the sink gets the rows that moved or changed in name order.
                 let open = match sort {
@@ -535,6 +527,61 @@ fn is_unnamed(room: &Room) -> bool {
     )
 }
 
+/// Converts one batch of SDK room diffs to row diffs, resolving each row's avatar once.
+async fn summary_diff(
+    diff: VectorDiff<RoomListItem>,
+    unnamed: &mut HashSet<RoomId>,
+) -> VectorDiff<RoomSummary> {
+    async fn summary_of(room: &Room, unnamed: &mut HashSet<RoomId>) -> RoomSummary {
+        let row = to_vm(room).await;
+        if is_unnamed(room) {
+            unnamed.insert(row.id.clone());
+        } else {
+            unnamed.remove(&row.id);
+        }
+        row
+    }
+    match diff {
+        VectorDiff::Append { values } => {
+            let mut out = Vec::with_capacity(values.len());
+            for room in values {
+                out.push(summary_of(&room, unnamed).await);
+            }
+            VectorDiff::Append {
+                values: Vector::from(out),
+            }
+        }
+        VectorDiff::Clear => VectorDiff::Clear,
+        VectorDiff::PushFront { value } => VectorDiff::PushFront {
+            value: summary_of(&value, unnamed).await,
+        },
+        VectorDiff::PushBack { value } => VectorDiff::PushBack {
+            value: summary_of(&value, unnamed).await,
+        },
+        VectorDiff::PopFront => VectorDiff::PopFront,
+        VectorDiff::PopBack => VectorDiff::PopBack,
+        VectorDiff::Insert { index, value } => VectorDiff::Insert {
+            index,
+            value: summary_of(&value, unnamed).await,
+        },
+        VectorDiff::Set { index, value } => VectorDiff::Set {
+            index,
+            value: summary_of(&value, unnamed).await,
+        },
+        VectorDiff::Remove { index } => VectorDiff::Remove { index },
+        VectorDiff::Truncate { length } => VectorDiff::Truncate { length },
+        VectorDiff::Reset { values } => {
+            let mut out = Vec::with_capacity(values.len());
+            for room in values {
+                out.push(summary_of(&room, unnamed).await);
+            }
+            VectorDiff::Reset {
+                values: Vector::from(out),
+            }
+        }
+    }
+}
+
 /// Maps one batch of SDK diffs to list diffs, applying each to `snapshot` in order so the
 /// snapshot always equals the list the UI holds. Returns the diffs in the same order.
 fn batch_to_diffs<T: Clone, U: Clone>(
@@ -581,8 +628,49 @@ fn map_diff<T: Clone, U>(diff: VectorDiff<T>, mut to_item: impl FnMut(T) -> U) -
     }
 }
 
+/// The avatar of `room` as Element draws it: its own `m.room.avatar` when it has one, else the
+/// picture of the other member for a direct message (the SDK keeps the room heroes for that).
+pub(crate) async fn room_avatar(room: &Room) -> Option<MxcUri> {
+    if let Some(uri) = room.avatar_url() {
+        return Some(MxcUri::from(uri.as_str()));
+    }
+    if room.is_space() || !room.is_dm() || room.active_members_count() > 2 {
+        return None;
+    }
+    let own = room.own_user_id();
+    for hero in room.heroes().await {
+        if hero.user_id.as_str() == own.as_str() {
+            continue;
+        }
+        if let Some(uri) = hero.avatar_url {
+            return Some(MxcUri::from(uri.as_str()));
+        }
+        let member = match room.get_member_no_sync(&hero.user_id).await {
+            Ok(Some(member)) => Some(member),
+            Ok(None) if !room.are_members_synced() => {
+                room.get_member(&hero.user_id).await.ok().flatten()
+            }
+            _ => None,
+        };
+        if let Some(uri) = member.and_then(|member| member.avatar_url().map(ToOwned::to_owned)) {
+            return Some(MxcUri::from(uri.as_str()));
+        }
+    }
+    // A DM whose summary lost its heroes: the other active member, when there is one.
+    let members = room
+        .members_no_sync(RoomMemberships::JOIN | RoomMemberships::INVITE)
+        .await
+        .ok()?;
+    let mut others = members.iter().filter(|member| member.user_id() != own);
+    let other = others.next()?;
+    if others.next().is_some() {
+        return None;
+    }
+    other.avatar_url().map(|uri| MxcUri::from(uri.as_str()))
+}
+
 /// Converts one room of the list into its row.
-pub(super) fn to_vm(room: &Room) -> RoomSummary {
+pub(super) async fn to_vm(room: &Room) -> RoomSummary {
     let name = super::name::summary_name(
         room.cached_display_name().as_ref(),
         room.name(),
@@ -592,7 +680,7 @@ pub(super) fn to_vm(room: &Room) -> RoomSummary {
     RoomSummary {
         id: RoomId::from(room.room_id().as_str()),
         name,
-        avatar: room.avatar_url().map(|uri| MxcUri::from(uri.as_str())),
+        avatar: room_avatar(room).await,
         last_message: last_message(&room.latest_event()),
         timestamp_ms: room.latest_event_timestamp().map(|ts| u64::from(ts.0)),
         unread_count: unread_messages(room),

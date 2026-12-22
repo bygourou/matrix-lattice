@@ -164,7 +164,7 @@ async fn read_spaces(
                 .cached_display_name()
                 .map(|name| super::name::name_text(&name))
                 .unwrap_or_else(|| id.to_string()),
-            avatar: room.avatar_url().map(|uri| MxcUri::from(uri.as_str())),
+            avatar: super::room_avatar(&room).await,
             topic: room.topic().filter(|topic| !topic.is_empty()),
             order,
             invited: false,
@@ -189,7 +189,7 @@ async fn read_spaces(
                 .ok()
                 .map(|name| super::name::name_text(&name))
                 .unwrap_or_else(|| id.to_string()),
-            avatar: room.avatar_url().map(|uri| MxcUri::from(uri.as_str())),
+            avatar: super::room_avatar(&room).await,
             topic: room.topic().filter(|topic| !topic.is_empty()),
             order: None,
             invited: true,

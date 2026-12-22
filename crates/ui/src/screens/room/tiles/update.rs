@@ -267,15 +267,19 @@ impl State {
         self.previews.set_enabled(self.previews_on());
     }
 
-    /// Tells the tiles the members of the open room: the names of who removed a message.
+    /// Tells the tiles the members of the open room: the names of who removed a message, and
+    /// their avatars for read receipts and membership runs.
     pub fn set_member_names(&mut self, members: &[Member]) {
-        self.member_names
-            .extend(members.iter().filter_map(|member| {
-                member
-                    .display_name
-                    .as_ref()
-                    .map(|name| (member.id.as_str().to_owned(), name.clone()))
-            }));
+        for member in members {
+            if let Some(name) = member.display_name.as_ref() {
+                self.member_names
+                    .insert(member.id.as_str().to_owned(), name.clone());
+            }
+            if let Some(avatar) = member.avatar.as_ref() {
+                self.member_avatars
+                    .insert(member.id.as_str().to_owned(), avatar.clone());
+            }
+        }
     }
 
     /// Learns the display names the rows carry (a sender's, a membership target's), for the users
@@ -434,10 +438,17 @@ impl State {
     /// Brings the motion of the pictures in line with the pointer and the screen (see
     /// [`Media::set_motion`]). The clock stops when no picture moves.
     pub(super) fn sync_motion(&mut self) {
-        self.media.set_motion(self.hovered.as_ref());
+        let commands = self.media.set_motion(self.hovered.as_ref());
+        self.outbox.extend(commands);
         if !self.media.wants_ticks() {
             self.motion_clock = None;
         }
+    }
+
+    /// Decodes the picture of message `id` now, for the gallery (which has no runtime).
+    #[doc(hidden)]
+    pub fn load_picture_now(&mut self, id: &TimelineItemId, bytes: &[u8]) {
+        self.media.load_now(id, bytes);
     }
 
     /// Moves the animated pictures on by the time since the last frame of the clock.

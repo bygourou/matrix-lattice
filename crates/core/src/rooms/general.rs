@@ -137,7 +137,7 @@ async fn settings(room: &Room) -> Result<RoomSettings, RoomsError> {
         room: RoomId::from(room.room_id().as_str()),
         name: room.name(),
         topic: room.topic().filter(|topic| !topic.is_empty()),
-        avatar: room.avatar_url().map(|uri| MxcUri::from(uri.as_str())),
+        avatar: super::room_avatar(room).await,
         url_previews: !disabled,
     })
 }

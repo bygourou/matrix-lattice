@@ -108,14 +108,14 @@ async fn candidates_of(space: &RoomId, ctx: &CoreCtx) -> Result<Vec<RoomSummary>
         return Err(RoomsError::NotEditable);
     }
     let children = children_of(&space_room).await?;
-    Ok(space_room
-        .client()
-        .joined_rooms()
-        .iter()
-        .filter(|room| room.room_id() != space_room.room_id())
-        .filter(|room| !children.contains(room.room_id()))
-        .map(to_vm)
-        .collect())
+    let mut rooms = Vec::new();
+    for room in space_room.client().joined_rooms() {
+        if room.room_id() == space_room.room_id() || children.contains(room.room_id()) {
+            continue;
+        }
+        rooms.push(to_vm(&room).await);
+    }
+    Ok(rooms)
 }
 
 /// The rooms that are children of `space`. A removed child has empty content, which does not
