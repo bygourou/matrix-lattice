@@ -185,7 +185,7 @@ fn image_message_right_click_menu_has_save_message() {
     let mut state = State::default();
     state.open(joined("!design:lattice.test"));
     let _ = state.on_diff(ListDiff::Reset(vec![image_item("$photo")]));
-    let ext = crate::extensions::new();
+    let ext = crate::screens::room::tests::ext_with_save_message();
     let extras = with_save_message();
     let ctx = ExtCtx::new(&extras);
     settle(&mut state, &ext, &ctx);

@@ -57,7 +57,7 @@ fn opened(items: Vec<TimelineItem>, unread: u64, marker: Option<&str>) -> State 
 
 /// The vertical position of the text `text` in the settled room, `None` when it is not drawn.
 fn y_of(state: &mut State, text: &str) -> Option<f32> {
-    let ext = crate::extensions::new();
+    let ext = Extensions::default();
     let extras = extras::State::default();
     let ctx = ExtCtx::new(&extras);
     settle(state, &ext, &ctx);

@@ -525,7 +525,7 @@ fn save_message_entry_reaches_the_message_menus_after_the_feature_switch() {
     }));
 
     let event = own_message();
-    let ext = crate::extensions::new();
+    let ext = crate::screens::room::tests::ext_with_save_message();
     let ctx = ExtCtx::new(&extras);
     let target = target(&event);
     let extra = extension_items(&ext, &ctx, &target);
