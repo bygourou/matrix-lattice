@@ -436,6 +436,21 @@ fn quick_switcher_search_for_opens_the_directory_and_start_chat_screens() {
 }
 
 #[test]
+fn quick_switcher_public_spaces_opens_the_directory_filtered_to_spaces() {
+    let (mut app, mut endpoint) = shell_with_core();
+    let _ = sent(&mut endpoint);
+    let _ = app.quick_switcher_outcome(SwitcherOutcome::SearchSpaces("gael".to_owned()));
+    let _ = app.flush();
+    assert_eq!(app.overlay, Some(Overlay::ExploreRooms));
+    assert!(app.dialogs.explore_rooms.is_open());
+    assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
+        cmd,
+        Command::Rooms(RoomsCmd::SearchDirectory { term, room_type, .. })
+            if term == "gael" && room_type.as_deref() == Some("m.space")
+    )));
+}
+
+#[test]
 fn quick_switcher_clearing_recent_searches_persists_empty() {
     let (mut app, mut endpoint) = shell_with_core();
     app.recent_searches

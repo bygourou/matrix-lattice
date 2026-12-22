@@ -84,6 +84,14 @@ fn plan(fixture: &str) -> Plan {
             next_batch: None,
             join: Reply::Refused,
         },
+        "spaces" => Plan {
+            rooms: vec![
+                space("!design-space:lattice.test", "Design space"),
+                room("!ops:lattice.test", Some("Ops"), None, None, 5),
+            ],
+            next_batch: None,
+            join: Reply::Joined,
+        },
         _ => Plan {
             rooms: directory(),
             next_batch: None,
@@ -95,7 +103,11 @@ fn plan(fixture: &str) -> Plan {
 fn build(fixture: &str) -> Box<dyn PageView> {
     let plan = plan(fixture);
     let mut state = State::default();
-    state.open(joined());
+    if fixture == "spaces" {
+        state.open_spaces(joined());
+    } else {
+        state.open(joined());
+    }
     let log = match fixture {
         // The first page is asked; its answer stays in flight.
         "loading" => queued(&mut state),
@@ -170,6 +182,15 @@ fn room(
         member_count: members,
         guest_can_join: false,
         world_readable: true,
+        room_type: None,
+    }
+}
+
+/// A space of the directory.
+fn space(id: &str, name: &str) -> DirectoryRoom {
+    DirectoryRoom {
+        room_type: Some("m.space".to_owned()),
+        ..room(id, Some(name), None, None, 4)
     }
 }
 
@@ -345,6 +366,21 @@ mod tests {
         let mut page = build("joining");
         let log = page.take_log();
         assert!(log.iter().any(|line| line.contains("JoinRoom")), "{log:?}");
+    }
+
+    #[test]
+    fn spaces_fixture_lists_only_spaces_under_a_spaces_title() {
+        let out = dump("spaces");
+        assert!(out.contains("Explore spaces"), "{out}");
+        assert!(out.contains("Design space"), "{out}");
+        assert!(!out.contains("Ops"), "{out}");
+        let mut page = build("spaces");
+        let log = page.take_log();
+        assert!(
+            log.iter().any(|line| line.contains("SearchDirectory")
+                && line.contains("room_type: Some(\"m.space\")")),
+            "{log:?}"
+        );
     }
 
     #[test]

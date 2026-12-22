@@ -195,7 +195,8 @@ impl AreaHandler for RoomsHandler {
                 term,
                 since,
                 limit,
-            } => directory::search(request, server, term, since, limit, ctx).await,
+                room_type,
+            } => directory::search(request, server, term, since, limit, room_type, ctx).await,
             RoomsCmd::InviteUser {
                 request,
                 room,

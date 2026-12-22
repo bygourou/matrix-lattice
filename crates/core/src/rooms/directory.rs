@@ -1,7 +1,8 @@
 //! 2.8 Room directory: searches the public room directory of a server, page by page.
 
 use matrix_sdk::ruma::api::client::directory::get_public_rooms_filtered::v3::{Request, Response};
-use matrix_sdk::ruma::directory::{Filter, PublicRoomsChunk};
+use matrix_sdk::ruma::api::{FeatureFlag, MatrixVersion};
+use matrix_sdk::ruma::directory::{Filter, PublicRoomsChunk, RoomTypeFilter};
 use matrix_sdk::ruma::{OwnedServerName, UInt};
 
 use crate::api::rooms::DirectoryRoom;
@@ -15,6 +16,9 @@ const DEFAULT_LIMIT: u32 = 20;
 /// Largest page the homeserver is asked for.
 const MAX_LIMIT: u32 = 100;
 
+/// The unstable feature that says the server filters public rooms by room type (MSC3827).
+const SPACE_FILTER_FEATURE: &str = "org.matrix.msc3827.stable";
+
 /// Searches the public directory; answers `RoomsEvt::DirectoryPage`.
 pub(super) async fn search(
     request: RequestId,
@@ -22,12 +26,23 @@ pub(super) async fn search(
     term: String,
     since: Option<String>,
     limit: u32,
+    room_type: Option<String>,
     ctx: &CoreCtx,
 ) {
-    match fetch(server, term, since, limit, ctx).await {
+    let wanted = room_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|kind| !kind.is_empty())
+        .map(str::to_owned);
+    match fetch(server, term, since, limit, wanted.clone(), ctx).await {
         Ok(response) => ctx.emit(Event::Rooms(RoomsEvt::DirectoryPage {
             request,
-            rooms: response.chunk.iter().map(to_vm).collect(),
+            rooms: response
+                .chunk
+                .iter()
+                .filter(|chunk| room_matches(chunk, wanted.as_deref()))
+                .map(to_vm)
+                .collect(),
             next_batch: response.next_batch,
         })),
         Err(err) => {
@@ -43,6 +58,7 @@ async fn fetch(
     term: String,
     since: Option<String>,
     limit: u32,
+    room_type: Option<String>,
     ctx: &CoreCtx,
 ) -> Result<Response, RoomsError> {
     let client = ctx.client().ok_or(RoomsError::NotLoggedIn)?;
@@ -57,12 +73,48 @@ async fn fetch(
     if !term.is_empty() {
         filter.generic_search_term = Some(term.to_owned());
     }
+    if let Some(kind) = &room_type
+        && supports_room_type_filter(&client).await
+    {
+        filter.room_types = vec![RoomTypeFilter::from(Some(kind.clone()))];
+    }
     let mut request = Request::new();
     request.server = server;
     request.limit = Some(UInt::from(page_size(limit)));
     request.since = since;
     request.filter = filter;
     Ok(client.public_rooms_filtered(request).await?)
+}
+
+/// Whether the homeserver supports filtering the public directory by room type. An unknown
+/// answer counts as supported: the server ignores the filter if it does not, and the response is
+/// filtered locally anyway.
+async fn supports_room_type_filter(client: &matrix_sdk::Client) -> bool {
+    match client.supported_versions_cached().await {
+        Ok(Some(supported)) => {
+            supported
+                .versions
+                .iter()
+                .any(|version| *version >= MatrixVersion::V1_4)
+                || supported
+                    .features
+                    .contains(&FeatureFlag::from(SPACE_FILTER_FEATURE))
+        }
+        _ => true,
+    }
+}
+
+/// Whether a directory chunk matches the requested room type. Every chunk matches when no type
+/// was asked for; otherwise the room must carry that type (the client-side fallback for servers
+/// that ignore `room_types`).
+fn room_matches(chunk: &PublicRoomsChunk, room_type: Option<&str>) -> bool {
+    let Some(wanted) = room_type else {
+        return true;
+    };
+    chunk
+        .room_type
+        .as_ref()
+        .is_some_and(|kind| kind.as_str() == wanted)
 }
 
 /// Clamps the page size to what the homeserver accepts; 0 means the default.
@@ -87,6 +139,10 @@ fn to_vm(chunk: &PublicRoomsChunk) -> DirectoryRoom {
         member_count: u64::from(chunk.num_joined_members),
         guest_can_join: chunk.guest_can_join,
         world_readable: chunk.world_readable,
+        room_type: chunk
+            .room_type
+            .as_ref()
+            .map(|kind| kind.as_str().to_owned()),
     }
 }
 
@@ -136,7 +192,8 @@ mod tests {
             "avatar_url": "mxc://example.org/abc",
             "num_joined_members": 42,
             "world_readable": true,
-            "guest_can_join": false
+            "guest_can_join": false,
+            "room_type": "m.space"
         }))
         .unwrap()
     }
@@ -156,6 +213,7 @@ mod tests {
                 member_count: 42,
                 guest_can_join: false,
                 world_readable: true,
+                room_type: Some("m.space".to_owned()),
             }
         );
     }
@@ -185,6 +243,7 @@ mod tests {
             " rust ".to_owned(),
             Some("s1".to_owned()),
             5,
+            None,
             &ctx,
         )
         .await;
@@ -223,7 +282,7 @@ mod tests {
             .await;
         let request = RequestId::next();
 
-        search(request, None, String::new(), None, 10, &ctx).await;
+        search(request, None, String::new(), None, 10, None, &ctx).await;
 
         let got = await_page(&mut rx, request).await;
         assert_eq!(
@@ -239,6 +298,7 @@ mod tests {
                     member_count: 3,
                     guest_can_join: true,
                     world_readable: false,
+                    room_type: None,
                 }],
                 next_batch: Some("n2".to_owned()),
             }))
@@ -260,13 +320,150 @@ mod tests {
             .await;
         let request = RequestId::next();
 
-        search(request, None, "   ".to_owned(), None, 0, &ctx).await;
+        search(request, None, "   ".to_owned(), None, 0, None, &ctx).await;
 
         let got = await_page(&mut rx, request).await;
         assert!(matches!(
             got,
             Some(Event::Rooms(RoomsEvt::DirectoryPage { .. }))
         ));
+        server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn its_space_filter_drops_other_rooms_from_the_answer() {
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut rx) = logged_in_ctx(&server, dir.path()).await;
+        Mock::given(method("POST"))
+            .and(path("/_matrix/client/v3/publicRooms"))
+            .and(body_json(json!({
+                "limit": 20,
+                "filter": {
+                    "generic_search_term": "design",
+                    "room_types": ["m.space"]
+                }
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "chunk": [
+                    {
+                        "room_id": "!space:example.org",
+                        "name": "Design space",
+                        "num_joined_members": 5,
+                        "world_readable": true,
+                        "guest_can_join": false,
+                        "room_type": "m.space"
+                    },
+                    {
+                        "room_id": "!room:example.org",
+                        "name": "Design room",
+                        "num_joined_members": 9,
+                        "world_readable": true,
+                        "guest_can_join": false
+                    }
+                ]
+            })))
+            .expect(1)
+            .mount(server.server())
+            .await;
+        let request = RequestId::next();
+
+        search(
+            request,
+            None,
+            "design".to_owned(),
+            None,
+            0,
+            Some("m.space".to_owned()),
+            &ctx,
+        )
+        .await;
+
+        let Some(Event::Rooms(RoomsEvt::DirectoryPage { rooms, .. })) =
+            await_page(&mut rx, request).await
+        else {
+            panic!("no directory page");
+        };
+        assert_eq!(rooms.len(), 1, "only the space is returned");
+        assert_eq!(rooms[0].room, RoomId::from("!space:example.org"));
+        assert_eq!(rooms[0].room_type.as_deref(), Some("m.space"));
+        server.server().verify().await;
+    }
+
+    #[tokio::test]
+    async fn an_old_server_gets_no_room_type_filter_and_is_filtered_locally() {
+        use matrix_sdk::ruma::api::MatrixVersion;
+
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = server
+            .client_builder()
+            .server_versions(vec![MatrixVersion::V1_3])
+            .build()
+            .await;
+        let (tx, mut rx) = broadcast::channel(16);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), tx);
+        ctx.set_client(Some(client));
+        Mock::given(method("POST"))
+            .and(path("/_matrix/client/v3/publicRooms"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "chunk": [
+                    {
+                        "room_id": "!room:example.org",
+                        "name": "Design room",
+                        "num_joined_members": 9,
+                        "world_readable": true,
+                        "guest_can_join": false
+                    },
+                    {
+                        "room_id": "!space:example.org",
+                        "name": "Design space",
+                        "num_joined_members": 5,
+                        "world_readable": true,
+                        "guest_can_join": false,
+                        "room_type": "m.space"
+                    }
+                ]
+            })))
+            .expect(1)
+            .mount(server.server())
+            .await;
+        let request = RequestId::next();
+
+        search(
+            request,
+            None,
+            "design".to_owned(),
+            None,
+            0,
+            Some("m.space".to_owned()),
+            &ctx,
+        )
+        .await;
+
+        let Some(Event::Rooms(RoomsEvt::DirectoryPage { rooms, .. })) =
+            await_page(&mut rx, request).await
+        else {
+            panic!("no directory page");
+        };
+        assert_eq!(rooms.len(), 1, "the client-side filter keeps the space");
+        assert_eq!(rooms[0].room, RoomId::from("!space:example.org"));
+        let requests = server
+            .server()
+            .received_requests()
+            .await
+            .expect("the request was received");
+        let directory = requests
+            .iter()
+            .find(|request| request.url.path().ends_with("/publicRooms"))
+            .expect("a directory request was received");
+        let body: serde_json::Value =
+            serde_json::from_slice(&directory.body).expect("the request body is JSON");
+        assert_eq!(
+            body["filter"],
+            json!({ "generic_search_term": "design" }),
+            "an old server is not sent room_types"
+        );
         server.server().verify().await;
     }
 
@@ -283,6 +480,7 @@ mod tests {
             String::new(),
             None,
             10,
+            None,
             &ctx,
         )
         .await;
@@ -308,7 +506,7 @@ mod tests {
         let ctx = CoreCtx::new(test_util::test_config(dir.path()), tx);
         let request = RequestId::next();
 
-        search(request, None, String::new(), None, 10, &ctx).await;
+        search(request, None, String::new(), None, 10, None, &ctx).await;
 
         let got = await_event(&mut rx, TIMEOUT, |evt| {
             matches!(evt, Event::Error { area: Area::Rooms, request: Some(got), .. } if *got == request)
