@@ -289,11 +289,72 @@ impl App {
         self.record_switcher_opening(summary);
     }
 
-    /// Records `summary` as the newest room opened (the quick switcher's "Recently viewed").
+    /// Records `summary` as the newest room opened (the quick switcher's "Recently viewed")
+    /// and tells the core to persist it in the breadcrumbs account data.
     pub(super) fn record_viewed(&mut self, summary: &RoomSummary) {
         self.recently_viewed.retain(|room| room.id != summary.id);
         self.recently_viewed.insert(0, summary.clone());
-        self.recently_viewed.truncate(9);
+        self.recently_viewed.truncate(MAX_RECENTLY_VIEWED);
+        self.recently_viewed_ids.retain(|id| id != &summary.id);
+        self.recently_viewed_ids.insert(0, summary.id.clone());
+        self.recently_viewed_ids.truncate(MAX_RECENTLY_VIEWED);
+        self.send(Command::Settings(SettingsCmd::RecordRecentlyViewed {
+            room: summary.id.clone(),
+        }));
+    }
+
+    /// Applies the answer to the read of the breadcrumbs account data.
+    pub(super) fn apply_breadcrumbs(&mut self, event: &Event) {
+        match event {
+            Event::Settings(SettingsEvt::Breadcrumbs { request, rooms })
+                if self.breadcrumbs_read == Some(*request) =>
+            {
+                self.breadcrumbs_read = None;
+                self.recently_viewed_ids =
+                    rooms.iter().take(MAX_RECENTLY_VIEWED).cloned().collect();
+                self.resolve_recently_viewed();
+                if self.dialogs.quick_switcher.is_open() {
+                    self.push_quick_switcher_recents();
+                }
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if self.breadcrumbs_read == Some(*request) => {
+                self.breadcrumbs_read = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Resolves the recently viewed room IDs into the summaries the quick switcher shows: the
+    /// room list when it has them, else the snapshots kept this session.
+    pub(super) fn resolve_recently_viewed(&mut self) {
+        let previous = self.recently_viewed.clone();
+        let rooms = self.room_list.rooms();
+        let resolved: Vec<RoomSummary> = self
+            .recently_viewed_ids
+            .iter()
+            .take(MAX_RECENTLY_VIEWED)
+            .filter_map(|id| {
+                rooms
+                    .iter()
+                    .find(|room| &room.id == id)
+                    .or_else(|| previous.iter().find(|room| &room.id == id))
+                    .cloned()
+            })
+            .collect();
+        self.recently_viewed = resolved;
+    }
+
+    /// Re-resolves the recently viewed rooms when the room list brings in rooms the breadcrumbs
+    /// named, and gives an open quick switcher the updated row.
+    pub(super) fn refresh_recently_viewed(&mut self) {
+        let before = self.recently_viewed.clone();
+        self.resolve_recently_viewed();
+        if self.recently_viewed != before && self.dialogs.quick_switcher.is_open() {
+            self.push_quick_switcher_recents();
+        }
     }
 
     /// Records `summary` as a recent search when the quick switcher is the one opening it, and

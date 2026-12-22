@@ -455,3 +455,60 @@ fn quick_switcher_clearing_recent_searches_persists_empty() {
             if key == RECENT_SEARCHES_KEY && value == &serde_json::json!([])
     )));
 }
+
+#[test]
+fn breadcrumbs_are_read_after_login_and_resolved_when_rooms_load() {
+    let (handle, mut endpoint) = CoreHandle::channel();
+    let mut app = App::with_host(Some(handle), Host::default());
+    let request = restore_request(&mut endpoint);
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
+        request,
+        account: account(),
+    })));
+    let read = sent(&mut endpoint)
+        .into_iter()
+        .find_map(|cmd| match cmd {
+            Command::Settings(SettingsCmd::GetBreadcrumbs { request }) => Some(request),
+            _ => None,
+        })
+        .expect("the breadcrumbs are read after login");
+
+    let _ = app.update(core_event(Event::Settings(SettingsEvt::Breadcrumbs {
+        request: read,
+        rooms: vec![
+            RoomId::from("!team:lattice.test"),
+            RoomId::from("!design:lattice.test"),
+        ],
+    })));
+    assert!(
+        app.recently_viewed.is_empty(),
+        "the room list has not loaded yet"
+    );
+
+    let _ = app.update(room_list_diff(ListDiff::Reset(vec![
+        room_summary("!design:lattice.test", Membership::Joined),
+        room_summary("!team:lattice.test", Membership::Joined),
+    ])));
+
+    let ids: Vec<&str> = app
+        .recently_viewed
+        .iter()
+        .map(|room| room.id.as_str())
+        .collect();
+    assert_eq!(ids, vec!["!team:lattice.test", "!design:lattice.test"]);
+}
+
+#[test]
+fn opening_a_room_records_it_as_recently_viewed() {
+    let (mut app, mut endpoint) = shell_with_core();
+    let _ = sent(&mut endpoint);
+
+    let _ = app.open_room(&RoomId::from("!design:lattice.test"));
+    let _ = app.flush();
+
+    assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
+        cmd,
+        Command::Settings(SettingsCmd::RecordRecentlyViewed { room })
+            if room.as_str() == "!design:lattice.test"
+    )));
+}

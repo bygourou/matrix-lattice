@@ -20,6 +20,8 @@ impl App {
                 self.pending_summary = None;
                 self.switcher_room = None;
                 self.recently_viewed.clear();
+                self.recently_viewed_ids.clear();
+                self.breadcrumbs_read = None;
                 self.recent_searches.clear();
                 self.recent_searches_read = None;
                 self.recent_searches_loaded = false;
@@ -118,6 +120,15 @@ impl App {
         self.send(Command::Session(SessionCmd::GetOwnProfile {
             request: RequestId::next(),
         }));
+    }
+
+    /// Asks the recently viewed rooms (`im.vector.setting.breadcrumbs`), once the account is
+    /// known. The answer fills the quick switcher's "Recently viewed" row.
+    pub(super) fn read_breadcrumbs(&mut self) {
+        let request = RequestId::next();
+        if self.send(Command::Settings(SettingsCmd::GetBreadcrumbs { request })) {
+            self.breadcrumbs_read = Some(request);
+        }
     }
 
     pub(super) fn read_indexing(&mut self) {
