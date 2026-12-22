@@ -384,6 +384,11 @@ w6-deco-thread-replies =
         [one] 1 reply
        *[other] { $count } replies
     }
+w6-deco-media-image = Image
+w6-deco-media-video = Video
+w6-deco-media-audio = Audio
+w6-deco-media-file = File
+w6-deco-media-prefix = { $prefix }: { $preview }
 w6-action-thread = Reply in thread
 w6-deco-separator = {", "}
 w6-deco-reactions-more =

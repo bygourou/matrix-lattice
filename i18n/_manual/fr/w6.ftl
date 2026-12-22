@@ -274,6 +274,11 @@ w6-recovery-reset-done = Votre identité de chiffrement a été réinitialisée.
 # Décorations de tuile (6.4c2) : aperçu de réponse, marqueur de modification, bouclier, réactions, état d’envoi, accusés de lecture.
 w6-deco-reply-unloaded = En réponse à un message
 w6-deco-edited = (modifié)
+w6-deco-media-image = Image
+w6-deco-media-video = Vidéo
+w6-deco-media-audio = Audio
+w6-deco-media-file = Fichier
+w6-deco-media-prefix = { $prefix } : { $preview }
 w6-deco-sending = Envoi en cours…
 w6-deco-uploading = Envoi en cours : { $percent } %
 w6-deco-separator = {", "}

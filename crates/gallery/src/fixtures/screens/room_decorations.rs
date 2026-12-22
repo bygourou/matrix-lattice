@@ -3,8 +3,9 @@
 
 use lattice_core::api::crypto::{EventShield, ShieldReason};
 use lattice_core::api::timeline::{
-    EventItem, EventKey, MessageContent, MessageKind, ReactionGroup, ReplyDetails, ReplyPreview,
-    SendState, ThreadSummary, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
+    EventItem, EventKey, MessageContent, MessageKind, ReactionGroup, ReplyDetails, ReplyMediaKind,
+    ReplyPreview, SendState, ThreadSummary, TimelineContent, TimelineItem, TimelineItemId,
+    TimelineItemKind,
 };
 use lattice_core::api::{EventId, UserId};
 
@@ -35,6 +36,7 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
                            Thursday works for everyone, including the people in the other \
                            time zones who could not make it last week."
                         .to_owned(),
+                    media: None,
                 }),
             });
         }
@@ -68,7 +70,7 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
             event.key = EventKey::Local(format!("txn-{name}"));
             event.send_state = Some(SendState::Sending);
         }
-        "thread_summary" => {
+        "thread_summary" | "thread_summary_bubble" => {
             event.thread_summary = Some(ThreadSummary {
                 replies: 3,
                 latest: Some(ReplyPreview {
@@ -77,6 +79,18 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
                     body: "Agreed, the smaller avatars read better on a narrow window. \
                            Let's ship it in the next build and see what people say."
                         .to_owned(),
+                    media: None,
+                }),
+            });
+        }
+        "thread_summary_media" => {
+            event.thread_summary = Some(ThreadSummary {
+                replies: 1,
+                latest: Some(ReplyPreview {
+                    sender: UserId::from("@bob:example.org"),
+                    sender_name: Some("Bob".to_owned()),
+                    body: "les-nuls-cite-de-la-peur.gif".to_owned(),
+                    media: Some(ReplyMediaKind::Image),
                 }),
             });
         }
@@ -141,6 +155,7 @@ fn continued_reply() -> Vec<TimelineItem> {
             sender: UserId::from(me.0),
             sender_name: Some(me.1.to_owned()),
             body: "Shall we move the sync to Thursday?".to_owned(),
+            media: None,
         }),
     });
     vec![

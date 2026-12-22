@@ -21,9 +21,9 @@ use crate::api::crypto::UtdReason;
 use crate::api::media::MediaRef;
 use crate::api::timeline::{
     CallNotice, EventItem, EventKey, FileInfo, ImageInfo, LiveLocationInfo, MessageContent,
-    MessageKind, ReactionGroup, Redaction, ReplyDetails, ReplyPreview, SendState, ThreadSummary,
-    TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind, VideoInfo, VirtualItem,
-    VoiceInfo,
+    MessageKind, ReactionGroup, Redaction, ReplyDetails, ReplyMediaKind, ReplyPreview, SendState,
+    ThreadSummary, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind, VideoInfo,
+    VirtualItem, VoiceInfo,
 };
 use crate::api::{EventId, ListDiff, MxcUri, UserId};
 use crate::crypto::classify_utd;
@@ -279,23 +279,36 @@ fn reply_to_vm(details: &InReplyToDetails) -> ReplyDetails {
 /// the SDK has it.
 fn embedded_preview(event: &TimelineDetails<Box<EmbeddedEvent>>) -> Option<ReplyPreview> {
     match event {
-        TimelineDetails::Ready(embedded) => Some(ReplyPreview {
-            sender: UserId::from(embedded.sender.to_string()),
-            sender_name: profile_name(&embedded.sender_profile),
-            // A poll shows its question, as the room list does; other kinds show no text.
-            body: embedded
-                .content
-                .as_message()
-                .map(|message| message.body().to_owned())
-                .or_else(|| {
-                    embedded
-                        .content
-                        .as_poll()
-                        .map(|poll| poll.results().question)
-                })
-                .unwrap_or_default(),
-        }),
+        TimelineDetails::Ready(embedded) => {
+            let message = embedded.content.as_message();
+            Some(ReplyPreview {
+                sender: UserId::from(embedded.sender.to_string()),
+                sender_name: profile_name(&embedded.sender_profile),
+                // A poll shows its question, as the room list does; other kinds show no text.
+                body: message
+                    .map(|message| message.body().to_owned())
+                    .or_else(|| {
+                        embedded
+                            .content
+                            .as_poll()
+                            .map(|poll| poll.results().question)
+                    })
+                    .unwrap_or_default(),
+                media: message.and_then(|message| reply_media_kind(message.msgtype())),
+            })
+        }
         TimelineDetails::Unavailable | TimelineDetails::Pending | TimelineDetails::Error(_) => None,
+    }
+}
+
+/// The media kind a message shows a prefix for in a preview, as Element does.
+fn reply_media_kind(msgtype: &MessageType) -> Option<ReplyMediaKind> {
+    match msgtype {
+        MessageType::Image(_) => Some(ReplyMediaKind::Image),
+        MessageType::Video(_) => Some(ReplyMediaKind::Video),
+        MessageType::Audio(_) => Some(ReplyMediaKind::Audio),
+        MessageType::File(_) => Some(ReplyMediaKind::File),
+        _ => None,
     }
 }
 

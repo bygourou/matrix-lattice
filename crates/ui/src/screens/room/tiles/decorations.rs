@@ -11,11 +11,11 @@ use iced::widget::button::Status as ButtonStatus;
 use iced::widget::image::Handle;
 use iced::widget::text::{Shaping, Wrapping};
 use iced::widget::{column, container, image, progress_bar, row, space};
-use iced::{Alignment, Border, Color, Element, Length};
+use iced::{Alignment, Border, Color, Element, Length, Padding};
 use lattice_core::api::crypto::{EventShield, ShieldReason};
 use lattice_core::api::timeline::{
-    EventItem, EventKey, MessageContent, MessageKind, ReactionGroup, ReplyPreview, SendState,
-    ThreadSummary, TimelineCmd, TimelineContent,
+    EventItem, EventKey, MessageContent, MessageKind, ReactionGroup, ReplyMediaKind, ReplyPreview,
+    SendState, ThreadSummary, TimelineCmd, TimelineContent,
 };
 use lattice_core::api::{Command, EventId, RequestId, RoomId, UserId};
 
@@ -29,6 +29,7 @@ use crate::theme::Tokens;
 use crate::widgets::accessible;
 use crate::widgets::avatar::{self, Avatar};
 use crate::widgets::button;
+use crate::widgets::ellipsis::ellipsis;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::rich_text::emoji;
 use crate::widgets::tooltip::{self, Position};
@@ -570,78 +571,112 @@ fn thread_link_label(replies: u32) -> String {
 
 /// Widest the thread summary card grows, in logical pixels (Element's thread summary).
 const THREAD_CARD_WIDTH: f32 = 600.0;
+/// Height of the thread summary card, in logical pixels (Element's 40 px card).
+const THREAD_CARD_HEIGHT: f32 = 40.0;
+/// Side of the speech bubble icon of the thread summary, in logical pixels (Element's 24 px).
+const THREAD_ICON_SIZE: f32 = 24.0;
 
-/// The thread summary under a thread root, as Element draws it: a card with "N replies", then
-/// the latest reply's avatar, sender and first line, once known. A click opens the thread.
+/// The excerpt of the latest reply, with the localised media type prefix when it is media:
+/// "Image: photo.png", as Element's event preview does.
+fn thread_reply_text(preview: &ReplyPreview) -> String {
+    let body = streamer::preview(&preview.body);
+    let prefix = match preview.media {
+        Some(ReplyMediaKind::Image) => Some(t!("w6-deco-media-image")),
+        Some(ReplyMediaKind::Video) => Some(t!("w6-deco-media-video")),
+        Some(ReplyMediaKind::Audio) => Some(t!("w6-deco-media-audio")),
+        Some(ReplyMediaKind::File) => Some(t!("w6-deco-media-file")),
+        None => None,
+    };
+    match prefix {
+        Some(prefix) => t!(
+            "w6-deco-media-prefix",
+            prefix = prefix.as_str(),
+            preview = body.as_ref()
+        ),
+        None => body.into_owned(),
+    }
+}
+
+/// The thread summary under a thread root, as Element draws it: a rounded subtle box with a
+/// speech bubble icon, "N replies", then the latest reply's avatar, sender and first line, once
+/// known, ellipsised on one line. The whole box is a button; its outline shows on hover only.
 fn thread_card<'a>(
     root: &EventId,
     summary: &ThreadSummary,
     tokens: &Tokens,
 ) -> Element<'a, app::Message> {
     let colours = &tokens.colors;
+    let semibold = crate::theme::fonts::weight(tokens.font.weight_semibold);
     let count = text(thread_link_label(summary.replies))
         .size(tokens.font.size_body_sm)
-        .font(crate::theme::fonts::weight(tokens.font.weight_semibold))
-        .color(colours.text_action_accent);
-    let mut line = row![count]
-        .spacing(tokens.space.x2)
-        .align_y(Alignment::Center);
+        .font(semibold)
+        .color(colours.text_secondary)
+        .wrapping(Wrapping::None);
+    let mut line = row![
+        icon::icon(Icon::Threads, THREAD_ICON_SIZE, colours.text_secondary),
+        count,
+    ]
+    .spacing(tokens.space.x2)
+    .align_y(Alignment::Center);
     if let Some(latest) = &summary.latest {
         let name = latest.sender_name.as_deref();
-        let first_line = latest.body.lines().next().unwrap_or_default();
-        let first_line = streamer::preview(first_line).into_owned();
         let shown_name = streamer::name(name.unwrap_or(latest.sender.as_str())).into_owned();
         line = line
             .push(
                 Avatar::new(latest.sender.as_str(), name)
-                    .size(avatar::XS)
+                    .size(avatar::SM)
                     .view(),
             )
             .push(
-                emoji::text(&shown_name)
+                ellipsis(shown_name)
+                    .width(Length::Shrink)
                     .size(tokens.font.size_body_sm)
-                    .font(crate::theme::fonts::weight(tokens.font.weight_semibold))
+                    .font(semibold)
                     .color(colours.text_primary)
-                    .wrapping(Wrapping::None),
+                    .emoji(),
             )
             .push(
-                container(
-                    emoji::text(&first_line)
-                        .size(tokens.font.size_body_sm)
-                        .color(colours.text_secondary)
-                        .wrapping(Wrapping::None),
-                )
-                .width(Length::Fill)
-                .clip(true),
+                ellipsis(thread_reply_text(latest))
+                    .size(tokens.font.size_body_sm)
+                    .color(colours.text_secondary)
+                    .emoji(),
             );
     }
     let background = colours.bg_subtle_secondary;
-    let hovered = colours.bg_action_secondary_hovered;
-    let border = colours.border_interactive_secondary;
+    let hover_border = colours.border_interactive_secondary;
     let radius = tokens.radius.md;
-    let card = iced::widget::button(line)
-        .padding([tokens.space.x1, tokens.space.x2])
-        .width(Length::Shrink)
+    let content = container(line)
+        .height(Length::Fill)
+        .align_y(Vertical::Center);
+    let card = iced::widget::button(content)
+        .padding(
+            Padding::new(0.0)
+                .left(tokens.space.x3)
+                .right(tokens.space.x4),
+        )
+        .width(Length::Fill)
+        .height(Length::Fixed(THREAD_CARD_HEIGHT))
         .on_press(wrap(Message::OpenThread(root.clone())))
-        .style(move |_, status| iced::widget::button::Style {
-            background: Some(
-                match status {
-                    ButtonStatus::Hovered | ButtonStatus::Pressed => hovered,
-                    ButtonStatus::Active | ButtonStatus::Disabled => background,
-                }
-                .into(),
-            ),
-            border: Border {
-                color: border,
-                width: 1.0,
-                radius: radius.into(),
-            },
-            ..iced::widget::button::Style::default()
+        .style(move |_, status| {
+            let border = match status {
+                ButtonStatus::Hovered | ButtonStatus::Pressed => hover_border,
+                ButtonStatus::Active | ButtonStatus::Disabled => background,
+            };
+            iced::widget::button::Style {
+                background: Some(background.into()),
+                border: Border {
+                    color: border,
+                    width: 1.0,
+                    radius: radius.into(),
+                },
+                ..iced::widget::button::Style::default()
+            }
         });
     container(accessible::labelled(
         card,
         &thread_link_label(summary.replies),
     ))
+    .width(Length::Fill)
     .max_width(THREAD_CARD_WIDTH)
     .into()
 }
