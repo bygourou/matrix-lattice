@@ -12,6 +12,7 @@ mod handle;
 mod ids;
 mod list;
 pub mod media;
+pub mod ports;
 pub mod rooms;
 pub mod scheduled;
 pub mod search;

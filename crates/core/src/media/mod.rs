@@ -5,6 +5,7 @@ mod cache;
 mod error;
 mod fetch;
 mod map_tile;
+#[cfg(test)]
 mod plain;
 mod save;
 #[cfg(test)]
@@ -13,7 +14,6 @@ mod url_preview;
 
 pub use error::MediaError;
 pub(crate) use fetch::{fetch_bytes, fetch_bytes_uncached};
-pub(crate) use plain::plain_source_json;
 
 use crate::api::{Event, MediaCmd, MediaEvt};
 use crate::ctx::{AreaHandler, CoreCtx};

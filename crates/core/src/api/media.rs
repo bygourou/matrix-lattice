@@ -17,10 +17,11 @@ pub struct MediaRef {
 }
 
 impl MediaRef {
-    /// Unencrypted media named by its `mxc://` URI alone, such as a custom emoji. The core builds
-    /// its `source_json`. An invalid URI is kept as written: its fetch fails like any bad source.
+    /// Unencrypted media named by its `mxc://` URI alone, such as a custom emoji. `source_json` is
+    /// the SDK's `MediaSource::Plain` JSON (`{"url": "<mxc>"}`). An invalid URI is kept as written:
+    /// its fetch fails like any bad source.
     pub fn plain(uri: MxcUri) -> Self {
-        let source_json = crate::media::plain_source_json(&uri);
+        let source_json = serde_json::json!({ "url": uri.as_str() }).to_string();
         Self { uri, source_json }
     }
 }
