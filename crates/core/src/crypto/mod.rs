@@ -20,6 +20,7 @@ mod verification;
 mod wake;
 
 pub use backup::encryption_settings;
+pub(crate) use backup::{Downloads, request_utd};
 pub(crate) use dehydration::on_device_setting;
 pub use error::CryptoError;
 pub use settings::{SharingSettings, sharing_settings};
@@ -39,6 +40,10 @@ pub struct CryptoHandler {
 
 impl AreaHandler for CryptoHandler {
     type Cmd = CryptoCmd;
+
+    fn start(&self, ctx: &CoreCtx) {
+        backup::start_downloads(ctx);
+    }
 
     async fn handle(&self, cmd: CryptoCmd, ctx: &CoreCtx) {
         match cmd {

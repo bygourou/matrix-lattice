@@ -1,5 +1,7 @@
 //! The producer task of a list: relays SDK diffs to the list and watches the hidden events.
 
+use matrix_sdk_ui::timeline::{EncryptedMessage, MsgLikeKind, TimelineItemContent};
+
 use super::*;
 
 /// The producer of the list of `source`. It re-opens the timeline and sends a fresh
@@ -55,6 +57,9 @@ pub(super) async fn produce(
         checks.scan(items.iter().map(|item| item.as_ref()), false);
         let fill = ProfileFill::new(&timeline, &tasks);
         items.iter().for_each(|item| fill.scan_item(item));
+        items
+            .iter()
+            .for_each(|item| scan_backup_download(&ctx, timeline.room().room_id(), item));
         let mut snapshot = ListDiff::Reset(
             items
                 .iter()
@@ -117,6 +122,7 @@ pub(super) async fn produce(
                 checks: &checks,
                 fill: &fill,
                 rows: &mut rows,
+                ctx: &ctx,
             },
             timeline.room(),
         )
@@ -262,6 +268,37 @@ impl ProfileFill {
     }
 }
 
+/// Asks the backup downloader for the key of a UTD item, at most once per `(room, session)`
+/// this run (see `crate::crypto::request_utd`).
+fn scan_backup_download(ctx: &CoreCtx, room_id: &matrix_sdk::ruma::RoomId, item: &SdkItem) {
+    let Some(event) = item.as_event() else {
+        return;
+    };
+    let TimelineItemContent::MsgLike(content) = event.content() else {
+        return;
+    };
+    let MsgLikeKind::UnableToDecrypt(EncryptedMessage::MegolmV1AesSha2 { session_id, .. }) =
+        &content.kind
+    else {
+        return;
+    };
+    crate::crypto::request_utd(ctx, room_id, session_id, None);
+}
+
+/// Calls `scan` for every item in a vector diff.
+fn scan_diff_items(diff: &VectorDiff<Arc<SdkItem>>, mut scan: impl FnMut(&SdkItem)) {
+    match diff {
+        VectorDiff::Append { values } | VectorDiff::Reset { values } => {
+            values.iter().for_each(|item| scan(item));
+        }
+        VectorDiff::PushFront { value }
+        | VectorDiff::PushBack { value }
+        | VectorDiff::Insert { value, .. }
+        | VectorDiff::Set { value, .. } => scan(value),
+        _ => {}
+    }
+}
+
 /// The "exclude insecure devices" setting: it decides the shield of encrypted events.
 /// `false` when unset.
 pub(in crate::timeline) async fn exclude_insecure_devices(ctx: &CoreCtx) -> bool {
@@ -292,6 +329,7 @@ pub(in crate::timeline) struct Watch<'a> {
     checks: &'a EndChecks,
     fill: &'a ProfileFill,
     rows: &'a mut ThreadRows,
+    ctx: &'a CoreCtx,
 }
 
 /// Sends the diffs of one subscription until it must restart or the list is over.
@@ -304,7 +342,12 @@ pub(in crate::timeline) async fn relay(
     watch: Watch<'_>,
     room: &matrix_sdk::Room,
 ) -> Next {
-    let Watch { checks, fill, rows } = watch;
+    let Watch {
+        checks,
+        fill,
+        rows,
+        ctx,
+    } = watch;
     let mut diffs = pin!(diffs);
     loop {
         tokio::select! {
@@ -315,6 +358,9 @@ pub(in crate::timeline) async fn relay(
                 for diff in batch {
                     checks.scan_diff(&diff);
                     fill.scan_diff(&diff);
+                    scan_diff_items(&diff, |item| {
+                        scan_backup_download(ctx, room.room_id(), item)
+                    });
                     let mut diff = list_diff(diff, own, strict, checks.ends());
                     item::fill_redactions(room, &mut diff).await;
                     rows.track(room, &mut diff).await;

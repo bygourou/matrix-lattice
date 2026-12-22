@@ -130,6 +130,8 @@ struct Inner {
     server_recovered: watch::Sender<u64>,
     /// Which events are thread replies (see `ThreadMembers`).
     thread_members: Arc<crate::timeline::thread_members::ThreadMembers>,
+    /// Per-run verdicts of the key backup downloads (negative cache and backoff).
+    backup_downloads: Arc<crate::crypto::Downloads>,
     /// The latest frame of every video track (calls), sent to the UI through the handle, with the
     /// writer that owns each entry.
     video: VideoChannel,
@@ -191,6 +193,7 @@ impl CoreCtx {
                 tap_guards: Mutex::default(),
                 server_recovered: watch::Sender::new(0),
                 thread_members: Arc::default(),
+                backup_downloads: Arc::default(),
             }),
         }
     }
@@ -361,6 +364,11 @@ impl CoreCtx {
     /// The thread membership store of this core.
     pub(crate) fn thread_members(&self) -> &Arc<crate::timeline::thread_members::ThreadMembers> {
         &self.inner.thread_members
+    }
+
+    /// The per-run cache of the key backup downloads.
+    pub(crate) fn backup_downloads(&self) -> &Arc<crate::crypto::Downloads> {
+        &self.inner.backup_downloads
     }
 
     /// Subscribes to the internal taps.
