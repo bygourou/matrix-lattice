@@ -15,7 +15,9 @@ use lattice_core::api::timeline::{
 use lattice_core::api::{Command, MediaCmd, MediaEvt, MxcUri, RequestId};
 
 use super::Message;
-use crate::widgets::media::image::{ImageView, Message as ImageMessage, Status as ImageStatus, decode_first_frame};
+use crate::widgets::media::image::{
+    ImageView, Message as ImageMessage, Status as ImageStatus, decode_first_frame,
+};
 use crate::widgets::media::video_player::{ControlMessage, SharedPlayer, VideoPlayer, VideoSource};
 
 /// Most videos played inline at once: the first ones on screen, in timeline order.
@@ -86,8 +88,8 @@ struct Gif {
 enum GifLoad {
     /// Not asked yet: the still frame is shown.
     Pending,
-    /// The full file is being fetched under this request.
-    Fetching(RequestId),
+    /// The full file is being fetched.
+    Fetching,
     /// The full file was fetched and decoded: the view holds the animation.
     Loaded,
     /// The full file could not be fetched: the still frame stays.
@@ -518,7 +520,7 @@ impl Media {
                 continue;
             }
             let request = RequestId::next();
-            gif.load = GifLoad::Fetching(request);
+            gif.load = GifLoad::Fetching;
             self.gif_requests.insert(request, id.clone());
             commands.push(Command::Media(MediaCmd::Fetch {
                 request,
@@ -690,12 +692,8 @@ fn gif_of(item: &TimelineItem) -> Option<MediaRef> {
         .mimetype
         .as_deref()
         .is_some_and(|mime| mime.eq_ignore_ascii_case("image/gif"));
-    let named_gif = info.mimetype.is_none()
-        && message
-            .body
-            .trim()
-            .to_ascii_lowercase()
-            .ends_with(".gif");
+    let named_gif =
+        info.mimetype.is_none() && message.body.trim().to_ascii_lowercase().ends_with(".gif");
     (mime_gif || named_gif).then(|| info.source.clone())
 }
 

@@ -213,6 +213,7 @@ fn shield_text(reason: ShieldReason) -> String {
 /// `show_receipts` is whether the read receipt avatars are drawn (the account setting).
 /// `emoji` is the image and the `:shortcode:` of a custom emoji, for the reaction keys that are
 /// `mxc://` URIs.
+#[allow(clippy::too_many_arguments)]
 pub fn below<'a>(
     event: &EventItem,
     upload: Option<u32>,

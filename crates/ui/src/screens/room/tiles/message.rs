@@ -82,6 +82,7 @@ pub struct Place {
 /// (`prefs.layout`). `place` tells whether the row continues a run, and whether it is hovered.
 /// `upload` is the percent of an attachment being sent, shown under the body. `emoji` is the
 /// image and `:shortcode:` of a custom emoji, for the reaction keys that are `mxc://` URIs.
+#[allow(clippy::too_many_arguments)]
 pub fn view<'a>(
     event: &'a EventItem,
     place: Place,
@@ -101,6 +102,7 @@ pub fn view<'a>(
 
 /// The grouped layout (Modern): the sender and the time above the first row of a run, the rows
 /// that continue it keep the same left gutter.
+#[allow(clippy::too_many_arguments)]
 fn group<'a>(
     event: &'a EventItem,
     place: Place,
@@ -195,6 +197,7 @@ fn group_metrics(compact: bool, continuation: bool) -> (f32, f32) {
 
 /// The IRC layout: one line per message, with the time, then the sender's name in a fixed column
 /// on every row, then the body. The decorations go around the body as in the grouped layout.
+#[allow(clippy::too_many_arguments)]
 fn irc<'a>(
     event: &'a EventItem,
     place: Place,
@@ -247,6 +250,7 @@ fn irc<'a>(
 /// left, with the sender's name above the first bubble of a run and the avatar beside it. The
 /// bubbles take at most [`BUBBLE_PORTION`] of the row, and the timeline column is kept to
 /// [`TIMELINE_MAX_WIDTH`], centred in the pane.
+#[allow(clippy::too_many_arguments)]
 fn bubble<'a>(
     event: &'a EventItem,
     place: Place,
@@ -492,8 +496,7 @@ pub fn body(event: &EventItem) -> String {
 #[cfg(test)]
 mod tests {
     use lattice_core::api::UserId;
-    use lattice_core::api::MxcUri;
-use lattice_core::api::timeline::{
+    use lattice_core::api::timeline::{
         EventKey, MessageContent, MessageKind, TimelineContent, TimelineItem, TimelineItemId,
         TimelineItemKind, VirtualItem,
     };
@@ -624,7 +627,16 @@ use lattice_core::api::timeline::{
     /// Builds the tile of `event` in `prefs` (the view is built, not drawn).
     fn render(event: &EventItem, place: Place, prefs: &DisplayPrefs) {
         let body: Element<'_, app::Message> = crate::theme::fonts::text("Hello").into();
-        let _ = view(event, place, body, None, prefs, &no_emoji, &HashMap::new(), &Tokens::light());
+        let _ = view(
+            event,
+            place,
+            body,
+            None,
+            prefs,
+            &no_emoji,
+            &HashMap::new(),
+            &Tokens::light(),
+        );
     }
 
     #[test]

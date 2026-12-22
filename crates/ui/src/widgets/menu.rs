@@ -1223,8 +1223,8 @@ mod tests {
     }
 
     #[test]
-    fn a_popover_takes_the_pointer_over_its_whole_panel() {
-        let renderer = iced::futures::executor::block_on(iced::Renderer::new(
+    fn a_popover_over_tiles_takes_the_pointer_over_its_whole_panel() {
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
             iced::Font::DEFAULT,
             iced::Pixels(16.0),
             Some("tiny-skia"),

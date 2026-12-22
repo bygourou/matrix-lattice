@@ -479,7 +479,10 @@ fn a_gif_asks_for_its_full_file_only_when_it_should_play() {
     assert_eq!(source.uri, MxcUri::from("mxc://h/thumb"));
     assert_eq!(*thumbnail, None, "a sender thumbnail is already small");
 
-    assert!(media.set_motion(None).is_empty(), "not hovered, autoplay off");
+    assert!(
+        media.set_motion(None).is_empty(),
+        "not hovered, autoplay off"
+    );
     let commands = media.set_motion(Some(&gif.id));
     let [
         Command::Media(MediaCmd::Fetch {
@@ -533,10 +536,7 @@ fn a_gif_full_file_keeps_the_still_answer_from_overwriting_it() {
     let gif = gif_item("g");
     let mut media = Media::default();
     let commands = media.sync(std::slice::from_ref(&gif));
-    let [
-        Command::Media(MediaCmd::Fetch { request: still, .. }),
-    ] = commands.as_slice()
-    else {
+    let [Command::Media(MediaCmd::Fetch { request: still, .. })] = commands.as_slice() else {
         panic!("the still fetch expected");
     };
     let full = match media.set_motion(Some(&gif.id)).as_slice() {
@@ -549,7 +549,10 @@ fn a_gif_full_file_keeps_the_still_answer_from_overwriting_it() {
     });
     assert!(media.gif_is_loaded(&gif.id));
     assert_eq!(
-        media.sources.get(&gif.id).map(|(source, resize)| (source.uri.clone(), *resize)),
+        media
+            .sources
+            .get(&gif.id)
+            .map(|(source, resize)| (source.uri.clone(), *resize)),
         Some((MxcUri::from("mxc://h/loop"), false)),
         "a reload fetches the full file again"
     );
