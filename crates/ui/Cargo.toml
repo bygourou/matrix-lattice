@@ -12,7 +12,7 @@ default = []
 # Extra widgets, only if W5 needs them.
 aw = ["dep:iced_aw"]
 # In-app video player (W5.10), D28: off by default in ui; app enables it (needs GStreamer system libs).
-video = ["ui-kit/video"]
+video = ["ui-kit/video", "ui-screens-settings/video"]
 # The drive harness (W15): the headless emulator and the widget-tree dump. The app's `drive`
 # feature (`--drive <dir>`) and the gallery use it; release builds never see it.
 drive = ["dep:iced_test"]
@@ -22,6 +22,7 @@ brand.workspace = true
 core-api.workspace = true
 ui-kit.workspace = true
 ui-extras.workspace = true
+ui-screens-settings.workspace = true
 iced.workspace = true
 iced_aw = { workspace = true, optional = true }
 iced_test = { workspace = true, optional = true }

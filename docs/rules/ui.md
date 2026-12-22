@@ -10,6 +10,7 @@
   `view` is pure (no I/O, no locking, no allocation-heavy work per frame).
 - Talk to core only by sending `core_api::Command` and handling `core_api::Event`.
 - Split screen crates: `crates/ui-extras` holds `screens/extras` (native mods: Extensions tab, mod UIs); `ui` re-exports it as `ui::screens::extras`.
+- Split screen crates: `crates/ui-screens-settings` holds `screens/{user_settings,room_settings,verification}`; `ui` re-exports them as `ui::screens::{user_settings,room_settings,verification}`.
 - Use widgets from `ui::widgets` only. A missing widget is a W5 task, not a local copy.
 - Shared chrome lives in `crates/ui-kit` (theme, i18n and `t!`, widgets, host, keymap,
   permalink, message_ref, display_prefs); `ui` re-exports it under the old paths
