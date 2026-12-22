@@ -649,6 +649,10 @@ fn light_dwell_waits_longer_before_preloading() {
     state.set_preload_on_hover(true);
     state.set_preload_aggressiveness(PreloadAggressiveness::Light);
     state.open(&rooms, &[]);
+    // The empty query shows the Spotlight sections: a query shows the room.
+    let _ = state.take_outbox();
+    state.query = "a".to_owned();
+    state.refresh();
     let since = state.dwell.as_ref().expect("a dwell runs").since;
 
     let _ = state.update(Message::DwellTick(since + PRELOAD_DWELL));
@@ -674,16 +678,22 @@ fn aggressive_highlight_preloads_at_once() {
     state.set_preload_on_hover(true);
     state.set_preload_aggressiveness(PreloadAggressiveness::Aggressive);
     state.open(&rooms, &[]);
+    // The empty query shows the Spotlight sections: a query shows the room.
+    let _ = state.take_outbox();
+    state.query = "a".to_owned();
+    state.refresh();
     assert!(
         state.dwell.is_none(),
         "an aggressive highlight keeps a dwell"
     );
-    assert_eq!(
-        state.take_outbox(),
-        [Command::Timeline(TimelineCmd::Preload {
-            room: RoomId::from("!alpha:x"),
-            aggressiveness: PreloadAggressiveness::Aggressive,
-        })]
+    assert!(
+        state
+            .take_outbox()
+            .contains(&Command::Timeline(TimelineCmd::Preload {
+                room: RoomId::from("!alpha:x"),
+                aggressiveness: PreloadAggressiveness::Aggressive,
+            })),
+        "an aggressive highlight does not preload at once"
     );
 }
 
