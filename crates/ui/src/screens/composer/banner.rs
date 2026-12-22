@@ -4,7 +4,7 @@ use iced::widget::{Column, Row, column, container, row};
 use iced::{Alignment, Element, Length, Padding};
 
 use super::{BOX_BORDER, Message, Mode};
-use crate::app;
+use crate::screens::composer;
 use crate::screens::extras::streamer;
 use crate::t;
 use crate::theme;
@@ -18,13 +18,13 @@ const CLOSE_SIZE: f32 = 16.0;
 
 /// The message of the Save button of an edit: a send, which the composer takes as the edit's
 /// submit. `None` (a disabled button) when there is nothing to save.
-fn save_message(can_save: bool) -> Option<app::Message> {
-    can_save.then_some(app::Message::Composer(Message::Send))
+fn save_message(can_save: bool) -> Option<composer::Message> {
+    can_save.then_some(Message::Send)
 }
 
 /// The banner for `mode`, or `None` for a new message. An edit has Cancel and Save buttons, Save
 /// enabled only with `can_save`; a reply has the close icon.
-pub fn view(mode: &Mode, can_save: bool) -> Option<Element<'_, app::Message>> {
+pub fn view(mode: &Mode, can_save: bool) -> Option<Element<'_, composer::Message>> {
     let (title, excerpt) = match mode {
         Mode::Normal => return None,
         Mode::Reply {
@@ -41,8 +41,8 @@ pub fn view(mode: &Mode, can_save: bool) -> Option<Element<'_, app::Message>> {
 
     let tokens = theme::active();
     let colors = &tokens.colors;
-    let cancel_message = Some(app::Message::Composer(Message::CancelMode));
-    let trailing: Element<'_, app::Message> = match mode {
+    let cancel_message = Some(Message::CancelMode);
+    let trailing: Element<'_, composer::Message> = match mode {
         Mode::Edit { .. } => {
             let cancel = button::secondary(&t!("w6-composer-cancel"), cancel_message);
             let save = button::primary(&t!("w11-composer-save"), save_message(can_save));
@@ -60,7 +60,7 @@ pub fn view(mode: &Mode, can_save: bool) -> Option<Element<'_, app::Message>> {
         ),
     };
 
-    let mut labels: Column<'_, app::Message> = column![
+    let mut labels: Column<'_, composer::Message> = column![
         emoji::text(&title)
             .size(tokens.font.size_root)
             .color(colors.text_primary),
@@ -78,7 +78,7 @@ pub fn view(mode: &Mode, can_save: bool) -> Option<Element<'_, app::Message>> {
     // The labels fill the line, so the close button sits at its right edge. The left inset is
     // the editor's text inset (its padding and the box border), so the banner text and the typed
     // text start on one edge.
-    let line: Row<'_, app::Message> = row![labels, trailing]
+    let line: Row<'_, composer::Message> = row![labels, trailing]
         .spacing(tokens.space.x2)
         .align_y(Alignment::Center);
     Some(
@@ -96,11 +96,11 @@ pub fn view(mode: &Mode, can_save: bool) -> Option<Element<'_, app::Message>> {
 
 /// The banner of a room with scheduled messages: "N scheduled", pressed to open the list. It sits
 /// over the composer, with the same inset as the reply banner.
-pub fn scheduled_view<'a>(count: usize) -> Element<'a, app::Message> {
+pub fn scheduled_view<'a>(count: usize) -> Element<'a, composer::Message> {
     let tokens = theme::active();
     let line = button::link(
         &t!("w16-scheduled-banner", count = count.to_string()),
-        Some(app::Message::Composer(Message::OpenScheduled)),
+        Some(Message::OpenScheduled),
     );
     container(line)
         .width(Length::Fill)
@@ -122,10 +122,7 @@ mod tests {
 
     #[test]
     fn save_sends_only_when_there_is_something_to_save() {
-        assert!(matches!(
-            save_message(true),
-            Some(app::Message::Composer(Message::Send))
-        ));
+        assert!(matches!(save_message(true), Some(Message::Send)));
         assert!(save_message(false).is_none());
     }
 

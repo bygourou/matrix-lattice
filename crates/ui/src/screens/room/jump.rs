@@ -13,7 +13,7 @@
 use chrono::{DateTime, Days, Months, NaiveDate, TimeZone};
 use core_api::{RequestId, RoomId};
 
-use crate::app;
+use crate::screens::room;
 use crate::screens::room::Message as RoomMessage;
 use crate::t;
 use crate::widgets::modal::Dialog;
@@ -173,7 +173,7 @@ pub fn error_text(error: DateError) -> String {
 }
 
 /// The date entry as a dialog: the field with its error line, and the Go and Cancel buttons.
-pub fn dialog<'a>(entry: &'a Entry) -> Dialog<'a, app::Message> {
+pub fn dialog<'a>(entry: &'a Entry) -> Dialog<'a, room::Message> {
     let label = t!("w11-jump-date-label");
     let placeholder = t!("w11-jump-date-placeholder");
     let mut field = text_field(Some(label.as_str()), &entry.text, &placeholder, |text| {
@@ -190,8 +190,8 @@ pub fn dialog<'a>(entry: &'a Entry) -> Dialog<'a, app::Message> {
 }
 
 /// The date entry message as an app message.
-fn message(message: Message) -> app::Message {
-    app::Message::Room(RoomMessage::Date(message))
+fn message(message: Message) -> room::Message {
+    RoomMessage::Date(message)
 }
 
 #[cfg(test)]

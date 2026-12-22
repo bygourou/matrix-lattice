@@ -96,7 +96,11 @@ impl PageView for DecorationsPage {
         let rows: Vec<Element<'_, app::Message>> = self
             .items
             .iter()
-            .map(|item| self.state.view(item, &self.room, &self.ext, &ctx))
+            .map(|item| {
+                self.state
+                    .view(item, &self.room, &self.ext, &ctx)
+                    .map(app::Message::from)
+            })
             .collect();
         let content: Element<'_, app::Message> = column(rows).into();
         content.map(PageMsg::new)

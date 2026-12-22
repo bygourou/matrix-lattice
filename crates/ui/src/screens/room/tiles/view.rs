@@ -56,7 +56,7 @@ impl State {
         room: &'a RoomId,
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
-    ) -> Element<'a, app::Message> {
+    ) -> Element<'a, room::Message> {
         if self.is_hidden(item) {
             return Column::new().into();
         }
@@ -100,7 +100,7 @@ impl State {
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
         tokens: &Tokens,
-    ) -> Element<'a, app::Message> {
+    ) -> Element<'a, room::Message> {
         let call = match &event.content {
             TimelineContent::Call { notice, .. } => Some((
                 self.calls

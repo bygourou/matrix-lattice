@@ -22,7 +22,7 @@ use iced::widget::{Row, container, row};
 use iced::{Element, alignment::Vertical};
 
 use super::state;
-use crate::app;
+use crate::screens::room;
 use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::avatar::Avatar;
@@ -511,7 +511,7 @@ pub fn header<'a>(
     names: &HashMap<String, String>,
     avatars: &HashMap<String, MxcUri>,
     tokens: &Tokens,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     let label = if open {
         t!("w6-tile-collapse")
     } else {
@@ -534,7 +534,7 @@ pub fn header<'a>(
         }
     }
     if !users.is_empty() {
-        let avatars: Vec<Element<'a, app::Message>> = users
+        let avatars: Vec<Element<'a, room::Message>> = users
             .iter()
             .map(|change| {
                 Avatar::new(
@@ -562,7 +562,7 @@ pub fn header<'a>(
                 .color(tokens.colors.text_secondary),
         )
         .push(toggle);
-    let indent: Element<'a, app::Message> = super::indent(tokens);
+    let indent: Element<'a, room::Message> = super::indent(tokens);
     container(row![indent, line])
         .padding([tokens.space.x1, 0.0])
         .into()
@@ -969,7 +969,7 @@ mod tests {
         let run = groups.runs().first().expect("the two joins are a run");
         let tokens = Tokens::light();
         let names = HashMap::new();
-        let tile: Element<'_, app::Message> =
+        let tile: Element<'_, room::Message> =
             container(header(run, false, &names, &HashMap::new(), &tokens))
                 .width(iced::Length::Fixed(400.0))
                 .into();

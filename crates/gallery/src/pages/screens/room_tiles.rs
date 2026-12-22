@@ -364,7 +364,11 @@ impl PageView for TilesPage {
         let rows: Vec<Element<'_, app::Message>> = self
             .items
             .iter()
-            .map(|item| self.state.view(item, &self.room, &self.ext, &ctx))
+            .map(|item| {
+                self.state
+                    .view(item, &self.room, &self.ext, &ctx)
+                    .map(app::Message::from)
+            })
             .collect();
         // The real timeline shows no rows for an empty room either; the gallery says so.
         let content: Element<'_, app::Message> = if rows.is_empty() {

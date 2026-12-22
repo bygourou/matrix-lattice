@@ -8,8 +8,8 @@ use core_api::{Area, Command, ErrorKind, Event, ListDiff, RoomId, RoomsEvt};
 use iced::{Element, Point};
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
-use ui::screens::room_list::{Message, RoomAction, State};
 use ui::screens::extras;
+use ui::screens::room_list::{Message, RoomAction, State};
 use ui::widgets::avatar::set_streamer_mode;
 
 use crate::fixtures::screens::room_list as fixtures;

@@ -95,6 +95,7 @@ mod dialogs;
 mod files;
 mod intents;
 mod lifecycle;
+mod lift;
 mod media;
 mod navigation;
 mod room;

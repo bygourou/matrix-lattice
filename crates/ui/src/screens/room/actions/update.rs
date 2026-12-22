@@ -5,7 +5,7 @@ use super::*;
 /// What a row shows of its hover bar: the bar, with the reaction picker of the event when it is
 /// open, or no bar (a popup covers it). The context menu is there either way.
 enum Hover<'a> {
-    Bar(Option<Element<'a, app::Message>>),
+    Bar(Option<Element<'a, room::Message>>),
     Off,
 }
 
@@ -231,10 +231,10 @@ impl State {
         &'a self,
         room: &'a RoomId,
         event: &'a EventItem,
-        tile: Element<'a, app::Message>,
+        tile: Element<'a, room::Message>,
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
-    ) -> Element<'a, app::Message> {
+    ) -> Element<'a, room::Message> {
         self.decorate_with_picker(room, event, tile, ext, ctx, None)
     }
 
@@ -245,11 +245,11 @@ impl State {
         &'a self,
         room: &'a RoomId,
         event: &'a EventItem,
-        tile: Element<'a, app::Message>,
+        tile: Element<'a, room::Message>,
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
-        picker: Option<Element<'a, app::Message>>,
-    ) -> Element<'a, app::Message> {
+        picker: Option<Element<'a, room::Message>>,
+    ) -> Element<'a, room::Message> {
         self.decorate_inner(room, event, tile, ext, ctx, Hover::Bar(picker))
     }
 
@@ -259,10 +259,10 @@ impl State {
         &'a self,
         room: &'a RoomId,
         event: &'a EventItem,
-        tile: Element<'a, app::Message>,
+        tile: Element<'a, room::Message>,
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
-    ) -> Element<'a, app::Message> {
+    ) -> Element<'a, room::Message> {
         self.decorate_inner(room, event, tile, ext, ctx, Hover::Off)
     }
 
@@ -271,11 +271,11 @@ impl State {
         &'a self,
         room: &'a RoomId,
         event: &'a EventItem,
-        tile: Element<'a, app::Message>,
+        tile: Element<'a, room::Message>,
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
         hover: Hover<'a>,
-    ) -> Element<'a, app::Message> {
+    ) -> Element<'a, room::Message> {
         let (show_bar, picker) = match hover {
             Hover::Bar(picker) => (true, picker),
             Hover::Off => (false, None),
@@ -340,7 +340,7 @@ impl State {
         &self,
         room: &RoomId,
         event: &EventItem,
-    ) -> Option<Element<'a, app::Message>> {
+    ) -> Option<Element<'a, room::Message>> {
         let target = Target {
             room: room.clone(),
             key: event.key.clone(),
@@ -361,7 +361,7 @@ impl State {
     }
 
     /// A dialog to show over the room (the remove confirmation), if any.
-    pub fn overlay(&self) -> Option<Element<'_, app::Message>> {
+    pub fn overlay(&self) -> Option<Element<'_, room::Message>> {
         self.pending_remove.as_ref()?;
         let tokens = theme::active();
         let placeholder = t!("w11-actions-remove-reason");
@@ -376,7 +376,7 @@ impl State {
             .primary(t!("w6-actions-remove"), Some(wrap(Message::ConfirmRemove)))
             .secondary(t!("w6-actions-cancel"), Some(wrap(Message::CancelRemove)))
             .destructive_primary(true);
-        let base: Element<'_, app::Message> =
+        let base: Element<'_, room::Message> =
             Space::new().width(Length::Fill).height(Length::Fill).into();
         Some(modal::modal(
             base,

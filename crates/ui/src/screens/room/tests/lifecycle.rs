@@ -599,7 +599,7 @@ fn call_view_sits_under_the_room_header() {
     let ext = Extensions::default();
     let extras = extras::State::default();
     let ctx = ExtCtx::new(&extras);
-    let tiles: Element<'_, app::Message> = text("Call tiles").into();
+    let tiles: Element<'_, room::Message> = text("Call tiles").into();
     let mut sim =
         iced_test::simulator(state.view(&ext, &ctx, Column::new().into(), false, Some(tiles)));
     let header = sim

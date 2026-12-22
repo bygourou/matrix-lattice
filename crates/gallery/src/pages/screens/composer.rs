@@ -240,7 +240,10 @@ enum Msg {
 impl PageView for ComposerPage {
     fn view(&self) -> Element<'_, PageMsg> {
         let ctx = ExtCtx::new(&self.extras);
-        let view: Element<'_, app::Message> = self.state.view(&self.extensions, &ctx);
+        let view: Element<'_, app::Message> = self
+            .state
+            .view(&self.extensions, &ctx)
+            .map(app::Message::from);
         let view: Element<'_, app::Message> = match self.pane_width {
             Some(width) => iced::widget::container(view)
                 .width(iced::Length::Fixed(width))

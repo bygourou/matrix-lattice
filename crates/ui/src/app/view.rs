@@ -31,7 +31,9 @@ impl App {
             self.room.view(
                 &self.extensions,
                 &ctx,
-                self.composer.view(&self.extensions, &ctx),
+                self.composer
+                    .view(&self.extensions, &ctx)
+                    .map(Message::from),
                 self.timeline_popup_open(),
                 self.open_call_view(),
             )
@@ -350,14 +352,17 @@ impl App {
                 self.room.view(
                     &self.extensions,
                     &ctx,
-                    self.composer.view(&self.extensions, &ctx),
+                    self.composer
+                        .view(&self.extensions, &ctx)
+                        .map(Message::from),
                     self.timeline_popup_open(),
                     self.open_call_view(),
                 )
             }
             Screen::Composer => self
                 .composer
-                .view(&self.extensions, &ExtCtx::new(&self.extras)),
+                .view(&self.extensions, &ExtCtx::new(&self.extras))
+                .map(Message::from),
             Screen::Verification => self.verification.view().map(Message::Verification),
             Screen::RightPanel => self
                 .right_panel

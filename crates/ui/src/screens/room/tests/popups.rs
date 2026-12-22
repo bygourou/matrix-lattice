@@ -28,7 +28,8 @@ fn bar_in_view(state: &State, popup: bool) -> bool {
     let ext = Extensions::default();
     let extras = extras::State::default();
     let ctx = ExtCtx::new(&extras);
-    let mut sim = iced_test::simulator(state.view(&ext, &ctx, Column::new().into(), popup, None));
+    let mut sim =
+        iced_test::simulator(state.view::<Message>(&ext, &ctx, Column::new().into(), popup, None));
     assert!(sim.find("Hello there").is_ok(), "the row is in the view");
     // The React buttons of the bar are the quick reactions' glyphs.
     sim.find("👍").is_ok()

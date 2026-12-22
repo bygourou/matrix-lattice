@@ -35,10 +35,10 @@ use iced::{
     Alignment, Background, Border, Element, Length, Padding, Point, Rectangle, Subscription, Task,
 };
 
-use crate::app;
 use crate::display_prefs::DisplayPrefs;
 use crate::host::{SpellChecker, SpellSuggester};
-use crate::model::extensions::{ComposerTarget, ExtCtx, Extensions};
+use crate::model::extensions::{ComposerTarget, ExtCtx, ExtMessage, Extensions};
+use crate::screens::composer;
 use crate::screens::extras;
 use crate::screens::room::tiles::{Emoji, EmojiMsg};
 use crate::t;
@@ -494,6 +494,10 @@ enum CommandError {
 /// Screen messages.
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// A message for the extras screen (the GIF picker shown over a narrow composer), for the app.
+    Extras(extras::Message),
+    /// A message of an extension entry (a composer button), for the app.
+    Ext(ExtMessage),
     /// A message of the composer widget.
     Editor(editor::Message),
     /// The send button: the same as Enter in the composer.

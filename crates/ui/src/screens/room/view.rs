@@ -40,9 +40,9 @@ pub(super) fn is_highlighted(item: &TimelineItem, highlighted: Option<&EventId>)
 /// The tile of the event a jump landed on, on the selected background (the room list's
 /// selected row uses the same token).
 pub(super) fn highlight<'a>(
-    tile: Element<'a, app::Message>,
+    tile: Element<'a, room::Message>,
     surface: iced::Color,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room::Message> {
     container(tile)
         .width(Length::Fill)
         .style(move |_| container::Style {
@@ -131,7 +131,7 @@ pub(super) fn carries_state(
 }
 
 /// The bar of the live share the user runs in the open room: its line, and a button to stop it.
-pub(super) fn live_share_bar<'a>(banner: live_share::Banner) -> Element<'a, app::Message> {
+pub(super) fn live_share_bar<'a>(banner: live_share::Banner) -> Element<'a, room::Message> {
     let tokens = theme::active();
     let background = tokens.colors.bg_subtle_primary;
     let line = if banner.error {
@@ -145,10 +145,7 @@ pub(super) fn live_share_bar<'a>(banner: live_share::Banner) -> Element<'a, app:
                 .size(tokens.font.size_body_sm)
                 .color(tokens.colors.text_primary)
                 .width(Length::Fill),
-            button::link(
-                &t!("w10-live-stop"),
-                Some(app::Message::Room(Message::StopLiveLocation)),
-            ),
+            button::link(&t!("w10-live-stop"), Some(Message::StopLiveLocation),),
         ]
         .spacing(tokens.space.x4)
         .align_y(iced::alignment::Vertical::Center),
@@ -163,7 +160,7 @@ pub(super) fn live_share_bar<'a>(banner: live_share::Banner) -> Element<'a, app:
 }
 
 /// The banner of a room that an upgrade replaced: its text and the link to the new room.
-pub(super) fn replaced_banner<'a>() -> Element<'a, app::Message> {
+pub(super) fn replaced_banner<'a>() -> Element<'a, room::Message> {
     let tokens = theme::active();
     let background = tokens.colors.bg_subtle_primary;
     container(
@@ -172,10 +169,7 @@ pub(super) fn replaced_banner<'a>() -> Element<'a, app::Message> {
                 .size(tokens.font.size_body_sm)
                 .color(tokens.colors.text_primary)
                 .width(Length::Fill),
-            button::link(
-                &t!("w11-room-replaced-link"),
-                Some(app::Message::Room(Message::OpenSuccessor)),
-            ),
+            button::link(&t!("w11-room-replaced-link"), Some(Message::OpenSuccessor),),
         ]
         .spacing(tokens.space.x4)
         .align_y(iced::alignment::Vertical::Center),
@@ -197,7 +191,7 @@ impl State {
         ext: &'a Extensions,
         ctx: &ExtCtx<'a>,
         composer_popup: bool,
-    ) -> Element<'a, app::Message> {
+    ) -> Element<'a, room::Message> {
         let tokens = theme::active();
         let ctx = *ctx;
         // A popup over the timeline: the composer's, or the GIF picker of this room's composer.
@@ -212,7 +206,7 @@ impl State {
         let reaction_picker = self.reaction_picker.as_ref();
         let picker_images = &self.picker_emoji;
         let divider = self.divider.clone();
-        let row = move |item: &'a TimelineItem| -> Element<'a, app::Message> {
+        let row = move |item: &'a TimelineItem| -> Element<'a, room::Message> {
             // The SDK's read marker is not drawn: the divider is the one of the first unread
             // message, and a second one would sit at the bottom of the list.
             if matches!(
@@ -235,7 +229,7 @@ impl State {
                         .map(|(_, picker)| {
                             let images = |mxc: &str| picker_images.image(mxc);
                             emoji_picker::view(picker, &images)
-                                .map(|message| app::Message::Room(Message::ReactionPicker(message)))
+                                .map(|message| Message::ReactionPicker(message))
                         });
                     if bar_covered(popup_open, picker.is_some()) {
                         tile_actions.decorate_menu_only(&room.id, event, tile, ext, &ctx)
@@ -254,10 +248,9 @@ impl State {
                 element
             }
         };
-        let list = virtual_list::virtual_list(&self.list, row, |message| {
-            app::Message::Room(Message::Timeline(message))
-        });
-        let mut layers: Vec<Element<'a, app::Message>> = vec![list];
+        let list =
+            virtual_list::virtual_list(&self.list, row, |message| Message::Timeline(message));
+        let mut layers: Vec<Element<'a, room::Message>> = vec![list];
         if let Some(trigger) = self.chat_effect {
             layers.push(effects::overlay(trigger));
         }
@@ -325,7 +318,7 @@ impl State {
     /// is focused on a jumped-to event, the newest message is "Jump to present" instead: it
     /// also returns the core timeline to the live end, which "Jump to latest" does not.
     /// `None` when no pill is due: nothing above, and the newest message is in view.
-    pub(super) fn jump_pills<'a>(&'a self) -> Option<Element<'a, app::Message>> {
+    pub(super) fn jump_pills<'a>(&'a self) -> Option<Element<'a, room::Message>> {
         let tokens = theme::active();
         let unread = self.unread_above_view();
         let latest = !self.focused && self.list.anchor() == Anchor::Free && !self.list.at_bottom();
@@ -341,25 +334,25 @@ impl State {
         if unread {
             pills = pills.push(button::secondary(
                 &t!("w6-room-jump-unread"),
-                Some(app::Message::Room(Message::JumpToUnread)),
+                Some(Message::JumpToUnread),
             ));
         }
         if present {
             pills = pills.push(button::secondary(
                 &t!("w11-jump-present"),
-                Some(app::Message::Room(Message::JumpToPresent)),
+                Some(Message::JumpToPresent),
             ));
         } else if latest {
             pills = pills.push(button::secondary(
                 &t!("w6-room-jump-bottom"),
-                Some(app::Message::Room(Message::JumpToBottom)),
+                Some(Message::JumpToBottom),
             ));
         }
         Some(pills.into())
     }
 
     /// The typing line, when someone is typing.
-    pub(super) fn typing_line<'a>(&self) -> Option<Element<'a, app::Message>> {
+    pub(super) fn typing_line<'a>(&self) -> Option<Element<'a, room::Message>> {
         let line = self.typing_line_text()?;
         let tokens = theme::active();
         Some(

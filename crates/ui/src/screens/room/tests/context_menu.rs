@@ -34,14 +34,14 @@ fn room_with_message() -> State {
 
 /// A composer of 300 pixels under the timeline, as the app lays it out: the bottom message sits
 /// above the composer and inside the timeline's viewport.
-pub(super) fn composer<'a>() -> Element<'a, app::Message> {
+pub(super) fn composer<'a>() -> Element<'a, room::Message> {
     iced::widget::space().height(300.0).into()
 }
 
 /// A frame drawn, as the app draws one: the rows are measured and their reports applied.
 pub(super) fn settle(state: &mut State, ext: &Extensions, ctx: &ExtCtx<'_>) {
     for _ in 0..3 {
-        let messages: Vec<app::Message> = {
+        let messages: Vec<room::Message> = {
             let mut sim = iced_test::simulator(state.view(ext, ctx, composer(), false, None));
             let _ = sim.simulate([iced::Event::Window(iced::window::Event::RedrawRequested(
                 iced::time::Instant::now(),
@@ -53,11 +53,9 @@ pub(super) fn settle(state: &mut State, ext: &Extensions, ctx: &ExtCtx<'_>) {
 }
 
 /// The room's messages from `messages` are applied to `state`, as the app does.
-fn apply(state: &mut State, messages: Vec<app::Message>) {
+fn apply(state: &mut State, messages: Vec<room::Message>) {
     for message in messages {
-        if let app::Message::Room(room) = message {
-            let _ = state.update(room);
-        }
+        let _ = state.update(message);
     }
 }
 
@@ -91,14 +89,14 @@ fn right_click_opens_menu_under(state: &mut State, on_pill: bool, popup: bool) -
         target.y + target.height / 2.0,
     );
     // The pointer comes onto the row first: the row's hover shows its bar.
-    let entered: Vec<app::Message> = {
+    let entered: Vec<room::Message> = {
         let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), popup, None));
         sim.point_at(at);
         let _ = sim.simulate(hover(at));
         sim.into_messages().collect()
     };
     apply(state, entered);
-    let messages: Vec<app::Message> = {
+    let messages: Vec<room::Message> = {
         let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), popup, None));
         // The simulator reads its cursor from `point_at`, not from the events (the drive's
         // emulator follows the events), so the pointer is put where the events move it.
@@ -106,12 +104,9 @@ fn right_click_opens_menu_under(state: &mut State, on_pill: bool, popup: bool) -
         let _ = sim.simulate(right_click(at));
         sim.into_messages().collect()
     };
-    messages.iter().any(|message| {
-        matches!(
-            message,
-            app::Message::Room(Message::Action(actions::Message::OpenMenu { .. }))
-        )
-    })
+    messages
+        .iter()
+        .any(|message| matches!(message, Message::Action(actions::Message::OpenMenu { .. })))
 }
 
 /// A composer popup (a mention or emoji list) over the timeline hides the hover bars, not the
@@ -202,24 +197,23 @@ fn image_message_right_click_menu_has_save_message() {
         bounds.x + bounds.width / 2.0,
         bounds.y + bounds.height / 2.0,
     );
-    let entered: Vec<app::Message> = {
+    let entered: Vec<room::Message> = {
         let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
         sim.point_at(at);
         let _ = sim.simulate(hover(at));
         sim.into_messages().collect()
     };
     apply(&mut state, entered);
-    let opened: Vec<app::Message> = {
+    let opened: Vec<room::Message> = {
         let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
         sim.point_at(at);
         let _ = sim.simulate(right_click(at));
         sim.into_messages().collect()
     };
     assert!(
-        opened.iter().any(|message| matches!(
-            message,
-            app::Message::Room(Message::Action(actions::Message::OpenMenu { .. }))
-        )),
+        opened
+            .iter()
+            .any(|message| matches!(message, Message::Action(actions::Message::OpenMenu { .. }))),
         "a right click on the image emits no OpenMenu"
     );
     apply(&mut state, opened);
@@ -313,25 +307,22 @@ fn right_click_near_opens_menu(
         let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
         point_of(sim.find(label).expect("the row's text is shown").bounds())
     };
-    let entered: Vec<app::Message> = {
+    let entered: Vec<room::Message> = {
         let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
         sim.point_at(at);
         let _ = sim.simulate(hover(at));
         sim.into_messages().collect()
     };
     apply(state, entered);
-    let messages: Vec<app::Message> = {
+    let messages: Vec<room::Message> = {
         let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
         sim.point_at(at);
         let _ = sim.simulate(right_click(at));
         sim.into_messages().collect()
     };
-    messages.iter().any(|message| {
-        matches!(
-            message,
-            app::Message::Room(Message::Action(actions::Message::OpenMenu { .. }))
-        )
-    })
+    messages
+        .iter()
+        .any(|message| matches!(message, Message::Action(actions::Message::OpenMenu { .. })))
 }
 
 /// The centre of `bounds`: the point a right click on the text itself lands on.
@@ -465,16 +456,15 @@ fn escape_closes_an_open_message_menu() {
     let ext = Extensions::default();
     let extras = extras::State::default();
     let ctx = ExtCtx::new(&extras);
-    let messages: Vec<app::Message> = {
+    let messages: Vec<room::Message> = {
         let mut sim = iced_test::simulator(state.view(&ext, &ctx, composer(), false, None));
         let _ = sim.tap_key(Named::Escape);
         sim.into_messages().collect()
     };
     assert!(
-        messages.iter().any(|message| matches!(
-            message,
-            app::Message::Room(Message::Action(actions::Message::CloseMenu))
-        )),
+        messages
+            .iter()
+            .any(|message| matches!(message, Message::Action(actions::Message::CloseMenu))),
         "Escape sends no CloseMenu while the message menu is open"
     );
 }
@@ -494,12 +484,11 @@ fn right_click_with_the_reaction_picker_open_emits_open_menu() {
     let at = centre(sim.find("Hello").expect("the row's text is shown").bounds());
     sim.point_at(at);
     let _ = sim.simulate(right_click(at));
-    let messages: Vec<app::Message> = sim.into_messages().collect();
+    let messages: Vec<room::Message> = sim.into_messages().collect();
     assert!(
-        messages.iter().any(|message| matches!(
-            message,
-            app::Message::Room(Message::Action(actions::Message::OpenMenu { .. }))
-        )),
+        messages
+            .iter()
+            .any(|message| matches!(message, Message::Action(actions::Message::OpenMenu { .. }))),
         "with the reaction picker open, a right click on the message emits no OpenMenu"
     );
 }

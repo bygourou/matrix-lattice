@@ -20,6 +20,8 @@ impl State {
             return Task::none();
         }
         let mut task = match message {
+            // The app takes these before the screen (see `app::lift`).
+            Message::Extras(_) | Message::Ext(_) => Task::none(),
             Message::Editor(message) => {
                 // A file added or removed changes the draft too: its save is scheduled as for a text
                 // change, so the stored draft never keeps a file the composer dropped.
