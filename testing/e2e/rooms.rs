@@ -88,6 +88,7 @@ async fn public_room_found_joined_and_dm_opened() {
             term: name.clone(),
             since: None,
             limit: 20,
+            room_type: None,
         }));
         let event = bob
             .wait("the directory page", |event| {

@@ -163,7 +163,7 @@ pub(super) fn to_app(menu: Menu<Message>) -> Vec<MenuItem> {
             } => Item::Action {
                 label,
                 icon,
-                on_select: on_select,
+                on_select,
                 destructive,
             },
             // The room list never builds account rows; if one arrives it keeps its shape and
@@ -185,7 +185,7 @@ pub(super) fn to_app(menu: Menu<Message>) -> Vec<MenuItem> {
                 checked,
                 enabled,
                 hint,
-                on_select: on_select,
+                on_select,
             },
             Item::Separator => Item::Separator,
             Item::Header(label) => Item::Header(label),

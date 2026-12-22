@@ -465,8 +465,7 @@ impl State {
                     container(editor::view(&self.editor, Arc::clone(&tokens)).map(Message::Editor))
                         .width(Length::Fill)
                         .into();
-                let input = self.external_popover(self.spelling_popover(input));
-                input
+                self.external_popover(self.spelling_popover(input))
             }
         };
         if recording.is_some() {
@@ -585,7 +584,7 @@ impl State {
             menu::Menu::new(self.more_items(ext, ctx, room)),
             self.more_open,
             enabled,
-            |open| Message::MoreMenu(open),
+            Message::MoreMenu,
         );
         tooltip::tooltip(accessible::labelled(menu, &label), &label, Position::Top)
     }

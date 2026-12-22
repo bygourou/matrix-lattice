@@ -33,8 +33,10 @@ fn shut_down(ctx: &CoreCtx) {
 
 /// The first session answer or error.
 async fn answer(rx: &mut broadcast::Receiver<Event>) -> Option<Event> {
+    // The capability probe announces itself in the background and may come first: skip it.
     await_event(rx, TIMEOUT, |evt| {
         matches!(evt, Event::Session(_) | Event::Error { .. })
+            && !matches!(evt, Event::Session(SessionEvt::Capabilities { .. }))
     })
     .await
 }

@@ -229,7 +229,7 @@ impl State {
                         .map(|(_, picker)| {
                             let images = |mxc: &str| picker_images.image(mxc);
                             emoji_picker::view(picker, &images)
-                                .map(|message| Message::ReactionPicker(message))
+                                .map(Message::ReactionPicker)
                         });
                     if bar_covered(popup_open, picker.is_some()) {
                         tile_actions.decorate_menu_only(&room.id, event, tile, ext, &ctx)
@@ -249,7 +249,7 @@ impl State {
             }
         };
         let list =
-            virtual_list::virtual_list(&self.list, row, |message| Message::Timeline(message));
+            virtual_list::virtual_list(&self.list, row, Message::Timeline);
         let mut layers: Vec<Element<'a, room::Message>> = vec![list];
         if let Some(trigger) = self.chat_effect {
             layers.push(effects::overlay(trigger));

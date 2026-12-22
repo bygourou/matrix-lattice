@@ -274,7 +274,7 @@ impl Default for State {
             offline: false,
             crypto: None,
             backup_upload: None,
-            toasts: Toasts::new(|id| Message::DismissToast(id)),
+            toasts: Toasts::new(Message::DismissToast),
             dismissed: Vec::new(),
             device: None,
             verify_snooze: VerifySnooze::default(),

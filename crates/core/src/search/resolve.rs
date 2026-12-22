@@ -31,6 +31,7 @@ pub(super) fn is_redacted(event: &Value) -> bool {
 }
 
 /// The original event an edit replaces, when `value` is a replacement event.
+#[cfg(feature = "search-index")]
 pub(super) fn original_of(value: &Value) -> Option<OwnedEventId> {
     let relates = value.get("content")?.get("m.relates_to")?;
     if relates.get("rel_type")?.as_str()? != "m.replace" {

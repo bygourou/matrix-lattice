@@ -81,9 +81,7 @@ impl Extension<SettingsTarget> for FeaturesTab {
         ctx: &ExtCtx<'a>,
         target: &SettingsTarget,
     ) -> Option<Element<'a, ExtMessage>> {
-        let Some(extras) = ctx.get::<extras::State>() else {
-            return None;
-        };
+        let extras = ctx.get::<extras::State>()?;
         match target.scope {
             SettingsScope::User => Some(settings::view(extras).map(ext)),
             SettingsScope::Room(_) => None,
@@ -235,9 +233,7 @@ impl Extension<SpaceBarTarget> for PinnedRoomsSlot {
         ctx: &ExtCtx<'a>,
         _target: &SpaceBarTarget,
     ) -> Option<Element<'a, ExtMessage>> {
-        let Some(extras) = ctx.get::<extras::State>() else {
-            return None;
-        };
+        let extras = ctx.get::<extras::State>()?;
         pinned_rooms::view(extras).map(|element| element.map(ext))
     }
 }
@@ -257,9 +253,7 @@ impl Extension<TileTarget> for DeletedOverlay {
         ctx: &ExtCtx<'a>,
         target: &TileTarget,
     ) -> Option<Element<'a, ExtMessage>> {
-        let Some(extras) = ctx.get::<extras::State>() else {
-            return None;
-        };
+        let extras = ctx.get::<extras::State>()?;
         if !target.redacted || !extras.is_enabled(FeatureId::MessageLogger) {
             return None;
         }
@@ -355,9 +349,7 @@ impl Extension<SpaceBarTarget> for SavedMessagesButton {
         ctx: &ExtCtx<'a>,
         _target: &SpaceBarTarget,
     ) -> Option<Element<'a, ExtMessage>> {
-        let Some(extras) = ctx.get::<extras::State>() else {
-            return None;
-        };
+        let extras = ctx.get::<extras::State>()?;
         if !extras.is_enabled(FeatureId::SaveMessage) {
             return None;
         }
@@ -390,9 +382,7 @@ impl Extension<SpaceBarTarget> for SubscriptionButtons {
         ctx: &ExtCtx<'a>,
         _target: &SpaceBarTarget,
     ) -> Option<Element<'a, ExtMessage>> {
-        let Some(extras) = ctx.get::<extras::State>() else {
-            return None;
-        };
+        let extras = ctx.get::<extras::State>()?;
         subscriptions::space_bar(extras).map(|element| element.map(ext))
     }
 }
@@ -412,9 +402,7 @@ impl Extension<ComposerTarget> for GifButton {
         ctx: &ExtCtx<'a>,
         target: &ComposerTarget,
     ) -> Option<Element<'a, ExtMessage>> {
-        let Some(extras) = ctx.get::<extras::State>() else {
-            return None;
-        };
+        let extras = ctx.get::<extras::State>()?;
         if !extras.is_enabled(FeatureId::GifPicker) {
             return None;
         }
@@ -488,9 +476,7 @@ impl Extension<RoomListTarget> for LatestChip {
         ctx: &ExtCtx<'a>,
         target: &RoomListTarget,
     ) -> Option<Element<'a, ExtMessage>> {
-        let Some(extras) = ctx.get::<extras::State>() else {
-            return None;
-        };
+        let extras = ctx.get::<extras::State>()?;
         if !extras.shows_latest_chip() {
             return None;
         }
@@ -625,9 +611,7 @@ impl Extension<UserMenuTarget> for StatusDot {
         ctx: &ExtCtx<'a>,
         _target: &UserMenuTarget,
     ) -> Option<Element<'a, ExtMessage>> {
-        let Some(extras) = ctx.get::<extras::State>() else {
-            return None;
-        };
+        let extras = ctx.get::<extras::State>()?;
         if !extras.is_enabled(FeatureId::StatusControl) {
             return None;
         }

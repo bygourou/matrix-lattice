@@ -758,7 +758,7 @@ impl State {
                 TimelineItemKind::Virtual(_) => tile.map(remap),
             }
         };
-        virtual_list::virtual_list(&self.list, row, |message| Message::Timeline(message))
+        virtual_list::virtual_list(&self.list, row, Message::Timeline)
     }
 }
 

@@ -854,7 +854,7 @@ impl State {
                     Message::CloseMenu,
                 )
             },
-            |message| Message::List(message),
+            Message::List,
         );
         let hidden = ctx
             .get::<extras::State>()
