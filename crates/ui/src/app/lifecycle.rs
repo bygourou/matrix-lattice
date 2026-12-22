@@ -77,6 +77,8 @@ impl App {
             pending_summary: None,
             switcher_room: None,
             recently_viewed: Vec::new(),
+            recently_viewed_ids: Vec::new(),
+            breadcrumbs_read: None,
             recent_searches: Vec::new(),
             recent_searches_read: None,
             recent_searches_loaded: false,

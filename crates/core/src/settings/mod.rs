@@ -1,6 +1,7 @@
 //! Settings area (W7). The handler only dispatches; features live in sibling files.
 
 mod account_sync;
+mod breadcrumbs;
 mod error;
 mod invite_rules;
 mod store;
@@ -15,6 +16,7 @@ use crate::api::{Area, Event, RequestId, SettingsCmd, SettingsEvt};
 use crate::ctx::{AreaHandler, CoreCtx};
 
 use account_sync::AccountSync;
+use breadcrumbs::Breadcrumbs;
 use invite_rules::InviteSync;
 
 /// Name of the device settings file, in the data directory.
@@ -28,6 +30,8 @@ pub struct SettingsHandler {
     account: Arc<AccountSync>,
     /// The invite rules sync ("who can invite me"), started with the handler.
     invites: Arc<InviteSync>,
+    /// The recently viewed rooms (Spotlight breadcrumbs), written after a debounce.
+    breadcrumbs: Arc<Breadcrumbs>,
 }
 
 impl SettingsHandler {
@@ -323,6 +327,15 @@ impl AreaHandler for SettingsHandler {
             SettingsCmd::SetInviteRulesBlockAll { request, block } => {
                 let result = self.invite_write(ctx, block).await;
                 answer_write(ctx, request, result);
+            }
+            SettingsCmd::GetBreadcrumbs { request } => {
+                let result = self.breadcrumbs.get(request, ctx).await;
+                answer(ctx, request, result);
+            }
+            SettingsCmd::RecordRecentlyViewed { room } => {
+                if let Err(err) = self.breadcrumbs.record(room, ctx).await {
+                    tracing::warn!(error = %err, "recording the viewed room failed");
+                }
             }
         }
     }

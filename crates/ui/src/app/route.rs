@@ -31,6 +31,7 @@ impl App {
                 self.upgrade_invites_answer(&event);
                 self.answer_room_summary(&event);
                 self.apply_recent_searches(&event);
+                self.apply_breadcrumbs(&event);
                 let alias = self.alias_answer(&event);
                 let link = self.link_answer(&event);
                 let lightbox = self.lightbox_answer(&event);
@@ -89,6 +90,7 @@ impl App {
                     }
                     self.read_indexing();
                     self.read_display_prefs();
+                    self.read_breadcrumbs();
                     self.read_own_profile();
                 }
                 if let Event::Session(SessionEvt::OwnProfile {
@@ -208,6 +210,7 @@ impl App {
                 }
                 let opening = self.open_pending();
                 self.refresh_open_room();
+                self.refresh_recently_viewed();
                 self.notify_unread();
                 Task::batch([task, opening])
             }

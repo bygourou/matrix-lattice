@@ -86,6 +86,10 @@ use crate::widgets::toast::{Kind, Toast};
 /// element-web's key; here the value is the array of room summaries as JSON.
 pub(super) const RECENT_SEARCHES_KEY: &str = "SpotlightSearch.recentSearches";
 
+/// Rooms kept in the recently viewed list (the breadcrumbs account data holds 20; the quick
+/// switcher shows at most 9).
+pub(super) const MAX_RECENTLY_VIEWED: usize = 20;
+
 pub mod accounts;
 mod calls;
 mod deep_link;
@@ -219,6 +223,10 @@ pub struct App {
     switcher_room: Option<RoomId>,
     /// The last rooms opened, newest first (the quick switcher's "Recently viewed" row).
     recently_viewed: Vec<RoomSummary>,
+    /// The recently viewed room IDs from the breadcrumbs account data, newest first.
+    recently_viewed_ids: Vec<RoomId>,
+    /// The read of the breadcrumbs account data, until answered.
+    breadcrumbs_read: Option<RequestId>,
     /// The rooms last opened from the quick switcher, newest first ("Recent searches").
     recent_searches: Vec<RoomSummary>,
     /// The read of the recent searches setting, until it is answered.

@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use crate::theme::fonts::text;
-use iced::alignment::Vertical;
+use iced::alignment::{Horizontal, Vertical};
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::button::{self, Status};
 use iced::widget::text::Wrapping;
@@ -29,6 +29,7 @@ use crate::widgets::avatar::{self, Avatar};
 use crate::widgets::button as kit;
 use crate::widgets::ellipsis::ellipsis;
 use crate::widgets::error_text::error_text;
+use crate::widgets::icon::{self, Icon};
 use crate::widgets::scroll;
 use crate::widgets::spinner;
 use crate::widgets::text_field::text_field;
@@ -60,6 +61,9 @@ const RECENT_ITEM_WIDTH: f32 = 76.0;
 
 /// Side of the spinner shown on the row being opened, in logical pixels.
 const SPINNER_SIZE: f32 = 16.0;
+
+/// Side of the icon that leads a "Search for" shortcut row, in logical pixels.
+const SEARCH_ICON_SIZE: f32 = 20.0;
 
 /// How long a result must stay highlighted before its room is preloaded (the
 /// PreloadOnHover mod, Balanced).
@@ -268,6 +272,8 @@ struct Row {
     avatar_id: String,
     /// The picture of the avatar, `None` when unset.
     avatar: Option<MxcUri>,
+    /// The icon shown instead of an avatar (the "Search for" shortcuts).
+    icon: Option<Icon>,
     /// The name shown first.
     name: String,
     /// The line shown under the name (may be empty).
@@ -925,22 +931,22 @@ impl State {
         let search_rows = vec![
             search_row(
                 Choice::SearchPublicSpaces,
-                "public-spaces",
+                Icon::Space,
                 t!("w6-quick-switcher-public-spaces"),
             ),
             search_row(
                 Choice::SearchPublicRooms,
-                "public-rooms",
+                Icon::Room,
                 t!("w6-quick-switcher-public"),
             ),
             search_row(
                 Choice::SearchPeople,
-                "search-people",
+                Icon::User,
                 t!("w6-quick-switcher-people"),
             ),
             search_row(
                 Choice::Messages,
-                "messages",
+                Icon::Chat,
                 t!("w6-quick-switcher-messages"),
             ),
         ];
@@ -978,17 +984,19 @@ fn recent_row(room: &RoomSummary, choice: Choice) -> Row {
         choice,
         avatar_id: room.id.as_str().to_owned(),
         avatar: room.avatar.clone(),
+        icon: None,
         name: room.name.clone(),
         detail: room.last_message.clone().unwrap_or_default(),
     }
 }
 
 /// A "Search for" shortcut row.
-fn search_row(choice: Choice, avatar_id: &str, name: String) -> Row {
+fn search_row(choice: Choice, icon: Icon, name: String) -> Row {
     Row {
         choice,
-        avatar_id: avatar_id.to_owned(),
+        avatar_id: String::new(),
         avatar: None,
+        icon: Some(icon),
         name,
         detail: String::new(),
     }
@@ -1005,6 +1013,7 @@ fn room_row(room: &RoomSummary) -> Row {
         choice: Choice::Room(room.id.clone()),
         avatar_id: room.id.as_str().to_owned(),
         avatar: room.avatar.clone(),
+        icon: None,
         name: room.name.clone(),
         detail,
     }
@@ -1020,6 +1029,7 @@ fn person_row(user: &UserHit) -> Row {
         choice: Choice::Person(user.id.clone()),
         avatar_id: user.id.as_str().to_owned(),
         avatar: user.avatar.clone(),
+        icon: None,
         name,
         detail,
     }
@@ -1045,6 +1055,7 @@ fn public_row(room: &DirectoryRoom) -> Row {
         choice: Choice::Public(room.room.clone()),
         avatar_id: room.room.as_str().to_owned(),
         avatar: room.avatar.clone(),
+        icon: None,
         name,
         detail,
     }
@@ -1135,7 +1146,17 @@ fn row_view<'a>(
     let tokens = theme::active();
     let colors = &tokens.colors;
 
-    let avatar = Avatar::new(&entry.avatar_id, Some(&entry.name)).mxc(entry.avatar.as_ref());
+    let leading: Element<'a, Message> = match entry.icon {
+        Some(icon) => container(icon::icon(icon, SEARCH_ICON_SIZE, colors.icon_secondary))
+            .width(Length::Fixed(avatar::MD))
+            .height(Length::Fixed(avatar::MD))
+            .align_x(Horizontal::Center)
+            .align_y(Vertical::Center)
+            .into(),
+        None => Avatar::new(&entry.avatar_id, Some(&entry.name))
+            .mxc(entry.avatar.as_ref())
+            .view(),
+    };
     let name = text(streamer::name(&entry.name).into_owned())
         .size(tokens.font.size_body_md)
         .color(colors.text_primary)
@@ -1161,7 +1182,7 @@ fn row_view<'a>(
         Some(phase) => spinner::spinner(SPINNER_SIZE, phase),
         None => Space::new().into(),
     };
-    let content = row![avatar.view(), body, trailing]
+    let content = row![leading, body, trailing]
         .spacing(tokens.space.x3)
         .align_y(Vertical::Center);
 

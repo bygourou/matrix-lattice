@@ -572,6 +572,8 @@ impl App {
         self.pending_summary = None;
         self.switcher_room = None;
         self.recently_viewed.clear();
+        self.recently_viewed_ids.clear();
+        self.breadcrumbs_read = None;
         self.recent_searches.clear();
         self.recent_searches_read = None;
         self.recent_searches_loaded = false;

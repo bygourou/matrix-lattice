@@ -260,6 +260,20 @@ pub enum SettingsCmd {
         /// Whether every invite is blocked.
         block: bool,
     },
+    /// Reads the recently viewed rooms (`im.vector.setting.breadcrumbs`, Element's Spotlight
+    /// breadcrumbs), newest first, at most 20. Answers [`SettingsEvt::Breadcrumbs`]; a failed
+    /// read answers `Event::Error`.
+    GetBreadcrumbs {
+        /// Echoed back in the answer.
+        request: RequestId,
+    },
+    /// Records a room as the most recently viewed. The core writes the account data
+    /// `im.vector.setting.breadcrumbs` after a debounce, at most once per interval, keeping the
+    /// 20 newest room IDs and skipping writes when the list does not change.
+    RecordRecentlyViewed {
+        /// The room the user opened.
+        room: RoomId,
+    },
 }
 
 /// Events from the settings area.
@@ -321,6 +335,13 @@ pub enum SettingsEvt {
     InviteRulesChanged {
         /// Whether every invite is blocked now.
         block_all: bool,
+    },
+    /// Answer to [`SettingsCmd::GetBreadcrumbs`].
+    Breadcrumbs {
+        /// The request being answered.
+        request: RequestId,
+        /// The recently viewed room IDs, newest first.
+        rooms: Vec<RoomId>,
     },
 }
 
