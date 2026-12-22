@@ -80,6 +80,7 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         "custom_emoji" => custom_emoji(),
         "blur_media" => blur_media(),
         "gif" | "gif_autoplay" => gif_image(),
+        "apng" | "apng_autoplay" => apng_image(),
         "poll_disclosed"
         | "poll_disclosed_voted"
         | "poll_undisclosed"
@@ -1111,6 +1112,35 @@ fn event(
             redaction: None,
         })),
     }
+}
+
+/// An APNG image message: the thumbnail is `mxc://example.org/apng-thumb`, the full file
+/// `mxc://example.org/apng`. The gallery page loads a still or an animated picture into it.
+fn apng_image() -> Vec<TimelineItem> {
+    vec![event(
+        "apng",
+        "@alice:example.org",
+        Some("Alice"),
+        TimelineContent::Message(MessageContent {
+            mentions_room: false,
+            body: "party.png".to_owned(),
+            formatted_html: None,
+            kind: MessageKind::Image(ImageInfo {
+                source: MediaRef {
+                    uri: MxcUri::from("mxc://example.org/apng"),
+                    source_json: "{}".to_owned(),
+                },
+                thumbnail: Some(MediaRef {
+                    uri: MxcUri::from("mxc://example.org/apng-thumb"),
+                    source_json: "{}".to_owned(),
+                }),
+                width: Some(160),
+                height: Some(120),
+                blurhash: Some(BLURHASH.to_owned()),
+                mimetype: Some("image/png".to_owned()),
+            }),
+        }),
+    )]
 }
 
 /// A GIF image message: the thumbnail is `mxc://example.org/gif-thumb`, the full file

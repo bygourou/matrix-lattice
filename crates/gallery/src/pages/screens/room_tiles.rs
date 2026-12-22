@@ -113,6 +113,8 @@ pub fn page() -> Page {
             "blur_media",
             "gif",
             "gif_autoplay",
+            "apng",
+            "apng_autoplay",
         ],
         build,
     }
@@ -149,7 +151,7 @@ fn prefs_of(fixture: &str) -> DisplayPrefs {
             always_show_timestamps: true,
             ..DisplayPrefs::default()
         },
-        "gif_autoplay" => DisplayPrefs {
+        "gif_autoplay" | "apng_autoplay" => DisplayPrefs {
             autoplay_gifs: true,
             ..DisplayPrefs::default()
         },
@@ -238,13 +240,13 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     if fixture == "day_menu_open" {
         let _ = state.update(tiles::Message::DayMenu(Some(fixtures::DAY_MS)));
     }
-    if (fixture == "gif" || fixture == "gif_autoplay")
+    if matches!(fixture, "gif" | "gif_autoplay" | "apng" | "apng_autoplay")
         && let Some(id) = items.first().map(|item| item.id.clone())
     {
-        let bytes = if fixture == "gif_autoplay" {
-            crate::fixtures::widgets::media::animated_gif()
-        } else {
-            crate::fixtures::widgets::media::still_png()
+        let bytes = match fixture {
+            "gif_autoplay" => crate::fixtures::widgets::media::animated_gif(),
+            "apng_autoplay" => crate::fixtures::widgets::media::animated_apng(),
+            _ => crate::fixtures::widgets::media::still_png(),
         };
         state.load_picture_now(&id, &bytes);
     }
@@ -834,6 +836,14 @@ mod tests {
         let still = dump("gif");
         assert!(still.contains("GIF"), "{still}");
         let autoplay = dump("gif_autoplay");
+        assert!(!autoplay.contains("GIF"), "{autoplay}");
+    }
+
+    #[test]
+    fn apng_uses_the_same_badge_and_autoplay_path_as_a_gif() {
+        let still = dump("apng");
+        assert!(still.contains("GIF"), "{still}");
+        let autoplay = dump("apng_autoplay");
         assert!(!autoplay.contains("GIF"), "{autoplay}");
     }
 

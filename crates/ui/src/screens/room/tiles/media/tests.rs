@@ -500,6 +500,105 @@ fn a_gif_asks_for_its_full_file_only_when_it_should_play() {
     assert_eq!(media.gif_requests.get(request), Some(&gif.id));
 }
 
+/// An image message `id` with `mime`, body `name` and the full file `mxc://h/loop`.
+fn image_item_of_mime(id: &str, name: &str, mime: Option<&str>) -> TimelineItem {
+    super::super::testing::item_with_id(
+        id,
+        "@alice:x",
+        Some("Alice"),
+        TimelineContent::Message(MessageContent {
+            mentions_room: false,
+            body: name.to_owned(),
+            formatted_html: None,
+            kind: MessageKind::Image(ImageInfo {
+                source: MediaRef {
+                    uri: MxcUri::from("mxc://h/loop"),
+                    source_json: "{}".to_owned(),
+                },
+                thumbnail: Some(MediaRef {
+                    uri: MxcUri::from("mxc://h/thumb"),
+                    source_json: "{}".to_owned(),
+                }),
+                width: Some(4),
+                height: Some(4),
+                blurhash: None,
+                mimetype: mime.map(str::to_owned),
+            }),
+        }),
+    )
+}
+
+#[test]
+fn animated_webp_and_apng_ask_for_their_full_file_like_a_gif() {
+    for (id, name, mime) in [
+        ("w", "loop.webp", Some("image/webp")),
+        ("a", "loop.apng", Some("image/apng")),
+        ("p", "loop.png", Some("image/png")),
+        ("n", "loop.webp", None),
+    ] {
+        let item = image_item_of_mime(id, name, mime);
+        let mut media = Media::default();
+        media.sync(std::slice::from_ref(&item));
+        assert!(
+            media.set_motion(None).is_empty(),
+            "{id}: not hovered, autoplay off"
+        );
+        let commands = media.set_motion(Some(&item.id));
+        let [
+            Command::Media(MediaCmd::Fetch {
+                source, thumbnail, ..
+            }),
+        ] = commands.as_slice()
+        else {
+            panic!("{id}: one full fetch expected, got {commands:?}");
+        };
+        assert_eq!(source.uri, MxcUri::from("mxc://h/loop"));
+        assert_eq!(*thumbnail, None, "{id}: the full file, not a thumbnail");
+    }
+}
+
+#[test]
+fn a_still_png_loses_the_badge_once_its_full_file_is_decoded() {
+    let item = image_item_of_mime("p", "still.png", Some("image/png"));
+    let mut media = Media::default();
+    media.sync(std::slice::from_ref(&item));
+    assert!(
+        media.shows_gif_badge(&item.id, None),
+        "like Element, a png may be animated before the check"
+    );
+    let full = match media.set_motion(Some(&item.id)).as_slice() {
+        [Command::Media(MediaCmd::Fetch { request, .. })] => *request,
+        other => panic!("one full fetch expected, got {other:?}"),
+    };
+    let still = {
+        let image = image::RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255]));
+        let mut out = Vec::new();
+        image
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .expect("a PNG of generated pixels");
+        out
+    };
+    let _ = media.on_evt(&MediaEvt::FetchedBytes {
+        request: full,
+        bytes: still.clone(),
+    });
+    assert!(media.gif_is_loaded(&item.id));
+    // The decode runs in the task the answer returned; decode it here to read its status.
+    media
+        .views
+        .get_mut(&item.id)
+        .expect("a view per picture")
+        .load(&still);
+    assert_eq!(
+        media.view(&item.id).map(|view| view.status()),
+        Some(ImageStatus::Still)
+    );
+    assert!(
+        !media.shows_gif_badge(&item.id, None),
+        "a still png has no badge"
+    );
+}
+
 #[test]
 fn a_gif_badge_shows_on_the_still_frame_and_hides_while_hovered() {
     let gif = gif_item("g");

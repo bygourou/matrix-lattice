@@ -7,8 +7,8 @@
 //!
 //! The decode runs on the blocking pool ([`ImageView::start`]). The answer carries a
 //! generation: an answer for an earlier request is dropped, so a picture that was replaced
-//! never flashes back. An animated GIF or WebP plays through [`ImageView::tick`], only while
-//! the frame is visible and motion is not reduced. The screen owns the subscription: it asks
+//! never flashes back. An animated GIF, WebP or APNG plays through [`ImageView::tick`], only
+//! while the frame is visible and motion is not reduced. The screen owns the subscription: it asks
 //! [`ImageView::wants_ticks`] whether it needs one.
 //!
 //! Accessibility gap (W5.13): the picture is a button when the screen gives it `on_press`, and
@@ -54,7 +54,7 @@ pub enum Status {
     Loading,
     /// A picture that does not move.
     Still,
-    /// An animated GIF or WebP.
+    /// An animated GIF, WebP or APNG.
     Animated,
     /// The picture does not decode, or is over the limits.
     Failed,
@@ -414,8 +414,10 @@ pub(super) fn decode_picture(bytes: &[u8]) -> Option<Player> {
     if !within_pixel_limit(width, height) {
         return None;
     }
-    if matches!(format, ImageFormat::Gif | ImageFormat::WebP)
-        && let Some(frames) = decode_animation(format, bytes)
+    if matches!(
+        format,
+        ImageFormat::Gif | ImageFormat::WebP | ImageFormat::Png
+    ) && let Some(frames) = decode_animation(format, bytes)
     {
         return Player::new(frames);
     }
@@ -441,8 +443,8 @@ pub fn decode_first_frame(bytes: &[u8]) -> Option<Handle> {
 }
 
 /// A reader of `bytes` with the format guessed from the content and the allocation capped at
-/// [`MAX_ALLOC`]. The GIF decoder of the animation path gets the same cap; the WebP decoder has
-/// no limits in image 0.25 (see `animation::decode_animation`).
+/// [`MAX_ALLOC`]. The GIF and APNG decoders of the animation path get the same cap; the WebP
+/// decoder has no limits in image 0.25 (see `animation::decode_animation`).
 fn reader(bytes: &[u8]) -> Option<ImageReader<Cursor<&[u8]>>> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -484,6 +486,51 @@ mod tests {
         GifEncoder::new(&mut out)
             .encode_frames(frames)
             .expect("a GIF of generated frames");
+        out
+    }
+
+    /// An APNG of two solid 2 x 2 frames of 100 ms each, made from a still PNG's chunks.
+    fn apng() -> Vec<u8> {
+        let still = png(2, 2);
+        let (mut ihdr, mut idat) = (Vec::new(), Vec::new());
+        let mut at = 8usize;
+        while at + 12 <= still.len() {
+            let len = u32::from_be_bytes(still[at..at + 4].try_into().expect("a length")) as usize;
+            let kind = &still[at + 4..at + 8];
+            let data = &still[at + 8..at + 8 + len];
+            match kind {
+                b"IHDR" => ihdr = data.to_vec(),
+                b"IDAT" => idat.extend_from_slice(data),
+                _ => {}
+            }
+            at += 12 + len;
+        }
+        let frame_control = |sequence: u32| {
+            let mut out = Vec::new();
+            out.extend(sequence.to_be_bytes());
+            out.extend(2u32.to_be_bytes());
+            out.extend(2u32.to_be_bytes());
+            out.extend(0u32.to_be_bytes());
+            out.extend(0u32.to_be_bytes());
+            out.extend(100u16.to_be_bytes());
+            out.extend(1_000u16.to_be_bytes());
+            out.extend([0, 0]);
+            out
+        };
+        let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        out.extend(chunk(b"IHDR", &ihdr));
+        let mut animation_control = Vec::new();
+        animation_control.extend(2u32.to_be_bytes());
+        animation_control.extend(0u32.to_be_bytes());
+        out.extend(chunk(b"acTL", &animation_control));
+        out.extend(chunk(b"fcTL", &frame_control(0)));
+        out.extend(chunk(b"IDAT", &idat));
+        out.extend(chunk(b"fcTL", &frame_control(1)));
+        let mut frame_data = Vec::new();
+        frame_data.extend(2u32.to_be_bytes());
+        frame_data.extend(&idat);
+        out.extend(chunk(b"fdAT", &frame_data));
+        out.extend(chunk(b"IEND", &[]));
         out
     }
 
@@ -569,6 +616,20 @@ mod tests {
     fn a_still_png_is_a_still() {
         let view = view_of(&png(4, 3));
         assert_eq!(view.status(), Status::Still);
+    }
+
+    #[test]
+    fn an_animated_png_plays_like_a_gif() {
+        let mut view = view_of(&apng());
+        assert_eq!(view.status(), Status::Animated);
+        assert!(!view.wants_ticks(), "hidden: no tick is wanted");
+        view.set_visible(true);
+        assert!(view.wants_ticks());
+        assert!(
+            !view.tick(ms(100)),
+            "the first tick after showing starts the clock"
+        );
+        assert!(view.tick(ms(100)));
     }
 
     #[test]
