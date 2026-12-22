@@ -11,9 +11,12 @@ You get one brief. It is the whole task: do it, nothing else.
    `tools/ui-dump` is the text view.
 2. Write the code and the tests the brief asks for, in the files it lists. Copy the
    patterns of the reference slice (see `docs/rules/core.md`) and the neighbouring code.
-3. Run `tools/check -p <crate> <filter>` until it prints `OK` (build slots: `docs/testing.md`;
-   write all the code and tests first, then check; fix every reported error before checking again). For UI, also
-   `tools/ui-dump <page>` and compare with the brief.
+3. Inner loop: write all the code and tests first, then run plain `tools/check -p <crate> <filter>`
+   (fmt + unit tests only; `--types` for `cargo check --tests` only) until it prints `OK`, batching
+   edits between checks (build slots: `docs/testing.md`); fix every reported error before checking
+   again. Before reporting, run `tools/check -p <crate> --full` once on each touched crate (or
+   `--ship` when the change can affect shipped features). For UI, also `tools/ui-dump <page>` and
+   compare with the brief.
 4. Commit on your own `ws/<lane>-…` branch: small commits, clear messages, no AI attribution.
    Never merge into `main`, never push.
 5. Report in the line count the brief gives (default ≤ 15 lines): files changed, what each change does, check result, anything

@@ -128,3 +128,14 @@ decision to W9 (or ask Em).
   CoreLocation); macOS gets a menu-bar icon and keeps running when the window closes, like Linux/Windows; spell check
   uses the OS spell checker (ISpellChecker, NSSpellChecker) and follows the system languages. Verified by compiling
   for those targets only (no hardware); the release workflow builds Windows/macOS only on the `all_platforms` input.
+- **D40** Build loop (Em, 2026-12-22): `tools/check -p <crate> [filter]` is the inner loop: fmt plus
+  ONE compile+run of the crate's unit tests (`--lib`; `--bins` for bin-only crates app and gallery),
+  no clippy, no doctests, no integration tests/examples. `tools/check --types` = `cargo check --tests`
+  only (fastest). `--full` is the hand-off (fmt, clippy `--all-targets -D warnings`, full `cargo test`
+  incl. doctests); `--ship` unchanged (shipping features, clippy + all tests). `[profile.test]
+  debug = 0` (no line tables in test binaries, faster link), `[profile.dev]` unchanged. Slots stay 2
+  with the same caps; heavy commands (`--release`, `tools/check --ship`/`--full`, `tools/drive build`,
+  `LATTICE_HEAVY=1`) also hold `$lockdir/heavy.lock`, so at most one heavy build runs at a time and
+  a light check finds a slot after at most one light job (a heavy waiter releases `queue.lock` while
+  waiting for `heavy.lock`). Leads take warm worktrees from the pool (`tools/pool take/release/list/adopt`,
+  `../lattice-pool-1..N`) instead of `git worktree add`.
