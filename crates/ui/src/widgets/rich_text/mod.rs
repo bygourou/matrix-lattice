@@ -9,7 +9,7 @@
 //! `emoji`.
 
 mod doc_widget;
-pub(crate) mod emoji;
+pub mod emoji;
 mod flow;
 mod highlight;
 mod model;
@@ -20,6 +20,6 @@ mod view;
 pub use flow::Look;
 pub use highlight::prewarm;
 pub use model::{Block, Doc, Inline, PillKind, Segment, Style, Token};
-pub(crate) use parse::{find_urls, has_room_mention, may_hold_url};
+pub use parse::{find_urls, has_room_mention, may_hold_url};
 pub use parse::{parse, parse_mentions};
 pub use view::{Target, plain_selectable, rich_text, rich_text_with_emoji, rich_text_with_look};

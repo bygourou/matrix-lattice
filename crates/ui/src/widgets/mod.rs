@@ -28,6 +28,7 @@ pub mod scroll;
 pub mod separator;
 pub mod shadow;
 pub mod spinner;
+pub mod streamer;
 pub mod tabs;
 pub mod text_field;
 pub mod time;

@@ -14,7 +14,7 @@ use iced::widget::{Column, Row, button, container, mouse_area};
 use iced::{Alignment, Border, Element, Length, Padding};
 
 use super::{Item, Kind, Leading, Message, State};
-use crate::screens::extras::streamer;
+use crate::widgets::streamer;
 use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::avatar::Avatar;
