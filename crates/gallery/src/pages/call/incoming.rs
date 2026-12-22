@@ -74,7 +74,7 @@ impl PageView for IncomingPage {
     fn view(&self) -> Element<'_, PageMsg> {
         let panes = Panes {
             space_bar_slots: Vec::new(),
-            user_menu: self.state.user_menu(
+            user_menu: self.state.user_menu::<app::Message>(
                 OWN_USER,
                 Some(OWN_NAME),
                 None,

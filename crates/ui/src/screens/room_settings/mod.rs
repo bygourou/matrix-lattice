@@ -21,8 +21,8 @@ use iced::alignment::Vertical;
 use iced::widget::{column, container, row};
 use iced::{Color, Element, Length, Padding, Task};
 
-use crate::app;
-use crate::model::extensions::{ExtCtx, Extensions, SettingsScope, SettingsTarget};
+use crate::model::extensions::{ExtCtx, ExtMessage, Extensions, SettingsScope, SettingsTarget};
+use crate::screens::room_settings;
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
 use crate::widgets::icon::Icon;
@@ -120,6 +120,8 @@ impl Section {
 /// Screen messages.
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// A message of an extension's settings view, for the app.
+    Ext(ExtMessage),
     /// Shows another tab.
     Select(Section),
     /// A message of the General tab.
@@ -267,6 +269,10 @@ impl State {
 
     /// Handles a message. Changes the own user may not make are dropped here.
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // The app takes these before the screen (see `app::lift`).
+        if let Message::Ext(_) = message {
+            return Task::none();
+        }
         if !self.allowed(&message) {
             return Task::none();
         }
@@ -274,6 +280,7 @@ impl State {
             return Task::none();
         };
         match message {
+            Message::Ext(_) => {}
             Message::Select(section) => session.section = section,
             Message::General(general::Message::PickAvatar) => {
                 self.intents.push(Intent::PickAvatar(session.room.clone()));
@@ -309,12 +316,12 @@ impl State {
         &'a self,
         extensions: &'a Extensions,
         ctx: &ExtCtx<'a>,
-    ) -> Element<'a, app::Message> {
+    ) -> Element<'a, room_settings::Message> {
         let Some(session) = self.session.as_ref() else {
-            return column(Vec::<Element<'a, app::Message>>::new()).into();
+            return column(Vec::<Element<'a, room_settings::Message>>::new()).into();
         };
         let tokens = theme::active();
-        let extension_views: Vec<Element<'a, app::Message>> = extensions
+        let extension_views: Vec<Element<'a, room_settings::Message>> = extensions
             .settings_tabs
             .views(
                 ctx,
@@ -323,7 +330,7 @@ impl State {
                 },
             )
             .into_iter()
-            .map(|view| view.map(app::Message::from))
+            .map(|view| view.map(room_settings::Message::Ext))
             .collect();
         let sections = sections(session.is_space, !extension_views.is_empty());
         let labels: Vec<(Section, String)> = sections
@@ -334,46 +341,23 @@ impl State {
             .iter()
             .map(|(section, label)| Tab::new(*section, label.as_str(), section.icon()))
             .collect();
-        let sidebar: Element<'a, app::Message> = scroll::vertical(
-            tabs::vertical(&items, &session.section, Message::Select)
-                .map(app::Message::RoomSettings),
-        )
-        .height(Length::Fill)
-        .into();
+        let sidebar: Element<'a, room_settings::Message> =
+            scroll::vertical(tabs::vertical(&items, &session.section, Message::Select))
+                .height(Length::Fill)
+                .into();
 
         let can = |event: &str| self.may(event);
-        let body: Element<'a, app::Message> = match session.section {
-            Section::General => session
-                .general
-                .view(can)
-                .map(Message::General)
-                .map(app::Message::RoomSettings),
-            Section::Security => session
-                .security
-                .view(can)
-                .map(Message::Security)
-                .map(app::Message::RoomSettings),
-            Section::Visibility => session
-                .security
-                .view_visibility(can)
-                .map(Message::Security)
-                .map(app::Message::RoomSettings),
-            Section::Roles => session
-                .roles
-                .view(session.is_space)
-                .map(Message::Roles)
-                .map(app::Message::RoomSettings),
-            Section::Notifications => session
-                .notifications
-                .view()
-                .map(Message::Notifications)
-                .map(app::Message::RoomSettings),
+        let body: Element<'a, room_settings::Message> = match session.section {
+            Section::General => session.general.view(can).map(Message::General),
+            Section::Security => session.security.view(can).map(Message::Security),
+            Section::Visibility => session.security.view_visibility(can).map(Message::Security),
+            Section::Roles => session.roles.view(session.is_space).map(Message::Roles),
+            Section::Notifications => session.notifications.view().map(Message::Notifications),
             Section::Bridges => session.bridges.view(),
             Section::Advanced => session
                 .advanced
                 .view(session.bridges.server_acl())
-                .map(Message::Advanced)
-                .map(app::Message::RoomSettings),
+                .map(Message::Advanced),
             Section::Extensions => column(extension_views)
                 .spacing(tokens.space.x4)
                 .width(Length::Fill)

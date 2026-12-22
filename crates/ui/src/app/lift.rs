@@ -5,6 +5,7 @@
 //! app messages themselves.
 
 use super::*;
+use crate::model::AppRequest;
 
 impl From<screens::room::Message> for Message {
     fn from(message: screens::room::Message) -> Self {
@@ -30,6 +31,54 @@ impl From<screens::composer::Message> for Message {
             screens::composer::Message::Extras(message) => Message::Extras(message),
             screens::composer::Message::Ext(message) => Message::from(message),
             message => Message::Composer(message),
+        }
+    }
+}
+
+impl From<AppRequest> for Message {
+    fn from(request: AppRequest) -> Self {
+        match request {
+            AppRequest::SwitchAccount(key) => Message::SwitchAccount(key),
+            AppRequest::AddAccount => Message::AddAccount,
+            AppRequest::OpenQuickSwitcher => Message::OpenQuickSwitcher,
+        }
+    }
+}
+
+impl From<screens::shell::Message> for Message {
+    fn from(message: screens::shell::Message) -> Self {
+        match message {
+            screens::shell::Message::App(request) => Message::from(request),
+            screens::shell::Message::Host(message) => Message::from(message),
+            message => Message::Shell(message),
+        }
+    }
+}
+
+impl From<screens::room_list::Message> for Message {
+    fn from(message: screens::room_list::Message) -> Self {
+        match message {
+            screens::room_list::Message::App(request) => Message::from(request),
+            screens::room_list::Message::Ext(message) => Message::from(message),
+            message => Message::RoomList(message),
+        }
+    }
+}
+
+impl From<screens::user_settings::Message> for Message {
+    fn from(message: screens::user_settings::Message) -> Self {
+        match message {
+            screens::user_settings::Message::Ext(message) => Message::from(message),
+            message => Message::UserSettings(message),
+        }
+    }
+}
+
+impl From<screens::room_settings::Message> for Message {
+    fn from(message: screens::room_settings::Message) -> Self {
+        match message {
+            screens::room_settings::Message::Ext(message) => Message::from(message),
+            message => Message::RoomSettings(message),
         }
     }
 }

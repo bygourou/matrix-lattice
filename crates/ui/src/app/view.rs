@@ -51,7 +51,7 @@ impl App {
                         .user_menu
                         .menu_items(&ctx, &target)
                         .into_iter()
-                        .map(|item| item.map(Message::from))
+                        .map(|item| item.map(screens::shell::Message::Host))
                         .collect(),
                     self.extensions
                         .user_avatar
@@ -77,7 +77,8 @@ impl App {
             user_menu,
             room_list: self
                 .room_list
-                .view(&self.extensions, &ctx, self.room_list_title()),
+                .view(&self.extensions, &ctx, self.room_list_title())
+                .map(Message::from),
             room,
             right_panel: self.shell.right_panel_shown().then(|| self.right_side()),
         };
@@ -110,10 +111,8 @@ impl App {
         };
         // The space's leave confirmation: over the whole window, not in the 68 px rail.
         let leave: Element<'_, Message> = match self.spaces.leave_dialog() {
-            Some(dialog) => modal::layer(
-                dialog,
-                Some(Message::Spaces(screens::spaces::Message::CancelLeave)),
-            ),
+            Some(dialog) => modal::layer(dialog, Some(screens::spaces::Message::CancelLeave))
+                .map(Message::Spaces),
             None => unfilled(),
         };
         let overlay: Element<'_, Message> = match self.overlay {
@@ -235,7 +234,9 @@ impl App {
                 let (title, body): (String, Element<'_, Message>) = match overlay {
                     Overlay::UserSettings => (
                         t!("shell-settings"),
-                        self.user_settings.view(&self.extensions, &ctx),
+                        self.user_settings
+                            .view(&self.extensions, &ctx)
+                            .map(Message::from),
                     ),
                     Overlay::Verification => {
                         let title = self.verification.title();
@@ -287,7 +288,12 @@ impl App {
                                 screens::room_settings::title(&name, is_space && known)
                             })
                             .unwrap_or_default();
-                        (title, self.room_settings.view(&self.extensions, &ctx))
+                        (
+                            title,
+                            self.room_settings
+                                .view(&self.extensions, &ctx)
+                                .map(Message::from),
+                        )
                     }
                 };
                 let mut dialog = Dialog::new(title, body).close_button(true);
@@ -342,11 +348,14 @@ impl App {
             Screen::ServerInfo => self.server_info.view().map(Message::ServerInfo),
             Screen::Auth => self.auth.view().map(Message::Auth),
             Screen::Shell => self.shell_view(),
-            Screen::RoomList => self.room_list.view(
-                &self.extensions,
-                &ExtCtx::new(&self.extras),
-                self.room_list_title(),
-            ),
+            Screen::RoomList => self
+                .room_list
+                .view(
+                    &self.extensions,
+                    &ExtCtx::new(&self.extras),
+                    self.room_list_title(),
+                )
+                .map(Message::from),
             Screen::Room => {
                 let ctx = ExtCtx::new(&self.extras);
                 self.room.view(
@@ -373,11 +382,15 @@ impl App {
             Screen::Dialogs => self.dialogs.view().map(Message::Dialogs),
             Screen::RoomSettings => {
                 let ctx = ExtCtx::new(&self.extras);
-                self.room_settings.view(&self.extensions, &ctx)
+                self.room_settings
+                    .view(&self.extensions, &ctx)
+                    .map(Message::from)
             }
             Screen::UserSettings => {
                 let ctx = ExtCtx::new(&self.extras);
-                self.user_settings.view(&self.extensions, &ctx)
+                self.user_settings
+                    .view(&self.extensions, &ctx)
+                    .map(Message::from)
             }
             Screen::Search => self.search.view().map(Message::Search),
             Screen::Misc => self.misc.view().map(Message::Misc),
@@ -431,8 +444,8 @@ impl App {
             return Subscription::batch(subs);
         };
         if self.screen == Screen::Shell {
-            subs.push(self.shell.subscription().map(Message::Shell));
-            subs.push(self.room_list.subscription().map(Message::RoomList));
+            subs.push(self.shell.subscription().map(Message::from));
+            subs.push(self.room_list.subscription().map(Message::from));
             subs.push(self.room.subscription().map(Message::Room));
             subs.push(self.thread.subscription().map(Message::Thread));
             subs.push(self.composer.subscription().map(Message::Composer));

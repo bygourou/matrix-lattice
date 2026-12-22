@@ -549,7 +549,7 @@ fn reset_session_clears_session_state_and_keeps_widths() {
         DeviceVerification::Unverified,
         RecoveryStatus::Disabled,
     )));
-    state.push_toast(Toast::new(9, toast::Kind::Info, "hello"));
+    state.push_toast(Toast::<Message>::new(9, toast::Kind::Info, "hello"));
     let _ = state.update(Message::OpenSettings);
 
     state.reset_session();
@@ -582,7 +582,7 @@ fn banner_buttons_ask_for_their_dialog() {
 #[test]
 fn dismiss_removes_the_toast() {
     let mut state = State::default();
-    state.push_toast(Toast::new(7, toast::Kind::Info, "hello"));
+    state.push_toast(Toast::<Message>::new(7, toast::Kind::Info, "hello"));
     assert_eq!(state.toasts.len(), 1);
     let _ = state.update(Message::DismissToast(7));
     assert!(state.toasts.is_empty());
@@ -594,7 +594,7 @@ fn chosen(items: &[MenuItem]) -> Vec<Message> {
         .iter()
         .filter_map(|item| match item {
             Item::Action {
-                on_select: Some(app::Message::Shell(message)),
+                on_select: Some(message),
                 ..
             } => Some(message.clone()),
             _ => None,

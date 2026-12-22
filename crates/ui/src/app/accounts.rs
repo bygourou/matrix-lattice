@@ -506,7 +506,7 @@ impl App {
             .unwrap_or_default();
         self.room_list
             .on_diff(ListDiff::Reset(rooms))
-            .map(Message::RoomList)
+            .map(Message::from)
     }
 
     /// Keeps the rooms of a background account up to date for its unread count.

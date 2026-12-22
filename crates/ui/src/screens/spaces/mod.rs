@@ -32,8 +32,8 @@ use iced::{Element, Point, Task};
 use dialogs::{AddExisting, Candidate, CreateSpace, Step};
 use drag::Drag;
 
-use crate::app;
 use crate::screens::extras::streamer;
+use crate::screens::spaces;
 use crate::t;
 use crate::widgets::modal;
 use crate::widgets::virtual_list::{self, State as ListState};

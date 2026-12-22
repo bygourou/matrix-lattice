@@ -239,7 +239,7 @@ impl App {
         self.pending_summary = None;
         self.room_list
             .update(screens::room_list::Message::Open(room.clone()))
-            .map(Message::RoomList)
+            .map(Message::from)
     }
 
     /// Opens the room remembered by [`Self::open_room`] once the room list has it. Nothing when
@@ -601,21 +601,24 @@ impl App {
     pub(super) fn error_toast(&mut self, text: String) {
         let id = self.next_toast_id;
         self.next_toast_id = self.next_toast_id.wrapping_add(1);
-        self.shell.push_toast(Toast::new(id, Kind::Error, text));
+        self.shell
+            .push_toast(Toast::<Message>::new(id, Kind::Error, text));
     }
 
     /// Shows a success toast.
     pub(super) fn success_toast(&mut self, text: String) {
         let id = self.next_toast_id;
         self.next_toast_id = self.next_toast_id.wrapping_add(1);
-        self.shell.push_toast(Toast::new(id, Kind::Success, text));
+        self.shell
+            .push_toast(Toast::<Message>::new(id, Kind::Success, text));
     }
 
     /// Shows an info toast.
     pub(super) fn info_toast(&mut self, text: String) {
         let id = self.next_toast_id;
         self.next_toast_id = self.next_toast_id.wrapping_add(1);
-        self.shell.push_toast(Toast::new(id, Kind::Info, text));
+        self.shell
+            .push_toast(Toast::<Message>::new(id, Kind::Info, text));
     }
 
     /// Opens what the shell asked for: the user settings, or a verification flow.

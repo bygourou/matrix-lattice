@@ -125,7 +125,7 @@ impl AddExisting {
 impl State {
     /// The leave confirmation of the space whose leave waits, as a dialog for the app to lay
     /// over the window: the rail is too narrow to hold it. `None` when no leave waits.
-    pub fn leave_dialog(&self) -> Option<modal::Dialog<'_, app::Message>> {
+    pub fn leave_dialog(&self) -> Option<modal::Dialog<'_, spaces::Message>> {
         let space = self.confirm_leave.as_ref()?;
         let name = self
             .index
@@ -144,14 +144,8 @@ impl State {
         .spacing(crate::theme::active().space.x2);
         Some(
             modal::Dialog::new(t!("w6-spaces-leave"), question)
-                .secondary(
-                    t!("w6-spaces-cancel"),
-                    Some(app::Message::Spaces(Message::CancelLeave)),
-                )
-                .primary(
-                    t!("w6-spaces-leave-action"),
-                    Some(app::Message::Spaces(Message::ConfirmLeave)),
-                )
+                .secondary(t!("w6-spaces-cancel"), Some(Message::CancelLeave))
+                .primary(t!("w6-spaces-leave-action"), Some(Message::ConfirmLeave))
                 .destructive_primary(true),
         )
     }

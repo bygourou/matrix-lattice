@@ -29,7 +29,7 @@ impl App {
         } else {
             self.shell
                 .update(screens::shell::Message::ToggleRightPanel)
-                .map(Message::Shell)
+                .map(Message::from)
         }
     }
 
@@ -44,7 +44,7 @@ impl App {
             return self
                 .shell
                 .update(screens::shell::Message::ToggleRightPanel)
-                .map(Message::Shell);
+                .map(Message::from);
         }
         self.thread.close();
         self.open_right_panel_page(screens::right_panel::Message::OpenNotifications)
@@ -77,7 +77,7 @@ impl App {
             let show = self
                 .shell
                 .update(screens::shell::Message::ToggleRightPanel)
-                .map(Message::Shell);
+                .map(Message::from);
             Task::batch([page, show])
         }
     }
@@ -751,7 +751,7 @@ impl App {
                 if self.shell.right_panel_open() {
                     self.shell
                         .update(screens::shell::Message::ToggleRightPanel)
-                        .map(Message::Shell)
+                        .map(Message::from)
                 } else {
                     Task::none()
                 }

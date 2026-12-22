@@ -110,6 +110,21 @@ impl<M> Toast<M> {
         self.duration = duration;
         self
     }
+
+    /// The same toast with each action's message turned by `f`.
+    pub fn map<N>(self, f: impl Fn(M) -> N) -> Toast<N> {
+        Toast {
+            id: self.id,
+            kind: self.kind,
+            text: self.text,
+            actions: self
+                .actions
+                .into_iter()
+                .map(|(label, message)| (label, f(message)))
+                .collect(),
+            duration: self.duration,
+        }
+    }
 }
 
 /// A toast in the queue, and when it was first seen on screen.
@@ -225,11 +240,16 @@ impl<M: Clone> Toasts<M> {
 ///
 /// The root is a stack whether or not there are toasts, so the base keeps its state (scroll
 /// offsets, lists) when the first toast appears or the last one leaves.
-pub fn overlay<'a, M: Clone + 'a>(base: Element<'a, M>, toasts: &Toasts<M>) -> Element<'a, M> {
-    let layer: Element<'a, M> = if toasts.is_empty() {
+/// The base may be in a wider message type `B` than the toasts' (a host's): the toasts' messages
+/// are turned with `B::from`.
+pub fn overlay<'a, M: Clone + 'a, B: From<M> + 'a>(
+    base: Element<'a, B>,
+    toasts: &Toasts<M>,
+) -> Element<'a, B> {
+    let layer: Element<'a, B> = if toasts.is_empty() {
         Space::new().width(Length::Fill).height(Length::Fill).into()
     } else {
-        container(toasts.view())
+        container(toasts.view().map(B::from))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Right)

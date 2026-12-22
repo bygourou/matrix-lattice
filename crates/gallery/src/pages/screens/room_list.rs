@@ -6,7 +6,6 @@
 use core_api::rooms::{RoomListFilter, RoomsCmd, SyncStatus};
 use core_api::{Area, Command, ErrorKind, Event, ListDiff, RoomId, RoomsEvt};
 use iced::{Element, Point};
-use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::extras;
 use ui::screens::room_list::{Message, RoomAction, State};
@@ -185,10 +184,11 @@ impl PageView for RoomListPage {
 
 /// Wraps an app message the screen emits: the room list's own messages keep their type, the
 /// others (none is drawn by this page) become [`Other`].
-fn map_message(message: app::Message) -> PageMsg {
+fn map_message(message: ui::screens::room_list::Message) -> PageMsg {
+    use ui::screens::room_list::Message;
     match message {
-        app::Message::RoomList(message) => PageMsg::new(message),
-        _ => PageMsg::new(Other),
+        Message::App(_) | Message::Ext(_) => PageMsg::new(Other),
+        message => PageMsg::new(message),
     }
 }
 

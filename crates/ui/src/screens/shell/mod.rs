@@ -8,6 +8,7 @@
 
 mod view;
 
+use std::any::Any;
 use std::fmt;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -17,14 +18,13 @@ use core_api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use core_api::{Area, Command, CryptoCmd, CryptoEvt, Event, MxcUri, RequestId, SessionEvt};
 use iced::{Element, Subscription, Task, mouse};
 
-use crate::app;
-use crate::app::accounts::AccountSummary;
+use crate::model::{AccountSummary, AppRequest, ExtMessage};
 use crate::screens::user_settings::Section as SettingsSection;
 use crate::screens::user_settings::encryption::upload_of;
 use crate::widgets::toast::{self, Toast, Toasts};
 
 /// An item of a menu of this screen.
-pub(crate) type MenuItem = crate::widgets::menu::Item<app::Message>;
+pub(crate) type MenuItem = crate::widgets::menu::Item<Message>;
 
 /// Settings key of the room list width (this device).
 const ROOM_LIST_KEY: &str = "shell.room_list_width";
@@ -108,7 +108,7 @@ pub struct State {
     crypto: Option<CryptoStatus>,
     /// The room keys being uploaded to the key backup as `(uploaded, total)`, while an upload runs.
     backup_upload: Option<(u64, u64)>,
-    toasts: Toasts<app::Message>,
+    toasts: Toasts<Message>,
     /// The crypto banners dismissed with "Later", for the rest of this run. "Verify this device"
     /// is not here: its "Later" is saved per device in `verify_snooze`.
     dismissed: Vec<Banner>,
@@ -199,18 +199,19 @@ pub enum Intent {
     OpenSignOut,
 }
 
-/// The panes the app fills in for the shell. Each pane is a screen rendered by the app.
-pub struct Panes<'a> {
+/// The panes the app fills in for the shell, in the app's message type `M`. Each pane is a
+/// screen rendered by the app.
+pub struct Panes<'a, M> {
     /// The user menu (see [`State::user_menu`]), first in the space bar.
-    pub user_menu: Element<'a, app::Message>,
+    pub user_menu: Element<'a, M>,
     /// Slots of the space bar, from the extension registry, above the settings button.
-    pub space_bar_slots: Vec<Element<'a, app::Message>>,
+    pub space_bar_slots: Vec<Element<'a, M>>,
     /// The room list.
-    pub room_list: Element<'a, app::Message>,
+    pub room_list: Element<'a, M>,
     /// The room timeline.
-    pub room: Element<'a, app::Message>,
+    pub room: Element<'a, M>,
     /// The right panel, `None` while it is closed (the app does not build it then).
-    pub right_panel: Option<Element<'a, app::Message>>,
+    pub right_panel: Option<Element<'a, M>>,
 }
 
 /// The accounts of the user menu, as the app gives them. The default has none.
@@ -227,6 +228,11 @@ pub struct AccountsMenu<'a> {
 /// Screen messages.
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// A request of the account switcher to the app (switch or add an account).
+    App(AppRequest),
+    /// A message of the host carried by an entry it put in the shell (a toast action, an extra
+    /// item of the user menu): opaque to the shell, read back by the app.
+    Host(ExtMessage),
     /// The user pressed a splitter.
     DragStart(Splitter),
     /// The cursor moved to this x, while a drag is running.
@@ -268,7 +274,7 @@ impl Default for State {
             offline: false,
             crypto: None,
             backup_upload: None,
-            toasts: Toasts::new(|id| app::Message::Shell(Message::DismissToast(id))),
+            toasts: Toasts::new(|id| Message::DismissToast(id)),
             dismissed: Vec::new(),
             device: None,
             verify_snooze: VerifySnooze::default(),
@@ -309,6 +315,8 @@ impl State {
     /// Handles a message.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            // The app takes these before the screen (see `app::lift`).
+            Message::App(_) | Message::Host(_) => {}
             Message::DragStart(splitter) => {
                 self.drag = Some(Drag {
                     splitter,
@@ -591,9 +599,11 @@ impl State {
         banners
     }
 
-    /// Adds a toast at the end of the queue. The screen that raises it chooses its id.
-    pub fn push_toast(&mut self, toast: Toast<app::Message>) {
-        self.toasts.push(toast);
+    /// Adds a toast at the end of the queue. The screen that raises it chooses its id. Its
+    /// actions are messages of the host: the shell hands them back as [`Message::Host`].
+    pub fn push_toast<T: Any + fmt::Debug + Clone + Send + Sync>(&mut self, toast: Toast<T>) {
+        self.toasts
+            .push(toast.map(|message| Message::Host(ExtMessage::new(message))));
     }
 
     /// Removes the toast with `id`, shown or queued.
@@ -619,22 +629,24 @@ impl State {
     }
 
     /// Renders the shell: the banners, the panes and the toasts over them.
-    pub fn view<'a>(&'a self, panes: Panes<'a>) -> Element<'a, app::Message> {
+    /// Drawn in the host's message type `M`, as its panes are.
+    pub fn view<'a, M: From<Message> + 'a>(&'a self, panes: Panes<'a, M>) -> Element<'a, M> {
         toast::overlay(view::layout(self, panes), &self.toasts)
     }
 
     /// The user menu, for [`Panes::user_menu`]: the own avatar (`avatar` picture, else `name` or
     /// user ID) as its trigger, `badges` drawn over it at the bottom right, and the account's
     /// entries, then `extra_items` after a separator. Its open state is this screen's.
-    pub fn user_menu<'a>(
+    /// Drawn in the host's message type `M`, as `badges` are.
+    pub fn user_menu<'a, M: From<Message> + Clone + 'a>(
         &self,
         user_id: &str,
         name: Option<&str>,
         avatar: Option<&MxcUri>,
         accounts: AccountsMenu<'_>,
         extra_items: Vec<MenuItem>,
-        badges: Vec<Element<'a, app::Message>>,
-    ) -> Element<'a, app::Message> {
+        badges: Vec<Element<'a, M>>,
+    ) -> Element<'a, M> {
         view::user_menu(
             self.user_menu_open,
             user_id,

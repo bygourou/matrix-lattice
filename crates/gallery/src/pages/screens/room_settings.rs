@@ -306,7 +306,8 @@ impl SettingsPage {
 impl PageView for SettingsPage {
     fn view(&self) -> Element<'_, PageMsg> {
         let ctx = ExtCtx::new(&self.extras);
-        let element: Element<'_, app::Message> = self.state.view(&self.ext, &ctx);
+        let element: Element<'_, app::Message> =
+            self.state.view(&self.ext, &ctx).map(app::Message::from);
         element.map(PageMsg::new)
     }
 

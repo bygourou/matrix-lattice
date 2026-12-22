@@ -13,9 +13,10 @@ use iced::widget::{Space, button as button_widget, column, container, row};
 use iced::{Background, Border, Element, Length, Padding};
 
 use super::{Intent, Message};
-use crate::app;
 use crate::keymap::{self, Action};
+use crate::model::AppRequest;
 use crate::screens::extras::streamer;
+use crate::screens::room_list;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::accessible;
@@ -115,12 +116,12 @@ pub fn view<'a>(
     compose_open: bool,
     hidden: &[RoomListFilter],
     expanded: bool,
-    extra_chips: Vec<Element<'a, app::Message>>,
+    extra_chips: Vec<Element<'a, room_list::Message>>,
     title: String,
-) -> Element<'a, app::Message> {
+) -> Element<'a, room_list::Message> {
     let tokens = theme::active();
 
-    let mut chips: Vec<Element<'a, app::Message>> = shown_filters(query, hidden, expanded)
+    let mut chips: Vec<Element<'a, room_list::Message>> = shown_filters(query, hidden, expanded)
         .into_iter()
         .map(|filter| {
             // The selected chip is filled; a second click on it clears the filter (see update).
@@ -129,7 +130,6 @@ pub fn view<'a>(
                 query.filter == filter,
                 Message::Filter(filter),
             )
-            .map(app::Message::RoomList)
         })
         .collect();
     chips.extend(extra_chips);
@@ -139,16 +139,13 @@ pub fn view<'a>(
         } else {
             (Icon::ChevronDown, t!("w11-room-list-filters-show"))
         };
-        chips.push(
-            round_icon_button_labelled(
-                icon,
-                IconButtonSize::Small,
-                Some(Message::FiltersExpanded(!expanded)),
-                &label,
-                Position::Bottom,
-            )
-            .map(app::Message::RoomList),
-        );
+        chips.push(round_icon_button_labelled(
+            icon,
+            IconButtonSize::Small,
+            Some(Message::FiltersExpanded(!expanded)),
+            &label,
+            Position::Bottom,
+        ));
     }
     let chips = container(
         row(chips)
@@ -241,12 +238,12 @@ pub fn view<'a>(
         })
         .width(Length::Fill);
 
-    column![search, title_row.map(app::Message::RoomList), chips].into()
+    column![search, title_row, chips].into()
 }
 
 /// The search row's button: a field-looking button with the shortcut of the quick switcher
 /// (Ctrl+K, from the keymap). It opens the quick switcher.
-fn search_button<'a>() -> Element<'a, app::Message> {
+fn search_button<'a>() -> Element<'a, room_list::Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
     let shortcut = keymap::defaults()
@@ -255,7 +252,7 @@ fn search_button<'a>() -> Element<'a, app::Message> {
         .map(|binding| keymap::combo_text(binding.keys))
         .unwrap_or_default();
     let content = row![
-        icon::icon::<app::Message>(Icon::Search, SEARCH_ICON_SIZE, colors.icon_secondary),
+        icon::icon::<room_list::Message>(Icon::Search, SEARCH_ICON_SIZE, colors.icon_secondary),
         text(t!("w11-room-list-search"))
             .size(tokens.font.size_body_md)
             .color(colors.text_secondary),
@@ -273,7 +270,7 @@ fn search_button<'a>() -> Element<'a, app::Message> {
     button_widget(content)
         .width(Length::Fill)
         .padding([tokens.space.x2, tokens.space.x3])
-        .on_press(app::Message::OpenQuickSwitcher)
+        .on_press(room_list::Message::App(AppRequest::OpenQuickSwitcher))
         .style(move |_, status: Status| {
             let border = match status {
                 Status::Hovered | Status::Pressed => outline_hovered,

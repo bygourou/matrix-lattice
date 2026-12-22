@@ -329,11 +329,9 @@ impl PageView for SpacesPage {
         };
         // The app lays the leave confirmation over the window; the page does the same.
         let element = match self.state.leave_dialog() {
-            Some(dialog) => modal::modal(
-                element.map(app::Message::Spaces),
-                dialog,
-                Some(app::Message::Spaces(Message::CancelLeave)),
-            ),
+            Some(dialog) => {
+                modal::modal(element, dialog, Some(Message::CancelLeave)).map(app::Message::Spaces)
+            }
             None => element.map(app::Message::Spaces),
         };
         element.map(PageMsg::new)

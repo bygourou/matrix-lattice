@@ -465,7 +465,7 @@ impl App {
             Intent::ToggleRightPanel => self
                 .shell
                 .update(screens::shell::Message::ToggleRightPanel)
-                .map(Message::Shell),
+                .map(Message::from),
             Intent::OpenSearch => {
                 self.open_search();
                 Task::none()
