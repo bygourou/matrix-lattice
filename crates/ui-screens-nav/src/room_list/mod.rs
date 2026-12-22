@@ -741,13 +741,13 @@ impl State {
     }
 
     /// Whether "mark as read" sends a private read receipt.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn private_receipts(&self) -> bool {
         self.private_receipts
     }
 
     /// The query the list shows.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn query(&self) -> &RoomListQuery {
         &self.query
     }

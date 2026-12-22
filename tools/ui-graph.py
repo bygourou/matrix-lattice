@@ -1,16 +1,49 @@
 import os, re, json
 from collections import defaultdict
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "crates", "ui", "src")
-TOP = {"app","display_prefs","drive","extensions","host","i18n","keymap","message_ref","permalink","presence","screens","theme","widgets"}
+CRATES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "crates")
+TOP = {"app","display_prefs","drive","extensions","host","i18n","keymap","message_ref","model","permalink","presence","screens","theme","widgets"}
+EXT_ROOTS = {
+    "ui_kit": [],
+    "ui_extras": ["screens"],
+    "ui_screens_misc": ["screens"],
+    "ui_screens_settings": ["screens"],
+    "ui_screens_room": ["screens"],
+    "ui_screens_nav": ["screens"],
+}
 EXT_FILES = {"mod","w10","w6","w7","w8"}
 WSUB = {"autocomplete","composer","emoji_picker","media","rich_text","virtual_list"}
 
-def mod_path(rel):
-    p = rel[:-3].split("/")
+def ui_crates():
+    out = []
+    for name in sorted(os.listdir(CRATES)):
+        src = os.path.join(CRATES, name, "src")
+        if name.startswith("ui") and os.path.isdir(src):
+            out.append((name, src))
+    return out
+
+LOCAL_TOPS = {}
+for _name, _src in ui_crates():
+    tops = set()
+    for e in os.listdir(_src):
+        if e == "lib.rs": continue
+        if e.endswith(".rs"): tops.add(e[:-3])
+        elif os.path.isdir(os.path.join(_src, e)): tops.add(e)
+    LOCAL_TOPS[_name] = tops
+
+def logical_prefix(crate, top):
+    if crate in ("ui", "ui-kit"):
+        return [top]
+    return ["screens", top]
+
+def mod_path(crate, relsrc):
+    p = relsrc[:-3].split("/")
     if p[-1] == "mod": p = p[:-1]
     if p and p[-1] == "lib": p = []
-    return p
+    if not p: return []
+    if crate in ("ui", "ui-kit"):
+        return p
+    return ["screens"] + p
 
 def unit_for(path):
     if not path: return "lib"
@@ -47,10 +80,14 @@ def item_of(full):
 
 def all_files():
     out = []
-    for dp, dn, fn in os.walk(ROOT):
-        for f in fn:
-            if f.endswith(".rs"):
-                out.append(os.path.relpath(os.path.join(dp, f), ROOT))
+    for crate, src in ui_crates():
+        for dp, dn, fn in os.walk(src):
+            for f in fn:
+                if f.endswith(".rs"):
+                    full = os.path.join(dp, f)
+                    relsrc = os.path.relpath(full, src)
+                    rel = os.path.relpath(full, CRATES)
+                    out.append((rel, crate, relsrc))
     return sorted(out)
 
 def strip_comment(line):
@@ -113,7 +150,7 @@ def expand_use(expr):
                 res.append((part.strip(), None))
     return res
 
-def resolve(raw, mpath):
+def resolve(raw, mpath, crate):
     raw = raw.strip()
     if not raw: return []
     wildcard = raw.endswith('::*')
@@ -121,7 +158,15 @@ def resolve(raw, mpath):
     segs = [s.strip() for s in raw.split('::') if s.strip()]
     if not segs: return []
     if segs[0] == 'crate':
-        base = []; rest = segs[1:]
+        rest = segs[1:]
+        if rest and rest[0] in LOCAL_TOPS.get(crate, set()):
+            base = logical_prefix(crate, rest[0]); rest = rest[1:]
+        elif rest and rest[0] == 'screens':
+            base = ['screens']; rest = rest[1:]
+        elif rest:
+            base = [rest[0]]; rest = rest[1:]
+        else:
+            base = []; rest = []
     elif segs[0] == 'self':
         base = list(mpath); rest = segs[1:]
     elif segs[0] == 'super':
@@ -129,6 +174,8 @@ def resolve(raw, mpath):
         while i < len(segs) and segs[i] == 'super': i += 1
         if i > len(mpath): return []
         base = list(mpath[:len(mpath)-i]); rest = segs[i:]
+    elif segs[0] in EXT_ROOTS:
+        base = list(EXT_ROOTS[segs[0]]); rest = segs[1:]
     else:
         return []
     full = base + rest
@@ -156,8 +203,8 @@ def test_line_set(rel, lines):
         i += 1
     return res
 
-def parse_file(rel, mpath, unit):
-    with open(os.path.join(ROOT, rel), encoding='utf-8') as f:
+def parse_file(rel, crate, mpath, unit):
+    with open(os.path.join(CRATES, rel), encoding='utf-8') as f:
         lines = f.readlines()
     tset = test_line_set(rel, lines)
     n = len(lines)
@@ -187,7 +234,7 @@ def parse_file(rel, mpath, unit):
             stmt = buf[:semi] if semi >= 0 else buf
             is_t = (start+1) in tset
             for raw, al in expand_use(stmt):
-                for full in resolve(raw, eff):
+                for full in resolve(raw, eff, crate):
                     tu = unit_for(full)
                     if tu and tu != unit:
                         hits.append((tu, item_of(full), start+1, is_t))
@@ -260,11 +307,11 @@ def main():
     edge_items = defaultdict(lambda: defaultdict(set))
     file_test = {}
     per_unit_hits = []
-    for rel in all_files():
-        mpath = mod_path(rel)
+    for rel, crate, relsrc in all_files():
+        mpath = mod_path(crate, relsrc)
         unit = unit_for(mpath)
         if unit is None: continue
-        hits, lines, tset = parse_file(rel, mpath, unit)
+        hits, lines, tset = parse_file(rel, crate, mpath, unit)
         file_test[rel] = tset
         linecounts[unit][0] += len(lines) - len(tset)
         linecounts[unit][1] += len(tset)
@@ -283,11 +330,11 @@ def main():
     with open(os.environ.get('UIGRAPH_OUT','/tmp')+'/uigraph.json','w') as f: json.dump(out, f, indent=1)
     # dump per-line hits grouped by (unit, target_unit, rel, ln, item, is_test)
     with open(os.environ.get('UIGRAPH_OUT','/tmp')+'/uihits.tsv','w') as f:
-        for rel in all_files():
-            mpath = mod_path(rel)
+        for rel, crate, relsrc in all_files():
+            mpath = mod_path(crate, relsrc)
             unit = unit_for(mpath)
             if unit is None: continue
-            hits, lines, tset = parse_file(rel, mpath, unit)
+            hits, lines, tset = parse_file(rel, crate, mpath, unit)
             # dedup per (target,f line,item)
             seen=set()
             for tu, item, ln, is_t in hits:

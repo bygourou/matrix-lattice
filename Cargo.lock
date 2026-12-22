@@ -11631,6 +11631,7 @@ dependencies = [
  "ui-extras",
  "ui-kit",
  "ui-screens-misc",
+ "ui-screens-nav",
  "ui-screens-room",
  "ui-screens-settings",
  "url",
@@ -11695,6 +11696,22 @@ dependencies = [
  "tokio",
  "ui-extras",
  "ui-kit",
+]
+
+[[package]]
+name = "ui-screens-nav"
+version = "1.0.0"
+dependencies = [
+ "chrono",
+ "core-api",
+ "hack",
+ "iced",
+ "iced_test",
+ "serde_json",
+ "tracing",
+ "ui-extras",
+ "ui-kit",
+ "ui-screens-settings",
 ]
 
 [[package]]
