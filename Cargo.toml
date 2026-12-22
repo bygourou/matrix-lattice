@@ -144,22 +144,13 @@ split-debuginfo = "unpacked"
 opt-level = 1
 debug = false
 
-# Release binary size: strip symbols, thin LTO and one codegen unit. Unwind stays (platform
-# and core catch_unwind around FFI/plugin calls).
+# Release binary size: strip symbols and thin LTO. Unwind stays (platform and core
+# catch_unwind around FFI/plugin calls). Codegen units stay at the default (16): one unit
+# per crate compiled every big dependency on a single core and made the build take over
+# an hour under the build caps, for a few percent of size.
 [profile.release]
 strip = true
 lto = "thin"
-codegen-units = 1
-
-# The workspace crates are huge with one codegen unit and exceed the 5 GB build cap
-# (OOM-killed while compiling ui). Eight units keep peak memory down; thin LTO still
-# optimizes across crates.
-[profile.release.package.core]
-codegen-units = 8
-[profile.release.package.ui]
-codegen-units = 8
-[profile.release.package.platform]
-codegen-units = 8
 
 # Test binaries: no line tables either (smaller binaries, faster link); [profile.dev] stays.
 [profile.test]
