@@ -1112,7 +1112,7 @@ mod tests {
     }
 
     #[test]
-    fn open_with_query_prefills_the_field_and_searches_at_once() {
+    fn quick_switcher_open_with_query_prefills_the_field_and_searches_at_once() {
         let mut state = State::default();
         state.open_with_query(HashSet::new(), "gael".to_owned());
         assert!(state.is_open());

@@ -375,7 +375,7 @@ fn answer_hidden_room(
 }
 
 #[test]
-fn pinned_room_hidden_by_the_list_opens_from_its_summary() {
+fn quick_switcher_shared_open_of_pinned_room_hidden_by_the_list() {
     let (mut app, mut endpoint) = shell_with_core();
     let _ = sent(&mut endpoint);
     let pinned = RoomId::from("!pinned:lattice.test");
@@ -436,7 +436,7 @@ fn quick_switcher_search_for_opens_the_directory_and_start_chat_screens() {
 }
 
 #[test]
-fn clearing_recent_searches_clears_them_and_persists_the_empty_list() {
+fn quick_switcher_clearing_recent_searches_persists_empty() {
     let (mut app, mut endpoint) = shell_with_core();
     app.recent_searches
         .push(room_summary("!design:lattice.test", Membership::Joined));

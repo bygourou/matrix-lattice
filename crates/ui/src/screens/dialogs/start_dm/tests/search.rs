@@ -209,7 +209,7 @@ fn cancel_is_refused_while_the_direct_message_opens() {
 }
 
 #[test]
-fn open_with_query_prefills_the_field_and_searches() {
+fn quick_switcher_open_with_query_prefills_the_field_and_searches() {
     let mut state = State::default();
     let _ = state.open_with_query("gael".to_owned());
     assert!(state.is_open());
