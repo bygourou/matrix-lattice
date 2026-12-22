@@ -150,3 +150,13 @@ debug = false
 strip = true
 lto = "thin"
 codegen-units = 1
+
+# The workspace crates are huge with one codegen unit and exceed the 5 GB build cap
+# (OOM-killed while compiling ui). Eight units keep peak memory down; thin LTO still
+# optimizes across crates.
+[profile.release.package.core]
+codegen-units = 8
+[profile.release.package.ui]
+codegen-units = 8
+[profile.release.package.platform]
+codegen-units = 8
