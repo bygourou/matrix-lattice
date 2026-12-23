@@ -54,7 +54,7 @@ rusqlite = { version = "0.41.1", features = ["bundled-sqlcipher"] }
 
 # Text / rich content
 pulldown-cmark = "0.13.6"
-ammonia = "4.2.4"
+ammonia = "4.2.7"
 # Local time for timestamps in ui (W6 request): already in Cargo.lock via matrix-sdk-ui.
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 html5ever = "0.40.1"

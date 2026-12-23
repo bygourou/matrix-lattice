@@ -102,7 +102,9 @@ allow-wildcard-paths = true # workspace members reference each other by path
 deny = [
   # TLS is rustls only (no system OpenSSL to ship or patch on Windows/macOS/Flatpak).
   { crate = "openssl" },
-  { crate = "openssl-sys" },
+  # Exception (D41): on Windows only, SQLCipher (extras store) links a static libcrypto built by
+  # openssl-src. No TLS goes through it; bump openssl-src when RustSec flags it.
+  { crate = "openssl-sys", wrappers = ["libsqlite3-sys"] },
   { crate = "native-tls" },
   # One copy only of: crypto/TLS stack, the SQLite store, the HTML sanitiser, the Olm library.
   { crate = "vodozemac", deny-multiple-versions = true },

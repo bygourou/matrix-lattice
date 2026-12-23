@@ -141,3 +141,14 @@ decision to W9 (or ask Em).
   a light check finds a slot after at most one light job (a heavy waiter releases `queue.lock` while
   waiting for `heavy.lock`). Leads take warm worktrees from the pool (`tools/pool take/release/list/adopt`,
   `../lattice-pool-1..N`) instead of `git worktree add`.
+- **D41** Windows OpenSSL for SQLCipher (lead, 2026-12-23): the extras store is SQLCipher, which needs
+  libcrypto on Windows (macOS uses CommonCrypto, Linux the system libcrypto). Windows builds enable
+  rusqlite's `bundled-sqlcipher-vendored-openssl` (crates/core, `cfg(windows)`): a static libcrypto
+  from openssl-src, no DLL to ship. deny.toml allows openssl-sys only under libsqlite3-sys; TLS stays
+  rustls only. `tools/cross-check` sets `OPENSSL_NO_VENDOR=1` and uses its prebuilt OpenSSL.
+  CI points openssl-src at Strawberry perl (`OPENSSL_SRC_PERL`).
+- **D42** Build caps (Em, 2026-12-23): builds get 12 jobs / 12 cores at idle priority (6G per build,
+  8G total); `--ship`/`--full` checks are incremental (prune with `tools/prune-targets`), release
+  builds never; release packages are built only for versions Em tests or ships. Release profile:
+  `opt-level = "s"` for core, core-api and the protocol crates (matrix-sdk*, ruma*, livekit
+  signalling, zbus), hot paths at 3.
