@@ -164,6 +164,9 @@ jobs:
       # turns the build hook off so that cargo-packager packages this binary.
       - name: Build the release binary (updater feature)
         shell: pwsh
+        # SQLCipher's OpenSSL is built from source (openssl-src): it needs a Windows perl, not Git's.
+        env:
+          OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
         run: cargo build --release -p app --locked --features updater
       - name: Apply the release overlay (GStreamer resources)
         run: python -I packaging/tools/apply_overlay.py packaging/packager.json packaging/overlay/windows.json

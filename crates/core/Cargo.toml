@@ -72,3 +72,8 @@ wiremock.workspace = true
 
 [lints]
 workspace = true
+
+# Windows has no system OpenSSL for SQLCipher: build it statically (OPENSSL_NO_VENDOR=1 uses
+# OPENSSL_DIR instead, as tools/cross-check does).
+[target.'cfg(windows)'.dependencies]
+rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }

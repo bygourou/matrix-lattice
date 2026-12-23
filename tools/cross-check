@@ -147,6 +147,8 @@ if [ -z "${OPENSSL_DIR:-}" ] || [ ! -f "${OPENSSL_DIR:-}/include/openssl/crypto.
     exit 1
   fi
 fi
+# Use that OpenSSL instead of building openssl-src (crates/core, Windows only).
+export OPENSSL_NO_VENDOR=1
 export CARGO_TARGET_DIR="$target_dir"
 export CARGO_INCREMENTAL=0
 export XWIN_ARCH="${XWIN_ARCH:-x86_64}"
