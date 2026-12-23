@@ -159,6 +159,89 @@ debug = false
 strip = true
 lto = "thin"
 
+# Size: network/protocol logic that never runs per frame is optimised for size. These
+# crates (and our `core`/`core-api`, where most of their generics are instantiated) carry
+# huge serde and drop glue for ruma/matrix-sdk types; their work is bound by the network,
+# the store or the crypto primitives (vodozemac, aes, sha2... stay at opt-level 3). The UI
+# (iced, wgpu, ui crates), image decoding, tokio, serde_json, tantivy and libwebrtc stay at 3.
+[profile.release.package.core]
+opt-level = "s"
+
+[profile.release.package.core-api]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-base]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-common]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-crypto]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-ui]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-sqlite]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-search]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-qrcode]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-store-encryption]
+opt-level = "s"
+
+[profile.release.package.ruma]
+opt-level = "s"
+
+[profile.release.package.ruma-common]
+opt-level = "s"
+
+[profile.release.package.ruma-events]
+opt-level = "s"
+
+[profile.release.package.ruma-client-api]
+opt-level = "s"
+
+[profile.release.package.ruma-federation-api]
+opt-level = "s"
+
+[profile.release.package.ruma-html]
+opt-level = "s"
+
+[profile.release.package.ruma-signatures]
+opt-level = "s"
+
+[profile.release.package.ruma-identifiers-validation]
+opt-level = "s"
+
+[profile.release.package.oauth2]
+opt-level = "s"
+
+[profile.release.package.oauth2-reqwest]
+opt-level = "s"
+
+[profile.release.package.livekit]
+opt-level = "s"
+
+[profile.release.package.livekit-protocol]
+opt-level = "s"
+
+[profile.release.package.livekit-signaling]
+opt-level = "s"
+
+[profile.release.package.zbus]
+opt-level = "s"
+
+[profile.release.package.zvariant]
+opt-level = "s"
+
 # Test binaries: no line tables either (smaller binaries, faster link); [profile.dev] stays.
 [profile.test]
 debug = 0
