@@ -1,5 +1,9 @@
 {
   "beforePackagingCommand": null,
+  "wix": {
+    "fragmentPaths": ["{{ROOT}}/wix/machine-install.wxs"],
+    "componentRefs": ["MachineInstallMarker"]
+  },
   "resources": [
     { "src": "{{ROOT}}/stage/gstreamer/dll/*.dll", "target": "." },
     { "src": "{{ROOT}}/stage/gstreamer/plugins/*.dll", "target": "lib/gstreamer-1.0" },

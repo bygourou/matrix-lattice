@@ -317,7 +317,8 @@ install; `.app` swap). The download works only once the repository is public.
 **MSI installs never self-update.** The WiX `.msi` is per machine and the updater installs the per-user NSIS
 setup, so an MSI install that updated itself would end up with a second, per-user copy. The MSI therefore
 creates the folder `installed-by-msi` next to `lattice.exe` (`packaging/wix/machine-install.wxs`, added to the
-`wix` section by `fragmentPaths` and `componentRefs`). The installer owns it, so the uninstall removes it, and
+`wix` section by `fragmentPaths` and `componentRefs` in `overlay/windows.json`: an absolute path, because a
+relative one reaches candle as `\\?\D:\...`, which candle rejects). The installer owns it, so the uninstall removes it, and
 it exists only in a per-machine install, wherever the administrator put the folder. `platform::updater::availability`
 answers `MachineInstall` when it finds it, and then no check runs. The NSIS setup never creates it. Not checked
 (nothing here ran on Windows): that WiX 3 (cargo-packager 0.11.8) accepts the fragment (a `CreateFolder`
