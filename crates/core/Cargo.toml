@@ -73,7 +73,15 @@ wiremock.workspace = true
 [lints]
 workspace = true
 
-# Windows has no system OpenSSL for SQLCipher: build it statically (OPENSSL_NO_VENDOR=1 uses
-# OPENSSL_DIR instead, as tools/cross-check does).
+# SQLCipher (extras store), D41: Linux links the system libcrypto, macOS CommonCrypto. Windows
+# links SQLCipher with its bundled libtomcrypt, compiled by build.rs: no OpenSSL next to
+# libwebrtc's BoringSSL (they clash at link).
+[target.'cfg(not(windows))'.dependencies]
+rusqlite = { workspace = true, features = ["bundled-sqlcipher"] }
+
 [target.'cfg(windows)'.dependencies]
-rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { workspace = true, features = ["sqlcipher"] }
+
+[build-dependencies]
+cc.workspace = true
+sqlcipher-src.workspace = true

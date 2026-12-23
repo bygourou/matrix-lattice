@@ -67,8 +67,8 @@ Windows step (`clippy --workspace --all-targets --locked -- -D warnings` for
   (`tools/cargo install --locked cargo-xwin`; its MSVC CRT/SDK is cached under
   `~/.cache/cargo-xwin/xwin`, under Microsoft's licence), LLVM >= 21 (`clang-cl`, `lld-link`,
   `llvm-lib`, found on PATH or `/usr/lib/llvm-*/bin`, `LIBCLANG_PATH` set from it), `ninja`
-  (cmake C deps such as opusic-sys) and Windows OpenSSL headers/`libcrypto.lib` in
-  `~/.cache/lattice-cross/openssl` (copied into the Wine prefix's `C:\openssl`).
+  (cmake C deps such as opusic-sys). No Windows OpenSSL is needed: SQLCipher is built with
+  libtomcrypt by `crates/core/build.rs` (D41).
 - GStreamer's MSVC devel package is installed once into `target/xwin/wineprefix` from
   `packaging/gstreamer.json` (installer cached under `~/.cache/lattice-cross`; it is a 32-bit
   Inno Setup exe, so the flatpak Bottles Wine runner is used when system Wine is 64-bit only).
@@ -94,7 +94,7 @@ Windows step (`clippy --workspace --all-targets --locked -- -D warnings` for
 - Not covered locally: the actual Windows link is only attempted by `--exe` (not by the clippy
   command), tests are not run under Windows, and installers/packaging/signing, real MSVC
   `cl.exe` quirks, macOS everything and runtime OS behaviour beyond a ~20 s startup stay CI-only.
-  `target/xwin` holds the cross artifacts plus a ~2.5 GB Wine prefix (GStreamer + OpenSSL);
+  `target/xwin` holds the cross artifacts plus a ~2.5 GB Wine prefix (GStreamer);
   delete it freely to reclaim disk (the next run reinstalls GStreamer).
 
 ## What to test where
