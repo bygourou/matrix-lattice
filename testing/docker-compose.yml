@@ -61,7 +61,7 @@ services:
     # Signalling (7880) goes through the proxy; only media ports are published here.
     ports:
       - "7881:7881"
-      - "50100-50200:50100-50200/udp"
+      - "50100-50109:50100-50109/udp"
 
   lk-jwt:
     image: ghcr.io/element-hq/lk-jwt-service:${LK_JWT_TAG:-0.10.0}
