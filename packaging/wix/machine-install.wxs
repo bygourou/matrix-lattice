@@ -6,7 +6,8 @@
   administrator manages a per-machine install. The per-user .exe setup does not create it.
 
   Referenced by packager.json (wix.fragmentPaths and wix.componentRefs). The folder name must
-  stay equal to MSI_MARKER_DIR in updater.rs.
+  stay equal to MSI_MARKER_DIR in updater.rs. The GUID is fixed: WiX can't generate one for a
+  component whose key path is a directory (candle CNDL0230). Never change it.
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
     <Fragment>
@@ -14,7 +15,7 @@
             <Directory Id="MachineInstallMarkerDir" Name="installed-by-msi" />
         </DirectoryRef>
         <DirectoryRef Id="MachineInstallMarkerDir">
-            <Component Id="MachineInstallMarker" Guid="*">
+            <Component Id="MachineInstallMarker" Guid="81b9b212-fdc7-4e27-b20c-493b5309b2eb">
                 <CreateFolder />
             </Component>
         </DirectoryRef>
