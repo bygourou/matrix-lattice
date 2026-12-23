@@ -15,10 +15,8 @@
 # (grep it, don't cat). GStreamer's MSVC devel package is installed once into that Wine prefix
 # from packaging/gstreamer.json (needs a 32-bit-capable Wine for the Inno Setup installer: the
 # flatpak Bottles runner is preferred, else the system wine). clang-cl/lld-link/llvm-lib come
-# from PATH or /usr/lib/llvm-*/bin (>= 21); LIBCLANG_PATH is set to its lib dir. sqlcipher
-# (libsqlite3-sys) wants OpenSSL: Windows headers/libcrypto are taken from
-# ~/.cache/lattice-cross/openssl (OPENSSL_DIR; a "crypto.lib" copy of libcrypto.lib covers
-# libsqlite3-sys's cross-host "crypto" link name) and copied into the Wine prefix.
+# from PATH or /usr/lib/llvm-*/bin (>= 21); LIBCLANG_PATH is set to its lib dir. SQLCipher
+# needs no OpenSSL on Windows: crates/core/build.rs builds it with libtomcrypt (D41).
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -133,22 +131,6 @@ export GSTREAMER_1_0_ROOT_MSVC_X86_64='C:\gstreamer\1.0\msvc_x86_64'
 # _BitScanForward64 without HAVE_INTRIN_H, so jcphuff.c does not include <intrin.h>.
 # Defining it for the C build scripts fixes the cross compile; MSVC cl.exe defines it itself.
 export CFLAGS="${CFLAGS:+$CFLAGS }-DHAVE_INTRIN_H"
-# Windows OpenSSL (headers + libcrypto.lib + libcrypto-3-x64.dll), prepared user-level in the
-# cache; libsqlite3-sys's bundled SQLCipher needs OPENSSL_DIR on Windows targets.
-if [ -z "${OPENSSL_DIR:-}" ] || [ ! -f "${OPENSSL_DIR:-}/include/openssl/crypto.h" ]; then
-  if [ -f "$cache/openssl/include/openssl/crypto.h" ]; then
-    if [ ! -f "$prefix/drive_c/openssl/include/openssl/crypto.h" ]; then
-      mkdir -p "$prefix/drive_c/openssl"
-      cp -a "$cache/openssl/." "$prefix/drive_c/openssl/"
-    fi
-    export OPENSSL_DIR="$prefix/drive_c/openssl"
-  else
-    echo "tools/cross-check: Windows OpenSSL dev files not found in $cache/openssl (set OPENSSL_DIR or see docs/testing.md)" >&2
-    exit 1
-  fi
-fi
-# Use that OpenSSL instead of building openssl-src (crates/core, Windows only).
-export OPENSSL_NO_VENDOR=1
 export CARGO_TARGET_DIR="$target_dir"
 export CARGO_INCREMENTAL=0
 export XWIN_ARCH="${XWIN_ARCH:-x86_64}"
@@ -234,7 +216,7 @@ cleanup() {
 trap cleanup EXIT
 
 run_env=(WINEPREFIX="$prefix" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml="
-  WINEPATH='C:\gstreamer\1.0\msvc_x86_64\bin;C:\openssl\bin'
+  WINEPATH='C:\gstreamer\1.0\msvc_x86_64\bin'
   GST_PLUGIN_SYSTEM_PATH_1_0='C:\gstreamer\1.0\msvc_x86_64\lib\gstreamer-1.0'
   # Wine's DX12 D3DCompile/FXC is unimplemented and panics wgpu; winevulkan + llvmpipe works.
   # (ICED_BACKEND=tiny-skia in the environment still selects the software renderer.)

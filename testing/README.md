@@ -32,7 +32,7 @@ cd testing && ./setup.sh && docker compose up -d && ./seed.sh
 ## Calls (W8)
 
 - `livekit` (SFU) is reached through `proxy` on `http://localhost:7880`. Media uses
-  `7881/tcp` and `50100-50200/udp` on the host.
+  `7881/tcp` and `50100-50109/udp` on the host.
 - `lk-jwt` (LiveKit JWT from a Matrix OpenID token) runs in the proxy's network
   namespace and is served at `http://localhost:8008/livekit/jwt`. It checks tokens
   over federation on `localhost:8448` (self-signed cert in `data/certs`).

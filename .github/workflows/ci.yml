@@ -90,8 +90,6 @@ jobs:
           $major = [int]((& "$bin\clang.exe" -dumpversion).Split('.')[0])
           if ($major -lt 21) { throw "clang $major is older than 21" }
           Add-Content -Path $env:GITHUB_ENV -Value "LIBCLANG_PATH=$bin"
-          # SQLCipher's OpenSSL is built from source (openssl-src): it needs a Windows perl.
-          Add-Content -Path $env:GITHUB_ENV -Value "OPENSSL_SRC_PERL=C:\Strawberry\perl\bin\perl.exe"
       - name: Windows GStreamer (pinned, sha256-checked)
         if: runner.os == 'Windows'
         run: python -I packaging/tools/install_gstreamer.py windows --env-file $env:GITHUB_ENV
