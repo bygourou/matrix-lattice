@@ -303,6 +303,7 @@ impl State {
             Event::Timeline(TimelineEvt::Queued { request, .. }) => {
                 self.attachment_requests.remove(request);
                 self.attachment_answered(request);
+                self.part_answered(request);
                 Task::none()
             }
             Event::Media(evt) => self.emoji.on_evt(evt).map(Message::Emoji),
@@ -313,6 +314,7 @@ impl State {
             } => {
                 self.emoji.on_error(request);
                 self.attachment_answered(request);
+                self.part_answered(request);
                 if self.command_requests.remove(request) {
                     self.intents
                         .push(Intent::Notify(commands::failure_text(kind)));

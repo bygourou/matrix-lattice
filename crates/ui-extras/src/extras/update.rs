@@ -72,6 +72,8 @@ impl State {
             }
             Message::Themes(message) => self.themes.update(message),
             Message::TextReplace(message) => self.text_replace.update(message),
+            Message::SplitLongMessages(message) => self.split_long_messages.update(message),
+            Message::CustomCommands(message) => self.custom_commands.update(message),
         }
         Task::none()
     }

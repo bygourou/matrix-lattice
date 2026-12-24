@@ -120,6 +120,17 @@ pub enum ExtrasError {
     /// The text rule is unknown to the account (removed, or never added).
     #[error("text rule not found")]
     TextRuleNotFound,
+    /// A Split long messages setting is not allowed. The reason is a fixed text: it never
+    /// contains the value.
+    #[error("invalid split setting: {0}")]
+    InvalidSplit(&'static str),
+    /// A custom command is not allowed. The reason is a fixed text: it never contains the text
+    /// of the command.
+    #[error("invalid custom command: {0}")]
+    InvalidCustomCommand(&'static str),
+    /// The custom command is unknown to the account (removed, or never added).
+    #[error("custom command not found")]
+    CustomCommandNotFound,
 }
 
 impl ExtrasError {
@@ -132,6 +143,7 @@ impl ExtrasError {
             | Self::SubscriptionNotFound
             | Self::ThemeNotFound
             | Self::TextRuleNotFound
+            | Self::CustomCommandNotFound
             | Self::RoomNotFound => ErrorKind::NotFound,
             Self::Sdk(err) => sdk_kind(err),
             Self::Http(status) => status_kind(*status),

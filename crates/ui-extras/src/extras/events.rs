@@ -212,6 +212,8 @@ impl State {
                 self.autocorrect.reset();
                 self.themes.reset();
                 self.text_replace.reset();
+                self.split_long_messages.reset();
+                self.custom_commands.reset();
                 self.timed_mutes.clear();
                 self.timed_mutes_pending.clear();
                 self.timed_mutes_latest = None;
@@ -499,6 +501,28 @@ impl State {
             Event::Extras(ExtrasEvt::TextRules { request, rules }) => {
                 self.text_replace.on_list(*request, rules);
             }
+            Event::Extras(ExtrasEvt::SplitSettings { request, settings }) => {
+                self.split_long_messages.on_settings(*request, settings);
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                kind,
+                ..
+            } if self.split_long_messages.awaits(*request) => {
+                self.split_long_messages.on_error(*request, kind)
+            }
+            Event::Extras(ExtrasEvt::CustomCommands { request, commands }) => {
+                self.custom_commands.on_list(*request, commands);
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                kind,
+                ..
+            } if self.custom_commands.awaits(*request) => {
+                self.custom_commands.on_error(*request, kind)
+            }
             Event::Error {
                 area: Area::Extras,
                 request: Some(request),
@@ -540,6 +564,8 @@ impl State {
         outbox.append(&mut self.autocorrect.take_outbox());
         outbox.append(&mut self.themes.take_outbox());
         outbox.append(&mut self.text_replace.take_outbox());
+        outbox.append(&mut self.split_long_messages.take_outbox());
+        outbox.append(&mut self.custom_commands.take_outbox());
         outbox
     }
 
@@ -547,6 +573,7 @@ impl State {
     pub fn take_intents(&mut self) -> Vec<Intent> {
         let mut intents = std::mem::take(&mut self.intents);
         intents.append(&mut self.themes.take_intents());
+        intents.append(&mut self.custom_commands.take_intents());
         intents.extend(self.autocorrect.take_paints().into_iter().map(|paint| {
             Intent::Decorations {
                 slot: paint.slot,

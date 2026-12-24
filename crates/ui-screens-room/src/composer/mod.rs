@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use crate::theme::fonts::text;
 use commands::Slash;
-use core_api::extras::ComposerText;
+use core_api::extras::{ComposerText, CustomCommand, SplitSettings};
 use core_api::rooms::{Member, RoomSummary};
 use core_api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use core_api::timeline::{
@@ -218,6 +218,23 @@ pub struct State {
     /// The compiled text replacement rules, applied to the text before it is sent (see
     /// [`State::set_text_rules`]). Empty while the mod is off.
     text_rules: Vec<extras::text_mods::CompiledRule>,
+    /// The Split long messages settings, `None` while the mod is off.
+    split: Option<SplitSettings>,
+    /// The custom commands of the account (empty while the mod is off).
+    custom_commands: Vec<CustomCommand>,
+    /// The own user ID, for `{me}` in custom commands.
+    own_user: Option<UserId>,
+    /// The number of parts the draft would be split into by the send button: 0 when it is not
+    /// split, or in an edit.
+    split_preview: usize,
+    /// Whether the draft is longer than a split part (also in an edit, where it is not split).
+    split_exceeds: bool,
+    /// The timeline commands of the parts still waiting to be sent, in order.
+    parts_waiting: VecDeque<Command>,
+    /// The request of the split part sent and not yet queued, if any.
+    part_in_flight: Option<RequestId>,
+    /// Attachments held until the last split part is queued.
+    deferred_attachments: Option<(RoomId, Vec<Attachment>, Option<EventId>, Option<EventId>)>,
     /// The file name of each `SendAttachment` not answered yet, by its request. A refused one
     /// gets a notice naming the file (see [`State::on_event`]).
     attachment_requests: HashMap<RequestId, String>,
@@ -468,6 +485,14 @@ impl State {
             clean_urls: false,
             anonymise_uploads: false,
             text_rules: Vec::new(),
+            split: None,
+            custom_commands: Vec::new(),
+            own_user: None,
+            split_preview: 0,
+            split_exceeds: false,
+            parts_waiting: VecDeque::new(),
+            part_in_flight: None,
+            deferred_attachments: None,
             attachment_requests: HashMap::new(),
             attachment_waiting: VecDeque::new(),
             attachment_in_flight: None,
@@ -684,6 +709,11 @@ impl State {
         self.clear_pills();
         self.recheck_spelling();
         self.mode = Mode::Normal;
+        if room.is_none() {
+            self.parts_waiting.clear();
+            self.part_in_flight = None;
+            self.deferred_attachments = None;
+        }
         self.pending_reply = None;
         self.command_error = None;
         // The popup, the picker and the attach menu belong to the old room's draft.

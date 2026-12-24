@@ -55,11 +55,15 @@ pub enum FeatureId {
     MessageLinkPreviews,
     /// Open a room in the background when the pointer rests on its row, so it opens instantly.
     PreloadOnHover,
+    /// Split a long message into several messages under the length the account chose.
+    SplitLongMessages,
+    /// The account's own /commands and aliases that expand in the composer.
+    CustomCommands,
 }
 
 impl FeatureId {
     /// Every feature, in the order the UI lists them.
-    pub const ALL: [FeatureId; 20] = [
+    pub const ALL: [FeatureId; 22] = [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::RoomListSections,
@@ -80,6 +84,8 @@ impl FeatureId {
         FeatureId::TextReplace,
         FeatureId::MessageLinkPreviews,
         FeatureId::PreloadOnHover,
+        FeatureId::SplitLongMessages,
+        FeatureId::CustomCommands,
     ];
 
     /// The stable key of the feature, as stored on disk.
@@ -105,6 +111,8 @@ impl FeatureId {
             Self::TextReplace => "text-replace",
             Self::MessageLinkPreviews => "message-link-previews",
             Self::PreloadOnHover => "preload-on-hover",
+            Self::SplitLongMessages => "split-long-messages",
+            Self::CustomCommands => "custom-commands",
         }
     }
 
@@ -128,14 +136,18 @@ impl FeatureId {
 
 mod autocorrect;
 mod cmd;
+mod custom_commands;
 mod evt;
 mod lists;
+mod split;
 mod themes;
 
 pub use autocorrect::*;
 pub use cmd::*;
+pub use custom_commands::*;
 pub use evt::*;
 pub use lists::*;
+pub use split::*;
 pub use themes::*;
 
 #[cfg(test)]

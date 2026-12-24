@@ -2,6 +2,7 @@
 //! `/rainbow`...) and the room and member commands (`/join`, `/op`, `/nick`...). Names,
 //! arguments and descriptions follow element-web's `SlashCommands.tsx`.
 
+use core_api::extras::CustomCommand;
 use core_api::rooms::RoomsCmd;
 use core_api::session::SessionCmd;
 use core_api::timeline::{TextFormat, TextKind};
@@ -47,6 +48,8 @@ pub enum Slash {
         user: UserId,
         reason: Option<String>,
     },
+    /// A custom command in insert mode: the expanded text replaces the composer text.
+    Insert(String),
 }
 
 /// What the composer does with a line starting with `/`: `None` for any other text.
@@ -54,6 +57,20 @@ pub enum Slash {
 /// `//x` sends `/x` as a message, and `/me` is kept as an emote. `default_format` is the format
 /// of the composer, for the commands that send a message as typed.
 pub fn parse(text: &str, room: &RoomId, default_format: TextFormat) -> Option<Slash> {
+    parse_with(text, room, default_format, &[], None, "")
+}
+
+/// Parses a line starting with `/`, also resolving the account's custom commands. Built-in
+/// commands win on a name clash. `me` is the own user ID (for `{me}`) and `date` the date text
+/// (for `{date}`).
+pub fn parse_with(
+    text: &str,
+    room: &RoomId,
+    default_format: TextFormat,
+    custom: &[CustomCommand],
+    me: Option<&UserId>,
+    date: &str,
+) -> Option<Slash> {
     let rest = text.strip_prefix('/')?;
     // "//x" is an escaped slash: "/x" is sent as typed.
     if rest.starts_with('/') {
@@ -188,9 +205,36 @@ pub fn parse(text: &str, room: &RoomId, default_format: TextFormat) -> Option<Sl
             })),
             None => usage("/unignore <@user:server>"),
         },
-        _ => Slash::Unknown(name.to_owned()),
+        _ => {
+            if let Some(command) = custom
+                .iter()
+                .find(|command| command.name.eq_ignore_ascii_case(name))
+            {
+                let expanded = expand(&command.expansion.0, args, room, me, date);
+                if command.send_immediately {
+                    return Some(send(&expanded, default_format, TextKind::Text));
+                }
+                return Some(Slash::Insert(expanded));
+            }
+            Slash::Unknown(name.to_owned())
+        }
     };
     Some(slash)
+}
+
+/// Expands the placeholders of a custom command: `{args}`, `{room}`, `{me}` and `{date}`.
+pub fn expand(
+    expansion: &str,
+    args: &str,
+    room: &RoomId,
+    me: Option<&UserId>,
+    date: &str,
+) -> String {
+    expansion
+        .replace("{args}", args)
+        .replace("{room}", room.as_str())
+        .replace("{me}", me.map(UserId::as_str).unwrap_or(""))
+        .replace("{date}", date)
 }
 
 /// A message sent as `body`, in `format`.

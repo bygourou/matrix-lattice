@@ -2,6 +2,7 @@
 
 mod autocorrect;
 mod choices;
+mod custom_commands;
 mod error;
 mod features;
 mod gif;
@@ -11,6 +12,7 @@ mod mute;
 mod pinned;
 mod saved;
 mod sections;
+mod split;
 mod status;
 mod store;
 mod subscriptions;
@@ -284,6 +286,60 @@ impl AreaHandler for ExtrasHandler {
             }
             ExtrasCmd::MoveTextRule { request, id, up } => {
                 text_replace::move_rule(&self.state, request, id, up, ctx).await
+            }
+            ExtrasCmd::GetSplitSettings { request } => split::get(&self.state, request, ctx).await,
+            ExtrasCmd::SetSplitSettings { request, settings } => {
+                split::set(&self.state, request, settings, ctx).await
+            }
+            ExtrasCmd::GetCustomCommands { request } => {
+                custom_commands::get(&self.state, request, ctx).await
+            }
+            ExtrasCmd::AddCustomCommand {
+                request,
+                name,
+                expansion,
+                send_immediately,
+            } => {
+                custom_commands::add(
+                    &self.state,
+                    request,
+                    custom_commands::CommandInput {
+                        name,
+                        expansion,
+                        send_immediately,
+                    },
+                    ctx,
+                )
+                .await
+            }
+            ExtrasCmd::UpdateCustomCommand {
+                request,
+                id,
+                name,
+                expansion,
+                send_immediately,
+            } => {
+                custom_commands::update(
+                    &self.state,
+                    request,
+                    id,
+                    custom_commands::CommandInput {
+                        name,
+                        expansion,
+                        send_immediately,
+                    },
+                    ctx,
+                )
+                .await
+            }
+            ExtrasCmd::RemoveCustomCommand { request, id } => {
+                custom_commands::remove(&self.state, request, id, ctx).await
+            }
+            ExtrasCmd::MoveCustomCommand { request, id, up } => {
+                custom_commands::move_command(&self.state, request, id, up, ctx).await
+            }
+            ExtrasCmd::ImportCustomCommands { request, commands } => {
+                custom_commands::import(&self.state, request, commands, ctx).await
             }
         }
     }

@@ -208,7 +208,10 @@ fn migration_v1_to_v2_keeps_features() {
 
     let store = ExtrasStore::open(&path, KEY).unwrap();
 
-    assert_eq!(schema_version(&store), 15);
+    assert_eq!(
+        schema_version(&store),
+        i64::try_from(MIGRATIONS.len()).unwrap()
+    );
     assert_eq!(store.enabled_features().unwrap(), defaults());
     let room = RoomId::from("!general:example.org");
     store.hide_room(&room, "General").unwrap();
@@ -235,7 +238,10 @@ fn migration_v2_to_v3_keeps_hidden_rooms() {
 
     let store = ExtrasStore::open(&path, KEY).unwrap();
 
-    assert_eq!(schema_version(&store), 15);
+    assert_eq!(
+        schema_version(&store),
+        i64::try_from(MIGRATIONS.len()).unwrap()
+    );
     assert_eq!(
         store.hidden_rooms().unwrap(),
         vec![HiddenRoom {
@@ -269,7 +275,10 @@ fn migration_v3_to_v4_keeps_pinned_rooms() {
 
     let store = ExtrasStore::open(&path, KEY).unwrap();
 
-    assert_eq!(schema_version(&store), 15);
+    assert_eq!(
+        schema_version(&store),
+        i64::try_from(MIGRATIONS.len()).unwrap()
+    );
     assert_eq!(
         store.pinned_rooms().unwrap(),
         vec![RoomId::from("!a:example.org")]
@@ -305,7 +314,10 @@ fn migration_v4_to_v5_keeps_hidden_sections() {
 
     let store = ExtrasStore::open(&path, KEY).unwrap();
 
-    assert_eq!(schema_version(&store), 15);
+    assert_eq!(
+        schema_version(&store),
+        i64::try_from(MIGRATIONS.len()).unwrap()
+    );
     assert_eq!(
         store.hidden_sections().unwrap(),
         vec![RoomListSection::Unreads]
@@ -562,7 +574,10 @@ fn migration_v8_to_v9_keeps_settings_and_status() {
 
     let store = ExtrasStore::open(&path, KEY).unwrap();
 
-    assert_eq!(schema_version(&store), 15);
+    assert_eq!(
+        schema_version(&store),
+        i64::try_from(MIGRATIONS.len()).unwrap()
+    );
     assert_eq!(store.status_mode().unwrap(), StatusMode::Away);
     let mut expected = defaults();
     expected.insert(3, FeatureId::MessageLogger);
@@ -592,7 +607,10 @@ fn migration_v9_to_v10_keeps_logged_messages() {
 
     let store = ExtrasStore::open(&path, KEY).unwrap();
 
-    assert_eq!(schema_version(&store), 15);
+    assert_eq!(
+        schema_version(&store),
+        i64::try_from(MIGRATIONS.len()).unwrap()
+    );
     let logged: i64 = store
         .with_conn(|conn| {
             conn.query_row("SELECT COUNT(*) FROM logged_messages", [], |row| row.get(0))
@@ -629,7 +647,10 @@ fn migration_v10_to_v11_keeps_subscriptions() {
 
     let store = ExtrasStore::open(&path, KEY).unwrap();
 
-    assert_eq!(schema_version(&store), 15);
+    assert_eq!(
+        schema_version(&store),
+        i64::try_from(MIGRATIONS.len()).unwrap()
+    );
     let subscriptions: i64 = store
         .with_conn(|conn| {
             conn.query_row("SELECT COUNT(*) FROM subscriptions", [], |row| row.get(0))
@@ -661,7 +682,10 @@ fn migration_v13_to_v14_keeps_the_timed_mutes_and_adds_text_rules() {
 
     let store = ExtrasStore::open(&path, KEY).unwrap();
 
-    assert_eq!(schema_version(&store), 15);
+    assert_eq!(
+        schema_version(&store),
+        i64::try_from(MIGRATIONS.len()).unwrap()
+    );
     let mutes: i64 = store
         .with_conn(|conn| conn.query_row("SELECT COUNT(*) FROM timed_mutes", [], |row| row.get(0)))
         .unwrap();
@@ -1007,7 +1031,10 @@ fn migration_v5_to_v7_keeps_saved_messages() {
 
     let store = ExtrasStore::open(&path, KEY).unwrap();
 
-    assert_eq!(schema_version(&store), 15);
+    assert_eq!(
+        schema_version(&store),
+        i64::try_from(MIGRATIONS.len()).unwrap()
+    );
     assert_eq!(store.saved_messages().unwrap().len(), 1);
     assert_eq!(store.gif_provider().unwrap(), GifProvider::Giphy);
     store
@@ -1037,7 +1064,10 @@ fn migration_v7_to_v8_keeps_gif_settings() {
 
     let store = ExtrasStore::open(&path, KEY).unwrap();
 
-    assert_eq!(schema_version(&store), 15);
+    assert_eq!(
+        schema_version(&store),
+        i64::try_from(MIGRATIONS.len()).unwrap()
+    );
     assert_eq!(store.gif_provider().unwrap(), GifProvider::Klipy);
     assert_eq!(store.status_mode().unwrap(), StatusMode::Automatic);
     store.set_status_mode(StatusMode::Away).unwrap();
@@ -1342,7 +1372,10 @@ fn migration_v11_to_v12_keeps_settings_and_adds_themes() {
 
     let store = ExtrasStore::open(&path, KEY).unwrap();
 
-    assert_eq!(schema_version(&store), 15);
+    assert_eq!(
+        schema_version(&store),
+        i64::try_from(MIGRATIONS.len()).unwrap()
+    );
     assert_eq!(
         store.autocorrect_setting("autocorrect.language").unwrap(),
         Some("fr".to_owned())
@@ -1366,7 +1399,10 @@ fn migration_v12_to_v13_keeps_themes_and_adds_timed_mutes() {
 
     let store = ExtrasStore::open(&path, KEY).unwrap();
 
-    assert_eq!(schema_version(&store), 15);
+    assert_eq!(
+        schema_version(&store),
+        i64::try_from(MIGRATIONS.len()).unwrap()
+    );
     assert_eq!(store.themes().unwrap().len(), 3);
     assert!(store.timed_mutes().unwrap().is_empty());
 }

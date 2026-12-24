@@ -34,6 +34,7 @@ impl State {
         let Some(room) = self.room.clone() else {
             return;
         };
+        let date = chrono::Local::now().format("%Y-%m-%d").to_string();
         // A line starting with `/` is a command, except in an edit (its text is sent as typed) or
         // when the user sends an unknown command as a message.
         let parsed = match self.mode {
@@ -41,12 +42,24 @@ impl State {
             _ if self.send_unparsed => None,
             // Rich mode sends HTML, but what the user typed is the plain text of the editor: a
             // command is read from that, as in the plain editor.
-            _ if self.editor.is_rich() => {
-                commands::parse(&self.editor.plain_text(), &room, TextFormat::Plain)
-            }
+            _ if self.editor.is_rich() => commands::parse_with(
+                &self.editor.plain_text(),
+                &room,
+                TextFormat::Plain,
+                &self.custom_commands,
+                self.own_user.as_ref(),
+                &date,
+            ),
             // Other HTML is never a command.
             _ if format == TextFormat::Html => None,
-            _ => commands::parse(&text, &room, format),
+            _ => commands::parse_with(
+                &text,
+                &room,
+                format,
+                &self.custom_commands,
+                self.own_user.as_ref(),
+                &date,
+            ),
         };
         let mut body = text;
         let mut format = format;
@@ -99,6 +112,16 @@ impl State {
                 });
                 body.clear();
             }
+            // A custom command in insert mode: the expansion replaces the text, nothing is sent.
+            Some(Slash::Insert(expanded)) => {
+                self.editor.set_text(&expanded);
+                self.text_replaced();
+                self.recheck_spelling();
+                self.answer_autocomplete();
+                self.text_changed();
+                self.command_error = None;
+                return;
+            }
             // Refused: the text and the attachments stay in the composer.
             Some(Slash::Unknown(name)) => {
                 self.command_error = Some(CommandError::Unknown(name));
@@ -122,14 +145,79 @@ impl State {
             _ => None,
         };
         let sends = !body.is_empty() || !attachments.is_empty();
+        let mut split_sent = false;
         if !body.is_empty() {
-            let emoticons = self.emoticons_in(&body);
-            let mentions_room = self.editor.mentions_room();
-            let command = self.message(room.clone(), body, format, kind, emoticons, mentions_room);
-            self.outbox.push(Command::Timeline(command));
+            let split = self
+                .split
+                .filter(|_| !matches!(self.mode, Mode::Edit { .. }));
+            let rich_html = format == TextFormat::Html && self.editor.is_rich();
+            let parts = split.and_then(|settings| {
+                let source = if rich_html {
+                    self.editor.plain_text()
+                } else {
+                    body.clone()
+                };
+                let parts = extras::split_messages::split_parts(
+                    &source,
+                    settings.max_chars as usize,
+                    settings.show_counter,
+                );
+                (parts.len() > 1).then_some((parts, settings.keep_formatting))
+            });
+            if let Some((parts, keep_formatting)) = parts {
+                let mentions = self.editor.mentions_room();
+                for (index, part) in parts.into_iter().enumerate() {
+                    let (part_body, part_format) = if rich_html {
+                        if keep_formatting {
+                            (html_text(&part), TextFormat::Html)
+                        } else {
+                            (part, TextFormat::Plain)
+                        }
+                    } else {
+                        let part_format = if keep_formatting {
+                            format
+                        } else if format == TextFormat::Markdown {
+                            TextFormat::Plain
+                        } else {
+                            format
+                        };
+                        (part, part_format)
+                    };
+                    let emoticons = self.emoticons_in(&part_body);
+                    let mentions_room = mentions && part_body.contains("@room");
+                    let mode = if index == 0 {
+                        self.mode.clone()
+                    } else {
+                        Mode::Normal
+                    };
+                    let command = self.message_in_mode(
+                        room.clone(),
+                        part_body,
+                        part_format,
+                        kind,
+                        emoticons,
+                        mentions_room,
+                        (&mode, &self.thread),
+                    );
+                    self.parts_waiting.push_back(Command::Timeline(command));
+                }
+                split_sent = true;
+                self.send_next_part();
+            } else {
+                let emoticons = self.emoticons_in(&body);
+                let mentions_room = self.editor.mentions_room();
+                let command =
+                    self.message(room.clone(), body, format, kind, emoticons, mentions_room);
+                self.outbox.push(Command::Timeline(command));
+            }
         }
         if !attachments.is_empty() {
-            self.send_attachments(&room, attachments, reply_to, self.thread.clone());
+            if split_sent || !self.parts_waiting.is_empty() || self.part_in_flight.is_some() {
+                self.deferred_attachments =
+                    Some((room.clone(), attachments, reply_to, self.thread.clone()));
+            } else {
+                self.send_attachments(&room, attachments, reply_to, self.thread.clone());
+            }
         }
         if sends && self.thread.is_none() && self.prefs.scroll_to_bottom_on_send {
             self.intents.push(Intent::Sent);
@@ -380,6 +468,35 @@ impl State {
         self.outbox.push(command);
     }
 
+    /// Sends the next split part waiting, unless the part sent before is not queued yet. When no
+    /// part is left, the attachments held until the parts are out go.
+    pub(super) fn send_next_part(&mut self) {
+        if self.part_in_flight.is_some() {
+            return;
+        }
+        let Some(command) = self.parts_waiting.pop_front() else {
+            if let Some((room, attachments, reply_to, thread)) = self.deferred_attachments.take() {
+                self.send_attachments(&room, attachments, reply_to, thread);
+            }
+            return;
+        };
+        if let Command::Timeline(cmd) = &command
+            && let Some(request) = Self::timeline_request(cmd)
+        {
+            self.part_in_flight = Some(request);
+        }
+        self.outbox.push(command);
+    }
+
+    /// The core answered (queued or refused) `request`: when it is the part in flight, the next
+    /// part goes out.
+    pub(super) fn part_answered(&mut self, request: &RequestId) {
+        if self.part_in_flight.as_ref() == Some(request) {
+            self.part_in_flight = None;
+            self.send_next_part();
+        }
+    }
+
     /// The command that sends `body` in the current mode: an edit, a reply, or a new text. In a
     /// thread, a reply or a new text goes into the thread. An edit has no kind: its text is sent
     /// as typed.
@@ -392,8 +509,31 @@ impl State {
         emoticons: Vec<Emoticon>,
         mentions_room: bool,
     ) -> TimelineCmd {
+        self.message_in_mode(
+            room,
+            body,
+            format,
+            kind,
+            emoticons,
+            mentions_room,
+            (&self.mode, &self.thread),
+        )
+    }
+
+    /// The command that sends `body` in `mode` and `thread` (see [`State::message`]).
+    pub(super) fn message_in_mode(
+        &self,
+        room: RoomId,
+        body: String,
+        format: TextFormat,
+        kind: TextKind,
+        emoticons: Vec<Emoticon>,
+        mentions_room: bool,
+        target: (&Mode, &Option<EventId>),
+    ) -> TimelineCmd {
         let request = RequestId::next();
-        match (&self.mode, &self.thread) {
+        let (mode, thread) = target;
+        match (mode, thread) {
             (Mode::Edit { key }, _) => TimelineCmd::Edit {
                 request,
                 room,
@@ -441,6 +581,16 @@ impl State {
         }
     }
 
+    /// The request of a timeline command a split part can be, `None` for the others.
+    fn timeline_request(cmd: &TimelineCmd) -> Option<RequestId> {
+        match cmd {
+            TimelineCmd::SendText { request, .. }
+            | TimelineCmd::Reply { request, .. }
+            | TimelineCmd::SendThreadText { request, .. } => Some(*request),
+            _ => None,
+        }
+    }
+
     /// Tells the room the user is typing on each change of a non-empty text (the core keeps
     /// one notice alive and ignores the repeats), and that they stopped when it empties. Nothing
     /// is sent for typing while the typing notifications are off.
@@ -448,6 +598,7 @@ impl State {
         self.text_revision = self.text_revision.wrapping_add(1);
         self.command_error = None;
         self.recheck_spelling();
+        self.update_split_preview();
         if self.room.is_none() {
             return;
         }
@@ -513,5 +664,6 @@ impl State {
             self.stop_typing();
         }
         self.settle_format();
+        self.update_split_preview();
     }
 }
