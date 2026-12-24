@@ -31,11 +31,15 @@ pub(super) async fn set(
     value: String,
     ctx: &CoreCtx,
 ) {
+    let local = value == crate::api::extras::USER_NOTES_LOCAL;
     let result = for_account(state, ctx, move |store| {
         store.set_choice(choice, &value)?;
         read_all(store)
     })
     .await;
+    if result.is_ok() && choice == ModChoice::UserNotesLocalOnly {
+        super::user_notes::local_only_changed(state, ctx, local).await;
+    }
     answer(request, result, ctx);
 }
 
@@ -124,6 +128,7 @@ mod tests {
                 ModChoice::PreloadOnHoverAggressiveness,
                 "balanced".to_owned(),
             ),
+            (ModChoice::UserNotesLocalOnly, "synced".to_owned()),
         ]
     }
 
@@ -185,6 +190,7 @@ mod tests {
                         ModChoice::PreloadOnHoverAggressiveness,
                         "balanced".to_owned()
                     ),
+                    (ModChoice::UserNotesLocalOnly, "synced".to_owned()),
                 ],
             }))
         );
@@ -208,6 +214,7 @@ mod tests {
                         ModChoice::PreloadOnHoverAggressiveness,
                         "balanced".to_owned()
                     ),
+                    (ModChoice::UserNotesLocalOnly, "synced".to_owned()),
                 ],
             }))
         );

@@ -206,6 +206,15 @@ pub enum ExtrasEvt {
         /// The rules, in the order they apply.
         rules: Vec<TextRule>,
     },
+    /// The private user notes of the account, sorted by user ID. `request` is `Some` when it
+    /// answers a command, and `None` when it is pushed after login, after a sync change, or empty
+    /// at logout.
+    UserNotes {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The notes, sorted by user ID.
+        notes: Vec<UserNote>,
+    },
 }
 
 /// How long a room is muted by [`ExtrasCmd::MuteRoom`].

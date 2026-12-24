@@ -26,6 +26,7 @@ pub fn page() -> Page {
             "error",
             "preload_on_hover",
             "preload_aggressiveness",
+            "user_notes",
         ],
         build,
     }
@@ -41,6 +42,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                 ModChoice::PreloadOnHoverAggressiveness,
                 "balanced".to_owned(),
             ),
+            (ModChoice::UserNotesLocalOnly, "synced".to_owned()),
         ],
         log: Vec::new(),
     };
@@ -62,6 +64,11 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "preload_aggressiveness" => {
             page.stored = fixtures::preload_on_hover_on();
             page.set_choice(ModChoice::PreloadOnHoverAggressiveness, "aggressive");
+            page.answer_outbox();
+        }
+        "user_notes" => {
+            page.stored = fixtures::user_notes_on();
+            page.set_choice(ModChoice::UserNotesLocalOnly, "local");
             page.answer_outbox();
         }
         "error" => {
@@ -211,7 +218,7 @@ mod tests {
     /// The descriptions under the switches. The dump prints no toggle labels, so the names
     /// are checked by the screen's own tests; the descriptions show the nineteen listed features.
     /// User status is not listed for 1.0 (see `listed_features`), so it has no description here.
-    const DESCRIPTIONS: [&str; 19] = [
+    const DESCRIPTIONS: [&str; 20] = [
         "Right-click a room and choose",
         "Pin rooms from the room menu",
         "Show or hide each room list section",
@@ -231,6 +238,7 @@ mod tests {
         "Replaces the words or patterns you choose",
         "Shows the message that a link to an event",
         "Opens a room in the background when the pointer rests on it",
+        "Keeps private notes about people",
     ];
 
     #[test]
@@ -258,6 +266,16 @@ mod tests {
             out.contains("Could not save the change. Try again."),
             "{out}"
         );
+    }
+
+    #[test]
+    fn user_notes_fixture_shows_the_privacy_hint_and_local_setting() {
+        let out = dump("user_notes");
+        assert!(
+            out.contains("Stored on your homeserver, not encrypted."),
+            "{out}"
+        );
+        assert!(out.contains("Keep notes on this device only"), "{out}");
     }
 
     #[test]

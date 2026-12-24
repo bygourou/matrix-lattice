@@ -1,6 +1,8 @@
 //! Settings, the message log, Autocorrect and the themes of the store: the account data behind the
 //! features that are not about rooms.
 
+use std::collections::BTreeMap;
+
 use super::*;
 
 impl ExtrasStore {
@@ -374,4 +376,26 @@ impl ExtrasStore {
         })?;
         Ok(())
     }
+
+    /// The device-only user notes of the account, by user ID. A missing or unreadable value is
+    /// an empty map.
+    pub(in crate::extras) fn user_notes_local(
+        &self,
+    ) -> Result<BTreeMap<String, String>, ExtrasError> {
+        let value = self.with_conn(|conn| setting_on(conn, "mod.user_notes.local"))?;
+        let Some(value) = value else {
+            return Ok(BTreeMap::new());
+        };
+        Ok(serde_json::from_str(&value).unwrap_or_default())
+    }
+
+    /// Stores the device-only user notes of the account.
+    pub(in crate::extras) fn set_user_notes_local(
+        &self,
+        notes: &BTreeMap<String, String>,
+    ) -> Result<(), ExtrasError> {
+        let value = serde_json::to_string(notes)?;
+        self.set_setting("mod.user_notes.local", &value)
+    }
+
 }

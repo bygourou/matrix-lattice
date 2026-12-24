@@ -8,15 +8,17 @@ use std::fmt;
 
 use crate::theme::fonts::text;
 use crate::theme::{self, fonts};
+use core_api::extras::USER_NOTE_MAX_CHARS;
 use core_api::rooms::{Member, MemberState};
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{column, container, row};
+use iced::widget::{column, container, row, text_editor};
 use iced::{Element, Length};
 
 use super::summary::row_action;
 use super::{ADMIN_POWER, Confirm, MODERATOR_POWER, Message, display_name, power_label};
 use crate::screens::extras::streamer;
 use crate::t;
+use crate::widgets::accessible;
 use crate::widgets::avatar::Avatar;
 use crate::widgets::button::{self, Kind, Size};
 use crate::widgets::dropdown::dropdown;
@@ -49,6 +51,20 @@ pub struct Actions<'a> {
     pub ignored: bool,
     /// An ignore or unignore is in flight: the ignore button is disabled.
     pub ignore_busy: bool,
+    /// The private note editor, when the UserNotes feature is on.
+    pub note: Option<NoteView<'a>>,
+}
+
+/// The private note of a member, shown as a multi-line editor.
+pub struct NoteView<'a> {
+    /// The editor content.
+    pub content: &'a text_editor::Content,
+    /// A save is awaited.
+    pub saving: bool,
+    /// The last save failed.
+    pub failed: bool,
+    /// The draft is longer than the core accepts.
+    pub too_long: bool,
 }
 
 /// One choice of the power dropdown: a level and its label.
@@ -185,6 +201,43 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
     let mut page = column![header, quick]
         .spacing(tokens.space.x4)
         .width(Length::Fill);
+
+    // The private note: a multi-line plain-text field saved automatically.
+    if let Some(note) = actions.note {
+        let label = t!("w6-panel-note");
+        let editor = accessible::labelled(
+            text_editor(note.content)
+                .on_action(Message::NoteEdit)
+                .height(Length::Fixed(110.0)),
+            &label,
+        );
+        let mut lines: Vec<Element<'a, Message>> = vec![
+            heading(label),
+            inset(editor),
+            inset(
+                text(t!("w6-panel-note-hint"))
+                    .size(tokens.font.size_body_xs)
+                    .color(colors.text_secondary),
+            ),
+        ];
+        if note.too_long {
+            lines.push(inset(error_text(t!(
+                "w6-panel-note-too-long",
+                max = USER_NOTE_MAX_CHARS
+            ))));
+        } else if note.failed {
+            lines.push(inset(error_text(t!("w6-panel-note-failed"))));
+        } else if note.saving {
+            lines.push(inset(
+                text(t!("w6-panel-note-saving"))
+                    .size(tokens.font.size_body_xs)
+                    .color(colors.text_secondary),
+            ));
+        }
+        page = page
+            .push(separator::horizontal())
+            .push(column(lines).spacing(tokens.space.x2).width(Length::Fill));
+    }
 
     // The security section: verify, for a joined member other than us.
     if joined && !actions.is_self {

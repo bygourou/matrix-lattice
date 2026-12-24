@@ -120,6 +120,10 @@ pub enum ExtrasError {
     /// The text rule is unknown to the account (removed, or never added).
     #[error("text rule not found")]
     TextRuleNotFound,
+    /// A user note is longer than the allowed length. The reason is a fixed text: it never
+    /// contains the note.
+    #[error("invalid user note: {0}")]
+    InvalidUserNote(&'static str),
 }
 
 impl ExtrasError {

@@ -3,9 +3,12 @@
 //! The commands and intents the state queues are logged. Fixtures are plain `core_api`
 //! data; no network.
 
+use core_api::extras::{NoteText, UserNote};
 use core_api::rooms::RoomsEvt;
 use core_api::timeline::{ThreadFilter, TimelineEvt};
-use core_api::{Area, Command, ErrorKind, Event, ListDiff, RequestId, RoomsCmd, TimelineCmd};
+use core_api::{
+    Area, Command, ErrorKind, Event, ExtrasEvt, ListDiff, RequestId, RoomsCmd, TimelineCmd,
+};
 use iced::Element;
 use ui::screens::right_panel::{Intent as PanelIntent, Message as PanelMessage, State};
 
@@ -82,6 +85,8 @@ pub fn page() -> Page {
             "notifications_mentions",
             "notifications_mentions_empty",
             "notifications_unknown_room",
+            "people_note",
+            "member_note",
         ],
         build,
     }
@@ -103,6 +108,29 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     match fixture {
         "people" => {
             let _ = state.update(PanelMessage::OpenPeople);
+        }
+        "people_note" => {
+            state.set_user_notes_on(true);
+            state.on_event(&Event::Extras(ExtrasEvt::UserNotes {
+                request: None,
+                notes: vec![UserNote {
+                    user: fixtures::user(fixtures::CAROL),
+                    note: NoteText("Prefers asynchronous reviews.".to_owned()),
+                }],
+            }));
+            let _ = state.update(PanelMessage::OpenPeople);
+        }
+        "member_note" => {
+            state.set_user_notes_on(true);
+            state.on_event(&Event::Extras(ExtrasEvt::UserNotes {
+                request: None,
+                notes: vec![UserNote {
+                    user: fixtures::user(fixtures::CAROL),
+                    note: NoteText("Prefers asynchronous reviews.\nLives in Berlin.".to_owned()),
+                }],
+            }));
+            let _ = state.update(PanelMessage::OpenPeople);
+            let _ = state.update(PanelMessage::OpenMember(fixtures::user(fixtures::CAROL)));
         }
         "filter" => {
             let _ = state.update(PanelMessage::OpenPeople);
@@ -567,6 +595,19 @@ mod tests {
         let out = dump("filter");
         assert!(out.contains("Bob"), "{out}");
         assert!(!out.contains("Alice"), "{out}");
+    }
+
+    #[test]
+    fn people_note_fixture_shows_a_note_icon_for_the_noted_member() {
+        let out = dump("people_note");
+        assert!(out.contains("Has a note"), "{out}");
+    }
+
+    #[test]
+    fn member_note_fixture_shows_the_note_editor() {
+        let out = dump("member_note");
+        assert!(out.contains("Note"), "{out}");
+        assert!(out.contains("Private note about this person"), "{out}");
     }
 
     #[test]

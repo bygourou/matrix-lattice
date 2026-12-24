@@ -355,3 +355,14 @@ w10-layout-irc = IRC (expérimental)
 
 # Rapport de bogue (rageshake) : envoi des journaux.
 w10-rageshake-failed = Impossible d’envoyer les journaux : { $error }
+
+w10-feature-user-notes = Notes sur les personnes
+w10-feature-user-notes-description = Garde des notes privées sur les personnes, affichées sur leur profil et dans la liste des membres.
+w10-user-notes-hint = Stockées sur votre homeserver, non chiffrées.
+w10-user-notes-local = Garder les notes uniquement sur cet appareil
+w6-panel-note = Note
+w6-panel-note-hint = Note privée sur cette personne, enregistrée automatiquement.
+w6-panel-note-saving = Enregistrement…
+w6-panel-note-failed = Impossible d’enregistrer la note. Réessayez.
+w6-panel-note-too-long = La note est trop longue (au maximum { $max } caractères).
+w6-panel-has-note = A une note

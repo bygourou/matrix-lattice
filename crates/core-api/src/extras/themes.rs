@@ -57,13 +57,16 @@ pub enum ModChoice {
     BlurMediaScope,
     /// How eagerly the PreloadOnHover feature preloads rooms: `light`, `balanced` or `aggressive`.
     PreloadOnHoverAggressiveness,
+    /// Where the UserNotes feature keeps notes: `synced` (homeserver account data) or `local`.
+    UserNotesLocalOnly,
 }
 
 impl ModChoice {
     /// Every choice, in the order the UI lists them.
-    pub const ALL: [ModChoice; 2] = [
+    pub const ALL: [ModChoice; 3] = [
         ModChoice::BlurMediaScope,
         ModChoice::PreloadOnHoverAggressiveness,
+        ModChoice::UserNotesLocalOnly,
     ];
 
     /// The stable key of the choice, as stored on disk (under `choice.<key>`).
@@ -71,6 +74,7 @@ impl ModChoice {
         match self {
             Self::BlurMediaScope => "blur-media-scope",
             Self::PreloadOnHoverAggressiveness => "preload-on-hover-aggressiveness",
+            Self::UserNotesLocalOnly => "user-notes-local-only",
         }
     }
 
@@ -84,6 +88,7 @@ impl ModChoice {
         match self {
             Self::BlurMediaScope => BLUR_SCOPE_EVERYWHERE,
             Self::PreloadOnHoverAggressiveness => PRELOAD_AGGRESSIVENESS_BALANCED,
+            Self::UserNotesLocalOnly => USER_NOTES_SYNCED,
         }
     }
 
@@ -96,6 +101,7 @@ impl ModChoice {
                 PRELOAD_AGGRESSIVENESS_LIGHT,
                 PRELOAD_AGGRESSIVENESS_AGGRESSIVE,
             ],
+            Self::UserNotesLocalOnly => &[USER_NOTES_SYNCED, USER_NOTES_LOCAL],
         }
     }
 }

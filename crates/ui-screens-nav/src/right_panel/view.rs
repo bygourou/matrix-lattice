@@ -165,7 +165,12 @@ impl State {
                 let joined = self.members_loaded.then(|| self.joined_count());
                 summary::view(room, self.summary.as_ref(), joined)
             }
-            Page::People => people::view(&self.people, self.filter.as_str()),
+            Page::People => people::view(
+                &self.people,
+                self.filter.as_str(),
+                self.user_notes_on,
+                &self.user_notes,
+            ),
             Page::Pinned => pinned::view(&self.pinned, &self.members, self.failed),
             Page::Threads => threads::view(&self.threads, &self.members, self.thread_filter),
             Page::Files => files::view(&self.files, &self.members),
@@ -187,10 +192,21 @@ impl State {
                         failed: self.failed,
                         ignored: self.is_ignored(&member.id),
                         ignore_busy: self.ignoring.is_some(),
+                        note: self.user_notes_on.then(|| member::NoteView {
+                            content: &self.note_draft,
+                            saving: self.note_request.is_some(),
+                            failed: self.note_error,
+                            too_long: self.note_too_long,
+                        }),
                     };
                     member::view(member, actions)
                 }
-                None => people::view(&self.people, self.filter.as_str()),
+                None => people::view(
+                    &self.people,
+                    self.filter.as_str(),
+                    self.user_notes_on,
+                    &self.user_notes,
+                ),
             },
         };
         column![card_header(self.page_title(), self.has_back()), page]

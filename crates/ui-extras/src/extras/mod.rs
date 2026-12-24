@@ -493,6 +493,8 @@ pub enum Message {
     Themes(themes::Message),
     /// A message of the Text replace mod (its settings page).
     TextReplace(text_replace::Message),
+    /// The user switched the "Keep notes on this device only" sub-setting.
+    SetUserNotesLocalOnly(bool),
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
@@ -704,6 +706,27 @@ impl State {
         self.choices_error
     }
 
+    /// Whether the UserNotes feature is on: private notes are shown on profiles and in the
+    /// member list.
+    pub fn user_notes_on(&self) -> bool {
+        self.is_enabled(FeatureId::UserNotes)
+    }
+
+    /// Whether the user wants notes on this device only.
+    pub fn user_notes_local_only(&self) -> bool {
+        self.choice_value(ModChoice::UserNotesLocalOnly) == Some(core_api::extras::USER_NOTES_LOCAL)
+    }
+
+    /// Whether the local-only choice was read (or changed) since the session started.
+    pub fn user_notes_local_only_loaded(&self) -> bool {
+        self.choice_value(ModChoice::UserNotesLocalOnly).is_some()
+    }
+
+    /// Whether the last change of the local-only choice failed.
+    pub fn user_notes_local_only_failed(&self) -> bool {
+        self.choices_error
+    }
+
     /// Whether the MessageLinkPreviews feature is on: a message that links to an event of a
     /// joined room shows the quoted message under its body.
     pub fn message_link_previews_on(&self) -> bool {
@@ -843,6 +866,20 @@ impl State {
             return;
         }
         self.set_choice(ModChoice::PreloadOnHoverAggressiveness, level.key());
+    }
+
+    /// Sets "Keep notes on this device only" at once and queues the choice for the core. Ignored
+    /// while the UserNotes feature is off or the choice is not loaded yet.
+    fn set_user_notes_local_only(&mut self, local: bool) {
+        if !self.user_notes_on() || !self.user_notes_local_only_loaded() {
+            return;
+        }
+        let value = if local {
+            core_api::extras::USER_NOTES_LOCAL
+        } else {
+            core_api::extras::USER_NOTES_SYNCED
+        };
+        self.set_choice(ModChoice::UserNotesLocalOnly, value);
     }
 
     /// Stores a mod choice optimistically and queues the change for the core.

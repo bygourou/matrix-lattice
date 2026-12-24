@@ -136,6 +136,35 @@ fn feature_block<'a>(state: &State, tokens: &Tokens, feature: FeatureId) -> Elem
     let mut block = column![switch, description]
         .spacing(tokens.space.x1)
         .width(Length::Fill);
+    if feature == FeatureId::UserNotes {
+        block = block.push(
+            text(t!("w10-user-notes-hint"))
+                .size(tokens.font.size_body_xs)
+                .color(tokens.colors.text_secondary)
+                .width(Length::Fill),
+        );
+        let local = state.user_notes_local_only();
+        let disabled = !state.user_notes_on() || !state.user_notes_local_only_loaded();
+        block = block.push(toggle(
+            t!("w10-user-notes-local"),
+            local,
+            (!disabled).then_some(Message::SetUserNotesLocalOnly),
+        ));
+        if state.user_notes_on() && !state.user_notes_local_only_loaded() {
+            block = block.push(
+                text(t!("w10-features-loading"))
+                    .size(tokens.font.size_body_sm)
+                    .color(tokens.colors.text_secondary),
+            );
+        }
+        if state.user_notes_local_only_failed() {
+            block = block.push(
+                text(t!("w10-preload-aggressiveness-failed"))
+                    .size(tokens.font.size_body_sm)
+                    .color(tokens.colors.text_critical_primary),
+            );
+        }
+    }
     if feature == FeatureId::PreloadOnHover {
         let light = t!("w10-preload-level-light");
         let balanced = t!("w10-preload-level-balanced");
@@ -204,6 +233,7 @@ fn feature_name(feature: FeatureId) -> String {
         FeatureId::TextReplace => t!("w10-feature-text-replace"),
         FeatureId::MessageLinkPreviews => t!("w10-feature-message-link-previews"),
         FeatureId::PreloadOnHover => t!("w10-feature-preload-on-hover"),
+        FeatureId::UserNotes => t!("w10-feature-user-notes"),
     }
 }
 
@@ -230,6 +260,7 @@ fn feature_description(feature: FeatureId) -> String {
         FeatureId::TextReplace => t!("w10-feature-text-replace-description"),
         FeatureId::MessageLinkPreviews => t!("w10-feature-message-link-previews-description"),
         FeatureId::PreloadOnHover => t!("w10-feature-preload-on-hover-description"),
+        FeatureId::UserNotes => t!("w10-feature-user-notes-description"),
     }
 }
 

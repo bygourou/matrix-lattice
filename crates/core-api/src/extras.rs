@@ -55,11 +55,13 @@ pub enum FeatureId {
     MessageLinkPreviews,
     /// Open a room in the background when the pointer rests on its row, so it opens instantly.
     PreloadOnHover,
+    /// Keep private notes about people, shown on their profile and in the member list.
+    UserNotes,
 }
 
 impl FeatureId {
     /// Every feature, in the order the UI lists them.
-    pub const ALL: [FeatureId; 20] = [
+    pub const ALL: [FeatureId; 21] = [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::RoomListSections,
@@ -80,6 +82,7 @@ impl FeatureId {
         FeatureId::TextReplace,
         FeatureId::MessageLinkPreviews,
         FeatureId::PreloadOnHover,
+        FeatureId::UserNotes,
     ];
 
     /// The stable key of the feature, as stored on disk.
@@ -105,6 +108,7 @@ impl FeatureId {
             Self::TextReplace => "text-replace",
             Self::MessageLinkPreviews => "message-link-previews",
             Self::PreloadOnHover => "preload-on-hover",
+            Self::UserNotes => "user-notes",
         }
     }
 
@@ -131,12 +135,14 @@ mod cmd;
 mod evt;
 mod lists;
 mod themes;
+mod user_notes;
 
 pub use autocorrect::*;
 pub use cmd::*;
 pub use evt::*;
 pub use lists::*;
 pub use themes::*;
+pub use user_notes::*;
 
 #[cfg(test)]
 mod tests;

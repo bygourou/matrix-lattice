@@ -433,3 +433,14 @@ w10-layout-title = Message layout
 w10-layout-group = Modern
 w10-layout-irc = IRC (experimental)
 w10-layout-bubble = Message bubbles
+
+w10-feature-user-notes = User notes
+w10-feature-user-notes-description = Keeps private notes about people, shown on their profile and in the member list.
+w10-user-notes-hint = Stored on your homeserver, not encrypted.
+w10-user-notes-local = Keep notes on this device only
+w6-panel-note = Note
+w6-panel-note-hint = Private note about this person, saved automatically.
+w6-panel-note-saving = Saving…
+w6-panel-note-failed = Could not save the note. Try again.
+w6-panel-note-too-long = The note is too long (at most { $max } characters).
+w6-panel-has-note = Has a note

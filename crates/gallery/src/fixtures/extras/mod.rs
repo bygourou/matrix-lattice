@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 
 use core_api::extras::{
     AUTOCORRECT_DEFAULT_LANGUAGE, AUTOCORRECT_DEFAULT_SERVER, AutocorrectIgnored,
-    AutocorrectSettings, ComposerText, DeletedMessage, Gif, GifImage, GifProvider, HiddenRoom,
-    PinnedRoom, RoomListSection, RuleText, SavedMessage, ServerUrl, StoredTheme, Subscription,
-    SubscriptionMatch, SubscriptionWord, THEME_BUNDLED, TextRule, ThemeImage, ThemeImageFormat,
-    ThemeText, Username,
+    AutocorrectSettings, ComposerText, DeletedMessage, Gif, GifImage, GifProvider,
+    HiddenRoom, PinnedRoom, RoomListSection, RuleText, SavedMessage, ServerUrl, StoredTheme,
+    Subscription, SubscriptionMatch, SubscriptionWord, THEME_BUNDLED, TextRule, ThemeImage,
+    ThemeImageFormat, ThemeText, Username,
 };
 use core_api::{EventId, FeatureId, RoomId, UserId};
 
@@ -737,4 +737,9 @@ fn giphy_gif_sized(
             size_bytes,
         },
     }
+}
+
+/// The UserNotes feature on, and nothing else.
+pub fn user_notes_on() -> BTreeSet<FeatureId> {
+    [FeatureId::UserNotes].into_iter().collect()
 }

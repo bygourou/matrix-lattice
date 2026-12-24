@@ -16,6 +16,7 @@ mod store;
 mod subscriptions;
 mod text_replace;
 mod themes;
+mod user_notes;
 
 pub use error::ExtrasError;
 pub use store::ExtrasStore;
@@ -285,6 +286,12 @@ impl AreaHandler for ExtrasHandler {
             ExtrasCmd::MoveTextRule { request, id, up } => {
                 text_replace::move_rule(&self.state, request, id, up, ctx).await
             }
+            ExtrasCmd::GetUserNotes { request } => user_notes::get(&self.state, request, ctx).await,
+            ExtrasCmd::SetUserNote {
+                request,
+                user,
+                note,
+            } => user_notes::set(&self.state, request, user, note, ctx).await,
         }
     }
 
@@ -293,5 +300,6 @@ impl AreaHandler for ExtrasHandler {
         pinned::watch(&self.state, ctx);
         logger::watch(&self.state, ctx);
         subscriptions::watch(&self.state, ctx);
+        user_notes::watch(&self.state, ctx);
     }
 }

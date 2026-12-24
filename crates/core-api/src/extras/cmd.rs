@@ -535,4 +535,21 @@ pub enum ExtrasCmd {
         /// `true` to move it up (earlier, applied before), `false` to move it down.
         up: bool,
     },
+    /// Reads the private user notes of the account: answered with [`ExtrasEvt::UserNotes`].
+    GetUserNotes {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Saves a private note about `user`, or removes it when the note is blank: answered with
+    /// [`ExtrasEvt::UserNotes`] (the notes after the change). The note is at most
+    /// [`USER_NOTE_MAX_CHARS`] characters.
+    SetUserNote {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The user the note is about.
+        user: UserId,
+        /// The note text; blank removes the note.
+        note: NoteText,
+    },
+
 }

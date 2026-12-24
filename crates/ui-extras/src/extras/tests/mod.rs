@@ -3,6 +3,7 @@ use core_api::{FeatureId, UserId};
 use super::*;
 
 mod logger;
+mod people;
 mod presence;
 mod rooms;
 mod saved;

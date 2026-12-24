@@ -65,6 +65,11 @@ pub(super) struct StoreState {
     /// Held across a text rule change or read and its answer, and across the login push of the
     /// rules, so the lists leave in the order the store changed. Taken after `themes_order`.
     pub(super) text_rules_order: tokio::sync::Mutex<()>,
+    /// Held across a user note change and its answer, and across the storage switch, so the notes
+    /// leave in the order they changed. Taken after `text_rules_order`.
+    pub(super) user_notes_order: tokio::sync::Mutex<()>,
+    /// The synced user notes last read from the homeserver, so a write merges with them.
+    pub(super) user_notes_cache: super::user_notes::Cache,
 }
 
 /// Handles `ExtrasCmd::GetFeatures`: answers with the enabled features.
@@ -518,12 +523,13 @@ mod tests {
             FeatureId::TextReplace => 17,
             FeatureId::MessageLinkPreviews => 18,
             FeatureId::PreloadOnHover => 19,
+            FeatureId::UserNotes => 20,
         }
     }
 
     #[test]
     fn all_lists_every_feature_once() {
-        let mut seen = [false; 20];
+        let mut seen = [false; 21];
         for feature in FeatureId::ALL {
             seen[ordinal(feature)] = true;
         }
