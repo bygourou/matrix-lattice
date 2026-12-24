@@ -3,6 +3,7 @@ use core_api::rooms::SyncStatus;
 
 use super::*;
 use crate::widgets::menu::Item;
+use crate::widgets::toast;
 
 fn crypto(device: DeviceVerification, recovery: RecoveryStatus) -> CryptoStatus {
     CryptoStatus {

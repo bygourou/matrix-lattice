@@ -78,12 +78,14 @@ pub fn sync(fixture: &str) -> SyncStatus {
     }
 }
 
-/// The crypto state of the named fixture. `verify` has this device unverified, `recovery`
-/// has recovery disabled, every other fixture is fully set up.
+/// The crypto state of the named fixture. `verify` and `verify_toasts` have this device
+/// unverified, `recovery` has recovery disabled, `enter_key` has recovery incomplete, every other
+/// fixture is fully set up.
 pub fn crypto(fixture: &str) -> CryptoStatus {
     let (device, recovery) = match fixture {
-        "verify" => (DeviceVerification::Unverified, RecoveryStatus::Enabled),
+        "verify" | "verify_toasts" => (DeviceVerification::Unverified, RecoveryStatus::Enabled),
         "recovery" => (DeviceVerification::Verified, RecoveryStatus::Disabled),
+        "enter_key" => (DeviceVerification::Verified, RecoveryStatus::Incomplete),
         _ => (DeviceVerification::Verified, RecoveryStatus::Enabled),
     };
     CryptoStatus {
