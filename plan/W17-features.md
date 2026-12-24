@@ -7,8 +7,8 @@ Merge order: wave 1 → foundation → sounds before the reminders platform step
 editor, app lock before tabs. Wave-1 lanes may each append "migration 16": the lead renumbers at merge.
 
 ## Wave 1 — small, local (started before the foundation, old shape)
-- [ ] 17.1 Split long messages — lane 11-composer
-- [ ] 17.2 Custom /commands — lane 11-composer, after 17.1
+- [x] 17.1 Split long messages — lane 11-composer
+- [x] 17.2 Custom /commands — lane 11-composer, after 17.1
 - [ ] 17.3 User notes — lane 11-people
 - [ ] 17.7 Code link previews — lane 11-people, after 17.3
 - [ ] 17.4 Playback speed (pitch kept, WSOLA) — lane 11-audio
