@@ -30,7 +30,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use core_api::ports::PortError;
 use gtk::glib;
@@ -46,6 +46,11 @@ use super::{
 const ICON_SIZE: u32 = 32;
 /// How long a caller waits for the tray thread to start or to answer.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+/// The shortest time between two icon changes. tray-icon writes each icon to a new file and
+/// deletes the previous one: when changes come faster than the shell reads them, the shell finds
+/// the file gone, fails ("Failed to recognize image format") and shows "…" for good (GNOME
+/// AppIndicator). Changes in between are merged: only the latest state is shown.
+const MIN_ICON_GAP: Duration = Duration::from_secs(2);
 
 /// `true` while a [`LinuxTray`] is alive.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -81,6 +86,14 @@ struct TrayThread {
 struct BuiltTray {
     icon: TrayIcon,
     items: MenuItems,
+    /// The state the icon shows.
+    shown: TrayState,
+    /// The state to show once [`MIN_ICON_GAP`] has passed, with its tooltip.
+    pending: Option<(TrayState, String)>,
+    /// When the icon last changed.
+    changed: Instant,
+    /// Whether a timer will apply `pending`.
+    timer_armed: bool,
 }
 
 /// The menu items whose texts follow the labels of the latest show.
@@ -254,11 +267,50 @@ fn apply_pending() {
                     }
                 }
                 Command::SetState { state, tooltip } => {
-                    if let Some(built) = &thread.tray {
-                        log_failure(update_icon(&built.icon, state, &tooltip));
+                    if let Some(built) = &mut thread.tray {
+                        built.pending = Some((state, tooltip));
+                        apply_state(built);
                     }
                 }
             }
+        }
+    });
+}
+
+/// Shows the pending state of `built`: at once when the icon has not changed for
+/// [`MIN_ICON_GAP`], else from a timer (one at a time) when the gap is over. A state equal to the
+/// shown one changes nothing, so the icon file is not rewritten.
+fn apply_state(built: &mut BuiltTray) {
+    let Some((state, tooltip)) = built.pending.take() else {
+        return;
+    };
+    if state == built.shown {
+        return;
+    }
+    let wait = MIN_ICON_GAP.saturating_sub(built.changed.elapsed());
+    if !wait.is_zero() {
+        built.pending = Some((state, tooltip));
+        if !built.timer_armed {
+            built.timer_armed = true;
+            glib::timeout_add_once(wait, apply_pending_state);
+        }
+        return;
+    }
+    log_failure(update_icon(&built.icon, state, &tooltip));
+    built.shown = state;
+    built.changed = Instant::now();
+}
+
+/// The timer of [`apply_state`]. Runs on the tray thread.
+fn apply_pending_state() {
+    TRAY.with(|cell| {
+        if let Some(built) = cell
+            .borrow_mut()
+            .as_mut()
+            .and_then(|thread| thread.tray.as_mut())
+        {
+            built.timer_armed = false;
+            apply_state(built);
         }
     });
 }
@@ -294,7 +346,14 @@ fn build_tray(labels: &TrayLabels) -> Result<BuiltTray, PortError> {
         .with_icon(icon_for(TrayState::Idle)?)
         .build()
         .map_err(|err| PortError::Failed(format!("cannot create the tray icon: {err}")))?;
-    Ok(BuiltTray { icon, items })
+    Ok(BuiltTray {
+        icon,
+        items,
+        shown: TrayState::Idle,
+        pending: None,
+        changed: Instant::now(),
+        timer_armed: false,
+    })
 }
 
 /// Builds the menu: the toggle item, a separator, the quit item, with the texts of `labels`.
