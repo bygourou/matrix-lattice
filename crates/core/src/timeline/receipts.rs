@@ -679,6 +679,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_higher_server_count_ends_the_stale_count_guard() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let _live = Box::pin(registry::current(&reg, &ctx, &room))
+            .await
+            .expect("live timeline opens");
+        sync_counts(&server, &client, json!([text("$msg:localhost")]), 2).await;
+        await_row(&reg, &ctx, &room, "$msg:localhost").await;
+        server.mock_send_read_markers().ok().mount().await;
+        server
+            .mock_send_receipt(ReceiptType::Read)
+            .ok()
+            .mount()
+            .await;
+        mark_read(
+            &reg,
+            room,
+            Some(EventId::from("$msg:localhost")),
+            false,
+            &ctx,
+        )
+        .await;
+        let sdk_room = client.get_room(room_id!("!room:localhost")).unwrap();
+        assert_eq!(crate::rooms::unread_messages(&sdk_room), 0);
+
+        // A newer notifying event the client cannot show (an undecryptable one, say) only
+        // raises the server counts: the guard ends and they count again.
+        sync_counts(&server, &client, json!([]), 3).await;
+        assert_eq!(crate::rooms::unread_messages(&sdk_room), 3);
+        assert_eq!(crate::rooms::unread_mentions(&sdk_room), 3);
+    }
+
+    #[tokio::test]
     async fn mark_read_on_older_row_keeps_its_target_and_the_counts() {
         let (server, client) = logged_in_room().await;
         let (_dir, ctx, _rx) = context(&client);

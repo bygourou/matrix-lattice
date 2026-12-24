@@ -91,8 +91,17 @@ pub(crate) async fn clear_counts_locally(room: &Room, latest_main: OwnedEventId)
 /// Rooms Lattice marked read up to their latest message, with that message's id. Kept in
 /// memory: after a restart the server counts of the first sync already include the receipt.
 /// `None` when the latest message was not computed yet: the next one computed ends the mark.
-static READ_TO: LazyLock<Mutex<HashMap<ReadKey, Option<OwnedEventId>>>> =
+static READ_TO: LazyLock<Mutex<HashMap<ReadKey, ReadMark>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// What a room looked like when Lattice marked it read: its latest message, and the
+/// server's notification and highlight counts of that moment.
+#[derive(Clone, Debug, PartialEq)]
+struct ReadMark {
+    latest: Option<OwnedEventId>,
+    notifications: u64,
+    highlights: u64,
+}
 
 /// A room of one account: the homeserver, the own user and the room.
 type ReadKey = (String, OwnedUserId, OwnedRoomId);
@@ -107,25 +116,37 @@ fn read_key(room: &Room) -> ReadKey {
 
 /// Remembers that `room` was read up to its current latest message.
 fn note_read_to_latest(room: &Room) {
-    let latest = room.latest_event().event_id();
+    let counts = room.unread_notification_counts();
+    let mark = ReadMark {
+        latest: room.latest_event().event_id(),
+        notifications: counts.notification_count,
+        highlights: counts.highlight_count,
+    };
     READ_TO
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert(read_key(room), latest);
+        .insert(read_key(room), mark);
 }
 
 /// Whether Lattice marked `room` read and no newer message arrived since. The server's
 /// notification and highlight counts then lag behind (a sync answered before the receipt
 /// was applied, or a homeserver slow to recompute them) and must not count: the
 /// client-side counts, computed from the own receipt, are the truth. Once a newer message
-/// arrives the server has long seen the receipt, so its counts are trusted again.
+/// arrives, or a server count rises above its value at mark time, the server has seen the
+/// receipt and a newer event, so its counts are trusted again.
 pub(crate) fn read_to_latest(room: &Room) -> bool {
     let mut read_to = READ_TO.lock().unwrap_or_else(PoisonError::into_inner);
     let key = read_key(room);
     let Some(marked) = read_to.get(&key) else {
         return false;
     };
-    if room.latest_event().event_id() == *marked {
+    let counts = room.unread_notification_counts();
+    // A server count above its value at mark time means a newer notifying event reached
+    // the server, even one that never becomes the latest message (an undecryptable one).
+    if room.latest_event().event_id() == marked.latest
+        && counts.notification_count <= marked.notifications
+        && counts.highlight_count <= marked.highlights
+    {
         return true;
     }
     read_to.remove(&key);
