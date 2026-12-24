@@ -230,7 +230,7 @@ runner's copy of it, never committed:
 | `tools/stage_gstreamer.py` | Copies the allowed part of the installed runtime (`plugins` in `gstreamer.json`: core, base, good, parsers, OS decoders; no libav/ugly/x264/openh264, D36) to `packaging/stage/gstreamer` (ignored by git, see Gaps). |
 | `tools/check_bundle.py` | After packaging: fails if the installer/app lacks the runtime or carries a forbidden plugin/codec library. |
 
-- **Windows.** The allowed runtime (`bin/*.dll` minus the denied codec libraries, the allowed `lib/gstreamer-1.0/*.dll`, `gst-plugin-scanner.exe`)
+- **Windows.** The allowed runtime (the allowed `lib/gstreamer-1.0/*.dll`, `gst-plugin-scanner.exe`, and of `bin/*.dll` only the import closure of the exe, the scanner and those plugins, minus the denied codec libraries; staged after the build so the exe's imports are known)
   goes next to the exe through `resources` (NSIS and WiX place resources in the install root):
   DLLs in the root, plugins in `lib/gstreamer-1.0`, scanner in `libexec/gstreamer-1.0`. GLib takes the
   folder of `gstreamer-1.0-0.dll` (the MSVC build has no `lib` prefix) as the prefix unless it is named `bin`
@@ -239,7 +239,7 @@ runner's copy of it, never committed:
 - **macOS.** The official `.pkg` (runtime + devel, universal) installs
   `/Library/Frameworks/GStreamer.framework`; the build links against it (`PKG_CONFIG_PATH`). Its install
   names are absolute, so `stage_gstreamer.py macos` copies `lib` and `libexec`, rewrites every install name to
-  `@rpath/GStreamer.framework/Versions/1.0/...`, adds `@executable_path/../Frameworks` to a **copy** of the
+  `@rpath/GStreamer.framework/Versions/1.0/...` (keeping in `lib` only the dylibs that the binary, the scanner and the kept plugins load, by `otool -L` closure), adds `@executable_path/../Frameworks` to a **copy** of the
   binary (`stage/bin/lattice`, taken through `binariesDir`; `beforePackagingCommand` is `null` so
   cargo-packager does not rebuild), and ad-hoc signs the touched files. `macos.frameworks` copies
   the staged framework to `Contents/Frameworks`. `check_bundle.py macos` fails if the binary still links
