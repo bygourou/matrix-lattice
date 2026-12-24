@@ -46,7 +46,7 @@ pub use state::{RoomsState, Synced};
 /// The unread messages and mentions of a room, as the badges count them (see `room_list`).
 /// Also used by the space bar and the pinned rooms.
 pub(crate) use read_state::{
-    clear_counts_locally, mark_room_read_locally, read_to_latest, record_own_receipt,
+    clear_counts_locally, mark_room_read_locally, record_own_receipt,
 };
 pub(crate) use room_list::{room_avatar, unread_mentions, unread_messages};
 

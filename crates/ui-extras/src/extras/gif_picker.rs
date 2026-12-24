@@ -831,8 +831,8 @@ pub fn view(state: &State) -> Element<'_, Message> {
 
     let mut lines: Vec<Element<'_, Message>> = vec![
         header.into(),
-        attribution.into(),
-        privacy.into(),
+        attribution,
+        privacy,
         search_row.into(),
     ];
     if gif.provider.needs_key() {
