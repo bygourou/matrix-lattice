@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Copy the installed GStreamer runtime into packaging/stage/gstreamer for the installer.
 
-    stage_gstreamer.py windows   [EXE] [OUT]   (EXE: target/release/lattice.exe, used when it exists)
+    stage_gstreamer.py windows   [EXE [OUT]]   (EXE: the release exe, default target/release/lattice.exe)
     stage_gstreamer.py macos EXE [OUT]         (EXE: the release binary, e.g. target/release/lattice)
 
 OUT defaults to packaging/stage/gstreamer (git-ignored). The overlays in packaging/overlay/ point
 cargo-packager at it. Only the plugins listed under "plugins" in gstreamer.json are copied (D36:
 base, good, core and the OS decoders; no gst-libav, ugly or GPL plugins), and of the runtime's
 shared libraries only those the app, the plugin scanner and the kept plugins load: the closure of
-their import tables (PE imports and delay imports on Windows, `otool -L` on macOS), plus
-"extra_libs" for libraries that are only loaded at run time. The full runtime holds about a
+their import tables (PE imports and delay imports on Windows, `otool -L` on macOS; on macOS the
+GIO modules are roots too, as GIO loads them at run time). The full runtime holds about a
 hundred libraries the player never loads (libsoup, gnutls, cairo, pango, rsvg, the AV1 and
 Vulkan stacks...).
 
@@ -141,12 +141,10 @@ def stage_windows(out, exe):
     if not plugins or not scanner.is_file():
         sys.exit(f"no plugins or no gst-plugin-scanner.exe under {root}: GStreamer is not installed there")
     available = {p.name.lower(): p for p in (root / "bin").glob("*.dll") if not DENY_LIBS.match(p.name)}
-    roots = plugins + [scanner]
-    if exe is not None and exe.is_file():
-        roots.append(exe)
-    else:
-        print(f"warning: {exe} not built yet, the libraries come from app_libs only")
-    named = [n.lower() for n in CONFIG["windows"]["app_libs"] + CONFIG["windows"].get("extra_libs", [])]
+    if not exe.is_file():
+        sys.exit(f"{exe} is not built: stage after the release build")
+    roots = plugins + [scanner, exe]
+    named = [n.lower() for n in CONFIG["windows"]["app_libs"]]
     missing = [n for n in named if n not in available]
     if missing:
         sys.exit(f"not in {root / 'bin'}: {', '.join(missing)}")
@@ -241,7 +239,9 @@ def stage_macos(out, exe):
             remove(item)
         elif is_macho(item):
             plugins.append(item)
-    removed = prune_macos_libs(target / "lib", [exe, scanner] + plugins, macho_deps)
+    # GIO loads its modules (lib/gio/modules) at run time: they are roots too, so their libraries stay.
+    modules = [item for item in (target / "lib").rglob("*") if item.parent.name != "gstreamer-1.0" and item.parent != target / "lib" and is_macho(item)]
+    removed = prune_macos_libs(target / "lib", [exe, scanner] + plugins + modules, macho_deps)
     print(f"dropped {removed} libraries no kept plugin, the scanner or the app loads")
     (out / "GStreamer.framework" / "Versions" / "Current").symlink_to("1.0")
     # The official framework is universal (x86_64 + arm64); the app is built for one arch, so the
@@ -251,7 +251,11 @@ def stage_macos(out, exe):
         thinned = 0
         for item in sorted(target.rglob("*")):
             if is_fat(item):
-                run("lipo", str(item), "-thin", arch[0], "-output", str(item))
+                # lipo refuses to write over its input: thin to a sibling, keep the mode, swap.
+                thin = item.with_name(item.name + ".thin")
+                run("lipo", str(item), "-thin", arch[0], "-output", str(thin))
+                shutil.copymode(item, thin)
+                os.replace(thin, item)
                 thinned += 1
         print(f"kept only the {arch[0]} slice of {thinned} universal files")
     touched = []
@@ -275,9 +279,8 @@ def stage_macos(out, exe):
 
 def main(argv):
     if len(argv) >= 2 and argv[1] == "windows":
-        rest = argv[2:]
-        exe = Path(rest.pop(0)) if rest and rest[0].lower().endswith(".exe") else Path("target/release/lattice.exe")
-        stage_windows(Path(rest[0]) if rest else PACKAGING / "stage" / "gstreamer", exe)
+        exe = Path(argv[2]) if len(argv) > 2 else PACKAGING.parent / "target" / "release" / "lattice.exe"
+        stage_windows(Path(argv[3]) if len(argv) > 3 else PACKAGING / "stage" / "gstreamer", exe)
         return 0
     if len(argv) >= 3 and argv[1] == "macos":
         stage_macos(Path(argv[3]) if len(argv) > 3 else PACKAGING / "stage" / "gstreamer", Path(argv[2]))

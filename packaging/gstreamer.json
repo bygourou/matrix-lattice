@@ -5,9 +5,8 @@
     "installer": "windows/{version}/msvc/gstreamer-1.0-msvc-x86_64-{version}.exe",
     "sha256": "ce4008705e8c6fe92803535b82fb3d6551e183f438e6ef26682ac4d0aca61076",
     "root": "C:\\gstreamer\\1.0\\msvc_x86_64",
-    "_comment": "app_libs: the GStreamer libraries the app links (crates/ui-kit video player), roots of the library closure when the exe is not built yet; extra_libs: libraries only loaded at run time (none known).",
-    "app_libs": ["gstreamer-1.0-0.dll", "gstbase-1.0-0.dll", "gstapp-1.0-0.dll", "gstvideo-1.0-0.dll", "glib-2.0-0.dll", "gobject-2.0-0.dll"],
-    "extra_libs": []
+    "_comment": "app_libs: the GStreamer libraries the app links (crates/ui-kit video player): roots of the DLL closure next to the exe and the kept plugins.",
+    "app_libs": ["gstreamer-1.0-0.dll", "gstbase-1.0-0.dll", "gstapp-1.0-0.dll", "gstvideo-1.0-0.dll", "glib-2.0-0.dll", "gobject-2.0-0.dll"]
   },
   "macos": {
     "installers": [
