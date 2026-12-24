@@ -250,6 +250,25 @@ fn settings_dialog_size_follows_the_window() {
 }
 
 #[test]
+fn quick_switcher_body_follows_the_window_height() {
+    // 1920x1080: 80% of the height less the chrome.
+    let full = quick_switcher_body_max_height(Size::new(1920.0, 1080.0));
+    assert_eq!(full, 1080.0 * 0.8 - QUICK_SWITCHER_CHROME_HEIGHT);
+
+    // 960x600: still below the window's 80%.
+    let small = quick_switcher_body_max_height(Size::new(960.0, 600.0));
+    assert_eq!(small, 600.0 * 0.8 - QUICK_SWITCHER_CHROME_HEIGHT);
+    assert!(small < 600.0 * 0.8);
+
+    // A very short window keeps the body usable, not zero.
+    assert_eq!(
+        quick_switcher_body_max_height(Size::new(800.0, 200.0)),
+        80.0
+    );
+    assert_eq!(QUICK_SWITCHER_WIDTH, 800.0);
+}
+
+#[test]
 fn resize_while_maximised_updates_the_window_size() {
     let mut app = App::new(None);
     let _ = app.update(Message::WindowResized(

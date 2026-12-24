@@ -428,11 +428,11 @@ pub fn style_colours(tokens: &Tokens, status: Status) -> Style {
     }
 }
 
-/// The iced style of the open list: the option under the pointer is shaded.
+/// The iced style of the open list: opaque canvas fill, the option under the pointer is shaded.
 fn menu_colours(tokens: &Tokens) -> menu::Style {
     let colours = &tokens.colors;
     menu::Style {
-        background: Background::Color(colours.bg_canvas_default),
+        background: Background::Color(tokens.opaque_canvas()),
         border: Border {
             color: colours.border_interactive_secondary,
             width: BORDER_WIDTH,

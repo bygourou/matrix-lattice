@@ -194,6 +194,12 @@ pub fn recently_viewed() -> Vec<RoomSummary> {
         RoomSummary {
             ..room("!book:example.org", "Book club")
         },
+        RoomSummary {
+            ..room(
+                "!long-recent:example.org",
+                "A very long recently viewed room name that must be cut",
+            )
+        },
     ]
 }
 

@@ -409,11 +409,11 @@ fn is_hovered(status: Status) -> bool {
     matches!(status, Status::Hovered | Status::Pressed)
 }
 
-/// The panel: the canvas fill, a 1 px outline, small rounded corners (as the menus).
+/// The panel: the opaque canvas fill, a 1 px outline, small rounded corners (as the menus).
 fn panel_style(tokens: &Tokens) -> iced::widget::container::Style {
     let c = &tokens.colors;
     iced::widget::container::Style {
-        background: Some(Background::Color(c.bg_canvas_default)),
+        background: Some(Background::Color(tokens.opaque_canvas())),
         border: Border {
             color: c.border_interactive_secondary,
             width: 1.0,

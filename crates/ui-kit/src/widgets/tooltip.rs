@@ -3,7 +3,7 @@
 //! - [`tooltip`] wraps a control; the text appears after [`DELAY`] of pointer rest and
 //!   disappears as soon as the pointer leaves.
 //! - The bubble is drawn with the active tokens ([`theme::active`], read once when the
-//!   tooltip is built): `bg_canvas_default` fill, `border_interactive_secondary` outline,
+//!   tooltip is built): the opaque canvas fill, `border_interactive_secondary` outline,
 //!   `text_primary` text.
 //!
 //! Keyboard: a tooltip is pointer-only. iced 0.14 has no keyboard focus for a control, so
@@ -68,11 +68,11 @@ fn bubble_tooltip<'a, M: 'a>(
         .into()
 }
 
-/// The surface of the bubble: canvas fill, a 1 px outline, small rounded corners, primary
-/// text.
+/// The surface of the bubble: opaque canvas fill, a 1 px outline, small rounded corners,
+/// primary text.
 pub fn bubble_style(tokens: &Tokens) -> container::Style {
     container::Style {
-        background: Some(tokens.colors.bg_canvas_default.into()),
+        background: Some(tokens.opaque_canvas().into()),
         text_color: Some(tokens.colors.text_primary),
         border: Border {
             color: tokens.colors.border_interactive_secondary,
@@ -92,10 +92,7 @@ mod tests {
     fn bubble_uses_tokens_and_the_documented_delay() {
         let tokens = Tokens::default();
         let style = bubble_style(&tokens);
-        assert_eq!(
-            style.background,
-            Some(tokens.colors.bg_canvas_default.into())
-        );
+        assert_eq!(style.background, Some(tokens.opaque_canvas().into()));
         assert_eq!(style.text_color, Some(tokens.colors.text_primary));
         assert_eq!(
             style.border.color,
@@ -103,5 +100,16 @@ mod tests {
         );
         assert_eq!(style.border.radius, tokens.radius.sm.into());
         assert_eq!(DELAY, Duration::from_millis(500));
+    }
+
+    #[test]
+    fn bubble_is_opaque_on_a_glass_canvas() {
+        let mut tokens = Tokens::dark();
+        tokens.colors.bg_canvas_default.a = 0.5;
+        let style = bubble_style(&tokens);
+        match style.background {
+            Some(iced::Background::Color(colour)) => assert_eq!(colour.a, 1.0),
+            other => panic!("expected a colour, got {other:?}"),
+        }
     }
 }

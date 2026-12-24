@@ -296,7 +296,7 @@ fn card<'a, M: Clone + 'a>(
         &t!("w5-action-close"),
     ));
 
-    let surface = colours.bg_canvas_default;
+    let surface = tokens.opaque_canvas();
     let outline = colours.separator_primary;
     let radius = tokens.radius.md;
     let card: Element<'a, M> = container(line)

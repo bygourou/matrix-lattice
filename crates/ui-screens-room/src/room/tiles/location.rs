@@ -159,10 +159,7 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     let colors = &tokens.colors;
     let Some(place) = parse_geo_uri(geo_uri) else {
-        return emoji::text(&body)
-            .size(tokens.font.size_body_md)
-            .color(colors.text_primary)
-            .into();
+        return crate::widgets::rich_text::plain_selectable(&body, colors.text_primary);
     };
     let title = match description {
         Some(text) => text.to_owned(),
