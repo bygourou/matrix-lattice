@@ -8,7 +8,7 @@ mod glue;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use lattice_core::api::settings::{
     HARDWARE_ACCELERATION, LANGUAGE, PROXY_URL, SPELL_CHECK, SPELL_CHECK_LANGUAGES, SYSTEM_FONT,
@@ -271,10 +271,16 @@ fn main() -> anyhow::Result<()> {
     };
     let result = ui::run(cores, host);
 
+    // The window is gone. The cores get a short grace period to stop sync and flush their
+    // stores; past it the process exits anyway, so a stuck core never keeps it alive.
+    tracing::info!("window closed, stopping the cores");
     let started = Instant::now();
-    runtime.block_on(registry.drain_all());
-    tracing::info!(elapsed = ?started.elapsed(), "cores drained");
-    result?;
+    match runtime.block_on(tokio::time::timeout(SHUTDOWN_GRACE, registry.drain_all())) {
+        Ok(()) => tracing::info!(elapsed = ?started.elapsed(), "cores drained"),
+        Err(_) => {
+            tracing::warn!(grace = ?SHUTDOWN_GRACE, "cores not drained in time, exiting anyway")
+        }
+    }
 
     // The debounced save may not have run for the last move or resize: save it now.
     let last = last_state.borrow().clone();
@@ -297,8 +303,20 @@ fn main() -> anyhow::Result<()> {
     {
         tracing::warn!(%err, "cannot restart after the update");
     }
+    // Dropping a runtime waits for every blocking task, however long it runs (a worker whose
+    // sender is still held, a stuck store call): bound that wait too.
+    drop(_enter);
+    runtime.shutdown_timeout(RUNTIME_SHUTDOWN);
+    tracing::info!("{} stopped", brand::APP_NAME);
+    result?;
     Ok(())
 }
+
+/// How long the cores may take to stop once the window is closed, before the process exits anyway.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+
+/// How long the runtime's leftover tasks may take to end, after the cores stopped.
+const RUNTIME_SHUTDOWN: Duration = Duration::from_millis(500);
 
 /// The data and logs directories of this launch, and the config directory that holds the
 /// window state. `--profile-dir` puts everything under one directory; otherwise the directories

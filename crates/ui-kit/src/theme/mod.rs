@@ -129,17 +129,24 @@ pub fn system_theme_changes() -> Subscription<Variant> {
 fn watch_system() -> impl Stream<Item = Variant> {
     iced::stream::channel(4, async |mut output: mpsc::Sender<Variant>| {
         let (changes_tx, mut changes) = tokio::sync::mpsc::channel(4);
-        // dark_light's watcher blocks on its own thread: pump it from a blocking task.
-        let _pump = tokio::task::spawn_blocking(move || match dark_light::subscribe() {
-            Ok(watcher) => {
-                for mode in watcher.iter() {
-                    if changes_tx.blocking_send(variant_of(mode)).is_err() {
-                        break;
+        // dark_light's watcher blocks forever: pump it from a detached thread, never from a
+        // `spawn_blocking` task. Dropping a tokio runtime waits for its blocking tasks, so a
+        // pump on iced's runtime froze the window on quit, when iced drops that runtime.
+        let pump = std::thread::Builder::new()
+            .name("theme-watch".to_owned())
+            .spawn(move || match dark_light::subscribe() {
+                Ok(watcher) => {
+                    for mode in watcher.iter() {
+                        if changes_tx.blocking_send(variant_of(mode)).is_err() {
+                            break;
+                        }
                     }
                 }
-            }
-            Err(error) => tracing::debug!(%error, "system theme watch unavailable"),
-        });
+                Err(error) => tracing::debug!(%error, "system theme watch unavailable"),
+            });
+        if let Err(error) = pump {
+            tracing::debug!(%error, "cannot start the system theme watch");
+        }
         while let Some(variant) = changes.recv().await {
             if output.send(variant).await.is_err() {
                 break;
