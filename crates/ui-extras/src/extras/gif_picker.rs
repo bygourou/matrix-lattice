@@ -829,12 +829,8 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .align_y(Alignment::Center)
         .width(Length::Fill);
 
-    let mut lines: Vec<Element<'_, Message>> = vec![
-        header.into(),
-        attribution,
-        privacy,
-        search_row.into(),
-    ];
+    let mut lines: Vec<Element<'_, Message>> =
+        vec![header.into(), attribution, privacy, search_row.into()];
     if gif.provider.needs_key() {
         if !gif.has_key.contains(&gif.provider) {
             lines.push(
