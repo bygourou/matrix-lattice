@@ -125,6 +125,16 @@ impl Tokens {
             shadow,
         }
     }
+
+    /// The canvas colour made opaque: the surface of floating panels (menus, popovers,
+    /// tooltips and toasts). A glass theme's canvas is translucent so the backdrop shows through
+    /// the panes; a floating panel over them must stay opaque for its text to read.
+    pub fn opaque_canvas(&self) -> Color {
+        Color {
+            a: 1.0,
+            ..self.colors.bg_canvas_default
+        }
+    }
 }
 
 impl Default for Tokens {
@@ -638,6 +648,18 @@ mod tests {
     #[test]
     fn palettes_differ_between_light_and_dark() {
         assert_ne!(Tokens::light().colors, Tokens::dark().colors);
+    }
+
+    #[test]
+    fn opaque_canvas_strips_the_glass_alpha_and_keeps_the_hue() {
+        let mut tokens = Tokens::dark();
+        tokens.colors.bg_canvas_default = Color::from_rgba8(12, 34, 56, 0.5);
+        let surface = tokens.opaque_canvas();
+        assert_eq!(surface.a, 1.0);
+        assert_eq!(
+            (surface.r, surface.g, surface.b),
+            (12.0 / 255.0, 34.0 / 255.0, 56.0 / 255.0)
+        );
     }
 
     #[test]

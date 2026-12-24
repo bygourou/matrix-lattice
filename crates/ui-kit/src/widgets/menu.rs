@@ -421,11 +421,11 @@ pub fn row_style(tokens: &Tokens, status: Status, destructive: bool) -> button_s
     }
 }
 
-/// The surface of the list: canvas fill, an outline, rounded corners. Its raised shadow is drawn
-/// by [`shadowed`], not by the style.
+/// The surface of the list: opaque canvas fill, an outline, rounded corners. Its raised shadow is
+/// drawn by [`shadowed`], not by the style.
 fn panel_style(tokens: &Tokens) -> container::Style {
     container::Style {
-        background: Some(tokens.colors.bg_canvas_default.into()),
+        background: Some(tokens.opaque_canvas().into()),
         text_color: Some(tokens.colors.text_primary),
         border: Border {
             color: tokens.colors.border_interactive_secondary,
@@ -1045,6 +1045,17 @@ mod tests {
         assert!(!item_enabled(&action(None)));
         assert!(!item_enabled::<u8>(&Item::Separator));
         assert!(!item_enabled::<u8>(&Item::Header("Room".to_owned())));
+    }
+
+    #[test]
+    fn menus_are_opaque_on_a_glass_canvas() {
+        let mut tokens = Tokens::dark();
+        tokens.colors.bg_canvas_default.a = 0.5;
+        let style = panel_style(&tokens);
+        match style.background {
+            Some(Background::Color(colour)) => assert_eq!(colour.a, 1.0),
+            other => panic!("expected a colour, got {other:?}"),
+        }
     }
 
     #[test]

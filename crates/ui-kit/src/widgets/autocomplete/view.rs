@@ -60,7 +60,7 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
     }
     let list = mouse_area(list).on_scroll(wheel_message);
 
-    let background = colours.bg_canvas_default;
+    let background = tokens.opaque_canvas();
     let border = colours.border_interactive_secondary;
     let ink = colours.text_primary;
     let radius = tokens.radius.md;

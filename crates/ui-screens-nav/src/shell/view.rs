@@ -435,7 +435,7 @@ fn banner_card<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, Message> {
         );
     }
 
-    let canvas = colors.bg_canvas_default;
+    let canvas = tokens.opaque_canvas();
     let edge = colors.border_interactive_secondary;
     let shadow = tokens.shadow.floating;
     let radius = tokens.radius.md;

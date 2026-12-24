@@ -14,7 +14,7 @@ pub(super) fn bar_content<'a>(
     let tokens = theme::active();
     let padding = tokens.space.x1;
     let radius = tokens.radius.md;
-    let background = tokens.colors.bg_canvas_default;
+    let background = tokens.opaque_canvas();
     let text_color = tokens.colors.text_primary;
     let border_color = tokens.colors.border_disabled;
     let buttons: Vec<Element<'a, room::Message>> = actions
