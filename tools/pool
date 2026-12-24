@@ -4,11 +4,17 @@
 # ../lattice-pool-1..N (N = LATTICE_POOL_SIZE, default 4).
 # Usage: tools/pool take <branch> [base]   take an idle pool worktree (created if missing), mark
 #                                          it busy, clean checkout -B <branch> <base> (base
-#                                          default ws/qa2-int); prints its path. Refuses a dirty tree.
+#                                          default ws/qa2-int); prints its path. Refuses a dirty tree,
+#                                          and refuses under LATTICE_POOL_MIN_FREE_GB (40) free disk
+#                                          once tools/prune-targets --stale has run.
 #        tools/pool release <path>         free a pool worktree; refuses if the branch has
-#                                          uncommitted changes; deletes incremental dirs older
-#                                          than 3 days (target stays warm)
+#                                          uncommitted changes; prunes what no build used for 2
+#                                          days (tools/prune-targets --stale), target stays warm
 #        tools/pool list                   path, branch, busy/idle, target size
+#        tools/pool seed <path> [<from>]   warm an empty target/: hardlinks the dependency
+#                                          .rlib/.rmeta of the warmest worktree (or <from>), copies
+#                                          the .so, fingerprints and build-script output. take
+#                                          seeds an empty target itself (LATTICE_POOL_SEED=0: no).
 #        tools/pool adopt <worktree-path>  move an existing worktree into the pool (git worktree move)
 # The busy marker is `.pool-busy`, listed in the repo's .git/info/exclude.
 set -uo pipefail
@@ -20,7 +26,7 @@ common="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)"
 lock="$common/pool.lock"
 die() { echo "tools/pool: $*" >&2; exit 1; }
 usage() {
-  echo "usage: tools/pool take <branch> [base] | release <path> | list | adopt <worktree-path>" >&2
+  echo "usage: tools/pool take <branch> [base] | release <path> | list | seed <path> [<from>] | adopt <worktree-path>" >&2
   exit 2
 }
 ensure_exclude() {
@@ -29,6 +35,56 @@ ensure_exclude() {
   grep -qxF '.pool-busy' "$ex" 2>/dev/null || printf '%s\n' '.pool-busy' >> "$ex"
 }
 dirty() { [ -n "$(git -C "$1" status --porcelain 2>/dev/null)" ]; }
+
+# seed <dest> [src]: dependency artifacts from a warm target, without a rebuild or extra disk.
+# Measured 2026-12-24 (cargo 1.99, sccache 0.19): rustc writes .rlib/.rmeta to a temp dir and
+# renames them, so a lane that rebuilds a dependency gets a new inode and the source's copy
+# stays intact: those are hardlinked. Cargo fingerprints, deps/*.d, build-script output and
+# linker outputs (executables, and .so when not a cache hit) are rewritten in place (O_TRUNC),
+# so they would leak into the source through a shared inode: they are copied (or skipped).
+# Workspace crates are skipped: they rebuild in every lane anyway (cheap with sccache-wrap and
+# incremental), and their test executables are the bulk of a target. Dependency names are
+# path-independent, so the copies are fresh in the new worktree.
+seed() {
+  local dest=$1 src=${2:-} d wt best=0 n ws t0=$SECONDS
+  d="$dest/target/debug"
+  if [ -d "$d/deps" ] && [ -n "$(ls -A "$d/deps" 2>/dev/null)" ]; then
+    echo "tools/pool: $d/deps not empty, not seeded" >&2; return 1; fi
+  if [ -z "$src" ]; then
+    while read -r wt; do
+      [ "$wt" = "$dest" ] && continue
+      n=$(ls "$wt/target/debug/deps" 2>/dev/null | grep -c '\.rlib$')
+      [ "$n" -gt "$best" ] && { best=$n; src=$wt; }
+    done < <(git -C "$root" worktree list --porcelain | awk '/^worktree /{print $2}')
+    [ -n "$src" ] || { echo "tools/pool: no warm worktree to seed from" >&2; return 1; }
+  fi
+  src="$(cd "$src" && pwd)"; local s="$src/target/debug"
+  [ -d "$s/deps" ] || { echo "tools/pool: no $s/deps" >&2; return 1; }
+  ws=$(awk -F'"' '/^name *=/{gsub("-","_",$2); print $2}' "$root"/crates/*/Cargo.toml | sort -u | paste -sd'|')
+  mkdir -p "$d/deps" || return 1
+  cp -a "$s/.fingerprint" "$s/build" "$d/" 2>/dev/null
+  ( cd "$s/deps" && find . -maxdepth 1 -type f \( -name 'lib*.rlib' -o -name 'lib*.rmeta' -o -name 'lib*.so' \) -printf '%f\n' \
+      | grep -Ev "^lib($ws)-[0-9a-f]{16}\." ) > "$d/.seed-list"
+  ( cd "$s/deps" && grep -v '\.so$' "$d/.seed-list" | xargs -r -d '\n' cp -l -t "$d/deps/" \
+      && grep '\.so$' "$d/.seed-list" | xargs -r -d '\n' cp -a -t "$d/deps/" ) || return 1
+  echo "seeded $d from $src: $(wc -l < "$d/.seed-list") dependency files in $((SECONDS - t0))s"
+  rm -f "$d/.seed-list"
+}
+min_free=${LATTICE_POOL_MIN_FREE_GB:-40}
+free_gb() { df -P -BG "$root" | awk 'NR==2 {gsub("G","",$4); print $4}'; }
+# Each lane grows its target by 5-35 GB: refuse a new lane rather than fill the disk.
+disk_ok() {
+  [ "$(free_gb)" -ge "$min_free" ] && return 0
+  echo "tools/pool: under ${min_free}G free: tools/prune-targets --stale" >&2
+  "$root/tools/prune-targets" --stale >&2
+  [ "$(free_gb)" -ge "$min_free" ] && return 0
+  die "only $(free_gb)G free (< ${min_free}G, LATTICE_POOL_MIN_FREE_GB): release lanes or tools/prune-targets"
+}
+maybe_seed() {
+  [ "${LATTICE_POOL_SEED:-1}" = 0 ] && return 0
+  [ -n "$(ls -A "$1/target/debug/deps" 2>/dev/null)" ] && return 0
+  seed "$1" >&2 || echo "tools/pool: not seeded (cold first build)" >&2
+}
 
 cmd=${1:-}
 [ $# -gt 0 ] && shift
@@ -39,6 +95,7 @@ case "$cmd" in
     git -C "$root" check-ref-format --branch "$branch" >/dev/null 2>&1 || die "invalid branch name: $branch"
     git -C "$root" rev-parse --verify -q "${base}^{commit}" >/dev/null || die "unknown base: $base"
     exec 9>"$lock"; flock 9
+    disk_ok
     bad=()
     for ((i = 1; i <= size; i++)); do
       p="$parent/lattice-pool-$i"
@@ -51,7 +108,7 @@ case "$cmd" in
           git -C "$root" worktree remove --force "$p" >/dev/null 2>&1
           die "checkout -B $branch $base failed in $p (branch checked out elsewhere?)"
         fi
-        echo "$p"; exit 0
+        maybe_seed "$p"; echo "$p"; exit 0
       fi
       [ -e "$p/.pool-busy" ] && continue
       if ! git -C "$p" rev-parse --is-inside-work-tree >/dev/null 2>&1 || dirty "$p"; then
@@ -63,7 +120,7 @@ case "$cmd" in
         rm -f "$p/.pool-busy"
         die "checkout -B $branch $base failed in $p (branch checked out elsewhere?)"
       fi
-      echo "$p"; exit 0
+      maybe_seed "$p"; echo "$p"; exit 0
     done
     [ ${#bad[@]} -eq 0 ] || echo "tools/pool: dirty (not usable): ${bad[*]}" >&2
     die "no idle worktree in $parent/lattice-pool-1..$size (release one or raise LATTICE_POOL_SIZE)" ;;
@@ -79,7 +136,7 @@ case "$cmd" in
     fi
     exec 9>"$lock"; flock 9
     rm -f "$p/.pool-busy"
-    find "$p/target/debug/incremental" -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} + 2>/dev/null
+    "$root/tools/prune-targets" --stale "$p" | grep -v '^free:'
     echo "released $p" ;;
   list)
     for ((i = 1; i <= size; i++)); do
@@ -110,5 +167,8 @@ case "$cmd" in
     git -C "$root" worktree move "$src" "$dest" || die "git worktree move failed: $src -> $dest"
     rm -f "$dest/.pool-busy"
     echo "$dest" ;;
+  seed)
+    [ $# -ge 1 ] && [ -d "$1" ] || usage
+    seed "$(cd "$1" && pwd)" "${2:-}" ;;
   *) usage ;;
 esac
