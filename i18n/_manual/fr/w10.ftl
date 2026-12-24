@@ -77,6 +77,7 @@ w10-gif-provider-imgflip = Imgflip
 w10-gif-provider-wikimedia = Wikimedia Commons
 w10-gif-attribution = via { $provider }
 w10-gif-privacy = Les recherches sont envoyées à { $provider } tant que le sélecteur de GIF est activé.
+w10-gif-popular = Populaires sur { $provider }
 w10-gif-no-key-needed = Aucune clé d’API requise.
 w10-gif-search = Rechercher des GIF
 w10-gif-search-button = Rechercher

@@ -750,6 +750,16 @@ async fn login_pushes_other_settings_when_keyring_is_unreadable() {
 fn query_is_trimmed_and_blank_is_empty_query() {
     assert_eq!(query_of("  cat ").unwrap(), "cat");
     assert!(matches!(query_of("   "), Err(ExtrasError::EmptyQuery)));
+    assert_eq!(query_for(GifProvider::Imgflip, "   ").unwrap(), "");
+    assert_eq!(query_for(GifProvider::Imgflip, " drake ").unwrap(), "drake");
+    assert!(matches!(
+        query_for(GifProvider::Giphy, "   "),
+        Err(ExtrasError::EmptyQuery)
+    ));
+    assert!(matches!(
+        query_for(GifProvider::UrGif, "   "),
+        Err(ExtrasError::EmptyQuery)
+    ));
 }
 
 #[test]
@@ -1489,6 +1499,7 @@ fn imgflip_filter_ignores_case_and_diacritics() {
     assert_eq!(ids("naive"), ["3"]);
     assert_eq!(ids("cat"), ["2"]);
     assert!(ids("zzz").is_empty());
+    assert_eq!(ids(""), ["1", "2", "3", "4"]);
 }
 
 #[test]

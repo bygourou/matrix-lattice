@@ -270,7 +270,7 @@ impl State {
         self.gif.clear_download();
         self.queue_gif(|request| ExtrasCmd::GetGifSettings { request });
         self.rebuild_favourite_tiles();
-        if !self.gif.query.trim().is_empty() {
+        if !self.gif.query.trim().is_empty() || self.gif.provider == GifProvider::Imgflip {
             self.gif.generation = self.gif.generation.wrapping_add(1);
             self.send_gif_search();
         }
@@ -294,7 +294,7 @@ impl State {
         self.gif.search_error = false;
         let generation = self.gif.generation;
         let blank = self.gif.query.trim().is_empty();
-        if blank {
+        if blank && self.gif.provider != GifProvider::Imgflip {
             // The favourites are shown: an answer to the search still in flight is ignored.
             self.gif.search_latest = None;
             self.gif.results.clear();
@@ -302,6 +302,14 @@ impl State {
             self.gif.selected = None;
             self.sync_gif();
             return Task::none();
+        }
+        if blank {
+            // Imgflip's popular templates replace a previous query's results while its search
+            // runs.
+            self.gif.search_latest = None;
+            self.gif.results.clear();
+            self.gif.hovered = None;
+            self.gif.selected = None;
         }
         // The sleep is built inside the future so that it only needs a runtime when polled.
         let due = async move {
@@ -324,7 +332,7 @@ impl State {
     /// search is sent now, or the favourites are shown when the query is blank.
     pub(super) fn gif_search_submit(&mut self) {
         self.gif.generation = self.gif.generation.wrapping_add(1);
-        if self.gif.query.trim().is_empty() {
+        if self.gif.query.trim().is_empty() && self.gif.provider != GifProvider::Imgflip {
             self.gif.search_latest = None;
             self.gif.search_error = false;
             self.gif.results.clear();
@@ -345,7 +353,11 @@ impl State {
     /// has no key: the page then asks for one.
     fn send_gif_search(&mut self) {
         let query = self.gif.query.trim().to_owned();
-        if query.is_empty() {
+        let popular = query.is_empty() && self.gif.provider == GifProvider::Imgflip;
+        if query.is_empty() && !popular {
+            self.gif.search_latest = None;
+            self.gif.results.clear();
+            self.sync_gif();
             return;
         }
         self.gif.search_error = false;
@@ -514,13 +526,16 @@ impl State {
             .last_tick
             .map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
         self.gif.last_tick = Some(now);
-        let tiles = if self.gif.query.trim().is_empty() {
-            &mut self.gif.favourite_tiles
-        } else {
-            &mut self.gif.results
-        };
-        for tile in tiles.iter_mut() {
-            tile.image.tick(elapsed);
+        let blank = self.gif.query.trim().is_empty();
+        if blank {
+            for tile in self.gif.favourite_tiles.iter_mut() {
+                tile.image.tick(elapsed);
+            }
+        }
+        if !blank || self.gif.shows_popular() {
+            for tile in self.gif.results.iter_mut() {
+                tile.image.tick(elapsed);
+            }
         }
     }
 
@@ -705,11 +720,12 @@ impl State {
     fn sync_gif(&mut self) {
         let blank = self.gif.query.trim().is_empty();
         let open = self.gif.open;
+        let popular = self.gif.shows_popular();
         for tile in self.gif.favourite_tiles.iter_mut() {
             tile.image.set_visible(open && blank);
         }
         for tile in self.gif.results.iter_mut() {
-            tile.image.set_visible(open && !blank);
+            tile.image.set_visible(open && (!blank || popular));
         }
         if !self.gif.wants_frames() {
             self.gif.last_tick = None;
@@ -727,9 +743,22 @@ impl GifState {
         }
     }
 
+    /// Whether the blank query shows Imgflip's popular templates under the favourites.
+    fn shows_popular(&self) -> bool {
+        self.provider == GifProvider::Imgflip && self.query.trim().is_empty()
+    }
+
     /// Whether the frame clock is wanted: the page is open and an animated preview is shown.
     fn wants_frames(&self) -> bool {
-        self.open && self.shown().iter().any(|tile| tile.image.wants_ticks())
+        self.open
+            && if self.shows_popular() {
+                self.favourite_tiles
+                    .iter()
+                    .chain(self.results.iter())
+                    .any(|tile| tile.image.wants_ticks())
+            } else {
+                self.shown().iter().any(|tile| tile.image.wants_ticks())
+            }
     }
 
     /// Whether `gif` is one of the favourites.
@@ -837,8 +866,30 @@ pub fn view(state: &State) -> Element<'_, Message> {
     }
 
     let blank = gif.query.trim().is_empty();
+    let popular = gif.shows_popular();
     let shown = gif.shown();
-    if shown.is_empty() {
+    if popular {
+        if !gif.favourite_tiles.is_empty() {
+            let favourites = &gif.favourite_tiles;
+            let grid = responsive(move |size| masonry_view(gif, favourites, size.width))
+                .width(Length::Fill)
+                .height(Length::Shrink);
+            lines.push(grid.into());
+        }
+        if !gif.results.is_empty() {
+            lines.push(secondary(t!(
+                "w10-gif-popular",
+                provider = provider_label.as_str()
+            )));
+            let templates = &gif.results;
+            let grid = responsive(move |size| masonry_view(gif, templates, size.width))
+                .width(Length::Fill)
+                .height(Length::Shrink);
+            lines.push(grid.into());
+        } else if gif.search_latest.is_none() && !gif.search_error {
+            lines.push(secondary(t!("w10-gif-no-results")));
+        }
+    } else if shown.is_empty() {
         let empty = if blank {
             t!("w10-gif-no-favourites")
         } else if can_search(gif.provider, &gif.has_key)

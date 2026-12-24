@@ -218,7 +218,7 @@ pub(super) async fn search(
     query: String,
     ctx: &CoreCtx,
 ) {
-    let result = match query_of(&query) {
+    let result = match query_for(provider, &query) {
         Ok(query) => search_gifs(state, provider, &query, ctx)
             .await
             .map(|gifs| (query, gifs)),
@@ -412,6 +412,16 @@ fn query_of(raw: &str) -> Result<String, ExtrasError> {
         Err(ExtrasError::EmptyQuery)
     } else {
         Ok(query.to_owned())
+    }
+}
+
+/// The trimmed search query of `provider`: Imgflip accepts a blank query, which lists its popular
+/// templates; the other providers need a non-blank query.
+fn query_for(provider: GifProvider, raw: &str) -> Result<String, ExtrasError> {
+    if provider == GifProvider::Imgflip {
+        Ok(raw.trim().to_owned())
+    } else {
+        query_of(raw)
     }
 }
 

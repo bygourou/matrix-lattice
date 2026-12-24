@@ -31,7 +31,8 @@ const ROOM: &str = "!general:example.org";
 /// hovered), `results` (the query "cat" searched), `key_editor` (the gear of Giphy open),
 /// `downloading` (a favourite picked, its full image not yet answered), `download_failed` (a
 /// favourite picked, the core refuses its full image), `keyless` (urGIF, a keyless GIF provider,
-/// the query "cat" searched) and `memes` (Imgflip, static image memes, the query "a" searched).
+/// the query "cat" searched), `memes` (Imgflip, static image memes, the query "a" searched) and
+/// `popular` (Imgflip, a blank query: favourites then its popular templates).
 pub fn page() -> Page {
     Page {
         name: "extras_gif_picker",
@@ -45,6 +46,7 @@ pub fn page() -> Page {
             "download_failed",
             "keyless",
             "memes",
+            "popular",
         ],
         build,
     }
@@ -57,10 +59,11 @@ fn build(fixture: &str) -> Box<dyn PageView> {
 /// The page for `fixture`, with the screen set up as the app sets it after login, and the picker
 /// opened for the composer of the room.
 fn new_page(fixture: &str) -> GifPickerPage {
-    let no_key = matches!(fixture, "no_key" | "keyless" | "memes");
+    let no_key = matches!(fixture, "no_key" | "keyless" | "memes" | "popular");
+    let no_favourites = matches!(fixture, "no_key" | "keyless" | "memes" | "popular");
     let provider = match fixture {
         "keyless" => GifProvider::UrGif,
-        "memes" => GifProvider::Imgflip,
+        "memes" | "popular" => GifProvider::Imgflip,
         _ => GifProvider::Giphy,
     };
     let mut page = GifPickerPage {
@@ -70,7 +73,7 @@ fn new_page(fixture: &str) -> GifPickerPage {
         } else {
             fixtures::gif_keys_giphy()
         },
-        favourites: if no_key {
+        favourites: if no_favourites {
             Vec::new()
         } else {
             fixtures::gif_favourites()
@@ -88,6 +91,10 @@ fn new_page(fixture: &str) -> GifPickerPage {
         .state
         .update(Message::OpenGifPicker(RoomId::from(ROOM), None));
     page.answer_outbox();
+    // Opening on Imgflip with a blank query already advances the query generation once.
+    if provider == GifProvider::Imgflip {
+        page.searches = 1;
+    }
     match fixture {
         "results" => page.send(Message::GifSearch("cat".to_owned())),
         "keyless" => page.send(Message::GifSearch("cat".to_owned())),
@@ -545,6 +552,31 @@ mod tests {
         ] {
             assert!(out.contains(title), "{title} missing from:\n{out}");
         }
+    }
+
+    #[test]
+    fn imgflip_popular_templates_show_on_a_blank_query_without_favourites() {
+        let mut page = new_page("popular");
+        let log = page.take_log();
+        assert!(
+            log.iter().any(|line| line.contains("SearchGifs")
+                && line.contains("Imgflip")
+                && line.contains("\"\"")),
+            "{log:?}"
+        );
+        let out = harness::transcript(&mut page, None).expect("dump");
+        assert!(out.contains("via Imgflip"), "{out}");
+        assert!(out.contains("Popular on Imgflip"), "{out}");
+        assert!(!out.contains("No favourite GIFs yet."), "{out}");
+        for title in [
+            "Drake Hotline Bling",
+            "Distracted Boyfriend",
+            "Always Has Been",
+            "Bernie I Am Once Again Asking For Your Support",
+        ] {
+            assert!(out.contains(title), "{title} missing from:\n{out}");
+        }
+        assert_eq!(out.matches("Remove from favourites").count(), 0, "{out}");
     }
 
     #[test]
