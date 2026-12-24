@@ -11,8 +11,8 @@ editor, app lock before tabs. Wave-1 lanes may each append "migration 16": the l
 - [x] 17.2 Custom /commands — lane 11-composer, after 17.1
 - [ ] 17.3 User notes — lane 11-people
 - [ ] 17.7 Code link previews — lane 11-people, after 17.3
-- [ ] 17.4 Playback speed (pitch kept, WSOLA) — lane 11-audio
-- [ ] 17.9 Custom notification sounds — lane 11-audio, after 17.4
+- [x] 17.4 Playback speed (pitch kept, WSOLA) — lane 11-audio
+- [x] 17.9 Custom notification sounds — lane 11-audio, after 17.4
 
 ## Wave 0 — foundation (one lane, after wave 1 merges; makes the next mods cheap and conflict-free)
 - [ ] 17.0.1 Declarative feature table: one `features!{}` macro generates FeatureId, ALL, key(), default_enabled(), i18n key names; settings.rs uses tr(). S
