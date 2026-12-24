@@ -69,3 +69,5 @@ w10-layout-title = Tata letak pesan
 w10-layout-group = Modern
 w10-layout-irc = IRC (eksperimental)
 w10-layout-bubble = Gelembung pesan
+w10-notification-sounds-mention = Sebutan dan kata kunci
+w10-notification-sounds-room-title = Suara notifikasi

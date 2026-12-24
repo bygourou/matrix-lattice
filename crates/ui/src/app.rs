@@ -292,8 +292,11 @@ pub struct App {
     /// audio tick until it ends.
     sound_playback: Option<Shared<dyn HostPlayback>>,
     /// The custom notification sounds to start playing, queued by `send_notification` and
-    /// drained by `flush` as tasks.
-    pending_sounds: Vec<(PathBuf, u8)>,
+    /// drained by `flush` as tasks: path, volume and account (to refresh its settings on failure).
+    pending_sounds: Vec<(PathBuf, u8, AccountKey)>,
+    /// Counts the custom notification sound playbacks: a new one, a stop or a logout makes an
+    /// older result stale and its player is stopped.
+    sound_generation: u64,
     /// The download of a voice message to play, asked of the core and not answered yet.
     voice_fetch: Option<(RequestId, EventKey)>,
     /// Counts the voice targets (a new message to play, a stop, a room change): an answer from an

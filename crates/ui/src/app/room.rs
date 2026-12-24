@@ -108,8 +108,9 @@ impl App {
         tasks.extend(self.sync_autocorrect());
         self.sync_blur_media();
         self.sync_playback_speed();
-        for (path, volume) in std::mem::take(&mut self.pending_sounds) {
-            tasks.push(self.play_sound_file(path, volume, false));
+        let pending_sounds = std::mem::take(&mut self.pending_sounds);
+        if let Some((path, volume, account)) = pending_sounds.into_iter().last() {
+            tasks.push(self.play_sound_file(path, volume, false, Some(account)));
         }
         self.sync_quote_links();
         self.sync_preload_on_hover();

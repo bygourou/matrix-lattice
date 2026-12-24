@@ -69,3 +69,5 @@ w10-layout-title = Rozloženie správy
 w10-layout-group = Moderný
 w10-layout-irc = IRC (experimentálne)
 w10-layout-bubble = Správy v bublinách
+w10-notification-sounds-mention = Zmienky a kľúčové slová
+w10-notification-sounds-room-title = Zvuk oznámenia

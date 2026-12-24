@@ -65,3 +65,5 @@ w10-layout-title = Berichtlayout
 w10-layout-group = Modern
 w10-layout-irc = IRC (Experimenteel)
 w10-layout-bubble = Berichtenbubbels
+w10-notification-sounds-mention = Vermeldingen & trefwoorden
+w10-notification-sounds-room-title = Meldingsgeluid

@@ -45,3 +45,5 @@ w10-spaces-mark-all-read = همه را به عنوان خوانده شده عل�
 w10-text-replace-delete = پاک‌کردن
 w10-text-replace-add = افزودن
 w10-preload-level-light = روشن
+w10-notification-sounds-mention = منشن ها و کلمات کلیدی
+w10-notification-sounds-room-title = صدای اعلان

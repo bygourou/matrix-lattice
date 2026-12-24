@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use core_api::CoreHandle;
 use tokio::sync::mpsc;
@@ -391,7 +392,7 @@ pub struct Host {
     /// settings (custom notification sounds and their Play test). Blocking: the UI calls it on
     /// `spawn_blocking`.
     pub play_sound: Arc<PlaySoundFn>,
-    /// Checks that `bytes` decode as a supported audio file (custom notification sounds are
+    /// Decodes `bytes` to check them and returns the audio length (custom notification sounds are
     /// validated on pick). Blocking: the UI calls it on `spawn_blocking`.
     pub validate_audio: Arc<ValidateAudioFn>,
     /// Whether this install updates itself (an update manifest is configured). The Help tab shows
@@ -456,8 +457,8 @@ pub type PlayAudioFn = dyn Fn(Vec<u8>) -> Result<Box<dyn HostPlayback>, String> 
 /// Decodes and plays audio bytes at a volume in percent: see [`Host::play_sound`].
 pub type PlaySoundFn = dyn Fn(Vec<u8>, u8) -> Result<Box<dyn HostPlayback>, String> + Send + Sync;
 
-/// Checks audio bytes decode: see [`Host::validate_audio`].
-pub type ValidateAudioFn = dyn Fn(&[u8]) -> Result<(), String> + Send + Sync;
+/// Decodes audio bytes and returns their length: see [`Host::validate_audio`].
+pub type ValidateAudioFn = dyn Fn(&[u8]) -> Result<Duration, String> + Send + Sync;
 
 /// Writes a file readable by the current user only: see [`Host::write_private_file`].
 pub type PrivateFileWriter = dyn Fn(&Path, &[u8]) -> std::io::Result<()> + Send + Sync;

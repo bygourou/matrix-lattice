@@ -316,7 +316,8 @@ impl App {
                 })
             }
             screens::extras::Intent::PlayNotificationSound { path, volume } => {
-                self.play_sound_file(path, volume, true)
+                let account = self.shown_key();
+                self.play_sound_file(path, volume, true, Some(account))
             }
         }
     }

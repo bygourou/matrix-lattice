@@ -69,3 +69,5 @@ w10-layout-title = Meldingsoppsett
 w10-layout-group = Moderne
 w10-layout-irc = IRC (eksperimentell)
 w10-layout-bubble = Meldingsbobler
+w10-notification-sounds-mention = Omtaler og nøkkelord
+w10-notification-sounds-room-title = Varslingslyd

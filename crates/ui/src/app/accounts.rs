@@ -312,19 +312,26 @@ impl App {
         if !self.user_settings.desktop_notifications() {
             return;
         }
-        let custom = if item.is_noisy {
-            self.accounts.slots.get(&key).and_then(|slot| {
-                let settings = &slot.notification_sounds;
-                settings
-                    .sound_for(&item.room, item.is_highlight)
-                    .map(|sound| (sound.path.clone(), settings.volume))
-            })
-        } else {
-            None
-        };
+        let mut custom = None;
+        let mut missing = false;
+        if item.is_noisy
+            && let Some(slot) = self.accounts.slots.get(&key)
+            && let Some(sound) = slot
+                .notification_sounds
+                .sound_for(&item.room, item.is_highlight)
+        {
+            if sound.path.is_file() {
+                custom = Some((sound.path.clone(), slot.notification_sounds.volume));
+            } else {
+                missing = true;
+            }
+        }
+        if missing {
+            self.refresh_notification_sounds(key);
+        }
         let custom_plays = custom.is_some();
         if let Some((path, volume)) = custom {
-            self.pending_sounds.push((path, volume));
+            self.pending_sounds.push((path, volume, key));
         }
         // The StreamerMode feature hides the names and the body from the desktop, too.
         let (room_name, sender_name, body) = streamer::notification(
@@ -343,6 +350,18 @@ impl App {
             body,
             silent: !item.is_noisy || custom_plays,
         });
+    }
+
+    /// Asks the core of account `key` for its notification sound settings again (a sound file was
+    /// missing or could not be read: the core drops the missing file and later notifications fall
+    /// back to the next sound or the system one).
+    pub(super) fn refresh_notification_sounds(&self, key: AccountKey) {
+        self.send_to(
+            key,
+            Command::Extras(core_api::ExtrasCmd::GetNotificationSounds {
+                request: RequestId::next(),
+            }),
+        );
     }
 
     /// The account the commands go to: the one being added, else the shown one.

@@ -96,3 +96,35 @@ fn switching_remember_on_keeps_the_current_speed_and_off_returns_to_default() {
     let _ = state.update(Message::SetPlaybackSpeedRemember(false));
     assert_eq!(state.playback_speed(), Some(1.0));
 }
+
+#[test]
+fn a_failed_default_save_reverts_the_session_speed_on_the_choices_answer() {
+    let mut state = playback_state("1", "off", "1");
+    let _ = state.update(Message::SetPlaybackSpeedDefault(
+        playback_speed::PlaybackSpeed::Fast,
+    ));
+    assert_eq!(state.playback_speed(), Some(1.5));
+    let set = match state.take_outbox().as_slice() {
+        [Command::Extras(ExtrasCmd::SetChoice { request, .. })] => *request,
+        other => panic!("expected one SetChoice, got {other:?}"),
+    };
+    state.on_event(&Event::Error {
+        area: core_api::Area::Extras,
+        request: Some(set),
+        kind: core_api::ErrorKind::Network,
+    });
+    let refetch = match state.take_outbox().as_slice() {
+        [Command::Extras(ExtrasCmd::GetChoices { request })] => *request,
+        other => panic!("expected one GetChoices, got {other:?}"),
+    };
+    state.on_event(&Event::Extras(ExtrasEvt::Choices {
+        request: Some(refetch),
+        choices: vec![
+            (ModChoice::PlaybackSpeedDefault, "1".to_owned()),
+            (ModChoice::PlaybackSpeedRemember, "off".to_owned()),
+            (ModChoice::PlaybackSpeedLast, "1".to_owned()),
+        ],
+    }));
+    assert_eq!(state.playback_speed(), Some(1.0));
+    assert!(state.take_outbox().is_empty());
+}

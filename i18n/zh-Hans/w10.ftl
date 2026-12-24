@@ -72,3 +72,5 @@ w10-layout-title = 消息布局
 w10-layout-group = 现代
 w10-layout-irc = IRC（实验性）
 w10-layout-bubble = 消息气泡
+w10-notification-sounds-mention = 提及与关键词
+w10-notification-sounds-room-title = 通知声音

@@ -27,7 +27,8 @@ const ROOM: &str = "!design:example.org";
 
 /// The page, with fixtures `off`, `loading`, `empty` (no sound), `configured` (default, mention
 /// and room sounds), `picked` (a file picked for the default sound), `pick_error` (a file over the
-/// size cap), `volume_50` and `error` (the core refuses a change).
+/// size cap), `pick_too_long` (a sound over 30 seconds), `volume_50` and `error` (the core refuses
+/// a change).
 pub fn page() -> Page {
     Page {
         name: "extras_notification_sounds",
@@ -38,6 +39,7 @@ pub fn page() -> Page {
             "configured",
             "picked",
             "pick_error",
+            "pick_too_long",
             "volume_50",
             "error",
         ],
@@ -117,6 +119,16 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             screen(
                 &mut page,
                 Message::NotificationSounds(SoundsMessage::FilePicked(Err(PickError::TooLarge))),
+            );
+        }
+        "pick_too_long" => {
+            screen(
+                &mut page,
+                Message::NotificationSounds(SoundsMessage::Pick(SoundTarget::default_account())),
+            );
+            screen(
+                &mut page,
+                Message::NotificationSounds(SoundsMessage::FilePicked(Err(PickError::TooLong))),
             );
         }
         "volume_50" => {
@@ -314,6 +326,12 @@ mod tests {
     fn pick_error_says_the_file_is_too_large() {
         let out = dump("pick_error");
         assert!(out.contains("too large"), "{out}");
+    }
+
+    #[test]
+    fn pick_too_long_says_the_sound_is_longer_than_30_seconds() {
+        let out = dump("pick_too_long");
+        assert!(out.contains("30 seconds"), "{out}");
     }
 
     #[test]

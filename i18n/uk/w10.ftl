@@ -72,3 +72,5 @@ w10-layout-title = Макет повідомлення
 w10-layout-group = Сучасний
 w10-layout-irc = IRC (експериментальний)
 w10-layout-bubble = Бульбашки повідомлень
+w10-notification-sounds-mention = Згадки та ключові слова
+w10-notification-sounds-room-title = Звуки сповіщень

@@ -194,10 +194,16 @@ impl State {
         }
     }
 
-    /// Keeps the session speed in line with the choices received: initialized while it was not
-    /// set yet.
+    /// Keeps the session speed in line with the choices received: when the last speed is not
+    /// remembered, the session always follows the stored default (so a failed save is reverted);
+    /// when it is remembered, the session starts from the last speed.
     pub(super) fn sync_playback_speed_choices(&mut self) {
-        if self.playback_speed_on() && self.playback_speed_session.is_none() {
+        if !self.playback_speed_on() {
+            return;
+        }
+        if !self.playback_speed_remember() {
+            self.playback_speed_session = Some(self.playback_speed_default());
+        } else if self.playback_speed_session.is_none() {
             self.playback_speed_session = Some(self.initial_playback_speed());
         }
     }

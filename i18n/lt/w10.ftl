@@ -48,3 +48,5 @@ w10-layout-title = Žinutės išdėstymas
 w10-layout-group = Modernus
 w10-layout-irc = IRC (eksperimentinis)
 w10-layout-bubble = Žinučių burbulai
+w10-notification-sounds-mention = Paminėjimai & Raktažodžiai
+w10-notification-sounds-room-title = Pranešimo garsas

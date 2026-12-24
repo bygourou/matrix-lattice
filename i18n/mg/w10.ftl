@@ -68,3 +68,5 @@ w10-layout-title = Fandaharana
 w10-layout-group = Ankehitriny
 w10-layout-irc = IRC (Andrana)
 w10-layout-bubble = Hafatra miboiboika
+w10-notification-sounds-mention = Fanononana sy teny fototra
+w10-notification-sounds-room-title = Feon'ny fampahafantarana

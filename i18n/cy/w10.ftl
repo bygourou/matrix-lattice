@@ -69,3 +69,5 @@ w10-layout-title = Cynllun y neges
 w10-layout-group = Modern
 w10-layout-irc = IRC (arbrofol)
 w10-layout-bubble = Swigod negeseuon
+w10-notification-sounds-mention = Crybwylliadau ac allweddeiriau
+w10-notification-sounds-room-title = Sain hysbysu

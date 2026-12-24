@@ -881,3 +881,41 @@ async fn cycling_the_playback_speed_applies_to_the_player() {
     assert_eq!(calls_of(&calls), vec!["speed", "speed"]);
     assert!(app.playback.is_some());
 }
+
+#[tokio::test]
+async fn stale_sound_results_are_stopped_and_stops_bump_the_generation() {
+    let (mut app, _endpoint) = voice_app("!design:lattice.test");
+    let before = app.sound_generation;
+    let _task = app.play_sound_file(
+        PathBuf::from("/nonexistent-lattice-sound.ogg"),
+        100,
+        false,
+        None,
+    );
+    let requested = app.sound_generation;
+    assert_eq!(requested, before.wrapping_add(1));
+    app.stop_sound_playback();
+    assert_eq!(app.sound_generation, requested.wrapping_add(1));
+
+    let (stale, calls) = player(PlaybackProgress {
+        position_ms: 0,
+        duration_ms: 1000,
+        playing: true,
+        finished: false,
+    });
+    let _ = app.update(Message::SoundPlayed {
+        generation: requested,
+        report_error: false,
+        account: None,
+        result: Ok(stale),
+    });
+    assert!(
+        wait_for_call(&calls, "stop"),
+        "the stale sound player is stopped"
+    );
+    assert!(app.sound_playback.is_none());
+
+    let stopped = app.sound_generation;
+    app.stop_voice();
+    assert_eq!(app.sound_generation, stopped.wrapping_add(1));
+}

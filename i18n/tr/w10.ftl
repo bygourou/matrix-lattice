@@ -69,3 +69,5 @@ w10-layout-title = Mesaj düzeni
 w10-layout-group = Modern
 w10-layout-irc = IRC (Deneysel)
 w10-layout-bubble = Mesaj baloncukları
+w10-notification-sounds-mention = Bahsetmeler ve anahtar kelimeler
+w10-notification-sounds-room-title = Bildirim sesi

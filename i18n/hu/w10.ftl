@@ -72,3 +72,5 @@ w10-layout-title = Üzenet elrendezése
 w10-layout-group = Modern
 w10-layout-irc = IRC (kísérleti)
 w10-layout-bubble = Üzenetbuborékok
+w10-notification-sounds-mention = Megemlítések és kulcsszavak
+w10-notification-sounds-room-title = Értesítési hang

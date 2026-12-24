@@ -588,3 +588,143 @@ async fn custom_notification_sound_suppresses_the_system_sound_and_plays_its_fil
     let _ = std::fs::remove_file(default_path);
     let _ = std::fs::remove_file(mention_path);
 }
+
+#[test]
+fn missing_custom_sound_keeps_the_system_sound_and_refreshes_settings() {
+    use core_api::extras::{NotificationSound, NotificationSoundSettings};
+
+    let (handle, mut endpoint) = CoreHandle::channel();
+    let (host, reports) = host_with_notifications();
+    let mut app = App::with_host(Some(handle), host);
+    app.screen = Screen::Shell;
+    let _ = sent(&mut endpoint);
+    let missing = std::env::temp_dir().join("lattice-missing-sound-file.ogg");
+    let _ = std::fs::remove_file(&missing);
+    let settings = NotificationSoundSettings {
+        enabled: true,
+        volume: 60,
+        default: Some(NotificationSound {
+            name: "missing.ogg".to_owned(),
+            path: missing,
+        }),
+        mention: None,
+        rooms: Vec::new(),
+    };
+    let _ = app.update(core_event(Event::Extras(ExtrasEvt::NotificationSounds {
+        request: None,
+        settings,
+    })));
+    let _ = sent(&mut endpoint);
+
+    let _ = app.update(core_event(notification_event("!design:lattice.test", true)));
+
+    let reports = reports.lock().unwrap();
+    assert_eq!(reports.len(), 1);
+    assert!(
+        !reports[0].silent,
+        "the system sound plays when the custom file is missing"
+    );
+    assert!(app.pending_sounds.is_empty());
+    assert!(
+        sent(&mut endpoint).iter().any(|command| matches!(
+            command,
+            Command::Extras(core_api::ExtrasCmd::GetNotificationSounds { .. })
+        )),
+        "the sound settings are read again"
+    );
+}
+
+#[test]
+fn failed_custom_sound_playback_refreshes_the_account_settings() {
+    let (handle, mut endpoint) = CoreHandle::channel();
+    let mut app = App::with_host(Some(handle), Host::default());
+    app.screen = Screen::Shell;
+    let _ = sent(&mut endpoint);
+    let generation = app.sound_generation;
+    let _ = app.sound_played(
+        generation,
+        false,
+        Some(AccountKey::FIRST),
+        Err("cannot decode".to_owned()),
+    );
+    assert!(
+        sent(&mut endpoint).iter().any(|command| matches!(
+            command,
+            Command::Extras(core_api::ExtrasCmd::GetNotificationSounds { .. })
+        )),
+        "the settings are refreshed so later notifications fall back"
+    );
+}
+
+#[tokio::test]
+async fn a_burst_of_notification_sounds_plays_only_the_newest() {
+    use core_api::extras::{NotificationSound, NotificationSoundSettings};
+
+    let played: Arc<Mutex<Vec<(Vec<u8>, u8)>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&played);
+    let (mut host, _reports) = host_with_notifications();
+    host.play_sound = Arc::new(move |bytes, volume| {
+        sink.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((bytes, volume));
+        Err("test playback".to_owned())
+    });
+    let mut app = App::with_host(None, host);
+    app.screen = Screen::Shell;
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let first_path = std::env::temp_dir().join(format!("lattice-first-{stamp}.ogg"));
+    let second_path = std::env::temp_dir().join(format!("lattice-second-{stamp}.ogg"));
+    std::fs::write(&first_path, b"first").unwrap();
+    std::fs::write(&second_path, b"second").unwrap();
+    let settings = NotificationSoundSettings {
+        enabled: true,
+        volume: 60,
+        default: Some(NotificationSound {
+            name: "first.ogg".to_owned(),
+            path: first_path.clone(),
+        }),
+        mention: Some(NotificationSound {
+            name: "second.ogg".to_owned(),
+            path: second_path.clone(),
+        }),
+        rooms: Vec::new(),
+    };
+    let _ = app.update(core_event(Event::Extras(ExtrasEvt::NotificationSounds {
+        request: None,
+        settings,
+    })));
+    let normal = core_api::rooms::NotificationItem {
+        room: RoomId::from("!design:lattice.test"),
+        room_name: "Design".to_owned(),
+        event: EventId::from("$one:lattice.test"),
+        sender_name: "Alice".to_owned(),
+        body: "one".to_owned(),
+        is_dm: false,
+        is_noisy: true,
+        is_highlight: false,
+    };
+    let mut highlight = normal.clone();
+    highlight.event = EventId::from("$two:lattice.test");
+    highlight.is_highlight = true;
+    app.send_notification(AccountKey::FIRST, &normal);
+    app.send_notification(AccountKey::FIRST, &highlight);
+    assert_eq!(app.pending_sounds.len(), 2);
+
+    let _ = app.flush();
+    for _ in 0..200 {
+        if !played.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(
+        *played.lock().unwrap(),
+        vec![(b"second".to_vec(), 60)],
+        "only the newest queued sound is decoded and played"
+    );
+    let _ = std::fs::remove_file(first_path);
+    let _ = std::fs::remove_file(second_path);
+}

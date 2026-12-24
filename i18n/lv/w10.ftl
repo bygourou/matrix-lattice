@@ -69,3 +69,5 @@ w10-layout-title = Ziņas izkārtojums
 w10-layout-group = Mūsdienīgs
 w10-layout-irc = IRC (eksperimentāls)
 w10-layout-bubble = Ziņu burbuļi
+w10-notification-sounds-mention = Pieminēšana un atslēgvārdi
+w10-notification-sounds-room-title = Paziņojumu skaņas signāli

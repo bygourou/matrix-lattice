@@ -72,3 +72,5 @@ w10-layout-title = Meddelandearrangemang
 w10-layout-group = Modernt
 w10-layout-irc = IRC (Experimentellt)
 w10-layout-bubble = Meddelandebubblor
+w10-notification-sounds-mention = Omnämnanden & nyckelord
+w10-notification-sounds-room-title = Aviseringsljud

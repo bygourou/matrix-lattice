@@ -274,9 +274,11 @@ impl App {
             }
             Message::AudioTick => self.voice_tick(),
             Message::SoundPlayed {
+                generation,
                 report_error,
+                account,
                 result,
-            } => self.sound_played(report_error, result),
+            } => self.sound_played(generation, report_error, account, result),
             Message::RecordingStarted(room, result) => self.recording_started(room, result),
             Message::VoiceRecorded {
                 room,

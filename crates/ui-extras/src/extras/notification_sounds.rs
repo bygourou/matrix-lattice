@@ -62,6 +62,8 @@ pub enum PickError {
     Read,
     /// The file is larger than about 2 MB.
     TooLarge,
+    /// The sound is longer than 30 seconds.
+    TooLong,
     /// The file is not an audio format the decoder supports.
     Unsupported,
     /// This build has no audio decoder.
@@ -540,6 +542,7 @@ fn pick_error_text(error: &PickError) -> String {
         PickError::Cancelled => String::new(),
         PickError::Read => t!("w10-notification-sounds-error-read"),
         PickError::TooLarge => t!("w10-notification-sounds-error-too-large"),
+        PickError::TooLong => t!("w10-notification-sounds-error-too-long"),
         PickError::Unsupported => t!("w10-notification-sounds-error-unsupported"),
         PickError::AudioUnavailable => t!("w10-notification-sounds-error-audio"),
     }

@@ -59,3 +59,5 @@ w10-layout-title = Viestien asettelu
 w10-layout-group = Moderni
 w10-layout-irc = IRC (kokeellinen)
 w10-layout-bubble = Viestikuplat
+w10-notification-sounds-mention = Maininnat ja avainsanat
+w10-notification-sounds-room-title = Ilmoitusääni

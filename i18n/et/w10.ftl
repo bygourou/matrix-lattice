@@ -70,3 +70,5 @@ w10-layout-title = Sõnumite paigutus
 w10-layout-group = Moodne
 w10-layout-irc = IRC (katseline )
 w10-layout-bubble = Jutumullid
+w10-notification-sounds-mention = Mainimised ja märksõnad
+w10-notification-sounds-room-title = Teavitusheli

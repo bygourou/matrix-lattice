@@ -5,6 +5,8 @@ use super::*;
 
 /// Largest notification sound file accepted, in bytes (2 MiB).
 pub const NOTIFICATION_SOUND_MAX_BYTES: usize = 2 * 1024 * 1024;
+/// Longest notification sound accepted, in seconds.
+pub const NOTIFICATION_SOUND_MAX_DURATION_SECS: u64 = 30;
 /// Largest volume of custom notification sounds, in percent.
 pub const NOTIFICATION_SOUND_VOLUME_MAX: u8 = 100;
 /// Volume of custom notification sounds when none was set, in percent.

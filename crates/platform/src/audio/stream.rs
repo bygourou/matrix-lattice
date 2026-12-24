@@ -129,10 +129,14 @@ impl Cursor {
                 let a = self.samples.get(index).copied().unwrap_or(0.0);
                 let b = self.samples.get(index + 1).copied().unwrap_or(a);
                 position += speed;
-                (a + (b - a) * fraction as f32)
+                if position >= len {
+                    self.finished.store(true, Ordering::Release);
+                }
+                a + (b - a) * fraction as f32
             };
             frame.fill(sample);
         }
+        let position = position.min(len);
         let _ = self.position.compare_exchange(
             start.to_bits(),
             position.to_bits(),
@@ -403,6 +407,18 @@ mod tests {
         assert_eq!(cursor.speed(), MIN_SPEED);
         cursor.set_speed(f32::NAN);
         assert_eq!(cursor.speed(), 1.0);
+    }
+
+    #[test]
+    fn cursor_clamps_position_and_finishes_at_double_speed() {
+        let cursor = cursor_of(&[0.0, 1.0, 2.0], 3);
+        cursor.set_speed(2.0);
+        let mut out = [0.0; 4];
+        cursor.fill(&mut out, 1);
+        let status = cursor.status();
+        assert_eq!(status.position, status.duration);
+        assert!(status.finished);
+        assert!(!status.playing);
     }
 
     #[test]

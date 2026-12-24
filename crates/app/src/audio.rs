@@ -43,9 +43,13 @@ pub fn audio(
     let play_sound: Arc<PlaySoundFn> =
         Arc::new(move |bytes: Vec<u8>, volume: u8| decode_and_play(&bytes, volume, &sound_dir));
     let validate_audio: Arc<ValidateAudioFn> = Arc::new(|bytes: &[u8]| {
-        platform::audio::decode(bytes)
-            .map(|_| ())
-            .map_err(|err| err.to_string())
+        let pcm = platform::audio::decode(bytes).map_err(|err| err.to_string())?;
+        if pcm.sample_rate == 0 {
+            return Err("invalid sample rate".to_owned());
+        }
+        Ok(std::time::Duration::from_secs_f64(
+            pcm.samples.len() as f64 / f64::from(pcm.sample_rate),
+        ))
     });
     (
         true,

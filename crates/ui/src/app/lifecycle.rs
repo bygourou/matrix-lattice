@@ -100,6 +100,7 @@ impl App {
             playback_speed: None,
             sound_playback: None,
             pending_sounds: Vec::new(),
+            sound_generation: 0,
             voice_fetch: None,
             voice_generation: 0,
             recording_generation: 0,
