@@ -251,10 +251,10 @@ runner's copy of it, never committed:
 Not verified (nothing here ran on Windows or macOS; the Linux machine ran only `py_compile`, the overlay
 merge and the file tests):
 
-- the cargo-packager 0.11.8 semantics of a **glob `src` with a `target` directory** in `resources` (flat
-  copy assumed) and of an absolute path in `macos.frameworks`; the sources of cargo-packager are not
-  available offline, the keys were checked on its JSON schema (main and the 0.11.8 tag). `check_bundle.py` is
-  there to catch a wrong layout on the first CI run;
+- an absolute path in `macos.frameworks`. Windows `resources` are directories, not globs: with globs the
+  first CI run (2026-12-24) built an installer without the DLLs, while the same config packaged on Linux had
+  them. A directory `src` with a `target` copies its files flat into the target (checked with cargo-packager
+  0.11.8 and makensis on Linux, 2026-12-24). `check_bundle.py` lists the installer's entries when one is missing;
 - the silent switches of the Windows installer (`/quiet /norestart`; since 1.28 it is a single `.exe` and
   the docs still describe `.msi`), and its install directory `C:\gstreamer\1.0\msvc_x86_64`
   (`gstreamer.json` `root`);

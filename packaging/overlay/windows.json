@@ -5,8 +5,8 @@
     "componentRefs": ["MachineInstallMarker"]
   },
   "resources": [
-    { "src": "{{ROOT}}/stage/gstreamer/dll/*.dll", "target": "." },
-    { "src": "{{ROOT}}/stage/gstreamer/plugins/*.dll", "target": "lib/gstreamer-1.0" },
-    { "src": "{{ROOT}}/stage/gstreamer/scanner/*.exe", "target": "libexec/gstreamer-1.0" }
+    { "src": "{{ROOT}}/stage/gstreamer/dll", "target": "." },
+    { "src": "{{ROOT}}/stage/gstreamer/plugins", "target": "lib/gstreamer-1.0" },
+    { "src": "{{ROOT}}/stage/gstreamer/scanner", "target": "libexec/gstreamer-1.0" }
   ]
 }

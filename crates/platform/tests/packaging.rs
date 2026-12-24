@@ -1223,12 +1223,12 @@ fn windows_overlay_bundles_the_gstreamer_runtime_next_to_the_exe() {
     assert!(
         targets
             .iter()
-            .any(|(src, t)| src.ends_with("/dll/*.dll") && *t == ".")
+            .any(|(src, t)| src.ends_with("/stage/gstreamer/dll") && *t == ".")
     );
     assert!(
         targets
             .iter()
-            .any(|(src, t)| src.ends_with("/plugins/*.dll") && *t == "lib/gstreamer-1.0")
+            .any(|(src, t)| src.ends_with("/stage/gstreamer/plugins") && *t == "lib/gstreamer-1.0")
     );
     for (src, _) in targets {
         assert!(src.starts_with("{{ROOT}}/stage/gstreamer/"), "{src}");

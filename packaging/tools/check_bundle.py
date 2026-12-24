@@ -28,6 +28,8 @@ def windows(folder):
         listing = subprocess.run(["7z", "l", "-slt", str(package)], check=True, capture_output=True, text=True).stdout.lower().replace("\\", "/")
         for needle in ("libgstreamer-1.0-0.dll", "lib/gstreamer-1.0/", "gstcoreelements.dll", "gstplayback.dll"):
             if needle not in listing:
+                paths = [line[7:] for line in listing.splitlines() if line.startswith("path = ")]
+                print(f"{package.name}: {len(paths)} entries, first ones:", *paths[:40], sep="\n  ")
                 sys.exit(f"{package.name}: '{needle}' not in the installer")
         for name in FORBIDDEN:
             if f"{name}.dll" in listing:
