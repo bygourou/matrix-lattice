@@ -65,12 +65,11 @@ fn state() -> Vec<Value> {
 async fn alice(server: &MatrixMockServer) -> Client {
     let user = matrix_sdk::ruma::user_id!("@alice:localhost").to_owned();
     let device: matrix_sdk::ruma::OwnedDeviceId = "DEVICEID".into();
-    let client = server
+    server
         .client_builder()
         .logged_in_with_token("1234".to_owned(), user, device)
         .build()
-        .await;
-    client
+        .await
 }
 
 /// Serves the limited first sync of the repro: a timeline slice holding only

@@ -1173,12 +1173,11 @@ fn alice_and_bob_state() -> Vec<serde_json::Value> {
 async fn event_cache_alice(server: &MatrixMockServer) -> Client {
     let user = matrix_sdk::ruma::user_id!("@alice:localhost").to_owned();
     let device: matrix_sdk::ruma::OwnedDeviceId = "DEVICEID".into();
-    let client = server
+    server
         .client_builder()
         .logged_in_with_token("1234".to_owned(), user, device)
         .build()
-        .await;
-    client
+        .await
 }
 
 /// On the first sync the timeline is a limited slice of the room (two events here), so the
