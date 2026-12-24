@@ -16,8 +16,8 @@ PACKAGES is the folder holding the release assets and the `.sig` file next to ea
 The URL is the release download URL of the asset under the tag. The signature is the `.sig` file as
 written (base64 of the minisign file), which is what the updater verifies. With --pubkey, every
 signature must carry that key's id: a wrong key in the repository variable fails here, not in the
-field. A platform with no asset is left out: its build was skipped (Windows and macOS run only with the
-`all_platforms` input, D38). Fails if a platform has two assets, no signature, an asset name GitHub
+field. A platform with no asset is left out: its build was skipped (a hand run with the `platforms`
+input set to one platform). Fails if a platform has two assets, no signature, an asset name GitHub
 would rename, or if no platform was built at all.
 """
 import argparse

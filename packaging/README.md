@@ -2,8 +2,8 @@
 
 Installers and packages for Lattice, built with [cargo-packager](https://github.com/crabnebula-dev/cargo-packager).
 
-`.github/workflows/release.yml` builds them: on a tag `v*` only the Linux packages (D38), and Windows and
-macOS by hand with the `all_platforms` input. Nothing is published except a draft GitHub release.
+`.github/workflows/release.yml` builds them: on a tag `v*` all three platforms (D38, from 1.0.1), and by
+hand the platform the `platforms` input picks (or `all`). Nothing is published except a draft GitHub release.
 
 ## Files
 
@@ -328,9 +328,9 @@ administrator" text yet: the Updates section is hidden when the host has no upda
 
 ## Release (GitHub workflow)
 
-`.github/workflows/release.yml` builds the Linux packages on a tag `v*` (D38: Windows and macOS are off until 1.0.1). By hand with
-`workflow_dispatch` it builds only, no release: the Windows and macOS jobs run only with the
-`all_platforms` input, and the macOS build is unsigned on a branch (see below). A tag
+`.github/workflows/release.yml` builds all three platforms on a tag `v*` (D38, from 1.0.1). By hand with
+`workflow_dispatch` it builds only, no release: the `platforms` input picks `linux` (default), `windows`,
+`macos` or `all` (pick one to save CI minutes), and the macOS build is unsigned on a branch (see below). A tag
 then creates a **draft** GitHub release with all of them attached: publish it by hand after a
 check.
 
