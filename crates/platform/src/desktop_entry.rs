@@ -91,13 +91,11 @@ pub fn sync(enabled: bool) -> io::Result<Outcome> {
 fn current_target() -> Option<Target> {
     let launcher = launcher(
         std::env::var_os("APPIMAGE").as_deref(),
+        std::env::var_os("APPDIR").as_deref(),
         std::env::var_os("FLATPAK_ID").is_some() || std::env::var_os("SNAP").is_some(),
         &std::env::current_exe().ok()?,
     )?;
-    let data_home = data_home(
-        std::env::var_os("XDG_DATA_HOME").as_deref(),
-        std::env::var_os("HOME").as_deref(),
-    )?;
+    let data_home = current_data_home()?;
     Some(Target {
         data_home,
         launcher,
@@ -110,20 +108,58 @@ fn current_target() -> Option<Target> {
     None
 }
 
-/// The program an entry should launch: the AppImage file when set, else `exe` unless a package
-/// installed it (`sandboxed`: Flatpak or Snap, which ship their own entry). `None` when installed.
-pub fn launcher(appimage: Option<&OsStr>, sandboxed: bool, exe: &Path) -> Option<PathBuf> {
-    if let Some(appimage) = appimage.filter(|path| !path.is_empty()) {
-        return Some(PathBuf::from(appimage));
+/// The data home of this process.
+fn current_data_home() -> Option<PathBuf> {
+    data_home(
+        std::env::var_os("XDG_DATA_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+}
+
+/// For a run that needs no entry (installed by a package): removes an entry an earlier raw binary
+/// or AppImage wrote, which would shadow the package's entry and launch the old file. Blocking.
+/// Does nothing off Linux.
+pub fn remove_stale() -> io::Result<Outcome> {
+    if !cfg!(target_os = "linux") || current_target().is_some() {
+        return Ok(Outcome::Nothing);
     }
-    if sandboxed {
-        return None;
+    let Some(data_home) = current_data_home() else {
+        return Ok(Outcome::Nothing);
+    };
+    let outcome = remove(&data_home)?;
+    if outcome == Outcome::Removed {
+        refresh_database(&data_home.join("applications"));
     }
-    let text = exe.to_string_lossy();
-    if SYSTEM_DIRS.iter().any(|dir| text.starts_with(dir)) {
-        return None;
-    }
-    Some(exe.to_path_buf())
+    Ok(outcome)
+}
+
+/// The program an entry should launch: the AppImage file when this process runs from it (`exe`
+/// inside the mounted image `appdir`; a child of another AppImage inherits `APPIMAGE` without
+/// running from it), else `exe` unless a package installed it (`sandboxed`: Flatpak or Snap,
+/// which ship their own entry). `None` when installed, or when the path holds a control
+/// character, which an entry cannot carry.
+pub fn launcher(
+    appimage: Option<&OsStr>,
+    appdir: Option<&OsStr>,
+    sandboxed: bool,
+    exe: &Path,
+) -> Option<PathBuf> {
+    let from_image = appimage.filter(|path| !path.is_empty()).filter(|_| {
+        appdir
+            .filter(|dir| !dir.is_empty())
+            .is_some_and(|dir| exe.starts_with(dir))
+    });
+    let path = match from_image {
+        Some(appimage) => PathBuf::from(appimage),
+        None => {
+            let text = exe.to_string_lossy();
+            if sandboxed || SYSTEM_DIRS.iter().any(|dir| text.starts_with(dir)) {
+                return None;
+            }
+            exe.to_path_buf()
+        }
+    };
+    (!path.to_string_lossy().chars().any(char::is_control)).then_some(path)
 }
 
 /// The data home: an absolute `XDG_DATA_HOME`, else `$HOME/.local/share`.
@@ -262,7 +298,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent folder"))?;
     fs::create_dir_all(dir)?;
     let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".tmp");
+    name.push(format!(".{}.tmp", std::process::id()));
     let temp = dir.join(name);
     fs::write(&temp, bytes)?;
     fs::rename(&temp, path)

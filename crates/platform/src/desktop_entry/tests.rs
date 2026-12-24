@@ -18,10 +18,10 @@ fn installed_binaries_need_no_entry() {
         "/opt/Lattice/lattice",
         "/app/bin/lattice",
     ] {
-        assert_eq!(launcher(None, false, Path::new(exe)), None, "{exe}");
+        assert_eq!(launcher(None, None, false, Path::new(exe)), None, "{exe}");
     }
     assert_eq!(
-        launcher(None, true, Path::new("/home/em/bin/lattice")),
+        launcher(None, None, true, Path::new("/home/em/bin/lattice")),
         None,
         "Flatpak or Snap ship their own entry"
     );
@@ -30,7 +30,7 @@ fn installed_binaries_need_no_entry() {
 #[test]
 fn raw_binary_launches_itself() {
     assert_eq!(
-        launcher(None, false, Path::new("/home/em/apps/lattice")),
+        launcher(None, None, false, Path::new("/home/em/apps/lattice")),
         Some(PathBuf::from("/home/em/apps/lattice"))
     );
 }
@@ -40,15 +40,39 @@ fn appimage_launches_the_image_file() {
     assert_eq!(
         launcher(
             Some(OsStr::new("/home/em/Lattice.AppImage")),
+            Some(OsStr::new("/tmp/.mount_Lat123")),
             false,
             Path::new("/tmp/.mount_Lat123/usr/bin/lattice")
         ),
         Some(PathBuf::from("/home/em/Lattice.AppImage"))
     );
     assert_eq!(
-        launcher(Some(OsStr::new("")), false, Path::new("/usr/bin/lattice")),
+        launcher(
+            Some(OsStr::new("")),
+            None,
+            false,
+            Path::new("/usr/bin/lattice")
+        ),
         None,
         "an empty APPIMAGE is ignored"
+    );
+    assert_eq!(
+        launcher(
+            Some(OsStr::new("/home/em/Other.AppImage")),
+            Some(OsStr::new("/tmp/.mount_Oth456")),
+            false,
+            Path::new("/usr/bin/lattice")
+        ),
+        None,
+        "APPIMAGE inherited from another image is ignored"
+    );
+}
+
+#[test]
+fn control_characters_give_no_entry() {
+    assert_eq!(
+        launcher(None, None, false, Path::new("/home/em/a\nExec=x/lattice")),
+        None
     );
 }
 

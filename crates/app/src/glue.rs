@@ -1374,6 +1374,13 @@ mod tests {
 /// no entry (`supported` is `false`: other OS, or installed by a package).
 pub fn app_menu_entry(supported: bool) -> Arc<dyn Fn(bool) + Send + Sync> {
     if !supported {
+        // Installed by a package: an entry an earlier raw run wrote would shadow its entry.
+        let _ = std::thread::Builder::new()
+            .name("lattice-desktop-entry".to_owned())
+            .spawn(|| match platform::desktop_entry::remove_stale() {
+                Ok(outcome) => tracing::debug!(?outcome, "stale app menu entry"),
+                Err(err) => tracing::warn!(%err, "cannot remove a stale app menu entry"),
+            });
         return Arc::new(|_| {});
     }
     let (tx, rx) = std_mpsc::channel::<bool>();
