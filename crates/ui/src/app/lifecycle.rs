@@ -97,6 +97,7 @@ impl App {
             video: None,
             recording: None,
             playback: None,
+            playback_speed: None,
             voice_fetch: None,
             voice_generation: 0,
             recording_generation: 0,

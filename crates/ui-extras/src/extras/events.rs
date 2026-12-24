@@ -159,6 +159,7 @@ impl State {
                 self.leave_unavailable_page();
                 self.presence_feature_changed(status_on, ghost_on);
                 self.sync_mod_features(mods_before);
+                self.sync_playback_speed_feature();
             }
             // Only the latest request's answer applies (the read of the session, then each
             // change), as for the sections and the status mode. A push only applies while no
@@ -174,6 +175,7 @@ impl State {
                     self.choices_reverting = false;
                 }
                 self.choices = choices.clone();
+                self.sync_playback_speed_choices();
             }
             Event::Extras(ExtrasEvt::StatusMode { request, mode })
                 if match request {
@@ -212,6 +214,7 @@ impl State {
                 self.autocorrect.reset();
                 self.themes.reset();
                 self.text_replace.reset();
+                self.playback_speed_session = None;
                 self.timed_mutes.clear();
                 self.timed_mutes_pending.clear();
                 self.timed_mutes_latest = None;

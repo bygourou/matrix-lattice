@@ -113,6 +113,10 @@ impl HostPlayback for VoicePlayback {
         self.0.seek(std::time::Duration::from_millis(position_ms));
     }
 
+    fn set_speed(&self, speed: f32) {
+        self.0.set_speed(speed);
+    }
+
     fn stop(self: Box<Self>) {
         let this = *self;
         this.0.stop();

@@ -72,6 +72,8 @@ impl State {
             }
             Message::Themes(message) => self.themes.update(message),
             Message::TextReplace(message) => self.text_replace.update(message),
+            Message::SetPlaybackSpeedDefault(speed) => self.set_playback_speed_default(speed),
+            Message::SetPlaybackSpeedRemember(on) => self.set_playback_speed_remember(on),
         }
         Task::none()
     }
@@ -572,6 +574,7 @@ impl State {
         // The switch shows at once, so the mods learn of it now: the core's answer finds the set
         // already changed and would not tell them.
         self.sync_mod_features(mods_before);
+        self.sync_playback_speed_feature();
         if feature == FeatureId::GhostMode {
             self.ghost_on = enabled;
         }

@@ -360,6 +360,22 @@ impl App {
         self.thread.set_blur(blur);
     }
 
+    /// Tells the room and thread timelines the playback speed chip of voice and audio tiles,
+    /// and applies a speed change to the playback in progress.
+    pub(super) fn sync_playback_speed(&mut self) {
+        let speed = self.extras.playback_speed();
+        if speed == self.playback_speed {
+            return;
+        }
+        self.playback_speed = speed;
+        self.room.set_playback_speed(speed);
+        self.thread.set_playback_speed(speed);
+        if let Some(active) = &self.playback {
+            let factor = speed.unwrap_or(1.0);
+            active.player.with(|playback| playback.set_speed(factor));
+        }
+    }
+
     /// Tells the room and thread timelines whether their quote cards are on: the
     /// MessageLinkPreviews mod is on.
     pub(super) fn sync_quote_links(&mut self) {

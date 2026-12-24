@@ -174,6 +174,11 @@ impl App {
         source: MediaRef,
         action: VoiceAction,
     ) -> Task<Message> {
+        if action == VoiceAction::CycleSpeed {
+            self.extras.cycle_playback_speed();
+            self.sync_playback_speed();
+            return Task::none();
+        }
         let playing = self
             .playback
             .as_ref()
@@ -205,6 +210,7 @@ impl App {
             }
             // Seeking needs the message playing: a click on a tile that is not playing does nothing.
             (None, VoiceAction::Seek(_)) => {}
+            (_, VoiceAction::CycleSpeed) => {}
         }
         Task::none()
     }
@@ -284,6 +290,9 @@ impl App {
         match result {
             Ok(player) => {
                 self.stop_playback();
+                if let Some(speed) = self.extras.playback_speed() {
+                    player.with(|playback| playback.set_speed(speed));
+                }
                 self.room.set_voice(Some((
                     key.clone(),
                     VoiceProgress {

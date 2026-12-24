@@ -55,11 +55,13 @@ pub enum FeatureId {
     MessageLinkPreviews,
     /// Open a room in the background when the pointer rests on its row, so it opens instantly.
     PreloadOnHover,
+    /// Play voice messages and audio files faster or slower.
+    PlaybackSpeed,
 }
 
 impl FeatureId {
     /// Every feature, in the order the UI lists them.
-    pub const ALL: [FeatureId; 20] = [
+    pub const ALL: [FeatureId; 21] = [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::RoomListSections,
@@ -80,6 +82,7 @@ impl FeatureId {
         FeatureId::TextReplace,
         FeatureId::MessageLinkPreviews,
         FeatureId::PreloadOnHover,
+        FeatureId::PlaybackSpeed,
     ];
 
     /// The stable key of the feature, as stored on disk.
@@ -105,6 +108,7 @@ impl FeatureId {
             Self::TextReplace => "text-replace",
             Self::MessageLinkPreviews => "message-link-previews",
             Self::PreloadOnHover => "preload-on-hover",
+            Self::PlaybackSpeed => "playback-speed",
         }
     }
 

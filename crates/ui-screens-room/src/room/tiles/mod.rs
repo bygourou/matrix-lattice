@@ -148,6 +148,9 @@ pub struct State {
     /// Whether the pictures and videos are blurred until clicked (the BlurMedia mod), set by the
     /// app for the room. Kept by `clear`.
     blur: bool,
+    /// The playback speed chip of the voice and audio tiles (the PlaybackSpeed mod), when the
+    /// feature is on. Kept by `clear`.
+    playback_speed: Option<f32>,
     /// The blurred pictures and videos the user clicked: they are shown from then on. Pruned by
     /// `sync` when their row is gone. Reset by `clear`.
     revealed_media: HashSet<TimelineItemId>,
@@ -391,6 +394,8 @@ pub enum VoiceAction {
     Toggle,
     /// A click on the waveform: the position, as a fraction of the recording from 0 to 1.
     Seek(f32),
+    /// The speed chip: cycle the playback speed (1× → 1.5× → 2× → 0.5× → 1×).
+    CycleSpeed,
 }
 
 impl State {}

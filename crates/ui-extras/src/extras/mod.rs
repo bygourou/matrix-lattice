@@ -12,6 +12,7 @@ pub mod gif_picker;
 pub mod hidden_rooms;
 pub mod message_logger;
 pub mod pinned_rooms;
+pub mod playback_speed;
 pub mod saved_messages;
 pub mod sections;
 pub mod settings;
@@ -230,6 +231,9 @@ pub struct State {
     themes: themes::State,
     /// The Text replace mod: the rules of the account, compiled for the composers.
     text_replace: text_replace::State,
+    /// The playback speed chosen this session (1x -> 1.5x -> 2x -> 0.5x), `None` until the
+    /// feature is known or while it is off.
+    playback_speed_session: Option<playback_speed::PlaybackSpeed>,
 }
 
 /// The pages of the user settings' Extensions tab. Later mods add pages, shown only when
@@ -260,6 +264,9 @@ pub enum SettingsPage {
     /// The text replacement rules: each with its switch, its position and its delete, and the add
     /// form. Shown when the TextReplace feature is on.
     TextReplace,
+    /// The default playback speed and whether the last speed is remembered. Shown when the
+    /// PlaybackSpeed feature is on.
+    PlaybackSpeed,
 }
 
 /// An add awaiting its answer: the room and the word it was sent for.
@@ -493,6 +500,10 @@ pub enum Message {
     Themes(themes::Message),
     /// A message of the Text replace mod (its settings page).
     TextReplace(text_replace::Message),
+    /// The user chose the default playback speed.
+    SetPlaybackSpeedDefault(playback_speed::PlaybackSpeed),
+    /// The user switched remembering the last playback speed on or off.
+    SetPlaybackSpeedRemember(bool),
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
@@ -556,6 +567,7 @@ impl State {
         self.autocorrect.reset();
         self.themes.init();
         self.text_replace.reset();
+        self.playback_speed_session = None;
         self.pending = None;
         self.reverting = false;
         self.error = false;
@@ -940,6 +952,9 @@ impl State {
         }
         if self.is_enabled(FeatureId::TextReplace) {
             pages.push(SettingsPage::TextReplace);
+        }
+        if self.is_enabled(FeatureId::PlaybackSpeed) {
+            pages.push(SettingsPage::PlaybackSpeed);
         }
         pages
     }

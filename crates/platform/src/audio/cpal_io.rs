@@ -246,6 +246,10 @@ impl Playback for CpalPlayback {
         self.cursor.seek(to);
     }
 
+    fn set_speed(&self, speed: f32) {
+        self.cursor.set_speed(speed);
+    }
+
     fn stop(self: Box<Self>) {
         let this = *self;
         let _ = this.stop.send(());

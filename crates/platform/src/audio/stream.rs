@@ -3,7 +3,7 @@
 //! tests and headless runs.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use super::{AudioError, Pcm, VoiceClip, VoiceEncoder};
@@ -59,6 +59,8 @@ pub trait Playback: Send {
     fn resume(&self);
     /// Moves the playback head, clamped to the length. Also clears `finished`.
     fn seek(&self, to: Duration);
+    /// Changes the playback speed (1.0 is normal; the player clamps it to a usable range).
+    fn set_speed(&self, speed: f32);
     /// Stops the sound and releases the device.
     fn stop(self: Box<Self>);
 }
@@ -76,11 +78,18 @@ pub trait Player: Send + Sync {
 pub(crate) struct Cursor {
     samples: Arc<[f32]>,
     rate: u32,
-    /// Index of the next mono sample to play.
+    /// Position of the next mono sample to play, in source samples (fractional for speed changes).
     position: AtomicU64,
+    /// Playback speed, as the bits of an `f32`.
+    speed: AtomicU32,
     paused: AtomicBool,
     finished: AtomicBool,
 }
+
+/// The slowest playback speed a cursor accepts.
+pub(crate) const MIN_SPEED: f32 = 0.25;
+/// The fastest playback speed a cursor accepts.
+pub(crate) const MAX_SPEED: f32 = 4.0;
 
 impl Cursor {
     /// A cursor at the start of `samples`, which play at `rate` Hz.
@@ -88,7 +97,8 @@ impl Cursor {
         Self {
             samples,
             rate: rate.max(1),
-            position: AtomicU64::new(0),
+            position: AtomicU64::new(0.0_f64.to_bits()),
+            speed: AtomicU32::new(1.0_f32.to_bits()),
             paused: AtomicBool::new(false),
             finished: AtomicBool::new(false),
         }
@@ -97,29 +107,38 @@ impl Cursor {
     /// Writes the next samples into `out`, interleaved with `channels` per frame. Each mono
     /// sample goes to every channel. Silence while paused or finished; `finished` is set when
     /// the samples run out. A seek made while this runs wins over the position it advances.
+    ///
+    /// The speed scales how far the head moves per output frame, interpolating between samples
+    /// (the pitch follows the speed, as with a tape player).
     pub(crate) fn fill(&self, out: &mut [f32], channels: usize) {
         if self.paused.load(Ordering::Acquire) || self.finished.load(Ordering::Acquire) {
             out.fill(0.0);
             return;
         }
-        let start = self.position.load(Ordering::Acquire);
+        let start = f64::from_bits(self.position.load(Ordering::Acquire));
+        let speed = f64::from(self.speed());
+        let len = self.samples.len() as f64;
         let mut position = start;
         for frame in out.chunks_mut(channels.max(1)) {
-            let sample = match self.samples.get(position as usize) {
-                Some(&sample) => {
-                    position += 1;
-                    sample
-                }
-                None => {
-                    self.finished.store(true, Ordering::Release);
-                    0.0
-                }
+            let sample = if position >= len {
+                self.finished.store(true, Ordering::Release);
+                0.0
+            } else {
+                let index = position.floor() as usize;
+                let fraction = position - index as f64;
+                let a = self.samples.get(index).copied().unwrap_or(0.0);
+                let b = self.samples.get(index + 1).copied().unwrap_or(a);
+                position += speed;
+                (a + (b - a) * fraction as f32)
             };
             frame.fill(sample);
         }
-        let _ =
-            self.position
-                .compare_exchange(start, position, Ordering::AcqRel, Ordering::Acquire);
+        let _ = self.position.compare_exchange(
+            start.to_bits(),
+            position.to_bits(),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
     }
 
     /// Current state.
@@ -127,8 +146,8 @@ impl Cursor {
         let paused = self.paused.load(Ordering::Acquire);
         let finished = self.finished.load(Ordering::Acquire);
         PlaybackStatus {
-            position: self.time_of(self.position.load(Ordering::Acquire)),
-            duration: self.time_of(self.samples.len() as u64),
+            position: self.time_of(f64::from_bits(self.position.load(Ordering::Acquire))),
+            duration: self.time_of(self.samples.len() as f64),
             playing: !paused && !finished,
             finished,
         }
@@ -146,15 +165,30 @@ impl Cursor {
 
     /// Moves the playback head to `to`, clamped to the length, and clears `finished`.
     pub(crate) fn seek(&self, to: Duration) {
-        let frame = (to.as_secs_f64() * f64::from(self.rate)).round() as u64;
-        let frame = frame.min(self.samples.len() as u64);
-        self.position.store(frame, Ordering::Release);
+        let frame = to.as_secs_f64() * f64::from(self.rate);
+        let frame = frame.min(self.samples.len() as f64);
+        self.position.store(frame.to_bits(), Ordering::Release);
         self.finished.store(false, Ordering::Release);
     }
 
+    /// Changes the playback speed, clamped to [`MIN_SPEED`]..=[`MAX_SPEED`].
+    pub(crate) fn set_speed(&self, speed: f32) {
+        let speed = if speed.is_finite() {
+            speed.clamp(MIN_SPEED, MAX_SPEED)
+        } else {
+            1.0
+        };
+        self.speed.store(speed.to_bits(), Ordering::Release);
+    }
+
+    /// The playback speed now.
+    pub(crate) fn speed(&self) -> f32 {
+        f32::from_bits(self.speed.load(Ordering::Acquire))
+    }
+
     /// Time of a mono sample index.
-    fn time_of(&self, frames: u64) -> Duration {
-        Duration::from_secs_f64(frames as f64 / f64::from(self.rate))
+    fn time_of(&self, frames: f64) -> Duration {
+        Duration::from_secs_f64(frames / f64::from(self.rate))
     }
 }
 
@@ -274,6 +308,10 @@ impl Playback for MemoryPlayback {
         self.cursor.seek(to);
     }
 
+    fn set_speed(&self, speed: f32) {
+        self.cursor.set_speed(speed);
+    }
+
     fn stop(self: Box<Self>) {
         drop(self);
     }
@@ -340,6 +378,31 @@ mod tests {
         assert!(cursor.status().finished);
         cursor.seek(Duration::ZERO);
         assert!(!cursor.status().finished);
+    }
+
+    #[test]
+    fn cursor_speed_advances_faster_and_slower() {
+        let samples: Vec<f32> = (0..100).map(|i| i as f32).collect();
+        let cursor = cursor_of(&samples, 10);
+        cursor.set_speed(2.0);
+        let mut out = [0.0; 4];
+        cursor.fill(&mut out, 1);
+        assert_eq!(out, [0.0, 2.0, 4.0, 6.0]);
+        assert_secs(cursor.status().position, 0.8);
+
+        cursor.seek(Duration::ZERO);
+        cursor.set_speed(0.5);
+        cursor.fill(&mut out, 1);
+        assert_eq!(out, [0.0, 0.5, 1.0, 1.5]);
+        assert_secs(cursor.status().position, 0.2);
+
+        // Out-of-range and non-finite speeds are clamped or ignored.
+        cursor.set_speed(100.0);
+        assert_eq!(cursor.speed(), MAX_SPEED);
+        cursor.set_speed(-1.0);
+        assert_eq!(cursor.speed(), MIN_SPEED);
+        cursor.set_speed(f32::NAN);
+        assert_eq!(cursor.speed(), 1.0);
     }
 
     #[test]

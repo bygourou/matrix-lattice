@@ -107,6 +107,7 @@ impl App {
         // composers hold now. Its decorations are set in this same flush.
         tasks.extend(self.sync_autocorrect());
         self.sync_blur_media();
+        self.sync_playback_speed();
         self.sync_quote_links();
         self.sync_preload_on_hover();
         self.sync_streamer_mode();

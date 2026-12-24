@@ -265,6 +265,12 @@ impl State {
         self.tiles.set_quote_links(on);
     }
 
+    /// Tells the thread's rows the playback speed chip of voice and audio tiles (`None` hides
+    /// it).
+    pub fn set_playback_speed(&mut self, speed: Option<f32>) {
+        self.tiles.set_playback_speed(speed);
+    }
+
     /// Sets the events pinned in the open room, for the Unpin entry of the replies' menus. The
     /// app passes the open room's list when it changes.
     pub fn set_pinned(&mut self, pinned: HashSet<EventId>) {

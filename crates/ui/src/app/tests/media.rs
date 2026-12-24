@@ -496,6 +496,10 @@ impl HostPlayback for FakePlayer {
         self.log("seek");
     }
 
+    fn set_speed(&self, _speed: f32) {
+        self.log("speed");
+    }
+
     fn stop(self: Box<Self>) {
         self.log("stop");
     }
@@ -828,4 +832,52 @@ async fn room_change_stops_playback() {
         wait_for_call(&calls, "stop"),
         "the playback stops with the room"
     );
+}
+
+#[tokio::test]
+async fn cycling_the_playback_speed_applies_to_the_player() {
+    let (mut app, _endpoint) = voice_app("!design:lattice.test");
+    app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+        request: None,
+        enabled: vec![FeatureId::PlaybackSpeed],
+    }));
+    app.extras.on_event(&Event::Extras(ExtrasEvt::Choices {
+        request: None,
+        choices: vec![
+            (
+                core_api::extras::ModChoice::PlaybackSpeedDefault,
+                "1".to_owned(),
+            ),
+            (
+                core_api::extras::ModChoice::PlaybackSpeedRemember,
+                "off".to_owned(),
+            ),
+            (
+                core_api::extras::ModChoice::PlaybackSpeedLast,
+                "1".to_owned(),
+            ),
+        ],
+    }));
+    let _ = app.flush();
+    assert_eq!(app.playback_speed, Some(1.0));
+
+    let key = EventKey::Remote(EventId::from("$voice"));
+    let generation = app.voice_generation;
+    let (playing, calls) = player(PlaybackProgress {
+        position_ms: 0,
+        duration_ms: 4000,
+        playing: true,
+        finished: false,
+    });
+    let _ = app.update(Message::VoicePlaying(key.clone(), generation, Ok(playing)));
+    assert_eq!(calls_of(&calls), vec!["speed"]);
+
+    let _ = app.room_intent(screens::room::Intent::Voice {
+        key: key.clone(),
+        source: MediaRef::plain(core_api::MxcUri::from("mxc://lattice.test/voice")),
+        action: VoiceAction::CycleSpeed,
+    });
+    assert_eq!(app.playback_speed, Some(1.5));
+    assert_eq!(calls_of(&calls), vec!["speed", "speed"]);
+    assert!(app.playback.is_some());
 }

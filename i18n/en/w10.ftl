@@ -433,3 +433,15 @@ w10-layout-title = Message layout
 w10-layout-group = Modern
 w10-layout-irc = IRC (experimental)
 w10-layout-bubble = Message bubbles
+
+# Playback speed (W11)
+w10-settings-playback-speed = Playback speed
+w10-feature-playback-speed = Playback speed
+w10-feature-playback-speed-description = Play voice messages and audio files faster or slower.
+w10-playback-speed-intro = Adds a speed control to voice messages and audio files, cycling between 1×, 1.5×, 2× and 0.5×. Changing the speed also changes the pitch.
+w10-playback-speed-off = Turn on the Playback speed feature to change the default speed. The settings are kept while it is off.
+w10-playback-speed-failed = Couldn't save the playback speed setting. Try again.
+w10-playback-speed-default = Default speed
+w10-playback-speed-remember = Remember the last speed
+w10-playback-speed-value = { $speed }×
+w10-playback-speed-chip = Playback speed: { $speed }. Click to change.

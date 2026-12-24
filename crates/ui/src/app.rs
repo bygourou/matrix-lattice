@@ -285,6 +285,9 @@ pub struct App {
     recording: Option<ActiveRecording>,
     /// The voice message playing: one at a time.
     playback: Option<ActivePlayback>,
+    /// The playback speed last given to the timelines and the player (`None` while the
+    /// PlaybackSpeed feature is off).
+    playback_speed: Option<f32>,
     /// The download of a voice message to play, asked of the core and not answered yet.
     voice_fetch: Option<(RequestId, EventKey)>,
     /// Counts the voice targets (a new message to play, a stop, a room change): an answer from an

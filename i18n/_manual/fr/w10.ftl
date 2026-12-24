@@ -355,3 +355,15 @@ w10-layout-irc = IRC (expérimental)
 
 # Rapport de bogue (rageshake) : envoi des journaux.
 w10-rageshake-failed = Impossible d’envoyer les journaux : { $error }
+
+# Vitesse de lecture (W11)
+w10-settings-playback-speed = Vitesse de lecture
+w10-feature-playback-speed = Vitesse de lecture
+w10-feature-playback-speed-description = Lit les messages vocaux et les fichiers audio plus vite ou plus lentement.
+w10-playback-speed-intro = Ajoute un contrôle de vitesse aux messages vocaux et aux fichiers audio : 1×, 1,5×, 2× et 0,5×. Changer la vitesse change aussi la hauteur du son.
+w10-playback-speed-off = Activez la fonctionnalité Vitesse de lecture pour changer la vitesse par défaut. Les réglages sont conservés tant qu’elle est désactivée.
+w10-playback-speed-failed = Impossible d’enregistrer le réglage de vitesse de lecture. Réessayez.
+w10-playback-speed-default = Vitesse par défaut
+w10-playback-speed-remember = Mémoriser la dernière vitesse
+w10-playback-speed-value = { $speed }×
+w10-playback-speed-chip = Vitesse de lecture : { $speed }. Cliquer pour changer.

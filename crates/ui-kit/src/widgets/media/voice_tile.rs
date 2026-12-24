@@ -13,6 +13,7 @@ use iced::{Background, Border, Element, Length, Theme};
 
 use crate::t;
 use crate::theme;
+use crate::widgets::accessible;
 use crate::widgets::button;
 use crate::widgets::icon::{Icon, IconButtonSize, round_icon_button_labelled};
 use crate::widgets::tooltip::Position;
@@ -51,17 +52,28 @@ pub struct VoiceProgress {
     pub duration_ms: Option<u64>,
 }
 
+/// The label of a playback speed: `1×`, `1.5×`, `2×` or `0.5×`.
+pub fn speed_label(speed: f32) -> String {
+    t!(
+        "w10-playback-speed-value",
+        speed = format!("{speed}")
+    )
+}
+
 /// The voice message tile. `waveform` holds the values in 0 to 1 (see [`bars`]); `duration_ms`
 /// is the length of the recording, when the event gives it. `progress` is the playback of this
 /// message when it is the one that plays, `None` otherwise.
 ///
 /// The play button sends `on_toggle`; without it the button is disabled. A click on a bar sends
 /// `on_seek` with the fraction of the recording at that bar (its index over [`BARS`]). The
-/// Download button sends `on_download`; without it the button is disabled.
+/// Download button sends `on_download`; without it the button is disabled. `speed` shows the
+/// playback speed chip when set; clicking it sends `on_speed`.
 pub fn voice_tile<'a, M: Clone + 'a>(
     waveform: &[f32],
     duration_ms: Option<u64>,
     progress: Option<VoiceProgress>,
+    speed: Option<f32>,
+    on_speed: Option<M>,
     on_toggle: Option<M>,
     on_seek: impl Fn(f32) -> M + 'a,
     on_download: Option<M>,
@@ -141,7 +153,17 @@ pub fn voice_tile<'a, M: Clone + 'a>(
         .color(time_colour);
 
     let download = button::secondary(&t!("w5-media-file-download"), on_download);
-    let content = row![play, waves, clock_text, download]
+    let mut row_items: Vec<Element<'a, M>> = vec![play.into(), waves.into(), clock_text.into()];
+    if let Some(speed) = speed {
+        let chip = speed_label(speed);
+        let accessible_label = t!("w10-playback-speed-chip", speed = chip.as_str());
+        row_items.push(accessible::labelled(
+            button::tertiary(&chip, on_speed),
+            &accessible_label,
+        ));
+    }
+    row_items.push(download.into());
+    let content = row(row_items)
         .spacing(space)
         .align_y(Vertical::Center);
     container(content)
@@ -241,11 +263,39 @@ mod tests {
             &[0.5; 100],
             Some(42_000),
             Some(playing),
+            Some(1.5),
+            Some(()),
             Some(()),
             |_| (),
             Some(()),
         );
-        let _ = voice_tile::<()>(&[0.5; 100], Some(42_000), None, None, |_| (), None);
-        let _ = voice_tile::<()>(&[], None, None, Some(()), |_| (), None);
+        let _ = voice_tile::<()>(
+            &[0.5; 100],
+            Some(42_000),
+            None,
+            None,
+            None,
+            None,
+            |_| (),
+            None,
+        );
+        let _ = voice_tile::<()>(
+            &[],
+            None,
+            None,
+            Some(0.5),
+            Some(()),
+            Some(()),
+            |_| (),
+            None,
+        );
+    }
+
+    #[test]
+    fn speed_label_formats_each_speed() {
+        assert_eq!(speed_label(1.0), "1×");
+        assert_eq!(speed_label(1.5), "1.5×");
+        assert_eq!(speed_label(2.0), "2×");
+        assert_eq!(speed_label(0.5), "0.5×");
     }
 }

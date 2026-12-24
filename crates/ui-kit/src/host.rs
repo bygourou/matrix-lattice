@@ -271,6 +271,8 @@ pub trait HostPlayback: Send {
     fn resume(&self);
     /// Moves the playback head to `position_ms`, clamped to the length. Also clears `finished`.
     fn seek(&self, position_ms: u64);
+    /// Changes the playback speed (1.0 is normal; the player clamps it to a usable range).
+    fn set_speed(&self, speed: f32);
     /// Stops the sound and releases the speaker.
     fn stop(self: Box<Self>);
 }

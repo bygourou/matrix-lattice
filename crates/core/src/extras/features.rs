@@ -518,12 +518,13 @@ mod tests {
             FeatureId::TextReplace => 17,
             FeatureId::MessageLinkPreviews => 18,
             FeatureId::PreloadOnHover => 19,
+            FeatureId::PlaybackSpeed => 20,
         }
     }
 
     #[test]
     fn all_lists_every_feature_once() {
-        let mut seen = [false; 20];
+        let mut seen = [false; 21];
         for feature in FeatureId::ALL {
             seen[ordinal(feature)] = true;
         }

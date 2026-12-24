@@ -12,7 +12,8 @@ use iced::widget::scrollable::{self, Scrollable};
 use iced::{Element, Length};
 
 use super::{
-    Message, SettingsPage, State, blur_media, hidden_rooms, message_logger, sections, subscriptions,
+    Message, SettingsPage, State, blur_media, hidden_rooms, message_logger, playback_speed,
+    sections, subscriptions,
 };
 use crate::t;
 use crate::theme::{self, Tokens};
@@ -55,6 +56,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         SettingsPage::Autocorrect => state.autocorrect.view(&tokens).map(Message::Autocorrect),
         SettingsPage::Themes => state.themes.view(&tokens).map(Message::Themes),
         SettingsPage::TextReplace => state.text_replace.view(&tokens).map(Message::TextReplace),
+        SettingsPage::PlaybackSpeed => playback_speed::view(state, &tokens),
     };
     column![bar, body]
         .spacing(tokens.space.x4)
@@ -74,6 +76,7 @@ fn page_label(page: SettingsPage) -> String {
         SettingsPage::Autocorrect => t!("w10-settings-autocorrect"),
         SettingsPage::Themes => t!("w10-settings-themes"),
         SettingsPage::TextReplace => t!("w10-settings-text-replace"),
+        SettingsPage::PlaybackSpeed => t!("w10-settings-playback-speed"),
     }
 }
 
@@ -204,6 +207,7 @@ fn feature_name(feature: FeatureId) -> String {
         FeatureId::TextReplace => t!("w10-feature-text-replace"),
         FeatureId::MessageLinkPreviews => t!("w10-feature-message-link-previews"),
         FeatureId::PreloadOnHover => t!("w10-feature-preload-on-hover"),
+        FeatureId::PlaybackSpeed => t!("w10-feature-playback-speed"),
     }
 }
 
@@ -230,6 +234,7 @@ fn feature_description(feature: FeatureId) -> String {
         FeatureId::TextReplace => t!("w10-feature-text-replace-description"),
         FeatureId::MessageLinkPreviews => t!("w10-feature-message-link-previews-description"),
         FeatureId::PreloadOnHover => t!("w10-feature-preload-on-hover-description"),
+        FeatureId::PlaybackSpeed => t!("w10-feature-playback-speed-description"),
     }
 }
 

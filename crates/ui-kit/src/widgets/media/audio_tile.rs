@@ -13,10 +13,11 @@ use iced::{Background, Border, Element, Length, Theme};
 
 use crate::t;
 use crate::theme;
+use crate::widgets::accessible;
 use crate::widgets::button;
 use crate::widgets::icon::{Icon, IconButtonSize, round_icon_button_labelled};
 use crate::widgets::media::file_tile::{NAME_MAX_CHARS, shorten, size_label};
-use crate::widgets::media::voice_tile::{VoiceProgress, clock};
+use crate::widgets::media::voice_tile::{VoiceProgress, clock, speed_label};
 use crate::widgets::tooltip::Position;
 
 /// The width of the tile (logical px), as the file tile.
@@ -40,11 +41,14 @@ const UNKNOWN_CLOCK: &str = "--:--";
 /// The play button sends `on_toggle`; without it the button is disabled. A click on a segment
 /// of the seek bar sends `on_seek` with the fraction of the file at that segment (see
 /// [`seek_fraction_from_segment`]). The Download button sends `on_download`; without it the
-/// button is disabled.
+/// button is disabled. `speed` shows the playback speed chip when set; clicking it sends
+/// `on_speed`.
 pub fn audio_tile<'a, M: Clone + 'a>(
     name: &str,
     size: Option<u64>,
     progress: Option<VoiceProgress>,
+    speed: Option<f32>,
+    on_speed: Option<M>,
     on_toggle: Option<M>,
     on_seek: impl Fn(f32) -> M + 'a,
     on_download: Option<M>,
@@ -86,13 +90,19 @@ pub fn audio_tile<'a, M: Clone + 'a>(
             .color(secondary),
     ]
     .spacing(space / 2.0);
-    let head = row![
-        play,
-        details.width(Length::Fill),
-        button::secondary(&t!("w5-media-file-download"), on_download),
-    ]
-    .spacing(tokens.space.x3)
-    .align_y(Vertical::Center);
+    let mut head_items: Vec<Element<'a, M>> = vec![play.into(), details.width(Length::Fill).into()];
+    if let Some(speed) = speed {
+        let chip = speed_label(speed);
+        let accessible_label = t!("w10-playback-speed-chip", speed = chip.as_str());
+        head_items.push(accessible::labelled(
+            button::tertiary(&chip, on_speed),
+            &accessible_label,
+        ));
+    }
+    head_items.push(button::secondary(&t!("w5-media-file-download"), on_download).into());
+    let head = row(head_items)
+        .spacing(tokens.space.x3)
+        .align_y(Vertical::Center);
 
     let position_ms = progress.map_or(0, |p| p.position_ms);
     let duration_ms = progress.and_then(|p| p.duration_ms);
@@ -210,11 +220,31 @@ mod tests {
             "interview.mp3",
             Some(4_404_019),
             Some(playing),
+            Some(2.0),
+            Some(()),
             Some(()),
             |_| (),
             Some(()),
         );
-        let _ = audio_tile::<()>("interview.mp3", Some(4_404_019), None, None, |_| (), None);
-        let _ = audio_tile::<()>("", None, None, Some(()), |_| (), None);
+        let _ = audio_tile::<()>(
+            "interview.mp3",
+            Some(4_404_019),
+            None,
+            None,
+            None,
+            None,
+            |_| (),
+            None,
+        );
+        let _ = audio_tile::<()>(
+            "",
+            None,
+            None,
+            Some(1.5),
+            Some(()),
+            Some(()),
+            |_| (),
+            None,
+        );
     }
 }
