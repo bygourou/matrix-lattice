@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """Fail if a packaged installer does not contain the GStreamer runtime (CI, after packaging).
 
-    check_bundle.py windows target/packages     lists every *-setup.exe and *.msi with 7z
+    check_bundle.py windows target/packages     lists every *-setup.exe with 7z, extracts every *.msi
+                                                with an administrative install (msiexec /a)
     check_bundle.py macos   target/packages     inspects Lattice.app (the `app` format output)
 
-Windows entries must include libgstreamer-1.0-0.dll next to the exe, a plugin folder
+Windows entries must include gstreamer-1.0-0.dll (the MSVC build's name, no lib prefix) next to the exe, a plugin folder
 lib/gstreamer-1.0 and at least one plugin. macOS: GStreamer.framework in Contents/Frameworks,
 no dependency on /Library/Frameworks left in the binary, and (with --signed) `codesign --verify
 --deep --strict`.
 """
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # D36: plugins that must not ship (gst-libav, ugly, GPL or patent-encumbered), and their libraries.
@@ -25,10 +28,10 @@ def windows(folder):
     if not packages:
         sys.exit(f"no installer in {folder}")
     for package in packages:
-        listing = subprocess.run(["7z", "l", "-slt", str(package)], check=True, capture_output=True, text=True).stdout.lower().replace("\\", "/")
-        for needle in ("libgstreamer-1.0-0.dll", "lib/gstreamer-1.0/", "gstcoreelements.dll", "gstplayback.dll"):
+        paths = msi_paths(package) if package.suffix == ".msi" else nsis_paths(package)
+        listing = "\n".join(paths)
+        for needle in ("gstreamer-1.0-0.dll", "lib/gstreamer-1.0/", "gstcoreelements.dll", "gstplayback.dll"):
             if needle not in listing:
-                paths = [line[7:] for line in listing.splitlines() if line.startswith("path = ")]
                 print(f"{package.name}: {len(paths)} entries, first ones:", *paths[:40], sep="\n  ")
                 sys.exit(f"{package.name}: '{needle}' not in the installer")
         for name in FORBIDDEN:
@@ -36,7 +39,23 @@ def windows(folder):
                 sys.exit(f"{package.name}: forbidden plugin {name}.dll is in the installer (D36)")
         if FORBIDDEN_LIBS.search(listing):
             sys.exit(f"{package.name}: a forbidden codec library (ffmpeg, x264/x265, openh264) is in the installer (D36)")
-        print(f"ok {package.name}")
+        print(f"ok {package.name} ({len(paths)} entries)")
+
+
+def nsis_paths(package):
+    out = subprocess.run(["7z", "l", "-slt", str(package)], check=True, capture_output=True, text=True).stdout
+    return [line[7:].lower().replace("\\", "/") for line in out.splitlines() if line.startswith("Path = ")]
+
+
+def msi_paths(package):
+    # 7z shows only the cabinet's file ids for an msi: an administrative install unpacks the real tree.
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["msiexec", "/a", str(package.resolve()), "/qn", f"TARGETDIR={tmp}"], check=True)
+        return [
+            Path(root, name).relative_to(tmp).as_posix().lower()
+            for root, _, names in os.walk(tmp)
+            for name in names
+        ]
 
 
 def macos(folder):

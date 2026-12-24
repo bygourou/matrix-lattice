@@ -10,7 +10,7 @@ are copied (D36: base, good, core and the OS decoders; no gst-libav, ugly or GPL
 
 Windows layout (matches overlay/windows.json): dll/*.dll go next to the exe, plugins/*.dll to
 lib/gstreamer-1.0, scanner/*.exe to libexec/gstreamer-1.0. GLib treats the folder of
-libgstreamer-1.0-0.dll as the prefix unless it is called bin or lib, so plugins are found at
+gstreamer-1.0-0.dll (MSVC name, no lib prefix) as the prefix unless it is called bin or lib, so plugins are found at
 <install dir>/lib/gstreamer-1.0.
 
 macOS: copies the framework and rewrites every install name from the absolute

@@ -233,8 +233,9 @@ runner's copy of it, never committed:
 - **Windows.** The allowed runtime (`bin/*.dll` minus the denied codec libraries, the allowed `lib/gstreamer-1.0/*.dll`, `gst-plugin-scanner.exe`)
   goes next to the exe through `resources` (NSIS and WiX place resources in the install root):
   DLLs in the root, plugins in `lib/gstreamer-1.0`, scanner in `libexec/gstreamer-1.0`. GLib takes the
-  folder of `libgstreamer-1.0-0.dll` as the prefix unless it is named `bin` or `lib`, so the plugins are
-  found without an environment variable. `check_bundle.py windows` lists each installer with `7z`.
+  folder of `gstreamer-1.0-0.dll` (the MSVC build has no `lib` prefix) as the prefix unless it is named `bin`
+  or `lib`, so the plugins are found without an environment variable. `check_bundle.py windows` lists the
+  NSIS setup with `7z` and unpacks the `.msi` with `msiexec /a` (7z shows only cabinet ids there).
 - **macOS.** The official `.pkg` (runtime + devel, universal) installs
   `/Library/Frameworks/GStreamer.framework`; the build links against it (`PKG_CONFIG_PATH`). Its install
   names are absolute, so `stage_gstreamer.py macos` copies `lib` and `libexec`, rewrites every install name to
