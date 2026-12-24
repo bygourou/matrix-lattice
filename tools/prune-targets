@@ -1,29 +1,87 @@
 #!/usr/bin/env bash
-# Frees disk: deletes the build output of worktrees that have no build or drive session running,
-# and main's incremental cache. Sources, commits and drive data (target/drive) are kept.
+# Frees disk in the build output of the repo's worktrees. Sources, commits and drive data
+# (target/drive) are kept.
 # Usage: tools/prune-targets [--all] [--dry-run]
-#   default: only worktrees whose branch is fully merged into main (idle lanes)
-#   --all: every worktree except the main checkout
+#          deletes target/debug of worktrees with no build/session running and not busy in the
+#          pool (.pool-busy); main's incremental cache too.
+#          default: only worktrees whose branch is fully merged into main (idle lanes)
+#          --all: every such worktree except the main checkout
+#        tools/prune-targets --stale [--days N] [--dry-run] [<worktree>...]
+#          safe while lanes work: in every worktree (main and busy lanes included, or only the
+#          ones named) deletes what no build used for N days (default 2): incremental session
+#          dirs, workspace test executables and .dwo files, and dependency .rlib/.rmeta/.so
+#          variants not read for N days (atime, relatime). A deleted variant that is still
+#          wanted is rebuilt from sccache. Measured 2026-12-24: 16 GB of the 32 GB of a 3-day-old
+#          integration target/debug/deps were variants unused for a day.
 set -uo pipefail
-cd "$(dirname "$0")/.."
-all=0; dry=0
-for a in "$@"; do case "$a" in --all) all=1 ;; --dry-run) dry=1 ;; *) echo "usage: tools/prune-targets [--all] [--dry-run]" >&2; exit 2 ;; esac; done
-main=$(pwd)
-busy() { pgrep -f "$1/(target|tools)" >/dev/null; }
-git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt; do
+root="$(cd "$(dirname "$0")/.." && pwd)"
+# Not cwd: busy() looks for processes whose cwd is in a worktree, this script included.
+cd / || exit 1
+all=0; dry=0; stale=0; days=2; only=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --all) all=1 ;; --dry-run) dry=1 ;; --stale) stale=1 ;;
+    --days) days=${2:-}; shift ;;
+    -*) echo "usage: tools/prune-targets [--all] [--dry-run] | --stale [--days N] [--dry-run] [<worktree>...]" >&2; exit 2 ;;
+    *) only+=("$(cd "$1" 2>/dev/null && pwd)") ;;
+  esac
+  shift
+done
+case "$days" in ''|*[!0-9]*) echo "tools/prune-targets: --days needs a number" >&2; exit 2 ;; esac
+# The main checkout is the first entry of `git worktree list`, whichever worktree runs this.
+main=$(git -C "$root" worktree list --porcelain | awk '/^worktree /{print $2; exit}')
+lockdir="${XDG_RUNTIME_DIR:-/tmp}/lattice-build"
+# A build or a session runs in $1: a process with its cwd there, or a slot owned from there.
+busy() {
+  local p c
+  grep -qsF "$1 " "$lockdir"/slot*.owner && return 0
+  for p in /proc/[0-9]*; do
+    c=$(readlink "$p/cwd" 2>/dev/null) || continue
+    case "$c" in "$1"|"$1"/*) return 0 ;; esac
+  done
+  return 1
+}
+gb() { awk '{s+=$1} END{printf "%.1fG", s/1073741824}'; }
+
+if [ "$stale" = 1 ]; then
+  ws=$(awk -F'"' '/^name *=/{gsub("-","_",$2); print $2}' "$root"/crates/*/Cargo.toml | sort -u | paste -sd'|')
+  if [ ${#only[@]} -gt 0 ]; then wts=("${only[@]}"); else
+    mapfile -t wts < <(git -C "$root" worktree list --porcelain | awk '/^worktree /{print $2}'); fi
+  for wt in "${wts[@]}"; do
+    d="$wt/target/debug"; [ -d "$d/deps" ] || continue
+    # incremental session dirs, workspace test binaries and split debuginfo: by mtime;
+    # dependency artifacts: also by atime (an old dependency still in use is read by every build).
+    list=$( { find "$d/incremental" -mindepth 1 -maxdepth 1 -type d -mtime +"$days" 2>/dev/null
+              find "$d/deps" -maxdepth 1 -type f -mtime +"$days" \( -name '*.dwo' -o \( -perm -u+x ! -name '*.so' \) \)
+              find "$d/deps" -maxdepth 1 -type f -mtime +"$days" -atime +"$days" \( -name '*.rlib' -o -name '*.rmeta' -o -name '*.so' \) \
+                | grep -Ev "/lib($ws)-[0-9a-f]{16}\.[a-z]+$"; } )
+    [ -n "$list" ] || { echo "nothing stale in $wt"; continue; }
+    size=$(echo "$list" | xargs -d '\n' du -sb 2>/dev/null | cut -f1 | gb)
+    n=$(echo "$list" | wc -l)
+    if [ "$dry" = 1 ]; then echo "would free $size ($n entries) in $wt"; continue; fi
+    echo "$list" | xargs -d '\n' rm -rf
+    echo "freed $size ($n entries) in $wt"
+  done
+  df -h "$root" | awk 'NR==2 {print "free: " $4}'
+  exit 0
+fi
+
+git -C "$root" worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt; do
   [ "$wt" = "$main" ] && continue
   [ -d "$wt/target/debug" ] || continue
+  if [ -e "$wt/.pool-busy" ]; then echo "skip $wt (busy in the pool; --stale prunes it safely)"; continue; fi
   if busy "$wt"; then echo "skip $wt (build or session running)"; continue; fi
   br=$(git -C "$wt" branch --show-current)
-  if [ "$all" = 0 ] && [ -n "$(git log --oneline "main..$br" 2>/dev/null | head -1)" ]; then
+  if [ "$all" = 0 ] && [ -n "$(git -C "$root" log --oneline "main..$br" 2>/dev/null | head -1)" ]; then
     echo "skip $wt ($br has unmerged commits; --all to prune anyway)"; continue
   fi
   size=$(du -sh "$wt/target/debug" | cut -f1)
   [ "$dry" = 1 ] && { echo "would free $size in $wt"; continue; }
   rm -rf "$wt/target/debug" && echo "freed $size in $wt"
 done
-if [ -d target/debug/incremental ] && ! busy "$main"; then
-  [ "$dry" = 1 ] && echo "would free $(du -sh target/debug/incremental | cut -f1) incremental in main" \
-    || { echo "freed $(du -sh target/debug/incremental | cut -f1) incremental in main"; rm -rf target/debug/incremental; }
+if [ -d "$main/target/debug/incremental" ] && ! busy "$main"; then
+  sz=$(du -sh "$main/target/debug/incremental" | cut -f1)
+  if [ "$dry" = 1 ]; then echo "would free $sz incremental in main"
+  else rm -rf "$main/target/debug/incremental" && echo "freed $sz incremental in main"; fi
 fi
-df -h . | awk 'NR==2 {print "free: " $4}'
+df -h "$root" | awk 'NR==2 {print "free: " $4}'
