@@ -10,6 +10,10 @@ use core_api::{EventId, RoomId, UserId};
 /// The room of the thread.
 pub const ROOM_ID: &str = "!design:example.org";
 
+/// A long reply of the `long` fixture: several lines wrap inside the thread panel so its right
+/// horizontal padding can be checked.
+pub const LONG_REPLY: &str = "This thread reply is long enough to wrap across several lines and still keep a clear margin from the right edge of the panel, including its last words";
+
 /// The root event of the thread.
 pub const ROOT_ID: &str = "$root";
 
@@ -23,12 +27,21 @@ pub fn root_id() -> EventId {
     EventId::from(ROOT_ID)
 }
 
-/// The rows of the fixture `name`: the loaded thread, and for `poll` the same thread with a poll
-/// reply from Bob added after the others (F37b).
+/// The rows of the fixture `name`: the loaded thread, `poll` adds a poll reply from Bob (F37b),
+/// `long` adds a long reply that wraps in the panel.
 pub fn items_of(name: &str) -> Vec<TimelineItem> {
     let mut rows = items();
     if name == "poll" {
         rows.push(poll_reply());
+    }
+    if name == "long" {
+        rows.push(message(
+            "long-reply",
+            "@carol:example.org",
+            "Carol",
+            LONG_REPLY,
+            Some(ROOT_ID),
+        ));
     }
     rows
 }

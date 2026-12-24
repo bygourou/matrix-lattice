@@ -17,11 +17,12 @@ use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `loaded` (the root and three replies), `loading` (the replies not
 /// received yet), `failed` (the pagination failed, nothing loaded), `empty` (the first
-/// pagination answered with no replies) and `poll` (the loaded thread with a poll reply).
+/// pagination answered with no replies), `poll` (the loaded thread with a poll reply) and `long`
+/// (the loaded thread with a reply that wraps: its right padding is checked).
 pub fn page() -> Page {
     Page {
         name: "thread",
-        fixtures: &["loaded", "loading", "failed", "empty", "poll"],
+        fixtures: &["loaded", "loading", "failed", "empty", "poll", "long"],
         build,
     }
 }
@@ -179,6 +180,37 @@ mod tests {
         assert!(out.contains("Friday works for me"), "{out}");
         assert!(out.contains("Great, I will send the invite"), "{out}");
         assert!(!out.contains("Loading thread"), "{out}");
+    }
+
+    /// The bounds `[x,y WxH]` at the end of a dumped line, when it has one.
+    fn line_bounds(line: &str) -> Option<(f32, f32, f32, f32)> {
+        let start = line.rfind('[')?;
+        let end = line[start..].find(']')? + start;
+        let (xy, wh) = line[start + 1..end].split_once(' ')?;
+        let (x, y) = xy.split_once(',')?;
+        let (w, h) = wh.split_once('x')?;
+        Some((
+            x.parse().ok()?,
+            y.parse().ok()?,
+            w.parse().ok()?,
+            h.parse().ok()?,
+        ))
+    }
+
+    #[test]
+    fn long_reply_keeps_the_horizontal_padding_before_the_right_edge() {
+        let out = dump("long");
+        let line = out
+            .lines()
+            .find(|line| line.contains("This thread reply is long enough"))
+            .unwrap_or_else(|| panic!("long reply missing from:\n{out}"));
+        let (x, _y, width, _height) = line_bounds(line.trim_start()).expect("text bounds");
+        assert!(x >= 16.0, "reply starts without left padding: {line}");
+        assert!(
+            x + width <= 800.0 - 16.0 + 0.5,
+            "reply reaches the right edge ({}): {line}",
+            x + width
+        );
     }
 
     #[test]

@@ -35,12 +35,15 @@ pub(super) const SPLITTER_WIDTH: f32 = 4.0;
 const SETTINGS_ICON_SIZE: f32 = 24.0;
 /// Height of the offline bar, in logical pixels.
 const OFFLINE_BAR_HEIGHT: f32 = 32.0;
-/// Width of a banner card at most, in logical pixels.
-const TOAST_WIDTH: f32 = 400.0;
-/// Offset of the banner cards from the top left of the panes: they overlap the edge of the space
-/// bar, as Element's toasts do (`_ToastContainer.pcss`: top 12 px, left 62 px).
-const TOAST_TOP: f32 = 12.0;
-const TOAST_LEFT: f32 = 62.0;
+/// Width of a toast card (banner or temporary notice), in logical pixels. It matches the toast
+/// widget's width, so the two kinds stack with their right edges aligned.
+const TOAST_WIDTH: f32 = 360.0;
+/// Height of the room and thread headers, in logical pixels. The toast cards start under it, so
+/// they never cover the room name, its buttons or the thread's close button.
+const HEADER_HEIGHT: f32 = 64.0;
+/// Gap from the window edges (right) and under the header (top), in logical pixels.
+const TOAST_MARGIN: f32 = 16.0;
+const TOAST_TOP: f32 = HEADER_HEIGHT + TOAST_MARGIN;
 /// Side of the icon of a banner card, in logical pixels.
 const TOAST_ICON_SIZE: f32 = 20.0;
 
@@ -71,21 +74,37 @@ pub fn layout<'a, M: From<Message> + 'a>(state: &'a State, panes: Panes<'a, M>) 
     }
 
     let mut offline = false;
-    let mut card_banner = None;
+    let mut notices: Vec<Element<'a, M>> = Vec::new();
     for banner in state.banners() {
         match banner {
             Banner::Offline => offline = true,
-            other => {
-                card_banner = card_banner.or(Some(other));
-            }
+            other => notices.push(banner_card(&tokens, other).map(M::from)),
         }
+    }
+    if !state.toasts.is_empty() {
+        notices.push(state.toasts.view().map(M::from));
     }
 
     let body: Element<'a, M> = row(items).height(Length::Fill).into();
-    let body = match card_banner {
-        Some(banner) => stack([body, banner_card(&tokens, banner).map(M::from)]).into(),
-        None => body,
+    // The overlay stacks banner cards first, then the temporary toasts, all at the top right
+    // below the header, with their right edges aligned. The stack is always there whether or not
+    // a notice is shown, so the base keeps its widget tree and scroll offsets.
+    let layer: Element<'a, M> = if notices.is_empty() {
+        Space::new().width(Length::Fill).height(Length::Fill).into()
+    } else {
+        container(
+            column(notices)
+                .spacing(tokens.space.x2)
+                .align_x(Horizontal::Right),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Right)
+        .align_y(Vertical::Top)
+        .padding(Padding::ZERO.top(TOAST_TOP).right(TOAST_MARGIN))
+        .into()
     };
+    let body = stack([body, layer]).into();
     let mut column_items: Vec<Element<'a, M>> = Vec::new();
     if offline {
         column_items.push(offline_bar(&tokens).map(M::from));
@@ -392,9 +411,10 @@ fn offline_bar<'a>(tokens: &Tokens) -> Element<'a, Message> {
     .into()
 }
 
-/// A banner card, floating over the panes at the top left like Element's toasts: a title with
-/// its icon, the description when there is one, and the button, aligned right, when it has an
-/// action. The layer around it takes no clicks, so the panes under it keep them.
+/// A banner card, stacked with the temporary toasts at the top right below the header: a title
+/// with its icon, the description when there is one, and the button, aligned right, when it has
+/// an action. The card takes the clicks on itself; the layer around it stays transparent to the
+/// panes.
 fn banner_card<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, Message> {
     let colors = &tokens.colors;
     let (glyph, title, description, action) = banner_text(banner);
@@ -440,8 +460,7 @@ fn banner_card<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, Message> {
     let shadow = tokens.shadow.floating;
     let radius = tokens.radius.md;
     let card = container(column(items).spacing(tokens.space.x2))
-        .width(Length::Fill)
-        .max_width(TOAST_WIDTH)
+        .width(TOAST_WIDTH)
         .padding(tokens.space.x4)
         .style(move |_| container::Style {
             background: Some(canvas.into()),
@@ -453,13 +472,7 @@ fn banner_card<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, Message> {
             ..container::Style::default()
         });
     let card = shadowed(card, shadow, radius);
-    // The card takes the clicks on itself (they would reach the room list under it); the
-    // layer around it stays transparent to the panes.
-    container(opaque(card))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(Padding::ZERO.top(TOAST_TOP).left(TOAST_LEFT))
-        .into()
+    opaque(card).into()
 }
 
 /// The icon, title, description and button label of a banner. The offline bar is not a card:

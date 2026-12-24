@@ -269,7 +269,13 @@ impl State {
         if let Some(line) = self.typing_line() {
             body = body.push(line);
         }
-        body.into()
+        // The timeline keeps the header's horizontal inset, as the thread timeline and both
+        // composers do, so long rows stop clear of the pane's edges.
+        container(body)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([0.0, tokens.space.x4])
+            .into()
     }
 
     /// Whether the first unread message is above the view. When the room was opened with unread
