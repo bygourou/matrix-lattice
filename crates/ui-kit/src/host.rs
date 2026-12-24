@@ -387,6 +387,13 @@ pub struct Host {
     /// Decodes the bytes (Ogg Opus, mp3, m4a...) and starts playing them on the speaker chosen in
     /// settings. Blocking: the UI calls it on `spawn_blocking`.
     pub play_audio: Arc<PlayAudioFn>,
+    /// Decodes the bytes and starts playing them at `volume` percent, on the speaker chosen in
+    /// settings (custom notification sounds and their Play test). Blocking: the UI calls it on
+    /// `spawn_blocking`.
+    pub play_sound: Arc<PlaySoundFn>,
+    /// Checks that `bytes` decode as a supported audio file (custom notification sounds are
+    /// validated on pick). Blocking: the UI calls it on `spawn_blocking`.
+    pub validate_audio: Arc<ValidateAudioFn>,
     /// Whether this install updates itself (an update manifest is configured). The Help tab shows
     /// the Updates section only then, and the app checks for updates at start and every hour.
     pub updates_enabled: bool,
@@ -445,6 +452,13 @@ pub type StartRecordingFn = dyn Fn() -> Result<Box<dyn HostRecording>, String> +
 
 /// Decodes and plays audio bytes: see [`Host::play_audio`].
 pub type PlayAudioFn = dyn Fn(Vec<u8>) -> Result<Box<dyn HostPlayback>, String> + Send + Sync;
+
+/// Decodes and plays audio bytes at a volume in percent: see [`Host::play_sound`].
+pub type PlaySoundFn =
+    dyn Fn(Vec<u8>, u8) -> Result<Box<dyn HostPlayback>, String> + Send + Sync;
+
+/// Checks audio bytes decode: see [`Host::validate_audio`].
+pub type ValidateAudioFn = dyn Fn(&[u8]) -> Result<(), String> + Send + Sync;
 
 /// Writes a file readable by the current user only: see [`Host::write_private_file`].
 pub type PrivateFileWriter = dyn Fn(&Path, &[u8]) -> std::io::Result<()> + Send + Sync;
@@ -506,6 +520,10 @@ impl Default for Host {
             play_audio: Arc::new(|_: Vec<u8>| -> Result<Box<dyn HostPlayback>, String> {
                 Err(UNSUPPORTED_AUDIO.to_owned())
             }),
+            play_sound: Arc::new(|_: Vec<u8>, _: u8| -> Result<Box<dyn HostPlayback>, String> {
+                Err(UNSUPPORTED_AUDIO.to_owned())
+            }),
+            validate_audio: Arc::new(|_: &[u8]| Err(UNSUPPORTED_AUDIO.to_owned())),
             updates_enabled: false,
             check_update: Arc::new(|| {
                 let failed: DialogFuture<Result<Option<UpdateOffer>, String>> =
@@ -552,5 +570,8 @@ mod tests {
         assert!(recording.is_err());
         let playback = (host.play_audio)(Vec::new());
         assert!(playback.is_err());
+        let sound = (host.play_sound)(Vec::new(), 100);
+        assert!(sound.is_err());
+        assert!((host.validate_audio)(&[]).is_err());
     }
 }

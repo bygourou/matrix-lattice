@@ -321,14 +321,18 @@ impl State {
             return column(Vec::<Element<'a, room_settings::Message>>::new()).into();
         };
         let tokens = theme::active();
+        let settings_target = SettingsTarget {
+            scope: SettingsScope::Room(session.room.clone()),
+        };
         let extension_views: Vec<Element<'a, room_settings::Message>> = extensions
             .settings_tabs
-            .views(
-                ctx,
-                &SettingsTarget {
-                    scope: SettingsScope::Room(session.room.clone()),
-                },
-            )
+            .views(ctx, &settings_target)
+            .into_iter()
+            .map(|view| view.map(room_settings::Message::Ext))
+            .collect();
+        let notification_views: Vec<Element<'a, room_settings::Message>> = extensions
+            .room_notifications
+            .views(ctx, &settings_target)
             .into_iter()
             .map(|view| view.map(room_settings::Message::Ext))
             .collect();
@@ -352,7 +356,17 @@ impl State {
             Section::Security => session.security.view(can).map(Message::Security),
             Section::Visibility => session.security.view_visibility(can).map(Message::Security),
             Section::Roles => session.roles.view(session.is_space).map(Message::Roles),
-            Section::Notifications => session.notifications.view().map(Message::Notifications),
+            Section::Notifications => {
+                let mut items: Vec<Element<'a, room_settings::Message>> = vec![session
+                    .notifications
+                    .view()
+                    .map(Message::Notifications)];
+                items.extend(notification_views);
+                column(items)
+                    .spacing(tokens.space.x4)
+                    .width(Length::Fill)
+                    .into()
+            }
             Section::Bridges => session.bridges.view(),
             Section::Advanced => session
                 .advanced

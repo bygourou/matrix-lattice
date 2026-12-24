@@ -488,3 +488,103 @@ fn streamer_mode_masks_the_desktop_notification_only_while_on() {
     assert_eq!(reports[1].sender_name, "Alice");
     assert_eq!(reports[1].body, "hi");
 }
+
+#[tokio::test]
+async fn custom_notification_sound_suppresses_the_system_sound_and_plays_its_file() {
+    use core_api::extras::{NotificationSound, NotificationSoundSettings};
+
+    let played: Arc<Mutex<Vec<(Vec<u8>, u8)>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&played);
+    let (mut host, reports) = host_with_notifications();
+    host.play_sound = Arc::new(move |bytes, volume| {
+        sink.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((bytes, volume));
+        Err("test playback".to_owned())
+    });
+    let mut app = shell_with_room(host, "!design:lattice.test");
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let default_path = std::env::temp_dir().join(format!("lattice-ping-{stamp}.ogg"));
+    let mention_path = std::env::temp_dir().join(format!("lattice-mention-{stamp}.ogg"));
+    std::fs::write(&default_path, b"ping").unwrap();
+    std::fs::write(&mention_path, b"mention").unwrap();
+    let settings = NotificationSoundSettings {
+        enabled: true,
+        volume: 60,
+        default: Some(NotificationSound {
+            name: "ping.ogg".to_owned(),
+            path: default_path.clone(),
+        }),
+        mention: Some(NotificationSound {
+            name: "mention.ogg".to_owned(),
+            path: mention_path.clone(),
+        }),
+        rooms: Vec::new(),
+    };
+    let _ = app.update(core_event(Event::Extras(ExtrasEvt::NotificationSounds {
+        request: None,
+        settings,
+    })));
+    assert_eq!(
+        app.accounts.slots[&AccountKey::FIRST]
+            .notification_sounds
+            .volume,
+        60
+    );
+
+    let _ = app.update(core_event(notification_event("!design:lattice.test", true)));
+    {
+        let reports = reports.lock().unwrap();
+        assert_eq!(reports.len(), 1);
+        assert!(
+            reports[0].silent,
+            "the system sound is suppressed when a custom sound plays"
+        );
+    }
+    for _ in 0..200 {
+        if !played.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(
+        *played.lock().unwrap(),
+        vec![(b"ping".to_vec(), 60)],
+        "the custom sound plays at its volume"
+    );
+
+    // A highlight uses the mention sound.
+    let mut item = core_api::rooms::NotificationItem {
+        room: RoomId::from("!design:lattice.test"),
+        room_name: "Design".to_owned(),
+        event: EventId::from("$event:lattice.test"),
+        sender_name: "Alice".to_owned(),
+        body: "hi".to_owned(),
+        is_dm: false,
+        is_noisy: true,
+        is_highlight: true,
+    };
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::Notification(
+        item.clone(),
+    ))));
+    for _ in 0..200 {
+        if played.lock().unwrap().len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(played.lock().unwrap()[1], (b"mention".to_vec(), 60));
+
+    // A non-noisy event plays no custom sound and stays silent.
+    item.is_noisy = false;
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::Notification(item))));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(played.lock().unwrap().len(), 2);
+    let reports = reports.lock().unwrap();
+    assert!(reports.last().unwrap().silent);
+    let _ = std::fs::remove_file(default_path);
+    let _ = std::fs::remove_file(mention_path);
+}

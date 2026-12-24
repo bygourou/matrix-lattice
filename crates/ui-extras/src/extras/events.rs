@@ -215,6 +215,7 @@ impl State {
                 self.themes.reset();
                 self.text_replace.reset();
                 self.playback_speed_session = None;
+                self.reset_notification_sounds();
                 self.timed_mutes.clear();
                 self.timed_mutes_pending.clear();
                 self.timed_mutes_latest = None;
@@ -501,6 +502,16 @@ impl State {
             }
             Event::Extras(ExtrasEvt::TextRules { request, rules }) => {
                 self.text_replace.on_list(*request, rules);
+            }
+            Event::Extras(ExtrasEvt::NotificationSounds { request, settings }) => {
+                self.notification_sounds_event(*request, settings);
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.notification_sounds_awaits(*request) => {
+                self.notification_sounds_error(*request);
             }
             Event::Error {
                 area: Area::Extras,

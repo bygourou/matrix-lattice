@@ -11,6 +11,7 @@ mod mute;
 mod pinned;
 mod saved;
 mod sections;
+mod sounds;
 mod status;
 mod store;
 mod subscriptions;
@@ -284,6 +285,23 @@ impl AreaHandler for ExtrasHandler {
             }
             ExtrasCmd::MoveTextRule { request, id, up } => {
                 text_replace::move_rule(&self.state, request, id, up, ctx).await
+            }
+            ExtrasCmd::GetNotificationSounds { request } => {
+                sounds::get(&self.state, request, ctx).await
+            }
+            ExtrasCmd::SetNotificationSound {
+                request,
+                slot,
+                room,
+                file,
+            } => sounds::set(&self.state, request, slot, room, file, ctx).await,
+            ExtrasCmd::ClearNotificationSound {
+                request,
+                slot,
+                room,
+            } => sounds::clear(&self.state, request, slot, room, ctx).await,
+            ExtrasCmd::SetNotificationSoundVolume { request, volume } => {
+                sounds::set_volume(&self.state, request, volume, ctx).await
             }
         }
     }

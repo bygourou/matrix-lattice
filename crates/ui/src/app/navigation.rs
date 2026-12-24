@@ -512,7 +512,7 @@ impl App {
 
     /// Asks the host for a desktop notification of a new message. Skipped when the window has
     /// focus and the message is in the open room: the user is already reading it.
-    pub(super) fn show_notification(&self, item: &NotificationItem) {
+    pub(super) fn show_notification(&mut self, item: &NotificationItem) {
         let key = self.shown_key();
         if self.reading(key, item) {
             return;

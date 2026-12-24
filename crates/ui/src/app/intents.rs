@@ -298,6 +298,26 @@ impl App {
                 Task::perform(pick, |paths| paths)
                     .then(move |paths| prepare_theme_image(paths, blurred))
             }
+            screens::extras::Intent::PickNotificationSound => {
+                if !self.host.audio_supported {
+                    let result =
+                        Err(screens::extras::notification_sounds::PickError::AudioUnavailable);
+                    return Task::done(Message::Extras(
+                        screens::extras::Message::NotificationSounds(
+                            screens::extras::notification_sounds::Message::FilePicked(result),
+                        ),
+                    ));
+                }
+                let pick = (self.host.pick_files)(t!("w10-notification-sounds-pick-title"));
+                let validate = self.host.validate_audio.clone();
+                Task::perform(pick, |paths| paths).then(move |paths| {
+                    let validate = validate.clone();
+                    read_notification_sound_file(paths, validate)
+                })
+            }
+            screens::extras::Intent::PlayNotificationSound { path, volume } => {
+                self.play_sound_file(path, volume, true)
+            }
         }
     }
 

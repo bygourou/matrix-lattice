@@ -282,4 +282,6 @@ pub struct Extensions {
     pub room_list_sections: Registry<RoomListTarget>,
     /// Content drawn over a timeline tile, e.g. the content of a redacted message.
     pub tile_overlays: Registry<TileTarget>,
+    /// Entries drawn in the room settings Notifications tab, under the notification mode.
+    pub room_notifications: Registry<SettingsTarget>,
 }

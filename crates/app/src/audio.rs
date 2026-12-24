@@ -10,13 +10,21 @@ use std::path::Path;
 
 #[cfg(feature = "audio")]
 use ui::host::{HostPlayback, HostRecording, PlaybackProgress, RecordedVoice, RecordingProgress};
-use ui::host::{PlayAudioFn, StartRecordingFn};
+use ui::host::{PlayAudioFn, PlaySoundFn, StartRecordingFn, ValidateAudioFn};
 
-/// Whether voice messages work in this build, and the Host's recorder and player. The devices
-/// are read from the settings in `data_dir` at each call, so a change applies to the next
-/// recording or playback.
+/// Whether audio works in this build, and the Host's recorder and players. The devices are read
+/// from the settings in `data_dir` at each call, so a change applies to the next recording or
+/// playback.
 #[cfg(feature = "audio")]
-pub fn audio(data_dir: PathBuf) -> (bool, Arc<StartRecordingFn>, Arc<PlayAudioFn>) {
+pub fn audio(
+    data_dir: PathBuf,
+) -> (
+    bool,
+    Arc<StartRecordingFn>,
+    Arc<PlayAudioFn>,
+    Arc<PlaySoundFn>,
+    Arc<ValidateAudioFn>,
+) {
     use lattice_core::api::settings::{AUDIO_INPUT_DEVICE, AUDIO_OUTPUT_DEVICE};
     use platform::audio::{CpalPlayer, CpalRecorder, Player, Recorder};
 
@@ -28,22 +36,72 @@ pub fn audio(data_dir: PathBuf) -> (bool, Arc<StartRecordingFn>, Arc<PlayAudioFn
             .map(|recording| -> Box<dyn HostRecording> { Box::new(VoiceRecording(recording)) })
             .map_err(|err| err.to_string())
     });
+    let play_dir = data_dir.clone();
     let play_audio: Arc<PlayAudioFn> = Arc::new(move |bytes: Vec<u8>| {
-        let pcm = platform::audio::decode(&bytes).map_err(|err| err.to_string())?;
-        let device = device_setting(&data_dir, AUDIO_OUTPUT_DEVICE);
-        CpalPlayer
-            .play(pcm, device.as_deref())
-            .map(|playback| -> Box<dyn HostPlayback> { Box::new(VoicePlayback(playback)) })
+        decode_and_play(&bytes, 100, &play_dir)
+    });
+    let sound_dir = data_dir;
+    let play_sound: Arc<PlaySoundFn> = Arc::new(move |bytes: Vec<u8>, volume: u8| {
+        decode_and_play(&bytes, volume, &sound_dir)
+    });
+    let validate_audio: Arc<ValidateAudioFn> = Arc::new(|bytes: &[u8]| {
+        platform::audio::decode(bytes)
+            .map(|_| ())
             .map_err(|err| err.to_string())
     });
-    (true, start_recording, play_audio)
+    (
+        true,
+        start_recording,
+        play_audio,
+        play_sound,
+        validate_audio,
+    )
 }
 
-/// Without the `audio` feature: no microphone and no speaker, so voice messages are unsupported.
+/// Decodes `bytes`, scales the samples to `volume` percent and starts playing on the speaker of
+/// the settings in `data_dir`.
+#[cfg(feature = "audio")]
+fn decode_and_play(
+    bytes: &[u8],
+    volume: u8,
+    data_dir: &Path,
+) -> Result<Box<dyn HostPlayback>, String> {
+    use lattice_core::api::settings::AUDIO_OUTPUT_DEVICE;
+    use platform::audio::{CpalPlayer, Player};
+
+    let mut pcm = platform::audio::decode(bytes).map_err(|err| err.to_string())?;
+    let volume = f32::from(volume.min(100)) / 100.0;
+    if (volume - 1.0).abs() > f32::EPSILON {
+        for sample in &mut pcm.samples {
+            *sample *= volume;
+        }
+    }
+    let device = device_setting(data_dir, AUDIO_OUTPUT_DEVICE);
+    CpalPlayer
+        .play(pcm, device.as_deref())
+        .map(|playback| -> Box<dyn HostPlayback> { Box::new(VoicePlayback(playback)) })
+        .map_err(|err| err.to_string())
+}
+
+/// Without the `audio` feature: no microphone and no speaker, so audio is unsupported.
 #[cfg(not(feature = "audio"))]
-pub fn audio(_data_dir: PathBuf) -> (bool, Arc<StartRecordingFn>, Arc<PlayAudioFn>) {
+pub fn audio(
+    _data_dir: PathBuf,
+) -> (
+    bool,
+    Arc<StartRecordingFn>,
+    Arc<PlayAudioFn>,
+    Arc<PlaySoundFn>,
+    Arc<ValidateAudioFn>,
+) {
     let host = ui::host::Host::default();
-    (host.audio_supported, host.start_recording, host.play_audio)
+    (
+        host.audio_supported,
+        host.start_recording,
+        host.play_audio,
+        host.play_sound,
+        host.validate_audio,
+    )
 }
 
 /// A device the settings choose: the stored id, or `None` when absent or empty (the default).
@@ -135,9 +193,12 @@ mod tests {
 
     #[test]
     fn audio_unsupported_without_feature() {
-        let (supported, start_recording, play_audio) = audio(PathBuf::from("unused"));
+        let (supported, start_recording, play_audio, play_sound, validate_audio) =
+            audio(PathBuf::from("unused"));
         assert!(!supported);
         assert!(start_recording().is_err());
         assert!(play_audio(Vec::new()).is_err());
+        assert!(play_sound(Vec::new(), 100).is_err());
+        assert!(validate_audio(&[]).is_err());
     }
 }

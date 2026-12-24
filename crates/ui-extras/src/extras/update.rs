@@ -74,6 +74,7 @@ impl State {
             Message::TextReplace(message) => self.text_replace.update(message),
             Message::SetPlaybackSpeedDefault(speed) => self.set_playback_speed_default(speed),
             Message::SetPlaybackSpeedRemember(on) => self.set_playback_speed_remember(on),
+            Message::NotificationSounds(message) => self.notification_sounds_message(message),
         }
         Task::none()
     }

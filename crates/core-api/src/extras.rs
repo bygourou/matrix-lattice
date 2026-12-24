@@ -57,11 +57,13 @@ pub enum FeatureId {
     PreloadOnHover,
     /// Play voice messages and audio files faster or slower.
     PlaybackSpeed,
+    /// Use custom sound files for notifications, globally or per room.
+    CustomNotificationSounds,
 }
 
 impl FeatureId {
     /// Every feature, in the order the UI lists them.
-    pub const ALL: [FeatureId; 21] = [
+    pub const ALL: [FeatureId; 22] = [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::RoomListSections,
@@ -83,6 +85,7 @@ impl FeatureId {
         FeatureId::MessageLinkPreviews,
         FeatureId::PreloadOnHover,
         FeatureId::PlaybackSpeed,
+        FeatureId::CustomNotificationSounds,
     ];
 
     /// The stable key of the feature, as stored on disk.
@@ -109,6 +112,7 @@ impl FeatureId {
             Self::MessageLinkPreviews => "message-link-previews",
             Self::PreloadOnHover => "preload-on-hover",
             Self::PlaybackSpeed => "playback-speed",
+            Self::CustomNotificationSounds => "custom-notification-sounds",
         }
     }
 
@@ -134,12 +138,14 @@ mod autocorrect;
 mod cmd;
 mod evt;
 mod lists;
+mod sounds;
 mod themes;
 
 pub use autocorrect::*;
 pub use cmd::*;
 pub use evt::*;
 pub use lists::*;
+pub use sounds::*;
 pub use themes::*;
 
 #[cfg(test)]

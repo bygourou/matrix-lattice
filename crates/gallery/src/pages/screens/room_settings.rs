@@ -3,10 +3,11 @@
 //! fixture shows, and applies the messages of the view to it. The commands and intents the state
 //! queues are logged. Fixtures are plain `core_api` data; no network.
 
+use core_api::extras::{NotificationSound, NotificationSoundSettings, RoomNotificationSound};
 use core_api::rooms::{
     BannedMember, RoomAdvanced, RoomModeration, RoomsCmd, RoomsEvt, SecuritySettings,
 };
-use core_api::{Area, Command, ErrorKind, Event, RequestId};
+use core_api::{Area, Command, ErrorKind, Event, ExtrasEvt, FeatureId, RequestId};
 use iced::Element;
 use ui::app;
 use ui::extensions::{ExtCtx, Extensions};
@@ -58,6 +59,7 @@ pub fn page() -> Page {
             "space_visibility_public",
             "space_visibility_private",
             "space_roles_none",
+            "notifications_sound",
         ],
         build,
     }
@@ -111,7 +113,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "roles" | "roles_banned" | "roles_banned_no_unban" | "space_roles_none" => {
             let _ = state.update(Message::Select(Section::Roles));
         }
-        "notifications" => {
+        "notifications" | "notifications_sound" => {
             let _ = state.update(Message::Select(Section::Notifications));
         }
         "bridges" | "bridges_empty" => {
@@ -149,6 +151,29 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         extras: extras::State::default(),
         log: Vec::new(),
     };
+    if fixture == "notifications_sound" {
+        page.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: vec![FeatureId::CustomNotificationSounds],
+        }));
+        page.extras
+            .on_event(&Event::Extras(ExtrasEvt::NotificationSounds {
+                request: None,
+                settings: NotificationSoundSettings {
+                    enabled: true,
+                    volume: 100,
+                    default: None,
+                    mention: None,
+                    rooms: vec![RoomNotificationSound {
+                        room: fixtures::room_id(),
+                        sound: NotificationSound {
+                            name: "room.wav".to_owned(),
+                            path: std::path::PathBuf::from("/fixtures/room.wav"),
+                        },
+                    }],
+                },
+            }));
+    }
     page.drain();
     Box::new(page)
 }

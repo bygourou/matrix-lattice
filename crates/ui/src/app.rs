@@ -288,6 +288,12 @@ pub struct App {
     /// The playback speed last given to the timelines and the player (`None` while the
     /// PlaybackSpeed feature is off).
     playback_speed: Option<f32>,
+    /// The custom notification sound playing (a notification or a Play test), polled by the
+    /// audio tick until it ends.
+    sound_playback: Option<Shared<dyn HostPlayback>>,
+    /// The custom notification sounds to start playing, queued by `send_notification` and
+    /// drained by `flush` as tasks.
+    pending_sounds: Vec<(PathBuf, u8)>,
     /// The download of a voice message to play, asked of the core and not answered yet.
     voice_fetch: Option<(RequestId, EventKey)>,
     /// Counts the voice targets (a new message to play, a stop, a room change): an answer from an

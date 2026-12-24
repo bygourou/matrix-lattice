@@ -273,6 +273,10 @@ impl App {
                 Task::none()
             }
             Message::AudioTick => self.voice_tick(),
+            Message::SoundPlayed {
+                report_error,
+                result,
+            } => self.sound_played(report_error, result),
             Message::RecordingStarted(room, result) => self.recording_started(room, result),
             Message::VoiceRecorded {
                 room,

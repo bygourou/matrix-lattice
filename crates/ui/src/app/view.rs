@@ -476,7 +476,8 @@ impl App {
                 subs.push(iced::time::every(UPDATE_INTERVAL).map(|_| Message::UpdateTick));
             }
             // The bar and the playing tile move only while a recording or a playback runs.
-            if self.recording.is_some() || self.playback.is_some() {
+            if self.recording.is_some() || self.playback.is_some() || self.sound_playback.is_some()
+            {
                 subs.push(iced::time::every(VOICE_TICK).map(|_| Message::AudioTick));
             }
             // The quick switcher and the developer tools take Escape from their own subscriptions:
