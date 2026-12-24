@@ -15,12 +15,18 @@ use core_api::session::{
     Account, Password, QR_LOGIN_UNSUPPORTED, QR_LOGIN_WRONG_CHECK_CODE, RegisterRefusal,
     RegisterStage, ServerInfo, SsoProvider,
 };
-use iced::alignment::Horizontal;
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::widget::{Operation, Tree};
+use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
+use iced::alignment::{Horizontal, Vertical};
 use iced::border::Radius;
 use iced::gradient::Linear;
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, image, qr_code, responsive, row};
-use iced::{Background, Border, Color, Element, Length, Padding, Size};
+use iced::{
+    Background, Border, Color, Element, Event, Length, Padding, Point, Rectangle, Size, Theme,
+    Vector,
+};
 
 use super::forgot::{ForgotStage, forgot_offered};
 use super::qr::QrStage;
@@ -36,6 +42,8 @@ use crate::widgets::scroll;
 use crate::widgets::shadow::shadowed;
 use crate::widgets::spinner::spinner_static;
 use crate::widgets::text_field::{TextField, text_field};
+
+type Renderer = iced::Renderer;
 
 /// Width of the card header column (px).
 const HEADER_WIDTH: f32 = 206.0;
@@ -124,6 +132,7 @@ fn card<'a>(state: &'a State, tokens: &Tokens, narrow: bool) -> Element<'a, Mess
             Length::Fixed(BODY_WIDTH)
         })
         .padding(Padding::from(BODY_PADDING))
+        .align_y(Vertical::Center)
         .style(move |_| container::Style {
             background: Some(canvas.into()),
             border: Border {
@@ -139,7 +148,9 @@ fn card<'a>(state: &'a State, tokens: &Tokens, narrow: bool) -> Element<'a, Mess
     let inner: Element<'a, Message> = if narrow {
         body.into()
     } else {
-        row![header(tokens), body].into()
+        Element::new(StretchRow {
+            children: vec![header(tokens), body.into()],
+        })
     };
     let surface_box = container(inner)
         .width(if narrow { Length::Fill } else { Length::Shrink })
@@ -152,6 +163,164 @@ fn card<'a>(state: &'a State, tokens: &Tokens, narrow: bool) -> Element<'a, Mess
             ..container::Style::default()
         });
     shadowed(surface_box, shadow, radius)
+}
+
+/// A row whose children are all as tall as the tallest one. The auth card uses it so the
+/// step panel fills the card's height beside the brand header, even when the step is short
+/// (restoring, connecting) and its content is centred vertically.
+struct StretchRow<'a> {
+    children: Vec<Element<'a, Message>>,
+}
+
+impl<'a> StretchRow<'a> {
+    /// The tallest child at its intrinsic size, before the row height is known.
+    fn measure(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> f32 {
+        let child_limits = limits.loose();
+        let mut height = 0.0f32;
+        for (child, tree) in self.children.iter_mut().zip(tree.children.iter_mut()) {
+            let node = child.as_widget_mut().layout(tree, renderer, &child_limits);
+            height = height.max(node.size().height);
+        }
+        height
+    }
+}
+
+impl Widget<Message, Theme, Renderer> for StretchRow<'_> {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Shrink, Length::Shrink)
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        self.children.iter().map(Tree::new).collect()
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(&self.children);
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let height = self.measure(tree, renderer, limits);
+        let child_limits = limits.loose().min_height(height);
+        let mut children = Vec::with_capacity(self.children.len());
+        let mut x = 0.0f32;
+        for (child, tree) in self.children.iter_mut().zip(tree.children.iter_mut()) {
+            let mut node = child.as_widget_mut().layout(tree, renderer, &child_limits);
+            let size = node.size();
+            node.move_to_mut(Point::new(x, 0.0));
+            x += size.width;
+            children.push(node);
+        }
+        let size = limits.resolve(Length::Shrink, Length::Shrink, Size::new(x, height));
+        layout::Node::with_children(size, children)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        for ((child, tree), layout) in self
+            .children
+            .iter()
+            .zip(&tree.children)
+            .zip(layout.children())
+        {
+            child
+                .as_widget()
+                .draw(tree, renderer, theme, style, layout, cursor, viewport);
+        }
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        for ((child, tree), layout) in self
+            .children
+            .iter_mut()
+            .zip(tree.children.iter_mut())
+            .zip(layout.children())
+        {
+            child
+                .as_widget_mut()
+                .operate(tree, layout, renderer, operation);
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        for ((child, tree), layout) in self
+            .children
+            .iter_mut()
+            .zip(tree.children.iter_mut())
+            .zip(layout.children())
+        {
+            child.as_widget_mut().update(
+                tree, event, layout, cursor, renderer, clipboard, shell, viewport,
+            );
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        self.children
+            .iter()
+            .zip(&tree.children)
+            .zip(layout.children())
+            .map(|((child, tree), layout)| {
+                child
+                    .as_widget()
+                    .mouse_interaction(tree, layout, cursor, viewport, renderer)
+            })
+            .max()
+            .unwrap_or_default()
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        overlay::from_children(
+            &mut self.children,
+            tree,
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
+    }
 }
 
 /// The card header: the logo, then the app name.
