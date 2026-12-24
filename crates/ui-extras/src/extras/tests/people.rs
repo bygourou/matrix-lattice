@@ -28,11 +28,7 @@ fn user_notes_local_setting_queues_the_choice() {
     let _ = state.update(Message::SetUserNotesLocalOnly(true));
     assert!(state.user_notes_local_only());
     match state.take_outbox().as_slice() {
-        [Command::Extras(ExtrasCmd::SetChoice {
-            choice,
-            value,
-            ..
-        })] => {
+        [Command::Extras(ExtrasCmd::SetChoice { choice, value, .. })] => {
             assert_eq!(*choice, ModChoice::UserNotesLocalOnly);
             assert_eq!(value, USER_NOTES_LOCAL);
         }
