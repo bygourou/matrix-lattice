@@ -10,7 +10,7 @@ use tokio::sync::broadcast;
 
 use crate::api::{Area, ErrorKind, Event, EventId, RoomId, TimelineEvt, UserId};
 use crate::ctx::CoreCtx;
-use crate::rooms::record_own_receipt;
+use crate::rooms::{clear_counts_locally, record_own_receipt};
 
 use super::error::TimelineError;
 use super::registry::{self, Registry};
@@ -54,7 +54,8 @@ pub(super) async fn mark_read(
 }
 
 /// Sends the fully-read marker and the read receipt on `target`. With `target` `None`,
-/// both go on the latest event of the live timeline. The marker is unthreaded, while the
+/// both go on the latest event of the live timeline; when `target` is the newest row, they
+/// go on the latest event too, past the hidden events after the row. The marker is unthreaded, while the
 /// read receipt uses the timeline focus's thread: the main timeline (which hides thread
 /// replies) sends a `main`-threaded receipt, so reading the main timeline does not clear
 /// the thread notifications.
@@ -70,13 +71,21 @@ async fn send_read(
         Some(_) => registry::current(reg, ctx, room).await?,
         None => registry::live_peek(reg, ctx, room).await?,
     };
+    let latest = timeline.latest_event_id().await;
     let event = match target {
-        Some(event) => Some(event),
-        None => timeline.latest_event_id().await,
-    };
-    let Some(event) = event else {
-        timeline.send_multiple_receipts(Receipts::new()).await?;
-        return Ok(());
+        // The newest row shown: the events after it, if any, are hidden ones (reactions,
+        // edits, redactions, state or undecryptable events). The homeserver counts some of
+        // them as notifying (every event of an encrypted room), so a receipt left on the row
+        // would keep the room's server count above zero for good: cover them too.
+        Some(event) if is_newest_row(&timeline, &event).await => latest.clone().unwrap_or(event),
+        Some(event) => event,
+        None => match latest.clone() {
+            Some(event) => event,
+            None => {
+                timeline.send_multiple_receipts(Receipts::new()).await?;
+                return Ok(());
+            }
+        },
     };
     timeline
         .send_multiple_receipts(Receipts::new().fully_read_marker(event.clone()))
@@ -84,19 +93,34 @@ async fn send_read(
     let sent = timeline
         .send_single_receipt(read.clone(), event.clone())
         .await?;
+    let sdk_room = timeline.room();
     if sent {
-        let sdk_room = timeline.room();
         let timestamp = event_timestamp(sdk_room, &event).await;
         record_own_receipt(
             sdk_room,
-            event,
+            event.clone(),
             timestamp,
             read,
             matrix_sdk::ruma::events::receipt::ReceiptThread::Main,
         )
         .await;
     }
+    // Read to the end (whether the receipt went out or the server already had one there):
+    // the badge, the space bar and the unread pill clear now, not when sync echoes it.
+    if latest.as_ref() == Some(&event) {
+        clear_counts_locally(sdk_room, event).await;
+    }
     Ok(())
+}
+
+/// Whether `event` is the newest event shown as a row of `timeline`.
+async fn is_newest_row(timeline: &matrix_sdk_ui::timeline::Timeline, event: &OwnedEventId) -> bool {
+    let rows = timeline.items().await;
+    rows.iter()
+        .rev()
+        .filter_map(|row| row.as_event())
+        .find_map(|row| row.event_id().map(ToOwned::to_owned))
+        .is_some_and(|newest| &newest == event)
 }
 
 /// The timestamp of `event` in `room`'s event cache, when it is loaded.
@@ -543,6 +567,156 @@ mod tests {
             "{path}"
         );
         assert_eq!(body["thread_id"], "main");
+    }
+
+    /// Serves one sync of `ROOM` with `timeline` events and the server's notification counts.
+    async fn sync_counts(server: &MatrixMockServer, client: &Client, timeline: Value, count: u64) {
+        static BATCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(500);
+        let batch = BATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Mock::given(method("GET"))
+            .and(path_regex("^/_matrix/client/v3/sync$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch": format!("c{batch}"),
+                "rooms": { "join": { ROOM: {
+                    "timeline": { "events": timeline, "limited": false, "prev_batch": "t1" },
+                    "state": { "events": [] },
+                    "unread_notifications": { "notification_count": count, "highlight_count": count }
+                } } }
+            })))
+            .with_priority(1)
+            .up_to_n_times(1)
+            .mount(server.server())
+            .await;
+        client
+            .sync_once(Default::default())
+            .await
+            .expect("sync succeeds");
+    }
+
+    /// A reaction of Alice to `target`: an event with no row of its own.
+    fn reaction(id: &str, target: &str) -> Value {
+        json!({
+            "type": "m.reaction",
+            "event_id": id,
+            "sender": "@alice:localhost",
+            "origin_server_ts": 2,
+            "content": { "m.relates_to": {
+                "rel_type": "m.annotation", "event_id": target, "key": "👍"
+            } }
+        })
+    }
+
+    /// Waits until the live timeline of `room` shows a row for `event`.
+    async fn await_row(reg: &Registry, ctx: &CoreCtx, room: &RoomId, event: &str) {
+        let timeline = Box::pin(registry::live_peek(reg, ctx, room))
+            .await
+            .expect("live timeline");
+        let found = tokio::time::timeout(TIMEOUT, async {
+            loop {
+                if is_newest_row(&timeline, &OwnedEventId::try_from(event).unwrap()).await {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(found.is_ok(), "no row for {event}");
+    }
+
+    #[tokio::test]
+    async fn mark_read_on_newest_row_covers_hidden_events_and_clears_counts() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let _live = Box::pin(registry::current(&reg, &ctx, &room))
+            .await
+            .expect("live timeline opens");
+        // The message has a row; the reaction after it has none, but the server counts it
+        // (in an encrypted room every event notifies).
+        sync_counts(
+            &server,
+            &client,
+            json!([
+                text("$msg:localhost"),
+                reaction("$react:localhost", "$msg:localhost")
+            ]),
+            2,
+        )
+        .await;
+        await_row(&reg, &ctx, &room, "$msg:localhost").await;
+        server.mock_send_read_markers().ok().expect(1).mount().await;
+        server
+            .mock_send_receipt(ReceiptType::Read)
+            .ok()
+            .expect(1)
+            .mount()
+            .await;
+
+        mark_read(
+            &reg,
+            room,
+            Some(EventId::from("$msg:localhost")),
+            false,
+            &ctx,
+        )
+        .await;
+
+        server.server().verify().await;
+        let markers = read_markers_body(&server).await;
+        assert_eq!(markers["m.fully_read"], "$react:localhost");
+        let (path, _) = receipt_request(&server).await;
+        assert!(path.ends_with("/receipt/m.read/$react:localhost"), "{path}");
+        let sdk_room = client.get_room(room_id!("!room:localhost")).unwrap();
+        assert_eq!(crate::rooms::unread_messages(&sdk_room), 0);
+        assert_eq!(crate::rooms::unread_mentions(&sdk_room), 0);
+
+        // A sync answered before the server applied the receipt still carries the old
+        // counts: the badge must not come back.
+        sync_counts(&server, &client, json!([]), 2).await;
+        assert_eq!(crate::rooms::unread_messages(&sdk_room), 0);
+        assert_eq!(crate::rooms::unread_mentions(&sdk_room), 0);
+    }
+
+    #[tokio::test]
+    async fn mark_read_on_older_row_keeps_its_target_and_the_counts() {
+        let (server, client) = logged_in_room().await;
+        let (_dir, ctx, _rx) = context(&client);
+        let reg = Registry::default();
+        let room = RoomId::from(ROOM);
+        let _live = Box::pin(registry::current(&reg, &ctx, &room))
+            .await
+            .expect("live timeline opens");
+        sync_counts(
+            &server,
+            &client,
+            json!([text("$old:localhost"), text("$new:localhost")]),
+            1,
+        )
+        .await;
+        await_row(&reg, &ctx, &room, "$new:localhost").await;
+        server.mock_send_read_markers().ok().expect(1).mount().await;
+        server
+            .mock_send_receipt(ReceiptType::Read)
+            .ok()
+            .expect(1)
+            .mount()
+            .await;
+
+        mark_read(
+            &reg,
+            room,
+            Some(EventId::from("$old:localhost")),
+            false,
+            &ctx,
+        )
+        .await;
+
+        server.server().verify().await;
+        let (path, _) = receipt_request(&server).await;
+        assert!(path.ends_with("/receipt/m.read/$old:localhost"), "{path}");
+        let sdk_room = client.get_room(room_id!("!room:localhost")).unwrap();
+        assert!(crate::rooms::unread_messages(&sdk_room) >= 1);
     }
 
     #[tokio::test]

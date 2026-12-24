@@ -8,14 +8,15 @@
 //! (where the thread unread scan reads read receipts) and, for a whole-room mark,
 //! clear the room's local unread counts and announce the change to the room list.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use matrix_sdk::Room;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use matrix_sdk::ruma::events::receipt::{
     Receipt, ReceiptEventContent, ReceiptThread, ReceiptType as ContentReceiptType,
 };
-use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedEventId};
+use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId};
 use matrix_sdk_base::read_receipts::{LatestReadReceipt, ReadReceipts};
 use matrix_sdk_base::sync::UnreadNotificationsCount;
 use matrix_sdk_base::{RoomInfoNotableUpdateReasons, StateChanges};
@@ -59,6 +60,15 @@ pub(crate) async fn mark_room_read_locally(
     {
         tracing::warn!(%err, "could not save own receipt locally");
     }
+    clear_counts_locally(room, latest_main).await;
+}
+
+/// Clears the room's local unread counts after an own receipt covered its latest event of
+/// the main timeline (`latest_main`, which the SDK's client-side count matches from now on),
+/// and remembers the room's latest message as read so a server count computed before the
+/// receipt reached the server cannot bring the badge back (see [`read_to_latest`]).
+pub(crate) async fn clear_counts_locally(room: &Room, latest_main: OwnedEventId) {
+    note_read_to_latest(room);
     let receipts = ReadReceipts {
         latest_active: Some(LatestReadReceipt {
             event_id: latest_main,
@@ -76,6 +86,50 @@ pub(crate) async fn mark_room_read_locally(
         tracing::warn!(%err, "could not clear local unread counts after marking read");
         emit_notable_update(room).await;
     }
+}
+
+/// Rooms Lattice marked read up to their latest message, with that message's id. Kept in
+/// memory: after a restart the server counts of the first sync already include the receipt.
+/// `None` when the latest message was not computed yet: the next one computed ends the mark.
+static READ_TO: LazyLock<Mutex<HashMap<ReadKey, Option<OwnedEventId>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// A room of one account: the homeserver, the own user and the room.
+type ReadKey = (String, OwnedUserId, OwnedRoomId);
+
+fn read_key(room: &Room) -> ReadKey {
+    (
+        room.client().homeserver().to_string(),
+        room.own_user_id().to_owned(),
+        room.room_id().to_owned(),
+    )
+}
+
+/// Remembers that `room` was read up to its current latest message.
+fn note_read_to_latest(room: &Room) {
+    let latest = room.latest_event().event_id();
+    READ_TO
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(read_key(room), latest);
+}
+
+/// Whether Lattice marked `room` read and no newer message arrived since. The server's
+/// notification and highlight counts then lag behind (a sync answered before the receipt
+/// was applied, or a homeserver slow to recompute them) and must not count: the
+/// client-side counts, computed from the own receipt, are the truth. Once a newer message
+/// arrives the server has long seen the receipt, so its counts are trusted again.
+pub(crate) fn read_to_latest(room: &Room) -> bool {
+    let mut read_to = READ_TO.lock().unwrap_or_else(PoisonError::into_inner);
+    let key = read_key(room);
+    let Some(marked) = read_to.get(&key) else {
+        return false;
+    };
+    if room.latest_event().event_id() == *marked {
+        return true;
+    }
+    read_to.remove(&key);
+    false
 }
 
 /// Stores one own receipt in the state store.
