@@ -17,10 +17,12 @@ use crate::registry::{Page, PageMsg, PageView};
 /// The page, with fixtures `default` (running, every crypto step done), `offline` (the sync
 /// is offline), `error` (the sync failed), `stalled` (the server stopped answering: same bar),
 /// `connecting` (waiting for the first answer: no bar), `verify` (this device is not verified), `recovery`
-/// (recovery is not set up), `right_panel_open` (the right panel is open), `toasts` (three
-/// toasts), `user_menu_open` (the user menu is open), `user_menu_accounts` (the user menu open
-/// over three accounts: the one shown, one with unread messages, one with a highlight; "Add account"
-/// offered) and `user_menu_long` (very long user IDs, display names and status text).
+/// (recovery is not set up), `enter_key` (recovery is set up but this device lacks the keys),
+/// `right_panel_open` (the right panel is open), `toasts` (three toasts), `verify_toasts` (the
+/// verify banner stacked with three toasts), `user_menu_open` (the user menu is open),
+/// `user_menu_accounts` (the user menu open over three accounts: the one shown, one with unread
+/// messages, one with a highlight; "Add account" offered) and `user_menu_long` (very long user
+/// IDs, display names and status text).
 pub fn page() -> Page {
     Page {
         name: "shell",
@@ -32,8 +34,10 @@ pub fn page() -> Page {
             "connecting",
             "verify",
             "recovery",
+            "enter_key",
             "right_panel_open",
             "toasts",
+            "verify_toasts",
             "user_menu_open",
             "user_menu_accounts",
             "user_menu_long",
@@ -66,7 +70,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     if fixture == "right_panel_open" {
         let _ = state.update(Message::ToggleRightPanel);
     }
-    if fixture == "toasts" {
+    if fixture == "toasts" || fixture == "verify_toasts" {
         state.push_toast(Toast::<app::Message>::new(
             1,
             toast::Kind::Info,
@@ -235,6 +239,50 @@ mod tests {
     fn recovery_shows_the_recovery_banner() {
         let out = dump("recovery");
         assert!(out.contains("Set up Secure Backup"), "{out}");
+    }
+
+    #[test]
+    fn enter_key_shows_the_recovery_key_banner() {
+        let out = dump("enter_key");
+        assert!(out.contains("Enter recovery key"), "{out}");
+    }
+
+    /// The bounds `[x,y WxH]` at the end of a dumped line, when it has one.
+    fn text_bounds(out: &str, wanted: &str) -> (f32, f32, f32, f32) {
+        let line = out
+            .lines()
+            .find(|line| line.contains(&format!("text \"{wanted}\"")))
+            .unwrap_or_else(|| panic!("{wanted} missing from:\n{out}"));
+        let bounds = line_bounds(line.trim_start()).expect("text bounds");
+        bounds
+    }
+
+    #[test]
+    fn banners_and_toasts_stack_at_the_top_right_below_the_header() {
+        let out = dump("verify_toasts");
+        let banner = text_bounds(&out, "Verify this device");
+        let first = text_bounds(&out, "Message sent");
+        let second = text_bounds(&out, "Backup is up to date");
+        let third = text_bounds(&out, "Could not load the room");
+        // Every card sits under the 64 px header and inside the right margin.
+        for (x, y, width, _height) in [banner, first, second, third] {
+            assert!(y >= 64.0, "a toast covers the header at y={y}");
+            assert!(
+                x + width <= 800.0 - 16.0 + 0.5,
+                "a toast crosses the right margin at {}",
+                x + width
+            );
+        }
+        // The banner is above the toasts, oldest toast first, so they do not overlap.
+        assert!(banner.1 < first.1, "banner not above toasts: {banner:?}");
+        assert!(
+            first.1 < second.1,
+            "toasts not stacked: {first:?} {second:?}"
+        );
+        assert!(
+            second.1 < third.1,
+            "toasts not stacked: {second:?} {third:?}"
+        );
     }
 
     #[test]

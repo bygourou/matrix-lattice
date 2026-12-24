@@ -21,7 +21,7 @@ use iced::{Element, Subscription, Task, mouse};
 use crate::model::{AccountSummary, AppRequest, ExtMessage};
 use crate::screens::user_settings::Section as SettingsSection;
 use crate::screens::user_settings::encryption::upload_of;
-use crate::widgets::toast::{self, Toast, Toasts};
+use crate::widgets::toast::{Toast, Toasts};
 
 /// An item of a menu of this screen.
 pub(crate) type MenuItem = crate::widgets::menu::Item<Message>;
@@ -628,10 +628,10 @@ impl State {
         Subscription::batch([ticks, drag])
     }
 
-    /// Renders the shell: the banners, the panes and the toasts over them.
-    /// Drawn in the host's message type `M`, as its panes are.
+    /// Renders the shell: the panes with the banners and the toasts stacked over them, at the
+    /// top right below the header. Drawn in the host's message type `M`, as its panes are.
     pub fn view<'a, M: From<Message> + 'a>(&'a self, panes: Panes<'a, M>) -> Element<'a, M> {
-        toast::overlay(view::layout(self, panes), &self.toasts)
+        view::layout(self, panes)
     }
 
     /// The user menu, for [`Panes::user_menu`]: the own avatar (`avatar` picture, else `name` or

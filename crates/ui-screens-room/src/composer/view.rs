@@ -324,6 +324,7 @@ pub(super) fn spelling_items(popup: &SpellingPopup) -> Vec<menu::Item<Message>> 
 /// already has one, and a second fill would double a translucent one (glass themes).
 pub(super) fn composer_box<'a>(
     contents: Element<'a, composer::Message>,
+    inset: f32,
 ) -> Element<'a, composer::Message> {
     let tokens = theme::active();
     let edge = tokens.colors.border_interactive_secondary;
@@ -349,9 +350,9 @@ pub(super) fn composer_box<'a>(
         .width(Length::Fill)
         .padding(Padding {
             top: 0.0,
-            right: tokens.space.x2,
+            right: inset,
             bottom: tokens.space.x2,
-            left: tokens.space.x2,
+            left: inset,
         })
         .into()
 }
@@ -400,9 +401,12 @@ impl State {
                 .width(Length::Fill)
                 .height(Length::Shrink)
                 .into();
+        // The same horizontal inset as the timeline and the thread header, so the composer box
+        // lines up with the message rows around it.
+        let inset = tokens.space.x4;
         let bar = Column::new()
             .push(editor::rule())
-            .push(composer_box(contents));
+            .push(composer_box(contents, inset));
 
         let mut stack = Column::new().spacing(spacing);
         if let Some(banner) = banner::view(&self.mode, can_send) {
@@ -438,9 +442,9 @@ impl State {
         // does; the rule above the box spans the pane.
         let stack = container(stack).width(Length::Fill).padding(Padding {
             top: 0.0,
-            right: tokens.space.x2,
+            right: inset,
             bottom: 0.0,
-            left: tokens.space.x2,
+            left: inset,
         });
         Column::new().push(stack).push(bar).into()
     }

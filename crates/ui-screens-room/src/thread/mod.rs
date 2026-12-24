@@ -507,6 +507,14 @@ impl State {
             }
             None => self.timeline_view(room, ext, ctx, popup_open),
         };
+        // The timeline keeps the header's horizontal inset, so long lines stop before the panel's
+        // right edge and the message rows stay aligned with the composer box.
+        let tokens = theme::active();
+        let body: Element<'a, Message> = container(body)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([0.0, tokens.space.x4])
+            .into();
         let content: Element<'a, M> = Column::new()
             .width(Length::Fill)
             .height(Length::Fill)
