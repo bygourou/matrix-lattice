@@ -15,8 +15,8 @@
 //! `set_event_handler`. It routes each id with [`route`]: `menu.*` ids go to the app menu, the
 //! tray's own ids go to the tray. [`AppMenu::new`] installs nothing.
 //!
-//! Platform use: [`AppMenu`] is for macOS only. Do not build it on Linux before `gtk::init` on
-//! that thread, since muda's Linux backend builds GTK widgets. winit installs its default menu
+//! Platform use: [`AppMenu`] is for macOS only. On Linux muda is built without GTK (the tray reads
+//! menus as snapshots), so a menu bar would show nothing there. winit installs its default menu
 //! when the app finishes launching, so either call [`AppMenu::install_macos`] after the event
 //! loop has started (first `resumed`), or create the event loop with `with_default_menu(false)`.
 //!
@@ -26,8 +26,7 @@
 //!
 //! Not verified: the macOS path ([`AppMenu::install_macos`] and the Window and Help submenu
 //! registration) was written without a macOS toolchain and has not been compiled or run.
-//! The muda construction ([`AppMenu::new`]) is not run by the tests either: muda's Linux backend
-//! builds GTK widgets, and the tests do not start GTK.
+//! The muda construction ([`AppMenu::new`]) is not run by the tests either.
 
 use std::sync::Arc;
 
@@ -316,9 +315,8 @@ pub struct AppMenu {
 
 #[cfg(feature = "tray")]
 impl AppMenu {
-    /// Builds the menu from [`app_menu_spec`] with the caller's `labels`. macOS only: on Linux
-    /// this must not run before `gtk::init` on the same thread, since muda's Linux backend builds
-    /// GTK widgets. Installs no event handler, see [`install_event_handlers`].
+    /// Builds the menu from [`app_menu_spec`] with the caller's `labels`. macOS only.
+    /// Installs no event handler, see [`install_event_handlers`].
     pub fn new(labels: &MenuLabels) -> Result<AppMenu, PortError> {
         let menu = muda::Menu::new();
         for spec in app_menu_spec(labels) {

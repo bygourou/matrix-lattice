@@ -1,63 +1,62 @@
-//! Tray icon on Linux and the BSDs, through tray-icon's AppIndicator backend (GTK 3).
-//! Implements the [`Tray`] port.
+//! Tray icon on Linux and the BSDs, through tray-icon's ksni backend: a StatusNotifierItem
+//! served over D-Bus (zbus), pure Rust. Implements the [`Tray`] port.
 //!
-//! GTK runs its own main loop, which the iced event loop does not drive, and it may only be
-//! initialised on one thread. So the process has one tray thread, started by the first
-//! [`LinuxTray::new`]: it calls `gtk::init()` once and runs `gtk::main()` until the process
-//! exits. The icon is built there on the first show. Dropping a [`LinuxTray`] hides the icon
-//! but keeps it, so the next [`LinuxTray::new`] shows it again. Calls from other threads are
-//! sent over a channel and applied on the tray thread by an idle callback. tray-icon and muda
-//! objects are not `Send`, so they stay in a thread-local of the tray thread.
+//! No GTK and no libappindicator: the item sends its icon as a pixmap over the bus, so the shell
+//! never reads an icon file (GNOME's AppIndicator extension showed "…" when tray-icon's temp
+//! files went missing). ksni runs its own D-Bus thread; the menu is read from a muda snapshot.
 //!
-//! AppIndicator sends no click events, so the menu is the entry point: the toggle item is its
-//! first item. Its texts come from the [`TrayLabels`] given to [`LinuxTray::new`]; every show
-//! applies them, so a tray created again gets its new labels even though the menu is kept.
-//! Its events reach the app through the menu handler of [`crate::menu`], which routes the ids
-//! with [`super::event_for_menu_id`]. The tooltip is dropped on AppIndicator:
-//! `set_tooltip` does nothing on the GTK backend.
+//! The process has one tray thread, started by the first [`LinuxTray::new`]. It owns the
+//! tray-icon and muda objects (not `Send`) and applies the commands sent over a channel. The
+//! icon is built there on the first show. Dropping a [`LinuxTray`] hides the icon (passive
+//! status) but keeps it, so the next [`LinuxTray::new`] shows it again.
+//!
+//! A left click on the icon (SNI `Activate`) toggles the window; the menu has the toggle item,
+//! a separator and Quit. Its texts come from the [`TrayLabels`] given to [`LinuxTray::new`];
+//! every show applies them. Menu events reach the app through the menu handler of
+//! [`crate::menu`], which routes the ids with [`super::event_for_menu_id`].
+//!
+//! Icon changes are throttled to one every [`MIN_ICON_GAP`], unchanged states are skipped: each
+//! change is a D-Bus signal and a pixmap re-read by the shell.
 //!
 //! [`LinuxTray::new`] fails when no tray host runs ([`host_available`]: no
 //! StatusNotifierWatcher on the session bus, as on GNOME without the AppIndicator extension),
 //! so the app quits on close instead of hiding a window nothing could bring back.
 //!
-//! Errors on the tray thread after a call returned are logged, not returned. When GTK cannot
-//! start, the failure is kept and every later [`LinuxTray::new`] returns it, without a second
-//! `gtk::init()`. One tray per process: a second [`LinuxTray::new`] fails while the first one
-//! lives.
+//! Errors on the tray thread after a call returned are logged, not returned. One tray per
+//! process: a second [`LinuxTray::new`] fails while the first one lives.
 
-use std::cell::RefCell;
-use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use core_api::ports::PortError;
-use gtk::glib;
 use muda::{Menu, MenuItem, PredefinedMenuItem};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use super::icon::{self, IconRgba};
 use super::{
-    MENU_ID_QUIT, MENU_ID_TOGGLE, Tray, TrayCallback, TrayLabels, TrayState, claim, release,
+    MENU_ID_QUIT, MENU_ID_TOGGLE, Tray, TrayCallback, TrayEvent, TrayLabels, TrayState, claim,
+    release,
 };
 
 /// Side of the icon in pixels. The panel scales it.
 const ICON_SIZE: u32 = 32;
-/// How long a caller waits for the tray thread to start or to answer.
+/// How long a caller waits for the tray thread to answer.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
-/// The shortest time between two icon changes. tray-icon writes each icon to a new file and
-/// deletes the previous one: when changes come faster than the shell reads them, the shell finds
-/// the file gone, fails ("Failed to recognize image format") and shows "…" for good (GNOME
-/// AppIndicator). Changes in between are merged: only the latest state is shown.
+/// The shortest time between two icon changes. Changes in between are merged: only the latest
+/// state is shown.
 const MIN_ICON_GAP: Duration = Duration::from_secs(2);
 
 /// `true` while a [`LinuxTray`] is alive.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
-/// Command channel of the tray thread. Set by the first [`LinuxTray::new`]: it holds the
-/// start-up error when GTK cannot start, and that error is returned on every later call.
-static GTK_THREAD: OnceLock<Result<Sender<Command>, PortError>> = OnceLock::new();
+/// Command channel of the tray thread, set by the first [`LinuxTray::new`].
+static TRAY_THREAD: OnceLock<Result<Sender<Command>, PortError>> = OnceLock::new();
+
+/// Callback of the live tray, for click events. tray-icon keeps one global click handler.
+static CALLBACK: Mutex<Option<TrayCallback>> = Mutex::new(None);
 
 /// A change to apply on the tray thread.
 enum Command {
@@ -75,13 +74,6 @@ enum Command {
     },
 }
 
-/// What the tray thread owns.
-struct TrayThread {
-    /// `None` until the icon is first shown.
-    tray: Option<BuiltTray>,
-    commands: Receiver<Command>,
-}
-
 /// The icon with its menu, once built.
 struct BuiltTray {
     icon: TrayIcon,
@@ -92,8 +84,6 @@ struct BuiltTray {
     pending: Option<(TrayState, String)>,
     /// When the icon last changed.
     changed: Instant,
-    /// Whether a timer will apply `pending`.
-    timer_armed: bool,
 }
 
 /// The menu items whose texts follow the labels of the latest show.
@@ -110,31 +100,25 @@ impl MenuItems {
     }
 }
 
-thread_local! {
-    /// Set on the tray thread once GTK is up. Empty on every other thread.
-    static TRAY: RefCell<Option<TrayThread>> = const { RefCell::new(None) };
-}
-
-/// Tray icon driven by the GTK thread. Created with [`LinuxTray::new`].
-///
-/// The callback is not stored: menu events reach the app through the menu handler of
-/// [`crate::menu`], which holds it. AppIndicator sends no other events.
+/// Tray icon driven by the tray thread. Created with [`LinuxTray::new`].
 pub struct LinuxTray {
     commands: Sender<Command>,
 }
 
 impl LinuxTray {
     /// Shows the icon with the menu texts of `labels` and returns once it is shown. Fails when
-    /// GTK cannot start (no display) or when a tray already exists in this process.
-    pub fn new(_callback: TrayCallback, labels: TrayLabels) -> Result<LinuxTray, PortError> {
+    /// no tray host runs, when the item cannot be served, or when a tray already exists.
+    pub fn new(callback: TrayCallback, labels: TrayLabels) -> Result<LinuxTray, PortError> {
         if !host_available() {
             return Err(PortError::Unavailable(format!(
                 "no tray host: {WATCHER} is not on the session bus"
             )));
         }
         claim(&ACTIVE)?;
+        *CALLBACK.lock().unwrap_or_else(PoisonError::into_inner) = Some(callback);
         let tray = show(labels);
         if tray.is_err() {
+            *CALLBACK.lock().unwrap_or_else(PoisonError::into_inner) = None;
             release(&ACTIVE);
         }
         tray
@@ -175,13 +159,14 @@ impl Drop for LinuxTray {
                 reply: None,
             },
         );
+        *CALLBACK.lock().unwrap_or_else(PoisonError::into_inner) = None;
         release(&ACTIVE);
     }
 }
 
-/// Starts GTK if needed, then shows the icon with `labels` and waits for the answer.
+/// Starts the tray thread if needed, then shows the icon with `labels` and waits for the answer.
 fn show(labels: TrayLabels) -> Result<LinuxTray, PortError> {
-    let commands = gtk_thread()?;
+    let commands = TRAY_THREAD.get_or_init(spawn_tray_thread).clone()?;
     let (reply_tx, reply_rx) = mpsc::sync_channel(1);
     send(
         &commands,
@@ -198,88 +183,97 @@ fn show(labels: TrayLabels) -> Result<LinuxTray, PortError> {
     Ok(LinuxTray { commands })
 }
 
-/// Returns the command channel of the tray thread, starting the thread on first use.
-fn gtk_thread() -> Result<Sender<Command>, PortError> {
-    GTK_THREAD.get_or_init(spawn_gtk_thread).clone()
-}
-
-/// Starts the tray thread and waits for GTK to be up.
-fn spawn_gtk_thread() -> Result<Sender<Command>, PortError> {
+/// Starts the tray thread and installs the click handler.
+fn spawn_tray_thread() -> Result<Sender<Command>, PortError> {
     let (commands, receiver) = mpsc::channel();
-    let (ready_tx, ready_rx) = mpsc::sync_channel(1);
     thread::Builder::new()
         .name("lattice-tray".to_owned())
-        .spawn(move || run_gtk(receiver, ready_tx))
+        .spawn(move || run(&receiver))
         .map_err(|err| PortError::Failed(format!("cannot start the tray thread: {err}")))?;
-    let ready = ready_rx
-        .recv_timeout(REPLY_TIMEOUT)
-        .map_err(|_| PortError::Unavailable("the tray thread did not start".to_owned()))?;
-    ready.map(|()| commands)
+    TrayIconEvent::set_event_handler(Some(|event: TrayIconEvent| {
+        if let TrayIconEvent::Click {
+            button,
+            button_state,
+            ..
+        } = event
+            && let Some(tray_event) = event_for_click(button, button_state)
+        {
+            let callback = CALLBACK
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(callback) = callback {
+                callback(tray_event);
+            }
+        }
+    }));
+    Ok(commands)
 }
 
-/// Body of the tray thread: initialises GTK, reports readiness, then runs GTK for good.
-fn run_gtk(commands: Receiver<Command>, ready: SyncSender<Result<(), PortError>>) {
-    if let Err(err) = gtk::init() {
-        let _ = ready.send(Err(PortError::Unavailable(format!(
-            "GTK is not available: {err}"
-        ))));
-        return;
+/// Maps a click to the event it sends: ksni reports `Activate` (left click) as a left release.
+fn event_for_click(button: MouseButton, state: MouseButtonState) -> Option<TrayEvent> {
+    match (button, state) {
+        (MouseButton::Left, MouseButtonState::Up) => Some(TrayEvent::ToggleWindow),
+        _ => None,
     }
-    TRAY.with(|cell| {
-        *cell.borrow_mut() = Some(TrayThread {
-            tray: None,
-            commands,
-        });
-    });
-    let _ = ready.send(Ok(()));
-    gtk::main();
 }
 
-/// Queues `command` for the tray thread and wakes its loop.
+/// Queues `command` for the tray thread.
 fn send(commands: &Sender<Command>, command: Command) -> Result<(), PortError> {
     commands
         .send(command)
-        .map_err(|_| PortError::Unavailable("the tray thread has stopped".to_owned()))?;
-    glib::idle_add_once(apply_pending);
-    Ok(())
+        .map_err(|_| PortError::Unavailable("the tray thread has stopped".to_owned()))
 }
 
-/// Applies every queued command. Runs on the tray thread, from an idle callback.
-fn apply_pending() {
-    TRAY.with(|cell| {
-        let mut guard = cell.borrow_mut();
-        let Some(thread) = guard.as_mut() else {
-            return;
+/// Body of the tray thread: applies commands, and the pending icon state when its gap is over.
+/// Ends when every sender is gone (never in practice: the static keeps one).
+fn run(commands: &Receiver<Command>) {
+    let mut tray: Option<BuiltTray> = None;
+    loop {
+        let deadline = tray
+            .as_ref()
+            .filter(|built| built.pending.is_some())
+            .map(|built| MIN_ICON_GAP.saturating_sub(built.changed.elapsed()));
+        let command = match deadline {
+            Some(wait) => match commands.recv_timeout(wait) {
+                Ok(command) => Some(command),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return,
+            },
+            None => match commands.recv() {
+                Ok(command) => Some(command),
+                Err(_) => return,
+            },
         };
-        while let Ok(command) = thread.commands.try_recv() {
-            match command {
-                Command::SetVisible {
-                    visible,
-                    labels,
-                    reply,
-                } => {
-                    let result = set_visible(&mut thread.tray, visible, labels.as_ref());
-                    match reply {
-                        Some(reply) => {
-                            let _ = reply.send(result);
-                        }
-                        None => log_failure(result),
+        match command {
+            Some(Command::SetVisible {
+                visible,
+                labels,
+                reply,
+            }) => {
+                let result = set_visible(&mut tray, visible, labels.as_ref());
+                match reply {
+                    Some(reply) => {
+                        let _ = reply.send(result);
                     }
-                }
-                Command::SetState { state, tooltip } => {
-                    if let Some(built) = &mut thread.tray {
-                        built.pending = Some((state, tooltip));
-                        apply_state(built);
-                    }
+                    None => log_failure(result),
                 }
             }
+            Some(Command::SetState { state, tooltip }) => {
+                if let Some(built) = &mut tray {
+                    built.pending = Some((state, tooltip));
+                }
+            }
+            None => {}
         }
-    });
+        if let Some(built) = &mut tray {
+            apply_state(built);
+        }
+    }
 }
 
-/// Shows the pending state of `built`: at once when the icon has not changed for
-/// [`MIN_ICON_GAP`], else from a timer (one at a time) when the gap is over. A state equal to the
-/// shown one changes nothing, so the icon file is not rewritten.
+/// Shows the pending state of `built` when the icon has not changed for [`MIN_ICON_GAP`]; else
+/// keeps it pending. A state equal to the shown one is dropped.
 fn apply_state(built: &mut BuiltTray) {
     let Some((state, tooltip)) = built.pending.take() else {
         return;
@@ -287,32 +281,13 @@ fn apply_state(built: &mut BuiltTray) {
     if state == built.shown {
         return;
     }
-    let wait = MIN_ICON_GAP.saturating_sub(built.changed.elapsed());
-    if !wait.is_zero() {
+    if built.changed.elapsed() < MIN_ICON_GAP {
         built.pending = Some((state, tooltip));
-        if !built.timer_armed {
-            built.timer_armed = true;
-            glib::timeout_add_once(wait, apply_pending_state);
-        }
         return;
     }
     log_failure(update_icon(&built.icon, state, &tooltip));
     built.shown = state;
     built.changed = Instant::now();
-}
-
-/// The timer of [`apply_state`]. Runs on the tray thread.
-fn apply_pending_state() {
-    TRAY.with(|cell| {
-        if let Some(built) = cell
-            .borrow_mut()
-            .as_mut()
-            .and_then(|thread| thread.tray.as_mut())
-        {
-            built.timer_armed = false;
-            apply_state(built);
-        }
-    });
 }
 
 /// Applies `labels` to the menu of an existing tray, builds the icon on first use, then shows
@@ -336,12 +311,13 @@ fn set_visible(
     }
 }
 
-/// Builds the icon with its menu, using `labels`. Runs on the tray thread, after GTK is
-/// initialised.
+/// Builds the icon with its menu, using `labels`. Runs on the tray thread.
 fn build_tray(labels: &TrayLabels) -> Result<BuiltTray, PortError> {
     let (menu, items) = build_menu(labels)?;
     let icon = TrayIconBuilder::new()
+        .with_id(brand::APP_ID)
         .with_menu(Box::new(menu))
+        .with_title(brand::APP_NAME)
         .with_tooltip(brand::APP_NAME)
         .with_icon(icon_for(TrayState::Idle)?)
         .build()
@@ -352,7 +328,6 @@ fn build_tray(labels: &TrayLabels) -> Result<BuiltTray, PortError> {
         shown: TrayState::Idle,
         pending: None,
         changed: Instant::now(),
-        timer_armed: false,
     })
 }
 

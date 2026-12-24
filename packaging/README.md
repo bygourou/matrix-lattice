@@ -434,8 +434,7 @@ The source copy skips `.git`, `target` and `reference` (the element-web checkout
   written, not checked by a build: if the link fails with `mold` not found, this is the first thing to check.
 - **Features.** `cargo --offline build --release --locked -p app --no-default-features --features audio,video`.
   The app's default features are `tray`, `audio` and `video` (D28). `audio` and `video` are on.
-  `tray` is off because its system libraries (gtk3, libayatana-appindicator, libxdo) are not in
-  the runtime and the manifest does not build them yet (see Gaps). `updater` is off (D29).
+  `tray` is off until the manifest grants `--talk-name=org.kde.StatusNotifierWatcher` (see Gaps). `updater` is off (D29).
 
 ### Runtime libraries and codecs
 
@@ -466,7 +465,7 @@ The source copy skips `.git`, `target` and `reference` (the element-web checkout
 | `--filesystem=xdg-download` | Saves go to the Downloads folder. Other folders are picked through the file chooser portal. |
 
 Not granted: the session or system bus as a whole, the home directory, the host, `org.kde.StatusNotifierWatcher`
-(the tray is off; add it with the tray modules).
+(the tray is off; see Gaps).
 
 ### Portals
 
@@ -481,11 +480,10 @@ Not granted: the session or system bus as a whole, the home directory, the host,
 
 ### Gaps
 
-- **Tray off.** The tray needs gtk3, libayatana-appindicator (with ayatana-ido, libindicator,
-  libdbusmenu-gtk3) and libxdo, built as modules. Their release URLs and sha256 could not be checked
-  offline, so no module was invented. The app then quits when its window closes (see `crates/app/Cargo.toml`).
-  To enable the tray: add the modules (with real URLs and sha256), remove `--no-default-features`
-  from the build command and add `--talk-name=org.kde.StatusNotifierWatcher`.
+- **Tray off.** The tray is pure Rust (tray-icon's ksni backend: a StatusNotifierItem over zbus,
+  no GTK or libappindicator), so it needs no module. It is still off: the app then quits when its
+  window closes (see `crates/app/Cargo.toml`). To enable it: remove `--no-default-features` from the
+  build command and add `--talk-name=org.kde.StatusNotifierWatcher`; not verified in the sandbox.
 - **Window app ID.** Fixed: `ui::app::run` passes `iced::Settings { id: brand::APP_ID }`, which iced
   hands to winit as the Wayland `app_id` and X11 class, and both desktop entries carry
   `StartupWMClass=<APP_ID>`. Checked by the test only for the desktop entries; the window class

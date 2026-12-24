@@ -7,11 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# Features that need system libraries (gtk3, alsa, v4l, pipewire…), listed in
+# Features that need system libraries (alsa, v4l, pipewire…), listed in
 # CONTRIBUTING.md. Off by default so the workspace builds without them.
 [features]
 default = []
-tray = ["dep:tray-icon", "dep:muda", "dep:gtk"]
+tray = ["dep:tray-icon", "dep:muda"]
 audio = ["dep:cpal", "dep:opus", "dep:symphonia"]
 camera = ["dep:nokhwa"]
 screen-capture = ["dep:xcap"]
@@ -53,9 +53,8 @@ nokhwa = { workspace = true, optional = true }
 xcap = { workspace = true, optional = true }
 cargo-packager-updater = { workspace = true, optional = true }
 
-# Tray needs its own GTK thread on Linux (w7-5); unread badge per OS (w7-4).
+# Unread badge and tray host probe on Linux (w7-4).
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = { workspace = true, optional = true }
 zbus.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
