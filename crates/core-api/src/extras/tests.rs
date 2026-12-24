@@ -324,3 +324,18 @@ fn only_giphy_and_klipy_need_a_key() {
         );
     }
 }
+
+#[test]
+fn a_custom_command_debug_does_not_show_the_expansion() {
+    let command = CustomCommand {
+        id: 2,
+        name: "greet".to_owned(),
+        expansion: CommandText("secret expansion".to_owned()),
+        send_immediately: true,
+    };
+    let line = format!("{command:?}");
+    assert!(!line.contains("secret expansion"), "{line}");
+    assert!(line.contains("expansion_len: 16"), "{line}");
+    assert!(is_builtin_command("/ME"));
+    assert!(!is_builtin_command("greet"));
+}

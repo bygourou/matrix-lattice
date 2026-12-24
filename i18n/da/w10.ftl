@@ -73,3 +73,5 @@ w10-code-previews-remove = Fjern
 w10-code-previews-cancel = Afbryd
 w10-code-status-open = Åbn
 w6-panel-note-saving = Gemmer...
+w10-notification-sounds-mention = Omtaler og nøgleord
+w10-notification-sounds-room-title = Notifikationslyd

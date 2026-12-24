@@ -298,6 +298,28 @@ impl App {
                 Task::perform(pick, |paths| paths)
                     .then(move |paths| prepare_theme_image(paths, blurred))
             }
+            screens::extras::Intent::CopyText(text) => iced::clipboard::write(text),
+            screens::extras::Intent::PickNotificationSound => {
+                if !self.host.audio_supported {
+                    let result =
+                        Err(screens::extras::notification_sounds::PickError::AudioUnavailable);
+                    return Task::done(Message::Extras(
+                        screens::extras::Message::NotificationSounds(
+                            screens::extras::notification_sounds::Message::FilePicked(result),
+                        ),
+                    ));
+                }
+                let pick = (self.host.pick_files)(t!("w10-notification-sounds-pick-title"));
+                let validate = self.host.validate_audio.clone();
+                Task::perform(pick, |paths| paths).then(move |paths| {
+                    let validate = validate.clone();
+                    read_notification_sound_file(paths, validate)
+                })
+            }
+            screens::extras::Intent::PlayNotificationSound { path, volume } => {
+                let account = self.shown_key();
+                self.play_sound_file(path, volume, true, Some(account))
+            }
         }
     }
 
@@ -332,6 +354,19 @@ impl App {
         let anonymise = self.extras.anonymise_uploads_on();
         self.composer.set_anonymise_uploads(anonymise);
         self.thread_composer.set_anonymise_uploads(anonymise);
+        let split = self.extras.split_settings();
+        self.composer.set_split_settings(split);
+        self.thread_composer.set_split_settings(split);
+        let own_user = self.own_user().cloned();
+        self.composer.set_own_user(own_user.clone());
+        self.thread_composer.set_own_user(own_user);
+        let revision = self.extras.custom_commands_revision();
+        if self.custom_commands_revision != Some(revision) {
+            self.custom_commands_revision = Some(revision);
+            let commands = self.extras.custom_commands().to_vec();
+            self.composer.set_custom_commands(commands.clone());
+            self.thread_composer.set_custom_commands(commands);
+        }
         if !self.extras.autocorrect_on() {
             // Turned on again later: both texts are given again then.
             self.autocorrect_revisions = [None, None];
@@ -358,6 +393,22 @@ impl App {
         let blur = self.extras.blur_media(self.room.is_direct());
         self.room.set_blur(blur);
         self.thread.set_blur(blur);
+    }
+
+    /// Tells the room and thread timelines the playback speed chip of voice and audio tiles,
+    /// and applies a speed change to the playback in progress.
+    pub(super) fn sync_playback_speed(&mut self) {
+        let speed = self.extras.playback_speed();
+        if speed == self.playback_speed {
+            return;
+        }
+        self.playback_speed = speed;
+        self.room.set_playback_speed(speed);
+        self.thread.set_playback_speed(speed);
+        if let Some(active) = &self.playback {
+            let factor = speed.unwrap_or(1.0);
+            active.player.with(|playback| playback.set_speed(factor));
+        }
     }
 
     /// Tells the room and thread timelines whether their quote cards are on: the

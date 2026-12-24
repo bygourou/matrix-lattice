@@ -76,3 +76,5 @@ w10-code-previews-remove = 移除
 w10-code-previews-cancel = 取消
 w10-code-status-open = 打开
 w6-panel-note-saving = 正在保存…
+w10-notification-sounds-mention = 提及与关键词
+w10-notification-sounds-room-title = 通知声音

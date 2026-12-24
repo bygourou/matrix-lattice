@@ -73,3 +73,5 @@ w10-code-previews-remove = Fjern
 w10-code-previews-cancel = Avbryt
 w10-code-status-open = Åpne
 w6-panel-note-saving = Lagrer …
+w10-notification-sounds-mention = Omtaler og nøkkelord
+w10-notification-sounds-room-title = Varslingslyd

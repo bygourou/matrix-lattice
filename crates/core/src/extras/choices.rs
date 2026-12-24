@@ -143,6 +143,9 @@ mod tests {
                 ModChoice::PreloadOnHoverAggressiveness,
                 "balanced".to_owned(),
             ),
+            (ModChoice::PlaybackSpeedDefault, "1".to_owned()),
+            (ModChoice::PlaybackSpeedRemember, "off".to_owned()),
+            (ModChoice::PlaybackSpeedLast, "1".to_owned()),
             (ModChoice::UserNotesLocalOnly, "synced".to_owned()),
         ]
     }
@@ -205,6 +208,9 @@ mod tests {
                         ModChoice::PreloadOnHoverAggressiveness,
                         "balanced".to_owned()
                     ),
+                    (ModChoice::PlaybackSpeedDefault, "1".to_owned()),
+                    (ModChoice::PlaybackSpeedRemember, "off".to_owned()),
+                    (ModChoice::PlaybackSpeedLast, "1".to_owned()),
                     (ModChoice::UserNotesLocalOnly, "synced".to_owned()),
                 ],
             }))
@@ -229,6 +235,9 @@ mod tests {
                         ModChoice::PreloadOnHoverAggressiveness,
                         "balanced".to_owned()
                     ),
+                    (ModChoice::PlaybackSpeedDefault, "1".to_owned()),
+                    (ModChoice::PlaybackSpeedRemember, "off".to_owned()),
+                    (ModChoice::PlaybackSpeedLast, "1".to_owned()),
                     (ModChoice::UserNotesLocalOnly, "synced".to_owned()),
                 ],
             }))

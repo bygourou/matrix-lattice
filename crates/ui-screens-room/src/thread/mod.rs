@@ -276,6 +276,12 @@ impl State {
         self.tiles.set_code_previews(on);
     }
 
+    /// Tells the thread's rows the playback speed chip of voice and audio tiles (`None` hides
+    /// it).
+    pub fn set_playback_speed(&mut self, speed: Option<f32>) {
+        self.tiles.set_playback_speed(speed);
+    }
+
     /// Sets the events pinned in the open room, for the Unpin entry of the replies' menus. The
     /// app passes the open room's list when it changes.
     pub fn set_pinned(&mut self, pinned: HashSet<EventId>) {
@@ -518,6 +524,14 @@ impl State {
             }
             None => self.timeline_view(room, ext, ctx, popup_open),
         };
+        // The timeline keeps the header's horizontal inset, so long lines stop before the panel's
+        // right edge and the message rows stay aligned with the composer box.
+        let tokens = theme::active();
+        let body: Element<'a, Message> = container(body)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([0.0, tokens.space.x4])
+            .into();
         let content: Element<'a, M> = Column::new()
             .width(Length::Fill)
             .height(Length::Fill)

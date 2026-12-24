@@ -63,3 +63,5 @@ w10-code-previews-remove = Poista
 w10-code-previews-cancel = Peruuta
 w10-code-status-open = Avaa
 w6-panel-note-saving = Tallennetaan…
+w10-notification-sounds-mention = Maininnat ja avainsanat
+w10-notification-sounds-room-title = Ilmoitusääni

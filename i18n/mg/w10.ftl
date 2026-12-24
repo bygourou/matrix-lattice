@@ -71,3 +71,5 @@ w10-layout-bubble = Hafatra miboiboika
 w10-code-previews-remove = Esorina
 w10-code-previews-cancel = Hanafoana
 w6-panel-note-saving = Tsinjo
+w10-notification-sounds-mention = Fanononana sy teny fototra
+w10-notification-sounds-room-title = Feon'ny fampahafantarana

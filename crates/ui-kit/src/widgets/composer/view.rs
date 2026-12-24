@@ -16,9 +16,10 @@ use std::sync::Arc;
 
 use crate::theme::fonts::text;
 use iced::advanced::text::LineHeight;
+use iced::alignment::{Horizontal, Vertical};
 use iced::widget::button as iced_button;
 use iced::widget::text_editor::{Status, Style};
-use iced::widget::{Column, container, image, row};
+use iced::widget::{Column, container, image, row, stack};
 use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Pixels};
 
 use super::attachments::{AttachmentKind, Chip, MAX_ATTACHMENTS, THUMBNAIL_PX};
@@ -28,6 +29,7 @@ use super::{Message, State, Stroke, keys};
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
 use crate::widgets::accessible;
+use crate::widgets::badge;
 use crate::widgets::icon::{
     Icon, IconButtonSize, icon, icon_button_labelled_at, round_icon_button_labelled,
 };
@@ -168,11 +170,13 @@ pub fn toolbar_button<'a, M: Clone + 'a>(
 
 /// The send button: a disc of `bg_accent_rest` (darker on hover and press) with the paper
 /// plane in `icon_on_solid_primary`, 32 px across as Element's. Without `on_press` it is a bare
-/// `icon_disabled` glyph.
+/// `icon_disabled` glyph. When `parts` is set, a small badge over the disc shows how many parts
+/// the message will be split into.
 pub fn send_button<'a, M: Clone + 'a>(
     on_press: Option<M>,
     label: &str,
     position: Position,
+    parts: Option<u32>,
 ) -> Element<'a, M> {
     let tokens = theme::active();
     let colours = &tokens.colors;
@@ -205,7 +209,20 @@ pub fn send_button<'a, M: Clone + 'a>(
             },
             ..iced_button::Style::default()
         });
-    tooltip(accessible::labelled(trigger, label), label, position)
+    let trigger: Element<'a, M> = accessible::labelled(trigger, label).into();
+    let content: Element<'a, M> = match parts {
+        Some(count) if count > 1 => {
+            let badge: Element<'a, M> = container(badge::badge(count, badge::Kind::Neutral))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Horizontal::Right)
+                .align_y(Vertical::Bottom)
+                .into();
+            stack(vec![trigger, badge]).into()
+        }
+        _ => trigger,
+    };
+    tooltip(content, label, position)
 }
 
 /// One attachment: its preview (the thumbnail, or an icon for a file), its name and size, and

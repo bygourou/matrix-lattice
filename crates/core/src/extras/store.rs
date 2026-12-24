@@ -24,7 +24,8 @@ use super::error::ExtrasError;
 use super::logger::Limits;
 use crate::api::extras::{
     DeletedMessage, FeatureId, Gif, GifProvider, HiddenRoom, ModChoice, RoomListSection,
-    SavedMessage, StatusMode, StoredTheme, THEME_BUNDLED, ThemeText, is_bundled_theme,
+    SavedMessage, SplitSettings, StatusMode, StoredTheme, THEME_BUNDLED, ThemeText,
+    is_bundled_theme,
 };
 use crate::api::{EventId, MxcUri, RoomId, UserId};
 use crate::ports::{PortError, SecretStore};
@@ -35,6 +36,8 @@ const EXTRAS_DIR: &str = "extras";
 const FILE_NAME: &str = "extras.sqlite";
 /// Directory of the theme background images inside the account directory.
 const THEMES_DIR: &str = "themes";
+/// Directory of the custom notification sounds inside the account directory.
+const SOUNDS_DIR: &str = "sounds";
 
 /// Schema migrations, applied in order. Migration `n` (1-based) brings `PRAGMA user_version`
 /// from `n - 1` to `n`. Only append to this list: a store already written carries its version.
@@ -54,6 +57,7 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE timed_mutes (room TEXT PRIMARY KEY NOT NULL, previous_mode TEXT NOT NULL, until_ms INTEGER)",
     "CREATE TABLE text_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, position INTEGER NOT NULL, pattern TEXT NOT NULL, replacement TEXT NOT NULL, is_regex INTEGER NOT NULL, enabled INTEGER NOT NULL)",
     "CREATE TABLE thread_members (event_id TEXT PRIMARY KEY NOT NULL, room_id TEXT NOT NULL, root_id TEXT NOT NULL)",
+    "CREATE TABLE custom_commands (id INTEGER PRIMARY KEY AUTOINCREMENT, position INTEGER NOT NULL, name TEXT NOT NULL, expansion TEXT NOT NULL, send_immediately INTEGER NOT NULL)",
 ];
 
 /// A timed mute of the store: the notification mode the room had before (as a key of the mute
@@ -352,6 +356,12 @@ pub(crate) fn store_path(data_dir: &Path, user_id: &str) -> PathBuf {
 /// `<data_dir>/extras/<hex of user id>/themes`.
 pub(super) fn themes_dir(data_dir: &Path, user_id: &str) -> PathBuf {
     account_dir(data_dir, user_id).join(THEMES_DIR)
+}
+
+/// Where the custom notification sounds of `user_id` live:
+/// `<data_dir>/extras/<hex of user id>/sounds`.
+pub(super) fn sounds_dir(data_dir: &Path, user_id: &str) -> PathBuf {
+    account_dir(data_dir, user_id).join(SOUNDS_DIR)
 }
 
 /// The directory of the account files of `user_id`: `<data_dir>/extras/<hex of user id>`.

@@ -143,6 +143,14 @@ impl App {
                 return self.send_recording();
             }
         }
+        if let Some(player) = &self.sound_playback {
+            let finished = player
+                .with(|playback| playback.progress().finished)
+                .unwrap_or(true);
+            if finished {
+                self.stop_sound_playback();
+            }
+        }
         if self.playback.is_some() {
             let progress = self.playback.as_ref().and_then(|active| {
                 active
@@ -174,6 +182,11 @@ impl App {
         source: MediaRef,
         action: VoiceAction,
     ) -> Task<Message> {
+        if action == VoiceAction::CycleSpeed {
+            self.extras.cycle_playback_speed();
+            self.sync_playback_speed();
+            return Task::none();
+        }
         let playing = self
             .playback
             .as_ref()
@@ -205,6 +218,7 @@ impl App {
             }
             // Seeking needs the message playing: a click on a tile that is not playing does nothing.
             (None, VoiceAction::Seek(_)) => {}
+            (_, VoiceAction::CycleSpeed) => {}
         }
         Task::none()
     }
@@ -284,6 +298,9 @@ impl App {
         match result {
             Ok(player) => {
                 self.stop_playback();
+                if let Some(speed) = self.extras.playback_speed() {
+                    player.with(|playback| playback.set_speed(speed));
+                }
                 self.room.set_voice(Some((
                     key.clone(),
                     VoiceProgress {
@@ -316,7 +333,85 @@ impl App {
         self.recording_pending = false;
         self.cancel_recording();
         self.stop_playback();
+        self.stop_sound_playback();
+        self.pending_sounds.clear();
         self.voice_fetch = None;
+    }
+
+    /// Plays a sound file (a custom notification sound or its Play test) off the update loop. A
+    /// new playback makes an older result stale; `account` is refreshed on failure.
+    pub(super) fn play_sound_file(
+        &mut self,
+        path: PathBuf,
+        volume: u8,
+        report_error: bool,
+        account: Option<AccountKey>,
+    ) -> Task<Message> {
+        self.sound_generation = self.sound_generation.wrapping_add(1);
+        let generation = self.sound_generation;
+        let play = self.host.play_sound.clone();
+        let job = tokio::task::spawn_blocking(move || {
+            let bytes = std::fs::read(&path).map_err(|err| err.to_string())?;
+            play(bytes, volume).map(Shared::new)
+        });
+        Task::perform(
+            async move { job.await.unwrap_or_else(|err| Err(err.to_string())) },
+            move |result| Message::SoundPlayed {
+                generation,
+                report_error,
+                account,
+                result,
+            },
+        )
+    }
+
+    /// Makes `result` the sound playing, stopping the previous one. A result of an older
+    /// generation is stale: its player is stopped and it is ignored. A failure refreshes the
+    /// account's sound settings so later notifications fall back.
+    pub(super) fn sound_played(
+        &mut self,
+        generation: u64,
+        report_error: bool,
+        account: Option<AccountKey>,
+        result: Result<Shared<dyn HostPlayback>, String>,
+    ) -> Task<Message> {
+        if generation != self.sound_generation {
+            if let Ok(player) = result {
+                stop_host_player(&player);
+            }
+            return Task::none();
+        }
+        match result {
+            Ok(player) => {
+                self.stop_sound_player();
+                self.sound_playback = Some(player);
+            }
+            Err(text) => {
+                if let Some(key) = account {
+                    self.refresh_notification_sounds(key);
+                }
+                if report_error {
+                    self.error_toast(text);
+                } else {
+                    tracing::warn!(%text, "custom notification sound could not play");
+                }
+            }
+        }
+        Task::none()
+    }
+
+    /// Stops the custom notification sound playing, off the update loop, and makes any in-flight
+    /// result stale.
+    pub(super) fn stop_sound_playback(&mut self) {
+        self.sound_generation = self.sound_generation.wrapping_add(1);
+        self.stop_sound_player();
+    }
+
+    /// Stops the player of the sound playing, without touching the generation.
+    fn stop_sound_player(&mut self) {
+        if let Some(player) = self.sound_playback.take() {
+            stop_host_player(&player);
+        }
     }
 
     /// Fetches the full file of `source` to copy it to the clipboard. The answer decodes it and

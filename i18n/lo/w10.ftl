@@ -64,3 +64,5 @@ w10-layout-bubble = ຟອງຂໍ້ຄວາມ
 w10-code-previews-remove = ເອົາອອກ
 w10-code-previews-cancel = ຍົກເລີກ
 w10-code-status-open = ເປີດ
+w10-notification-sounds-mention = ກ່າວເຖິງ & ຄໍາສໍາຄັນ
+w10-notification-sounds-room-title = ສຽງແຈ້ງເຕຶອນ

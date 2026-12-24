@@ -17,11 +17,12 @@ fn init_queues_get_features() {
             Command::Extras(ExtrasCmd::GetLoggerLimits { .. }),
             Command::Extras(ExtrasCmd::GetStatusMode { .. }),
             Command::Extras(ExtrasCmd::GetChoices { .. }),
+            Command::Extras(ExtrasCmd::GetNotificationSounds { .. }),
         ] => {}
         other => panic!(
             "expected GetFeatures, GetHiddenRooms, GetPinnedRooms, GetRoomListSections, \
              GetSavedMessages, GetSubscriptions, GetGifSettings, GetDeletedMessages, \
-             GetLoggerLimits, GetStatusMode then GetChoices, got {other:?}"
+             GetLoggerLimits, GetStatusMode, GetChoices then GetNotificationSounds, got {other:?}"
         ),
     }
 }

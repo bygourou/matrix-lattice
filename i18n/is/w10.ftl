@@ -63,3 +63,5 @@ w10-layout-bubble = Skilaboðablöðrur
 w10-code-previews-remove = Fjarlægja
 w10-code-previews-cancel = Hætta við
 w10-code-status-open = Opna
+w10-notification-sounds-mention = Tilvísanir og stikkorð
+w10-notification-sounds-room-title = Hljóð með tilkynningu

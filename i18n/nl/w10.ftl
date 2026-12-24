@@ -68,3 +68,5 @@ w10-layout-bubble = Berichtenbubbels
 w10-code-previews-remove = Verwijderen
 w10-code-previews-cancel = Annuleer
 w10-code-status-open = Openen
+w10-notification-sounds-mention = Vermeldingen & trefwoorden
+w10-notification-sounds-room-title = Meldingsgeluid

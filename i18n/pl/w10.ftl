@@ -76,3 +76,5 @@ w10-code-previews-remove = Usuń
 w10-code-previews-cancel = Anuluj
 w10-code-status-open = Otwórz
 w6-panel-note-saving = Zapisywanie…
+w10-notification-sounds-mention = Wzmianki i słowa kluczowe
+w10-notification-sounds-room-title = Dźwięk powiadomień

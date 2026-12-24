@@ -74,3 +74,5 @@ w10-code-previews-remove = Eemalda
 w10-code-previews-cancel = Loobu
 w10-code-status-open = Ava
 w6-panel-note-saving = Salvestame…
+w10-notification-sounds-mention = Mainimised ja märksõnad
+w10-notification-sounds-room-title = Teavitusheli

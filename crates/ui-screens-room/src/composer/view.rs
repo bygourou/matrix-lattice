@@ -324,6 +324,7 @@ pub(super) fn spelling_items(popup: &SpellingPopup) -> Vec<menu::Item<Message>> 
 /// already has one, and a second fill would double a translucent one (glass themes).
 pub(super) fn composer_box<'a>(
     contents: Element<'a, composer::Message>,
+    inset: f32,
 ) -> Element<'a, composer::Message> {
     let tokens = theme::active();
     let edge = tokens.colors.border_interactive_secondary;
@@ -349,9 +350,9 @@ pub(super) fn composer_box<'a>(
         .width(Length::Fill)
         .padding(Padding {
             top: 0.0,
-            right: tokens.space.x2,
+            right: inset,
             bottom: tokens.space.x2,
-            left: tokens.space.x2,
+            left: inset,
         })
         .into()
 }
@@ -400,9 +401,12 @@ impl State {
                 .width(Length::Fill)
                 .height(Length::Shrink)
                 .into();
+        // The same horizontal inset as the timeline and the thread header, so the composer box
+        // lines up with the message rows around it.
+        let inset = tokens.space.x4;
         let bar = Column::new()
             .push(editor::rule())
-            .push(composer_box(contents));
+            .push(composer_box(contents, inset));
 
         let mut stack = Column::new().spacing(spacing);
         if let Some(banner) = banner::view(&self.mode, can_send) {
@@ -413,6 +417,17 @@ impl State {
         }
         if let Some(error) = self.command_error_view() {
             stack = stack.push(error);
+        }
+        if matches!(self.mode, Mode::Edit { .. }) && self.split_exceeds {
+            let hint: Element<'_, composer::Message> = container(
+                text(t!("w11-split-edit-hint"))
+                    .size(tokens.font.size_root)
+                    .color(tokens.colors.text_secondary),
+            )
+            .width(Length::Fill)
+            .padding(tokens.space.x2)
+            .into();
+            stack = stack.push(hint);
         }
         if self.autocomplete.is_open() && recording.is_none() {
             let popup = autocomplete::view(&self.autocomplete, Arc::clone(&tokens))
@@ -438,9 +453,9 @@ impl State {
         // does; the rule above the box spans the pane.
         let stack = container(stack).width(Length::Fill).padding(Padding {
             top: 0.0,
-            right: tokens.space.x2,
+            right: inset,
             bottom: 0.0,
-            left: tokens.space.x2,
+            left: inset,
         });
         Column::new().push(stack).push(bar).into()
     }
@@ -479,10 +494,12 @@ impl State {
             Position::Top,
         );
         let emoji = self.emoji_popover(emoji, true);
+        let split_parts = (self.split_preview > 1).then_some(self.split_preview as u32);
         let send = editor::send_button(
             can_send.then_some(Message::Send),
             &t!("w6-panel-send-message"),
             Position::Top,
+            split_parts,
         );
         let narrow = width < NARROW_WIDTH;
         let tools: Element<'_, composer::Message> = if narrow {
@@ -774,6 +791,7 @@ impl State {
             }
             CommandError::RulesLeftNothing => t!("w10-composer-rules-left-nothing"),
             CommandError::EditWithAttachments => t!("w11-composer-edit-attachments"),
+            CommandError::SplitInProgress => t!("w11-split-in-progress"),
         };
         line = line.push(
             text(message)

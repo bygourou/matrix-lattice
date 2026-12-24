@@ -76,3 +76,5 @@ w10-code-previews-remove = Eltávolítás
 w10-code-previews-cancel = Mégse
 w10-code-status-open = Megnyitás
 w6-panel-note-saving = Mentés…
+w10-notification-sounds-mention = Megemlítések és kulcsszavak
+w10-notification-sounds-room-title = Értesítési hang

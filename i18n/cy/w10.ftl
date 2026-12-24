@@ -73,3 +73,5 @@ w10-code-previews-remove = Tynnu
 w10-code-previews-cancel = Canslo
 w10-code-status-open = Agor
 w6-panel-note-saving = Yn cadw…
+w10-notification-sounds-mention = Crybwylliadau ac allweddeiriau
+w10-notification-sounds-room-title = Sain hysbysu

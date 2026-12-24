@@ -61,3 +61,5 @@ w10-code-previews-remove = Xoá
 w10-code-previews-cancel = Huỷ bỏ
 w10-code-status-open = Mở
 w6-panel-note-saving = Đang lưu…
+w10-notification-sounds-mention = Đề cập & từ khóa
+w10-notification-sounds-room-title = Âm thanh thông báo

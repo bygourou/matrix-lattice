@@ -57,6 +57,9 @@ pub fn page() -> Page {
             "scheduled",
             "schedule_menu",
             "thread_gif",
+            "split_parts",
+            "split_edit",
+            "custom_autocomplete",
             "narrow",
             "thread_narrow",
         ],
@@ -92,6 +95,38 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             state.set_thread(Some(fixtures::room()), Some(fixtures::thread_root()));
         }
         "thread_gif" => state.set_thread(Some(fixtures::room()), Some(fixtures::thread_root())),
+        "split_parts" => {
+            state.set_split_settings(Some(core_api::extras::SplitSettings {
+                max_chars: 100,
+                keep_formatting: true,
+                show_counter: true,
+            }));
+            type_text(
+                &mut state,
+                "This is a deliberately long draft that will be split into several messages, with enough words to pass the hundred character limit chosen in the fixture.",
+            );
+        }
+        "custom_autocomplete" => {
+            state.set_custom_commands(vec![core_api::extras::CustomCommand {
+                id: 1,
+                name: "greet".to_owned(),
+                expansion: core_api::extras::CommandText("Hi {args}".to_owned()),
+                send_immediately: true,
+            }]);
+            type_text(&mut state, "/gre");
+        }
+        "split_edit" => {
+            state.set_split_settings(Some(core_api::extras::SplitSettings {
+                max_chars: 100,
+                keep_formatting: true,
+                show_counter: false,
+            }));
+            let _ = state.edit(&fixtures::own_message());
+            type_text(
+                &mut state,
+                "This is a deliberately long edit that passes the hundred character limit chosen in the fixture, so the composer explains that edits are not split.",
+            );
+        }
         "formatting" => {
             type_text(&mut state, "say hello");
             for _ in 0..5 {

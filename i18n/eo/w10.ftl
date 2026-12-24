@@ -54,3 +54,5 @@ w10-layout-bubble = Mesaĝaj vezikoj
 w10-code-previews-remove = Forigi
 w10-code-previews-cancel = Nuligi
 w10-code-status-open = Malfermi
+w10-notification-sounds-mention = Mencioj kaj ĉefvortoj
+w10-notification-sounds-room-title = Sono de sciigo

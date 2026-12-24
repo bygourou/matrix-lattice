@@ -121,6 +121,21 @@ pub enum ExtrasError {
     /// The text rule is unknown to the account (removed, or never added).
     #[error("text rule not found")]
     TextRuleNotFound,
+    /// A Split long messages setting is not allowed. The reason is a fixed text: it never
+    /// contains the value.
+    #[error("invalid split setting: {0}")]
+    InvalidSplit(&'static str),
+    /// A custom command is not allowed. The reason is a fixed text: it never contains the text
+    /// of the command.
+    #[error("invalid custom command: {0}")]
+    InvalidCustomCommand(&'static str),
+    /// The custom command is unknown to the account (removed, or never added).
+    #[error("custom command not found")]
+    CustomCommandNotFound,
+    /// A notification sound file is not allowed (wrong format, empty, too large or bad name). The
+    /// reason is a fixed text: it never contains the file name or its bytes.
+    #[error("invalid notification sound: {0}")]
+    InvalidSound(&'static str),
     /// A user note is longer than the allowed length. The reason is a fixed text: it never
     /// contains the note.
     #[error("invalid user note: {0}")]
@@ -148,6 +163,7 @@ impl ExtrasError {
             | Self::ThemeNotFound
             | Self::TextRuleNotFound
             | Self::CodeHostNotFound
+            | Self::CustomCommandNotFound
             | Self::RoomNotFound => ErrorKind::NotFound,
             Self::Sdk(err) => sdk_kind(err),
             Self::Http(status) => status_kind(*status),

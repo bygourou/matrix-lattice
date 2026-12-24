@@ -65,3 +65,5 @@ w10-layout-bubble = Burbullas con mensaxes
 w10-code-previews-remove = Eliminar
 w10-code-previews-cancel = Cancelar
 w10-code-status-open = Abrir
+w10-notification-sounds-mention = Mencións e palabras chave
+w10-notification-sounds-room-title = Ton de notificación

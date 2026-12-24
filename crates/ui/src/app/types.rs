@@ -196,6 +196,18 @@ pub enum Message {
     VideoOpened(RequestId, Result<SharedPlayer, String>),
     /// The recording or the playback of a voice message runs: its bar and progress follow it.
     AudioTick,
+    /// A custom notification sound (or its Play test) opened, or could not. `report_error`
+    /// shows a Play test failure as a toast.
+    SoundPlayed {
+        /// The sound generation the player was asked in: an older one is stale and ignored.
+        generation: u64,
+        /// Whether to show a failure as a toast.
+        report_error: bool,
+        /// The account whose sound failed, to refresh its settings so later ones fall back.
+        account: Option<AccountKey>,
+        /// The player, once opened, or why it could not start.
+        result: Result<Shared<dyn HostPlayback>, String>,
+    },
     /// The host recorder opened for `room`; `Err` carries the message to show.
     RecordingStarted(RoomId, Result<Shared<dyn HostRecording>, String>),
     /// The recording stopped to be sent to `room`, as a reply to `in_reply_to` when there is

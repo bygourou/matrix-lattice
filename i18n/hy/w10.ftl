@@ -73,3 +73,5 @@ w10-code-previews-remove = Հեռացնել
 w10-code-previews-cancel = Չեղարկել
 w10-code-status-open = Բաց(ել)
 w6-panel-note-saving = Պահպանվում է…
+w10-notification-sounds-mention = Նշումներ/հիշատակումներ և բանալի բառեր
+w10-notification-sounds-room-title = Ծանուցման ձայն

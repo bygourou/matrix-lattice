@@ -63,3 +63,5 @@ w10-code-previews-remove = Αφαίρεση
 w10-code-previews-cancel = Ακύρωση
 w10-code-status-open = Άνοιγμα
 w6-panel-note-saving = Γίνεται αποθήκευση...
+w10-notification-sounds-mention = Αναφορές & λέξεις-κλειδιά
+w10-notification-sounds-room-title = Ήχος ειδοποίησης

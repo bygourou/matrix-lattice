@@ -73,3 +73,5 @@ w10-code-previews-remove = Dzēst
 w10-code-previews-cancel = Atcelt
 w10-code-status-open = Atvērt
 w6-panel-note-saving = Saglabāšana...
+w10-notification-sounds-mention = Pieminēšana un atslēgvārdi
+w10-notification-sounds-room-title = Paziņojumu skaņas signāli

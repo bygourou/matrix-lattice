@@ -159,6 +159,7 @@ impl State {
                 self.leave_unavailable_page();
                 self.presence_feature_changed(status_on, ghost_on);
                 self.sync_mod_features(mods_before);
+                self.sync_playback_speed_feature();
             }
             // Only the latest request's answer applies (the read of the session, then each
             // change), as for the sections and the status mode. A push only applies while no
@@ -174,6 +175,7 @@ impl State {
                     self.choices_reverting = false;
                 }
                 self.choices = choices.clone();
+                self.sync_playback_speed_choices();
             }
             Event::Extras(ExtrasEvt::StatusMode { request, mode })
                 if match request {
@@ -214,6 +216,10 @@ impl State {
                 self.themes.reset();
                 self.text_replace.reset();
                 self.code_previews.reset();
+                self.split_long_messages.reset();
+                self.custom_commands.reset();
+                self.playback_speed_session = None;
+                self.reset_notification_sounds();
                 self.timed_mutes.clear();
                 self.timed_mutes_pending.clear();
                 self.timed_mutes_latest = None;
@@ -507,6 +513,38 @@ impl State {
             Event::Extras(ExtrasEvt::TextRules { request, rules }) => {
                 self.text_replace.on_list(*request, rules);
             }
+            Event::Extras(ExtrasEvt::SplitSettings { request, settings }) => {
+                self.split_long_messages.on_settings(*request, settings);
+            }
+            Event::Extras(ExtrasEvt::NotificationSounds { request, settings }) => {
+                self.notification_sounds_event(*request, settings);
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                kind,
+                ..
+            } if self.split_long_messages.awaits(*request) => {
+                self.split_long_messages.on_error(*request, kind)
+            }
+            Event::Extras(ExtrasEvt::CustomCommands { request, commands }) => {
+                self.custom_commands.on_list(*request, commands);
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                kind,
+                ..
+            } if self.custom_commands.awaits(*request) => {
+                self.custom_commands.on_error(*request, kind)
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.notification_sounds_awaits(*request) => {
+                self.notification_sounds_error(*request);
+            }
             Event::Error {
                 area: Area::Extras,
                 request: Some(request),
@@ -560,6 +598,8 @@ impl State {
         outbox.append(&mut self.themes.take_outbox());
         outbox.append(&mut self.text_replace.take_outbox());
         outbox.append(&mut self.code_previews.take_outbox());
+        outbox.append(&mut self.split_long_messages.take_outbox());
+        outbox.append(&mut self.custom_commands.take_outbox());
         outbox
     }
 
@@ -567,6 +607,7 @@ impl State {
     pub fn take_intents(&mut self) -> Vec<Intent> {
         let mut intents = std::mem::take(&mut self.intents);
         intents.append(&mut self.themes.take_intents());
+        intents.append(&mut self.custom_commands.take_intents());
         intents.extend(self.autocorrect.take_paints().into_iter().map(|paint| {
             Intent::Decorations {
                 slot: paint.slot,

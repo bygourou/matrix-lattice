@@ -73,3 +73,5 @@ w10-code-previews-remove = Kaldır
 w10-code-previews-cancel = İptal
 w10-code-status-open = Aç
 w6-panel-note-saving = Kaydediliyor...
+w10-notification-sounds-mention = Bahsetmeler ve anahtar kelimeler
+w10-notification-sounds-room-title = Bildirim sesi

@@ -76,3 +76,5 @@ w10-code-previews-remove = Ukloni
 w10-code-previews-cancel = Otkazati
 w10-code-status-open = Otvori
 w6-panel-note-saving = U tijeku je spremanje…
+w10-notification-sounds-mention = Spominjanja i ključne riječi
+w10-notification-sounds-room-title = Zvuk obavijesti

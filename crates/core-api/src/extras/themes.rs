@@ -14,6 +14,19 @@ pub const PRELOAD_AGGRESSIVENESS_BALANCED: &str = "balanced";
 /// The stored value of the Aggressive PreloadOnHover level.
 pub const PRELOAD_AGGRESSIVENESS_AGGRESSIVE: &str = "aggressive";
 
+/// The stored value of the 0.5x playback speed.
+pub const PLAYBACK_SPEED_HALF: &str = "0.5";
+/// The stored value of the normal (1x) playback speed.
+pub const PLAYBACK_SPEED_NORMAL: &str = "1";
+/// The stored value of the 1.5x playback speed.
+pub const PLAYBACK_SPEED_FAST: &str = "1.5";
+/// The stored value of the 2x playback speed.
+pub const PLAYBACK_SPEED_DOUBLE: &str = "2";
+/// The stored value of the PlaybackSpeed "remember the last speed" setting: off.
+pub const PLAYBACK_SPEED_REMEMBER_OFF: &str = "off";
+/// The stored value of the PlaybackSpeed "remember the last speed" setting: on.
+pub const PLAYBACK_SPEED_REMEMBER_ON: &str = "on";
+
 /// How eagerly the PreloadOnHover mod preloads a room's timeline (W10).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PreloadAggressiveness {
@@ -57,15 +70,24 @@ pub enum ModChoice {
     BlurMediaScope,
     /// How eagerly the PreloadOnHover feature preloads rooms: `light`, `balanced` or `aggressive`.
     PreloadOnHoverAggressiveness,
+    /// The default playback speed of the PlaybackSpeed feature: `0.5`, `1`, `1.5` or `2`.
+    PlaybackSpeedDefault,
+    /// Whether the PlaybackSpeed feature remembers the last speed chosen: `off` or `on`.
+    PlaybackSpeedRemember,
+    /// The last speed chosen with PlaybackSpeed when remembering it: `0.5`, `1`, `1.5` or `2`.
+    PlaybackSpeedLast,
     /// Where the UserNotes feature keeps notes: `synced` (homeserver account data) or `local`.
     UserNotesLocalOnly,
 }
 
 impl ModChoice {
     /// Every choice, in the order the UI lists them.
-    pub const ALL: [ModChoice; 3] = [
+    pub const ALL: [ModChoice; 6] = [
         ModChoice::BlurMediaScope,
         ModChoice::PreloadOnHoverAggressiveness,
+        ModChoice::PlaybackSpeedDefault,
+        ModChoice::PlaybackSpeedRemember,
+        ModChoice::PlaybackSpeedLast,
         ModChoice::UserNotesLocalOnly,
     ];
 
@@ -74,6 +96,9 @@ impl ModChoice {
         match self {
             Self::BlurMediaScope => "blur-media-scope",
             Self::PreloadOnHoverAggressiveness => "preload-on-hover-aggressiveness",
+            Self::PlaybackSpeedDefault => "playback-speed-default",
+            Self::PlaybackSpeedRemember => "playback-speed-remember",
+            Self::PlaybackSpeedLast => "playback-speed-last",
             Self::UserNotesLocalOnly => "user-notes-local-only",
         }
     }
@@ -88,6 +113,9 @@ impl ModChoice {
         match self {
             Self::BlurMediaScope => BLUR_SCOPE_EVERYWHERE,
             Self::PreloadOnHoverAggressiveness => PRELOAD_AGGRESSIVENESS_BALANCED,
+            Self::PlaybackSpeedDefault => PLAYBACK_SPEED_NORMAL,
+            Self::PlaybackSpeedRemember => PLAYBACK_SPEED_REMEMBER_OFF,
+            Self::PlaybackSpeedLast => PLAYBACK_SPEED_NORMAL,
             Self::UserNotesLocalOnly => USER_NOTES_SYNCED,
         }
     }
@@ -101,6 +129,15 @@ impl ModChoice {
                 PRELOAD_AGGRESSIVENESS_LIGHT,
                 PRELOAD_AGGRESSIVENESS_AGGRESSIVE,
             ],
+            Self::PlaybackSpeedDefault | Self::PlaybackSpeedLast => &[
+                PLAYBACK_SPEED_NORMAL,
+                PLAYBACK_SPEED_FAST,
+                PLAYBACK_SPEED_DOUBLE,
+                PLAYBACK_SPEED_HALF,
+            ],
+            Self::PlaybackSpeedRemember => {
+                &[PLAYBACK_SPEED_REMEMBER_OFF, PLAYBACK_SPEED_REMEMBER_ON]
+            }
             Self::UserNotesLocalOnly => &[USER_NOTES_SYNCED, USER_NOTES_LOCAL],
         }
     }

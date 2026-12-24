@@ -13,7 +13,7 @@ and a short excerpt when red; the full output is in a log file you grep, never c
 | 6 | `tools/perf [ui\|core]` | ~2 min | W9: performance budgets as `PERF` lines (over budget = warning, not failure) |
 | 7 | `tools/drive start <name> --user alice`, then `tools/drive <name> <cmd>` | ~20 lines per reply | W15 live QA: the real app, headless, driven from bash (`tools/drive` lists every command). Campaign: `plan/live-qa/` |
 | 8 | `tools/merge-lane <branch>...` | ~6 lines | lead only: merge lanes into main, resolve translation/plan conflicts, regenerate i18n, run the checks once |
-| 9 | `tools/prune-targets [--all] [--dry-run]` | ~5 lines | free disk: build output of idle merged worktrees (`tools/cargo` refuses to build under 20 GB free) |
+| 9 | `tools/prune-targets [--all] [--dry-run]`, `tools/prune-targets --stale [--days N]` | ~5 lines | free disk: build output of idle merged worktrees; `--stale`: what no build used for N days (2) in every worktree, safe while lanes build (`tools/cargo` refuses to build under 20 GB free) |
 | 10 | `tools/pi-session start <model> <brief>` | 1 line | lead only: a top-level Pi Web session that can run its own subagents (`status`, `result`, `send`) |
 
 Inner loop: batch your edits, then one plain `tools/check -p <crate> [filter]` (or `--types` for
@@ -48,12 +48,42 @@ pool (`../lattice-pool-1..N`, N = `LATTICE_POOL_SIZE`, default 4) instead:
 - `tools/pool take <branch> [base]` — idle worktree (created if missing), marked busy, clean
   checkout `-B <branch> <base>` (base default `ws/qa2-int`); prints the path. Refuses a dirty tree.
 - `tools/pool release <path>` — refuses if the branch has uncommitted changes, marks it idle,
-  deletes `target/debug/incremental` dirs older than 3 days (target stays warm).
+  runs `tools/prune-targets --stale` on it (target stays warm).
+- `tools/pool seed <path> [<from>]` — warms an empty `target/` from the warmest worktree (see
+  "Running a swarm"); `take` does it by itself when the target is empty (`LATTICE_POOL_SEED=0`: no).
 - `tools/pool list` — path, branch, busy/idle, target size.
 - `tools/pool adopt <worktree-path>` — moves an existing warm worktree into a free slot
   (`git worktree move`), e.g. once its branch is merged.
 
 The busy marker is `.pool-busy`, listed in the repo's `.git/info/exclude`.
+
+## Running a swarm (many lanes on this machine)
+
+Measured 2026-12-24 with 3–4 lanes (16 threads, 14 GB RAM, desktop up, ~50 GB free):
+
+- **RAM, not CPU, is the limit.** The desktop leaves ~4.5 GB available; two builds took it down to
+  ~1.4 GB with 10 GB already in swap (one `core` rustc ~1.5 GB, the build slice peaked at 6.2 GB).
+  So keep `LATTICE_BUILD_SLOTS=2`: a third slot only swaps. A second build now waits until
+  `LATTICE_SLOT_MIN_AVAIL_MB` (3000) is available; a lone build always starts.
+- **Lane count:** the slots, not the lanes, set the build throughput, so more lanes mostly queue
+  (a lane's `core --types` waited ~4 min for ~4 min of work with 4 lanes). Up to ~6 lanes are fine
+  when most of their time goes to reading and editing; past that, each lane's check waits longer
+  than it builds. Disk: count ~5 GB per lane doing `--types`/unit checks, 15–35 GB once it ran
+  `--ship`, `--full` or the app; `tools/pool take` refuses under `LATTICE_POOL_MIN_FREE_GB` (40)
+  free after a `prune-targets --stale` pass.
+- **Start warm:** `tools/pool take` seeds an empty `target/` from the warmest worktree: dependency
+  `.rlib`/`.rmeta` are hardlinked (no disk, no rebuild), fingerprints and build-script output are
+  copied (~2 GB, 1.5–2 min). rustc replaces those files by rename, so a lane rebuilding a dependency
+  never changes the source's copy; cargo rewrites fingerprints, `*.d` and linker outputs in place,
+  so those are never hardlinked (don't `cp -al` a whole target by hand). Workspace crates rebuild in
+  the lane. First `tools/check -p core-api --types`: 281–411 s cold, 9 s seeded; `core --types`:
+  ~220 s either way (it is core itself, not its dependencies).
+- **Check only the crates you touch.** ui crates don't depend on core: a ui lane never needs
+  `-p core`. Inner loop `--types` or a filtered unit check; `--ship` once per touched crate at the end.
+- **Prune:** `tools/prune-targets --stale` any time (safe while lanes build), `tools/prune-targets`
+  for finished, merged lanes, `tools/pool release` when a lane ends. A shared `CARGO_TARGET_DIR`
+  or `build.build-dir` is not an option: workspace crate artifact names don't depend on the
+  worktree path, so lanes on different branches would overwrite each other's `core`/`ui` builds.
 
 ## Windows/macOS cross-check (local first pass)
 

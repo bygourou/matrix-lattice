@@ -48,3 +48,5 @@ w10-preload-level-light = روشن
 w10-code-previews-remove = حذف کن
 w10-code-previews-cancel = لغو
 w10-code-status-open = باز
+w10-notification-sounds-mention = منشن ها و کلمات کلیدی
+w10-notification-sounds-room-title = صدای اعلان

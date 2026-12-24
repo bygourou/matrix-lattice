@@ -55,6 +55,14 @@ pub enum FeatureId {
     MessageLinkPreviews,
     /// Open a room in the background when the pointer rests on its row, so it opens instantly.
     PreloadOnHover,
+    /// Split a long message into several messages under the length the account chose.
+    SplitLongMessages,
+    /// The account's own /commands and aliases that expand in the composer.
+    CustomCommands,
+    /// Play voice messages and audio files faster or slower.
+    PlaybackSpeed,
+    /// Use custom sound files for notifications, globally or per room.
+    CustomNotificationSounds,
     /// Keep private notes about people, shown on their profile and in the member list.
     UserNotes,
     /// Show cards for GitHub and GitLab repositories, issues, pull/merge requests and commits.
@@ -63,7 +71,7 @@ pub enum FeatureId {
 
 impl FeatureId {
     /// Every feature, in the order the UI lists them.
-    pub const ALL: [FeatureId; 22] = [
+    pub const ALL: [FeatureId; 26] = [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::RoomListSections,
@@ -84,6 +92,10 @@ impl FeatureId {
         FeatureId::TextReplace,
         FeatureId::MessageLinkPreviews,
         FeatureId::PreloadOnHover,
+        FeatureId::SplitLongMessages,
+        FeatureId::CustomCommands,
+        FeatureId::PlaybackSpeed,
+        FeatureId::CustomNotificationSounds,
         FeatureId::UserNotes,
         FeatureId::CodeLinkPreviews,
     ];
@@ -111,6 +123,10 @@ impl FeatureId {
             Self::TextReplace => "text-replace",
             Self::MessageLinkPreviews => "message-link-previews",
             Self::PreloadOnHover => "preload-on-hover",
+            Self::SplitLongMessages => "split-long-messages",
+            Self::CustomCommands => "custom-commands",
+            Self::PlaybackSpeed => "playback-speed",
+            Self::CustomNotificationSounds => "custom-notification-sounds",
             Self::UserNotes => "user-notes",
             Self::CodeLinkPreviews => "code-link-previews",
         }
@@ -137,16 +153,22 @@ impl FeatureId {
 mod autocorrect;
 mod cmd;
 mod code_previews;
+mod custom_commands;
 mod evt;
 mod lists;
+mod sounds;
+mod split;
 mod themes;
 mod user_notes;
 
 pub use autocorrect::*;
 pub use cmd::*;
 pub use code_previews::*;
+pub use custom_commands::*;
 pub use evt::*;
 pub use lists::*;
+pub use sounds::*;
+pub use split::*;
 pub use themes::*;
 pub use user_notes::*;
 

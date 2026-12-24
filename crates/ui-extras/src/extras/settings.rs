@@ -12,7 +12,8 @@ use iced::widget::scrollable::{self, Scrollable};
 use iced::{Element, Length};
 
 use super::{
-    Message, SettingsPage, State, blur_media, hidden_rooms, message_logger, sections, subscriptions,
+    Message, SettingsPage, State, blur_media, hidden_rooms, message_logger, notification_sounds,
+    playback_speed, sections, subscriptions,
 };
 use crate::t;
 use crate::theme::{self, Tokens};
@@ -55,6 +56,18 @@ pub fn view(state: &State) -> Element<'_, Message> {
         SettingsPage::Autocorrect => state.autocorrect.view(&tokens).map(Message::Autocorrect),
         SettingsPage::Themes => state.themes.view(&tokens).map(Message::Themes),
         SettingsPage::TextReplace => state.text_replace.view(&tokens).map(Message::TextReplace),
+        SettingsPage::SplitLongMessages => state
+            .split_long_messages
+            .view(&tokens)
+            .map(Message::SplitLongMessages),
+        SettingsPage::CustomCommands => state
+            .custom_commands
+            .view(&tokens)
+            .map(Message::CustomCommands),
+        SettingsPage::PlaybackSpeed => playback_speed::view(state, &tokens),
+        SettingsPage::NotificationSounds => {
+            notification_sounds::view(state, &tokens).map(Message::NotificationSounds)
+        }
         SettingsPage::CodePreviews => state.code_previews.view(&tokens).map(Message::CodePreviews),
     };
     column![bar, body]
@@ -75,6 +88,10 @@ fn page_label(page: SettingsPage) -> String {
         SettingsPage::Autocorrect => t!("w10-settings-autocorrect"),
         SettingsPage::Themes => t!("w10-settings-themes"),
         SettingsPage::TextReplace => t!("w10-settings-text-replace"),
+        SettingsPage::SplitLongMessages => t!("w11-settings-split-long-messages"),
+        SettingsPage::CustomCommands => t!("w11-settings-custom-commands"),
+        SettingsPage::PlaybackSpeed => t!("w10-settings-playback-speed"),
+        SettingsPage::NotificationSounds => t!("w10-settings-notification-sounds"),
         SettingsPage::CodePreviews => t!("w10-settings-code-previews"),
     }
 }
@@ -240,6 +257,10 @@ fn feature_name(feature: FeatureId) -> String {
         FeatureId::TextReplace => t!("w10-feature-text-replace"),
         FeatureId::MessageLinkPreviews => t!("w10-feature-message-link-previews"),
         FeatureId::PreloadOnHover => t!("w10-feature-preload-on-hover"),
+        FeatureId::SplitLongMessages => t!("w11-feature-split-long-messages"),
+        FeatureId::CustomCommands => t!("w11-feature-custom-commands"),
+        FeatureId::PlaybackSpeed => t!("w10-feature-playback-speed"),
+        FeatureId::CustomNotificationSounds => t!("w10-feature-notification-sounds"),
         FeatureId::UserNotes => t!("w10-feature-user-notes"),
         FeatureId::CodeLinkPreviews => t!("w10-feature-code-link-previews"),
     }
@@ -268,6 +289,12 @@ fn feature_description(feature: FeatureId) -> String {
         FeatureId::TextReplace => t!("w10-feature-text-replace-description"),
         FeatureId::MessageLinkPreviews => t!("w10-feature-message-link-previews-description"),
         FeatureId::PreloadOnHover => t!("w10-feature-preload-on-hover-description"),
+        FeatureId::SplitLongMessages => t!("w11-feature-split-long-messages-description"),
+        FeatureId::CustomCommands => t!("w11-feature-custom-commands-description"),
+        FeatureId::PlaybackSpeed => t!("w10-feature-playback-speed-description"),
+        FeatureId::CustomNotificationSounds => {
+            t!("w10-feature-notification-sounds-description")
+        }
         FeatureId::UserNotes => t!("w10-feature-user-notes-description"),
         FeatureId::CodeLinkPreviews => t!("w10-feature-code-link-previews-description"),
     }

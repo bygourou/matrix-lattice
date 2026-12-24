@@ -51,3 +51,5 @@ w10-layout-bubble = Žinučių burbulai
 w10-code-previews-remove = Pašalinti
 w10-code-previews-cancel = Atšaukti
 w10-code-status-open = Atidaryti
+w10-notification-sounds-mention = Paminėjimai & Raktažodžiai
+w10-notification-sounds-room-title = Pranešimo garsas

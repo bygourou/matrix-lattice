@@ -69,3 +69,5 @@ w10-layout-bubble = შეტყობინების ბუშტები
 w10-code-previews-remove = წაშლა
 w10-code-previews-cancel = გაუქმება
 w6-panel-note-saving = მიმდინარეობს შენახვა…
+w10-notification-sounds-mention = ხსენებები და საკვანძო სიტყვები
+w10-notification-sounds-room-title = შეტყობინების ხმა

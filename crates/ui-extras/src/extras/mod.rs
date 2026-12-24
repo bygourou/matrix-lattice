@@ -7,15 +7,20 @@
 pub mod autocorrect;
 pub mod blur_media;
 pub mod code_previews;
+pub mod custom_commands;
 pub mod event_links;
 mod events;
 pub mod gif_picker;
 pub mod hidden_rooms;
 pub mod message_logger;
+pub mod notification_sounds;
 pub mod pinned_rooms;
+pub mod playback_speed;
 pub mod saved_messages;
 pub mod sections;
 pub mod settings;
+pub mod split_long_messages;
+pub mod split_messages;
 pub mod status;
 pub use crate::widgets::streamer;
 pub mod subscription_page;
@@ -233,6 +238,15 @@ pub struct State {
     themes: themes::State,
     /// The Text replace mod: the rules of the account, compiled for the composers.
     text_replace: text_replace::State,
+    /// The Split long messages mod: its settings for the composers.
+    split_long_messages: split_long_messages::State,
+    /// The Custom commands mod: the commands handed to the composers.
+    custom_commands: custom_commands::State,
+    /// The playback speed chosen this session (1x -> 1.5x -> 2x -> 0.5x), `None` until the
+    /// feature is known or while it is off.
+    playback_speed_session: Option<playback_speed::PlaybackSpeed>,
+    /// The custom notification sounds of the account: sounds, volume, room overrides.
+    sounds: notification_sounds::SoundsState,
     /// The Code link previews mod: its settings page (hosts and tokens).
     code_previews: code_previews::State,
 }
@@ -265,6 +279,16 @@ pub enum SettingsPage {
     /// The text replacement rules: each with its switch, its position and its delete, and the add
     /// form. Shown when the TextReplace feature is on.
     TextReplace,
+    /// The Split long messages settings. Shown when the SplitLongMessages feature is on.
+    SplitLongMessages,
+    /// The custom commands list editor. Shown when the CustomCommands feature is on.
+    CustomCommands,
+    /// The default playback speed and whether the last speed is remembered. Shown when the
+    /// PlaybackSpeed feature is on.
+    PlaybackSpeed,
+    /// The custom notification sounds: default and mention sounds, volume. Shown when the
+    /// CustomNotificationSounds feature is on.
+    NotificationSounds,
     /// The code link previews settings: the hosts and their tokens. Shown when the
     /// CodeLinkPreviews feature is on.
     CodePreviews,
@@ -501,6 +525,16 @@ pub enum Message {
     Themes(themes::Message),
     /// A message of the Text replace mod (its settings page).
     TextReplace(text_replace::Message),
+    /// A message of the Split long messages mod (its settings page).
+    SplitLongMessages(split_long_messages::Message),
+    /// A message of the Custom commands mod (its settings page).
+    CustomCommands(custom_commands::Message),
+    /// The user chose the default playback speed.
+    SetPlaybackSpeedDefault(playback_speed::PlaybackSpeed),
+    /// The user switched remembering the last playback speed on or off.
+    SetPlaybackSpeedRemember(bool),
+    /// A message of the custom notification sounds screen or room section.
+    NotificationSounds(notification_sounds::Message),
     /// The user switched the "Keep notes on this device only" sub-setting.
     SetUserNotesLocalOnly(bool),
     /// A message of the Code link previews mod (its settings page).
@@ -557,6 +591,19 @@ pub enum Intent {
         /// Whether the background is blurred.
         blurred: bool,
     },
+    /// The Custom commands mod asks the app to copy `text` to the clipboard.
+    CopyText(String),
+    /// The Custom notification sounds mod asks for a sound file: the app opens the file dialog,
+    /// validates the chosen file and gives the result back to the mod.
+    PickNotificationSound,
+    /// The mod asks to play a sound file (a Play test), at a volume in percent. The app reads the
+    /// file and plays it off the UI thread.
+    PlayNotificationSound {
+        /// The sound file to play.
+        path: std::path::PathBuf,
+        /// Volume in percent.
+        volume: u8,
+    },
 }
 
 impl State {
@@ -569,6 +616,9 @@ impl State {
         self.themes.init();
         self.text_replace.reset();
         self.code_previews.reset();
+        self.split_long_messages.reset();
+        self.custom_commands.reset();
+        self.playback_speed_session = None;
         self.pending = None;
         self.reverting = false;
         self.error = false;
@@ -638,6 +688,7 @@ impl State {
         self.outbox.push(Command::Extras(ExtrasCmd::GetChoices {
             request: choices_read,
         }));
+        self.read_notification_sounds();
     }
 
     /// Whether `feature` is on. False while the features are not loaded.
@@ -817,12 +868,14 @@ impl State {
     }
 
     /// Whether the features of the mods that keep their own state are on: Autocorrect, Themes,
-    /// TextReplace and CodePreviews.
-    pub(super) fn mod_features(&self) -> (bool, bool, bool, bool) {
+    /// TextReplace, SplitLongMessages, CustomCommands and CodePreviews.
+    pub(super) fn mod_features(&self) -> (bool, bool, bool, bool, bool, bool) {
         (
             self.autocorrect_on(),
             self.is_enabled(FeatureId::Themes),
             self.is_enabled(FeatureId::TextReplace),
+            self.is_enabled(FeatureId::SplitLongMessages),
+            self.is_enabled(FeatureId::CustomCommands),
             self.is_enabled(FeatureId::CodeLinkPreviews),
         )
     }
@@ -831,7 +884,7 @@ impl State {
     /// wherever the set of features changes, the optimistic toggle included: a mod that is
     /// told only by the core's answer never hears of a switch the toggle already applied, and
     /// stays off (the applied themes, for one, are then ignored until the next start).
-    pub(super) fn sync_mod_features(&mut self, before: (bool, bool, bool, bool)) {
+    pub(super) fn sync_mod_features(&mut self, before: (bool, bool, bool, bool, bool, bool)) {
         let now = self.mod_features();
         if now.0 != before.0 {
             self.autocorrect.feature_changed(now.0);
@@ -843,7 +896,13 @@ impl State {
             self.text_replace.feature_changed(now.2);
         }
         if now.3 != before.3 {
-            self.code_previews.feature_changed(now.3);
+            self.split_long_messages.feature_changed(now.3);
+        }
+        if now.4 != before.4 {
+            self.custom_commands.feature_changed(now.4);
+        }
+        if now.5 != before.5 {
+            self.code_previews.feature_changed(now.5);
         }
     }
 
@@ -1005,6 +1064,18 @@ impl State {
         if self.is_enabled(FeatureId::TextReplace) {
             pages.push(SettingsPage::TextReplace);
         }
+        if self.is_enabled(FeatureId::SplitLongMessages) {
+            pages.push(SettingsPage::SplitLongMessages);
+        }
+        if self.is_enabled(FeatureId::CustomCommands) {
+            pages.push(SettingsPage::CustomCommands);
+        }
+        if self.is_enabled(FeatureId::PlaybackSpeed) {
+            pages.push(SettingsPage::PlaybackSpeed);
+        }
+        if self.is_enabled(FeatureId::CustomNotificationSounds) {
+            pages.push(SettingsPage::NotificationSounds);
+        }
         if self.is_enabled(FeatureId::CodeLinkPreviews) {
             pages.push(SettingsPage::CodePreviews);
         }
@@ -1032,6 +1103,21 @@ impl State {
     /// the TextReplace feature is off.
     pub fn text_rules(&self) -> &[text_mods::CompiledRule] {
         self.text_replace.compiled()
+    }
+
+    /// The settings of the Split long messages mod, or `None` while the feature is off.
+    pub fn split_settings(&self) -> Option<core_api::extras::SplitSettings> {
+        self.split_long_messages.current()
+    }
+
+    /// The custom commands the composers expand, empty while the feature is off.
+    pub fn custom_commands(&self) -> &[core_api::extras::CustomCommand] {
+        self.custom_commands.commands()
+    }
+
+    /// Changes when the custom commands given to the composers change.
+    pub fn custom_commands_revision(&self) -> u64 {
+        self.custom_commands.revision()
     }
 
     /// Changes each time the rules given by [`State::text_rules`] change: the app gives them to the

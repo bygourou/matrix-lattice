@@ -73,3 +73,5 @@ w10-code-previews-remove = Hapus
 w10-code-previews-cancel = Batalkan
 w10-code-status-open = Buka
 w6-panel-note-saving = Menyimpan…
+w10-notification-sounds-mention = Sebutan dan kata kunci
+w10-notification-sounds-room-title = Suara notifikasi

@@ -14,11 +14,12 @@ const SPACING: f32 = 12.0;
 /// The length of the fixtures' recording, in milliseconds (42 s).
 const DURATION_MS: u64 = 42_000;
 
-/// The page, with fixtures `idle` (default), `playing` and `no_waveform`.
+/// The page, with fixtures `idle` (default), `playing`, `no_waveform` and `fast` (with the
+/// playback speed chip).
 pub fn page() -> Page {
     Page {
         name: "voice_tile",
-        fixtures: &["idle", "playing", "no_waveform"],
+        fixtures: &["idle", "playing", "no_waveform", "fast"],
         build,
     }
 }
@@ -32,6 +33,7 @@ struct Scene {
     waveform: Vec<f32>,
     duration_ms: Option<u64>,
     progress: Option<VoiceProgress>,
+    speed: Option<f32>,
 }
 
 /// The fixture `name`: `playing` is the message at 15 s of 42 s, `no_waveform` has no
@@ -48,16 +50,25 @@ fn scene(name: &str) -> Scene {
                 position_ms: 15_000,
                 duration_ms: None,
             }),
+            speed: None,
         },
         "no_waveform" => Scene {
             waveform: Vec::new(),
             duration_ms: Some(DURATION_MS),
             progress: None,
+            speed: None,
+        },
+        "fast" => Scene {
+            waveform,
+            duration_ms: Some(DURATION_MS),
+            progress: None,
+            speed: Some(1.5),
         },
         _ => Scene {
             waveform,
             duration_ms: Some(DURATION_MS),
             progress: None,
+            speed: None,
         },
     }
 }
@@ -71,6 +82,8 @@ enum Msg {
     Seek(f32),
     /// The download button.
     Download,
+    /// The playback speed chip.
+    Speed,
 }
 
 /// The page: the tile of the fixture, and what the user asked.
@@ -96,6 +109,7 @@ impl PageView for VoicePage {
             &scene.waveform,
             scene.duration_ms,
             scene.progress,
+            scene.speed.map(|speed| (speed, Msg::Speed)),
             Some(Msg::Toggle),
             Msg::Seek,
             Some(Msg::Download),
@@ -113,6 +127,7 @@ impl PageView for VoicePage {
             Msg::Toggle => self.log.push("play or pause requested".to_owned()),
             Msg::Seek(fraction) => self.log.push(format!("seek requested: {fraction:.2}")),
             Msg::Download => self.log.push("download requested".to_owned()),
+            Msg::Speed => self.log.push("speed change requested".to_owned()),
         }
     }
 
@@ -132,7 +147,7 @@ mod tests {
 
     #[test]
     fn every_fixture_builds_and_dumps() {
-        for fixture in ["idle", "playing", "no_waveform"] {
+        for fixture in ["idle", "playing", "no_waveform", "fast"] {
             assert!(!dump(fixture).is_empty(), "{fixture}");
         }
     }
@@ -144,5 +159,6 @@ mod tests {
         assert_eq!(progress.position_ms, 15_000);
         assert!(scene("idle").progress.is_none());
         assert!(scene("no_waveform").waveform.is_empty());
+        assert_eq!(scene("fast").speed, Some(1.5));
     }
 }

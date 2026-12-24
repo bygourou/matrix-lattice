@@ -899,6 +899,11 @@ impl State {
         self.tiles.set_voice(voice);
     }
 
+    /// Tells the timeline the playback speed chip of voice and audio tiles (`None` hides it).
+    pub fn set_playback_speed(&mut self, speed: Option<f32>) {
+        self.tiles.set_playback_speed(speed);
+    }
+
     /// The tile server of the map pictures of location messages, from config.json.
     pub fn set_map_tiles(&mut self, tiles: Option<crate::host::MapTiles>) {
         self.tiles.set_map_tiles(tiles);

@@ -594,4 +594,118 @@ pub enum ExtrasCmd {
         /// The token, or `None` to delete the stored one.
         token: Option<Secret>,
     },
+    /// Reads the settings of the Split long messages feature: answered with
+    /// [`ExtrasEvt::SplitSettings`].
+    GetSplitSettings {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Stores the settings of the Split long messages feature. The length is checked against
+    /// [`SPLIT_MAX_CHARS_MIN`] and [`SPLIT_MAX_CHARS_MAX`]. Answered with
+    /// [`ExtrasEvt::SplitSettings`].
+    SetSplitSettings {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The new settings.
+        settings: SplitSettings,
+    },
+    /// Reads the custom commands of the account, in list order: answered with
+    /// [`ExtrasEvt::CustomCommands`]. The commands are kept whether the CustomCommands feature is
+    /// on or not.
+    GetCustomCommands {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Adds a custom command at the end of the list. Answered with
+    /// [`ExtrasEvt::CustomCommands`]. `FeatureOff` while the CustomCommands feature is off; the
+    /// limits of [`AddCustomCommand`] apply and a built-in name is refused.
+    AddCustomCommand {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The command name, without its slash.
+        name: String,
+        /// The expansion text.
+        expansion: CommandText,
+        /// Whether the expansion is sent at once instead of inserted in the composer.
+        send_immediately: bool,
+    },
+    /// Changes a custom command, keeping its place. Answered with
+    /// [`ExtrasEvt::CustomCommands`]. The limits of [`ExtrasCmd::AddCustomCommand`] apply, and the
+    /// feature must be on.
+    UpdateCustomCommand {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The command to change.
+        id: u64,
+        /// The new name, without its slash.
+        name: String,
+        /// The new expansion text.
+        expansion: CommandText,
+        /// Whether the expansion is sent at once instead of inserted in the composer.
+        send_immediately: bool,
+    },
+    /// Removes a custom command. Answered with [`ExtrasEvt::CustomCommands`].
+    RemoveCustomCommand {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The command to remove.
+        id: u64,
+    },
+    /// Moves a custom command one place up (`up`) or down in the list; a command already at the
+    /// edge stays where it is. Answered with [`ExtrasEvt::CustomCommands`].
+    MoveCustomCommand {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The command to move.
+        id: u64,
+        /// `true` to move it up, `false` to move it down.
+        up: bool,
+    },
+    /// Replaces the whole list of custom commands (JSON import). All are checked first, and
+    /// nothing is written when one is refused. Answered with [`ExtrasEvt::CustomCommands`].
+    /// `FeatureOff` while the CustomCommands feature is off.
+    ImportCustomCommands {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The new list, in order.
+        commands: Vec<CustomCommandInput>,
+    },
+    /// Reads the custom notification sounds of the account: answered with
+    /// [`ExtrasEvt::NotificationSounds`].
+    GetNotificationSounds {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Imports a custom notification sound for a slot (`room` is `None` for the account-wide
+    /// sounds, `Some` for a room's own sound). The file is checked (at most
+    /// [`NOTIFICATION_SOUND_MAX_BYTES`], OGG/Opus, WAV or MP3 by extension) and copied into the
+    /// account's data directory. Answered with [`ExtrasEvt::NotificationSounds`].
+    SetNotificationSound {
+        /// Correlates the answer.
+        request: RequestId,
+        /// Which account-wide sound to replace; ignored when `room` is set.
+        slot: NotificationSoundSlot,
+        /// The room whose own sound is replaced, or `None` for an account-wide sound.
+        room: Option<RoomId>,
+        /// The sound file to import.
+        file: SoundFile,
+    },
+    /// Removes a custom notification sound so the fallback (or the system sound) plays again.
+    /// Answered with [`ExtrasEvt::NotificationSounds`].
+    ClearNotificationSound {
+        /// Correlates the answer.
+        request: RequestId,
+        /// Which account-wide sound to remove; ignored when `room` is set.
+        slot: NotificationSoundSlot,
+        /// The room whose sound is removed, or `None` for an account-wide sound.
+        room: Option<RoomId>,
+    },
+    /// Stores the volume of custom notification sounds, 0 to [`NOTIFICATION_SOUND_VOLUME_MAX`]
+    /// percent. Answered with [`ExtrasEvt::NotificationSounds`].
+    SetNotificationSoundVolume {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The volume in percent.
+        volume: u8,
+    },
 }

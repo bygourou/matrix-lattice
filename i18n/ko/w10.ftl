@@ -74,3 +74,5 @@ w10-code-previews-remove = 제거
 w10-code-previews-cancel = 취소
 w10-code-status-open = 열기
 w6-panel-note-saving = 저장 중...
+w10-notification-sounds-mention = 멘션 및 키워드
+w10-notification-sounds-room-title = 알림 소리

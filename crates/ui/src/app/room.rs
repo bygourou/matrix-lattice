@@ -107,6 +107,11 @@ impl App {
         // composers hold now. Its decorations are set in this same flush.
         tasks.extend(self.sync_autocorrect());
         self.sync_blur_media();
+        self.sync_playback_speed();
+        let pending_sounds = std::mem::take(&mut self.pending_sounds);
+        if let Some((path, volume, account)) = pending_sounds.into_iter().last() {
+            tasks.push(self.play_sound_file(path, volume, false, Some(account)));
+        }
         self.sync_quote_links();
         self.sync_user_notes();
         self.sync_code_previews();

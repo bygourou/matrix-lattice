@@ -73,3 +73,5 @@ w10-code-previews-remove = 削除
 w10-code-previews-cancel = キャンセル
 w10-code-status-open = 開く
 w6-panel-note-saving = 保存しています…
+w10-notification-sounds-mention = メンションとキーワード
+w10-notification-sounds-room-title = 通知音

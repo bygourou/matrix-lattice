@@ -74,3 +74,5 @@ w10-code-previews-remove = Smazat
 w10-code-previews-cancel = Storno
 w10-code-status-open = Otevřít
 w6-panel-note-saving = Ukládání…
+w10-notification-sounds-mention = Zmínky a klíčová slova
+w10-notification-sounds-room-title = Zvuk oznámení

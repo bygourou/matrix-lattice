@@ -53,3 +53,5 @@ w10-layout-bubble = בועות הודעות
 w10-code-previews-remove = הסר
 w10-code-previews-cancel = ביטול
 w10-code-status-open = פתח
+w10-notification-sounds-mention = אזכורים ומילות מפתח
+w10-notification-sounds-room-title = צליל התראה

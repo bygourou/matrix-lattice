@@ -483,3 +483,42 @@ w6-panel-has-note = Has a note
 w6-panel-note-too-large = Your notes are too large to save. Shorten them and try again (at most 6 KB per note and 60 KB in total).
 w10-user-notes-switch-failed = Could not change where notes are stored. Your notes stay on this device.
 w10-user-notes-too-large = Your notes are too large to sync. Shorten them and try again (at most 60 KB in total).
+
+# Playback speed (W11)
+w10-settings-playback-speed = Playback speed
+w10-feature-playback-speed = Playback speed
+w10-feature-playback-speed-description = Play voice messages and audio files faster or slower.
+w10-playback-speed-intro = Adds a speed control to voice messages and audio files, cycling between 1×, 1.5×, 2× and 0.5×. Changing the speed also changes the pitch.
+w10-playback-speed-off = Turn on the Playback speed feature to change the default speed. The settings are kept while it is off.
+w10-playback-speed-failed = Couldn't save the playback speed setting. Try again.
+w10-playback-speed-default = Default speed
+w10-playback-speed-remember = Remember the last speed
+w10-playback-speed-value = { $speed }×
+w10-playback-speed-chip = Playback speed: { $speed }. Click to change.
+
+# Custom notification sounds (W11)
+w10-settings-notification-sounds = Notification sounds
+w10-feature-notification-sounds = Custom notification sounds
+w10-feature-notification-sounds-description = Use your own sound files for notifications, globally or per room.
+w10-notification-sounds-intro = Custom sounds play exactly when the system notification sound would (muted rooms and quiet rules are respected). Files are copied into the app's data directory: at most 2 MB and 30 seconds, in Ogg/Opus, WAV or MP3.
+w10-notification-sounds-off = Turn on the Custom notification sounds feature to choose sounds. The sounds and volume are kept while it is off.
+w10-notification-sounds-failed = Couldn't save the notification sound setting. Try again.
+w10-notification-sounds-default = Default notification sound
+w10-notification-sounds-system = System sound
+w10-notification-sounds-mention = Mentions and keywords
+w10-notification-sounds-mention-fallback = Default notification sound
+w10-notification-sounds-volume = Volume
+w10-notification-sounds-volume-percent = { $percent }%
+w10-notification-sounds-hint = The volume applies to all custom notification sounds. A room's own sound takes precedence over the mention sound, which takes precedence over the default sound.
+w10-notification-sounds-room-title = Notification sound
+w10-notification-sounds-room-fallback = Account default sound
+w10-notification-sounds-change = Change…
+w10-notification-sounds-choose = Choose file…
+w10-notification-sounds-play-test = Play test
+w10-notification-sounds-reset = Reset to default
+w10-notification-sounds-pick-title = Choose a notification sound
+w10-notification-sounds-error-read = Could not read the file. Choose another file.
+w10-notification-sounds-error-too-large = The file is too large. Choose a sound of at most 2 MB.
+w10-notification-sounds-error-too-long = The sound is longer than 30 seconds. Choose a shorter sound.
+w10-notification-sounds-error-unsupported = This file is not a supported audio file. Choose an Ogg/Opus, WAV or MP3 file.
+w10-notification-sounds-error-audio = This build cannot decode audio, so custom notification sounds are unavailable.

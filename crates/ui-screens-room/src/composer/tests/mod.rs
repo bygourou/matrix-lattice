@@ -8,6 +8,7 @@ use super::*;
 
 mod attach;
 mod commands;
+mod custom_commands;
 mod drafts;
 mod emoticons;
 mod mentions;
@@ -16,6 +17,7 @@ mod rich;
 mod schedule;
 mod send;
 mod spelling;
+mod split;
 mod typing;
 
 use attach::*;

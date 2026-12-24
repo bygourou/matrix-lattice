@@ -5,9 +5,11 @@ use super::*;
 mod code_previews;
 mod logger;
 mod people;
+mod playback;
 mod presence;
 mod rooms;
 mod saved;
+mod sounds;
 mod subs;
 
 /// A state whose features were read, all off. The limit fields show the defaults, as
