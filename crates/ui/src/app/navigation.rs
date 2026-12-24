@@ -210,6 +210,14 @@ impl App {
     /// in. When the core has it, its live summary is asked for too: the open then succeeds even
     /// if the current scope or filter keeps the row out of the room list.
     pub(super) fn open_room(&mut self, room: &RoomId) -> Task<Message> {
+        self.go(
+            history::NavTarget::room(room.clone()),
+            history::OpenHow::Replace,
+        )
+    }
+
+    /// The body of [`Self::open_room`], called by the funnel only ([`Self::go`]).
+    pub(super) fn open_room_now(&mut self, room: &RoomId) -> Task<Message> {
         if self
             .switcher_room
             .as_ref()
@@ -253,7 +261,7 @@ impl App {
         if !self.room_is_listed(&room) {
             return Task::none();
         }
-        self.open_room(&room)
+        self.open_room_now(&room)
     }
 
     /// Applies the core's answer to the live summary of a waiting open. A summary opens the room
@@ -289,6 +297,7 @@ impl App {
         self.search.close();
         self.record_viewed(summary);
         self.record_switcher_opening(summary);
+        self.record_history(&summary.id, None);
     }
 
     /// Records `summary` as the newest room opened (the quick switcher's "Recently viewed")

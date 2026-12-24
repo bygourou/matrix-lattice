@@ -415,6 +415,7 @@ impl App {
                     slot.state = SlotState::SignedOut;
                 }
                 Event::Session(SessionEvt::LoggedOut { .. }) => {
+                    self.histories.remove(&key);
                     slot.state = SlotState::SignedOut;
                     slot.user = None;
                     slot.device = None;
@@ -582,6 +583,8 @@ impl App {
         }
         self.pending_open = None;
         self.pending_summary = None;
+        self.nav_event = None;
+        self.nav_replay = None;
         self.switcher_room = None;
         self.recently_viewed.clear();
         self.recently_viewed_ids.clear();
@@ -729,6 +732,7 @@ impl App {
     /// account shown in its place.
     pub(super) fn drop_slot(&mut self, key: AccountKey) -> Task<Message> {
         let dropped = self.drop_incoming_of(key);
+        self.histories.remove(&key);
         if let Some(slot) = self.accounts.remove(key)
             && let (Some(core), false, Some(port)) =
                 (slot.core, slot.core_stopped, self.host.accounts.as_ref())

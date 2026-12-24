@@ -32,7 +32,9 @@ fn bob() -> Account {
 
 /// Two accounts: the first is shown (alice), the second (bob) is signed in as a background one.
 /// The endpoints of both cores are returned, drained of their startup commands.
-fn two_accounts(host: Host) -> (App, CoreEndpoint, CoreEndpoint, AccountKey, AccountKey) {
+pub(super) fn two_accounts(
+    host: Host,
+) -> (App, CoreEndpoint, CoreEndpoint, AccountKey, AccountKey) {
     let (handle_a, mut endpoint_a) = CoreHandle::channel();
     let (handle_b, mut endpoint_b) = CoreHandle::channel();
     let mut app = App::with_cores(vec![handle_a, handle_b], host);

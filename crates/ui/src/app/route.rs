@@ -460,6 +460,7 @@ impl App {
                 }
             }
             Message::UnreadRoom(_) => Task::none(),
+            Message::History(step) => self.step_history(step),
             Message::UserActivity => self.user_activity(),
             Message::WindowInput => {
                 self.window_focused = true;

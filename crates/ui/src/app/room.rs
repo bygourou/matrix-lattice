@@ -339,6 +339,7 @@ impl App {
         self.search.close();
         self.record_viewed(&summary);
         self.record_switcher_opening(&summary);
+        self.record_history(&summary.id, None);
     }
 
     /// Refreshes the open room's summary from the room list, when the list holds it.
@@ -423,12 +424,20 @@ impl App {
     /// notification. The jump is set first, since opening the room takes it. Does nothing when
     /// the room is not in the room list.
     pub(super) fn open_event(&mut self, room: RoomId, event: EventId) -> Task<Message> {
+        self.go(
+            history::NavTarget::event(room, event),
+            history::OpenHow::Replace,
+        )
+    }
+
+    /// The body of [`Self::open_event`], called by the funnel only ([`Self::go`]).
+    pub(super) fn open_event_now(&mut self, room: RoomId, event: EventId) -> Task<Message> {
         self.close_explore();
         if !self.room_is_listed(&room) {
             return Task::none();
         }
         let jump = self.room.jump_to(room.clone(), event).map(Message::Room);
-        let open = self.open_room(&room);
+        let open = self.open_room_now(&room);
         Task::batch([jump, open])
     }
 

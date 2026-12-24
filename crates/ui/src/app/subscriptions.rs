@@ -260,7 +260,9 @@ pub(super) fn global_shortcut(
     status: iced::event::Status,
     window: iced::window::Id,
 ) -> Option<Message> {
-    unread_shortcut(event.clone(), status, window).or_else(|| keymap_shortcut(event, status))
+    unread_shortcut(event.clone(), status, window)
+        .or_else(|| history_button(&event))
+        .or_else(|| keymap_shortcut(event, status))
 }
 
 /// The shortcuts of the keymap that act on the app, mapped to the message of their target. The
@@ -278,9 +280,24 @@ pub(super) fn keymap_shortcut(event: iced::Event, status: iced::event::Status) -
         Action::ShowKeyboardSettings => Some(Message::Shell(
             screens::shell::Message::OpenSettingsAt(screens::user_settings::Section::Keyboard),
         )),
+        Action::PreviousVisitedRoomOrSpace => Some(Message::History(super::history::NavStep::Back)),
+        Action::NextVisitedRoomOrSpace => Some(Message::History(super::history::NavStep::Forward)),
         Action::UploadFile => Some(Message::Composer(screens::composer::Message::PickFiles)),
         Action::JumpToLatestMessage if status == iced::event::Status::Ignored => {
             Some(Message::Room(screens::room::Message::JumpToPresent))
+        }
+        _ => None,
+    }
+}
+
+/// The back and forward buttons of the mouse: a step in the history of visited rooms.
+pub(super) fn history_button(event: &iced::Event) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Back)) => {
+            Some(Message::History(super::history::NavStep::Back))
+        }
+        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Forward)) => {
+            Some(Message::History(super::history::NavStep::Forward))
         }
         _ => None,
     }

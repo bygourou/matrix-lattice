@@ -95,6 +95,7 @@ mod calls;
 mod deep_link;
 mod dialogs;
 mod files;
+mod history;
 mod intents;
 mod lifecycle;
 mod lift;
@@ -237,6 +238,12 @@ pub struct App {
     /// The live summary asked for `pending_open` when the room is not in the room list, with the
     /// room it is for. Its answer opens the room even when the list filter hides it.
     pending_summary: Option<(RequestId, RoomId)>,
+    /// The back/forward history of each account (17.14).
+    histories: HashMap<AccountKey, history::NavHistory>,
+    /// The event an open through the funnel asked for, until its room is shown and recorded.
+    nav_event: Option<(RoomId, EventId)>,
+    /// The history entry a back/forward step is opening: its arrival is not recorded again.
+    nav_replay: Option<history::NavTarget>,
     /// The room the quick switcher is opening, until it opens, so it joins the recent searches.
     switcher_room: Option<RoomId>,
     /// The last rooms opened, newest first (the quick switcher's "Recently viewed" row).

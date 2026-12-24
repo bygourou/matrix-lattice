@@ -628,6 +628,9 @@ impl App {
             .position(|(pending, _)| *pending == request)
         {
             let (_, room) = self.leave_sends.remove(index);
+            if left {
+                self.forget_history_room(&room);
+            }
             if left && self.room.current() == Some(&room) {
                 self.room.close();
             }
@@ -671,6 +674,9 @@ impl App {
             return;
         };
         let (_, room) = self.forget_sends.remove(index);
+        if refusal.is_none() {
+            self.forget_history_room(&room);
+        }
         match refusal {
             Some(kind) => {
                 self.error_toast(crate::screens::composer::commands::failure_text(kind));
