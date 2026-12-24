@@ -19,6 +19,7 @@
 # for every slot together: if two builds outgrow it, one is killed (exit 137), never the machine.
 # Env: LATTICE_BUILD_SLOTS (2), LATTICE_BUILD_JOBS (12), LATTICE_BUILD_MEM (6G per build),
 #      LATTICE_BUILD_CPU (1200% = 12 cores, applied with systemd; idle priority keeps the desktop usable), LATTICE_INCREMENTAL (1; 0 = off),
+#      LATTICE_SLOT_MIN_AVAIL_MB (3000: a second build waits until that much RAM is available),
 #      LATTICE_HEAVY (0; 1 = heavy command), LATTICE_LOCK_WAIT (540, stays under the 600 s Bash
 #      tool limit), LATTICE_BUILD_TIMEOUT (1800 s per command, 3600 s for --exec which covers a
 #      whole check).
@@ -93,10 +94,27 @@ take_slot() {
     fi
     heavy_fd=$hfd
   fi
+  local min_avail=${LATTICE_SLOT_MIN_AVAIL_MB:-3000} avail others warned=0 j pfd
   while :; do
     for ((i = 0; i < slots; i++)); do
       exec {fd}<"$lockdir/slot$i.lock"
       if flock -n "$fd"; then
+        # Memory gate: a build next to another one only starts with LATTICE_SLOT_MIN_AVAIL_MB
+        # (3000) of MemAvailable; a lone build always starts. Measured 2026-12-24: two builds
+        # took MemAvailable down to ~1.4 GB with the desktop up and 10 GB in swap.
+        others=0
+        for ((j = 0; j < slots; j++)); do
+          [ $j = $i ] && continue
+          exec {pfd}<"$lockdir/slot$j.lock"
+          flock -n "$pfd" || others=$((others + 1))
+          exec {pfd}>&-
+        done
+        avail=$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo 2>/dev/null)
+        if [ "$others" -gt 0 ] && [ -n "$avail" ] && [ "$avail" -lt "$min_avail" ]; then
+          exec {fd}>&-
+          [ $warned = 1 ] || echo "tools/cargo: waiting for memory (${avail} MB available < ${min_avail}, another build runs)" >&2
+          warned=1; continue
+        fi
         slot=$i; slot_fd=$fd
         exec {qfd}>&-   # queue released: the next waiter may start polling
         return 0
