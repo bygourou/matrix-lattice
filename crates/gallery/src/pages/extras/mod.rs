@@ -2,6 +2,7 @@
 
 pub mod autocorrect;
 pub mod blur_media;
+pub mod custom_commands;
 pub mod features;
 pub mod gif_picker;
 pub mod hidden_rooms;
@@ -9,6 +10,7 @@ pub mod message_logger;
 pub mod pinned_rooms;
 pub mod saved_messages;
 pub mod sections;
+pub mod split_long_messages;
 pub mod status;
 pub mod subscriptions;
 pub mod text_replace;
@@ -21,6 +23,7 @@ pub fn all() -> Vec<Page> {
     vec![
         autocorrect::page(),
         blur_media::page(),
+        custom_commands::page(),
         features::page(),
         gif_picker::page(),
         hidden_rooms::page(),
@@ -28,6 +31,7 @@ pub fn all() -> Vec<Page> {
         pinned_rooms::page(),
         saved_messages::page(),
         sections::page(),
+        split_long_messages::page(),
         status::page(),
         subscriptions::page(),
         text_replace::page(),

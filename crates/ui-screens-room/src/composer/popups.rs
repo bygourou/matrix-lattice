@@ -27,7 +27,7 @@ impl State {
                 kind: autocomplete::Kind::Command,
                 query,
             } => {
-                let items = suggest::commands(&query);
+                let items = suggest::commands_with(&query, &self.custom_commands);
                 self.autocomplete
                     .set_suggestions(autocomplete::Suggestions {
                         kind: autocomplete::Kind::Command,
@@ -256,6 +256,53 @@ impl State {
         self.text_rules = rules;
     }
 
+    /// Gives the Split long messages settings of the account, or `None` while the mod is off.
+    pub fn set_split_settings(&mut self, settings: Option<SplitSettings>) {
+        if self.split != settings {
+            self.split = settings;
+            self.update_split_preview();
+        }
+    }
+
+    /// Gives the custom commands of the account (empty while the mod is off).
+    pub fn set_custom_commands(&mut self, commands: Vec<CustomCommand>) {
+        self.custom_commands = commands;
+    }
+
+    /// Gives the own user ID, used by the `{me}` placeholder of custom commands.
+    pub fn set_own_user(&mut self, user: Option<UserId>) {
+        self.own_user = user;
+    }
+
+    /// Recomputes how many parts the draft would be split into, and whether it exceeds the
+    /// limit. Called after every change of the text, the mode or the settings.
+    pub(super) fn update_split_preview(&mut self) {
+        let Some(settings) = self.split else {
+            self.split_preview = 0;
+            self.split_exceeds = false;
+            return;
+        };
+        if self.room.is_none() {
+            self.split_preview = 0;
+            self.split_exceeds = false;
+            return;
+        }
+        let text = if self.editor.is_rich() {
+            self.editor.plain_text()
+        } else {
+            self.editor.text()
+        };
+        let max_chars = settings.max_chars as usize;
+        let exceeds = text.chars().count() > max_chars;
+        self.split_exceeds = exceeds;
+        self.split_preview = if exceeds && !matches!(self.mode, Mode::Edit { .. }) {
+            let count = extras::split_messages::part_count(&text, max_chars, settings.show_counter);
+            if count > 1 { count } else { 0 }
+        } else {
+            0
+        };
+    }
+
     /// Turns the Anonymise uploads mod on or off: the files sent get a random name and lose the
     /// metadata of their JPEG and PNG images (see [`extras::upload_mods::anonymise`]).
     pub fn set_anonymise_uploads(&mut self, on: bool) {
@@ -372,6 +419,7 @@ impl State {
     pub(super) fn text_replaced(&mut self) {
         self.text_revision = self.text_revision.wrapping_add(1);
         self.editor.clear_decorations(extras::autocorrect::SOURCE);
+        self.update_split_preview();
     }
 
     /// The byte ranges underlined as misspelled, in the order they were set. For tests.

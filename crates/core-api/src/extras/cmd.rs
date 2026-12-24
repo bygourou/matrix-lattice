@@ -535,4 +535,80 @@ pub enum ExtrasCmd {
         /// `true` to move it up (earlier, applied before), `false` to move it down.
         up: bool,
     },
+    /// Reads the settings of the Split long messages feature: answered with
+    /// [`ExtrasEvt::SplitSettings`].
+    GetSplitSettings {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Stores the settings of the Split long messages feature. The length is checked against
+    /// [`SPLIT_MAX_CHARS_MIN`] and [`SPLIT_MAX_CHARS_MAX`]. Answered with
+    /// [`ExtrasEvt::SplitSettings`].
+    SetSplitSettings {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The new settings.
+        settings: SplitSettings,
+    },
+    /// Reads the custom commands of the account, in list order: answered with
+    /// [`ExtrasEvt::CustomCommands`]. The commands are kept whether the CustomCommands feature is
+    /// on or not.
+    GetCustomCommands {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Adds a custom command at the end of the list. Answered with
+    /// [`ExtrasEvt::CustomCommands`]. `FeatureOff` while the CustomCommands feature is off; the
+    /// limits of [`AddCustomCommand`] apply and a built-in name is refused.
+    AddCustomCommand {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The command name, without its slash.
+        name: String,
+        /// The expansion text.
+        expansion: CommandText,
+        /// Whether the expansion is sent at once instead of inserted in the composer.
+        send_immediately: bool,
+    },
+    /// Changes a custom command, keeping its place. Answered with
+    /// [`ExtrasEvt::CustomCommands`]. The limits of [`ExtrasCmd::AddCustomCommand`] apply, and the
+    /// feature must be on.
+    UpdateCustomCommand {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The command to change.
+        id: u64,
+        /// The new name, without its slash.
+        name: String,
+        /// The new expansion text.
+        expansion: CommandText,
+        /// Whether the expansion is sent at once instead of inserted in the composer.
+        send_immediately: bool,
+    },
+    /// Removes a custom command. Answered with [`ExtrasEvt::CustomCommands`].
+    RemoveCustomCommand {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The command to remove.
+        id: u64,
+    },
+    /// Moves a custom command one place up (`up`) or down in the list; a command already at the
+    /// edge stays where it is. Answered with [`ExtrasEvt::CustomCommands`].
+    MoveCustomCommand {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The command to move.
+        id: u64,
+        /// `true` to move it up, `false` to move it down.
+        up: bool,
+    },
+    /// Replaces the whole list of custom commands (JSON import). All are checked first, and
+    /// nothing is written when one is refused. Answered with [`ExtrasEvt::CustomCommands`].
+    /// `FeatureOff` while the CustomCommands feature is off.
+    ImportCustomCommands {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The new list, in order.
+        commands: Vec<CustomCommandInput>,
+    },
 }

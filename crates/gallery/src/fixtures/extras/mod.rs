@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 
 use core_api::extras::{
     AUTOCORRECT_DEFAULT_LANGUAGE, AUTOCORRECT_DEFAULT_SERVER, AutocorrectIgnored,
-    AutocorrectSettings, ComposerText, DeletedMessage, Gif, GifImage, GifProvider, HiddenRoom,
-    PinnedRoom, RoomListSection, RuleText, SavedMessage, ServerUrl, StoredTheme, Subscription,
-    SubscriptionMatch, SubscriptionWord, THEME_BUNDLED, TextRule, ThemeImage, ThemeImageFormat,
-    ThemeText, Username,
+    AutocorrectSettings, CommandText, ComposerText, CustomCommand, DeletedMessage, Gif, GifImage,
+    GifProvider, HiddenRoom, PinnedRoom, RoomListSection, RuleText, SavedMessage, ServerUrl,
+    SplitSettings, StoredTheme, Subscription, SubscriptionMatch, SubscriptionWord, THEME_BUNDLED,
+    TextRule, ThemeImage, ThemeImageFormat, ThemeText, Username,
 };
 use core_api::{EventId, FeatureId, RoomId, UserId};
 
@@ -570,6 +570,43 @@ pub fn themes_on() -> BTreeSet<FeatureId> {
 /// The TextReplace feature on, and nothing else.
 pub fn text_replace_on() -> BTreeSet<FeatureId> {
     [FeatureId::TextReplace].into_iter().collect()
+}
+
+/// The SplitLongMessages feature on, and nothing else.
+pub fn split_long_messages_on() -> BTreeSet<FeatureId> {
+    [FeatureId::SplitLongMessages].into_iter().collect()
+}
+
+/// The CustomCommands feature on, and nothing else.
+pub fn custom_commands_on() -> BTreeSet<FeatureId> {
+    [FeatureId::CustomCommands].into_iter().collect()
+}
+
+/// Three custom commands: one sending at once, one inserting, one with placeholders.
+pub fn custom_commands() -> Vec<CustomCommand> {
+    vec![
+        CustomCommand {
+            id: 1,
+            name: "greet".to_owned(),
+            expansion: CommandText("Hi {args}, welcome to {room}!".to_owned()),
+            send_immediately: true,
+        },
+        CustomCommand {
+            id: 2,
+            name: "note".to_owned(),
+            expansion: CommandText("Note: {args} ({date})".to_owned()),
+            send_immediately: false,
+        },
+    ]
+}
+
+/// Stored Split long messages settings: Discord's 2000 characters, formatting kept, counter off.
+pub fn split_settings() -> SplitSettings {
+    SplitSettings {
+        max_chars: 2000,
+        keep_formatting: true,
+        show_counter: false,
+    }
 }
 
 /// Three text rules in list order: a plain rule on, a regular expression on, and a plain rule off.

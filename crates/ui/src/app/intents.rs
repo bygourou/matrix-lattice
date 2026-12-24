@@ -298,6 +298,7 @@ impl App {
                 Task::perform(pick, |paths| paths)
                     .then(move |paths| prepare_theme_image(paths, blurred))
             }
+            screens::extras::Intent::CopyText(text) => iced::clipboard::write(text),
         }
     }
 
@@ -332,6 +333,19 @@ impl App {
         let anonymise = self.extras.anonymise_uploads_on();
         self.composer.set_anonymise_uploads(anonymise);
         self.thread_composer.set_anonymise_uploads(anonymise);
+        let split = self.extras.split_settings();
+        self.composer.set_split_settings(split);
+        self.thread_composer.set_split_settings(split);
+        let own_user = self.own_user().cloned();
+        self.composer.set_own_user(own_user.clone());
+        self.thread_composer.set_own_user(own_user);
+        let revision = self.extras.custom_commands_revision();
+        if self.custom_commands_revision != Some(revision) {
+            self.custom_commands_revision = Some(revision);
+            let commands = self.extras.custom_commands().to_vec();
+            self.composer.set_custom_commands(commands.clone());
+            self.thread_composer.set_custom_commands(commands);
+        }
         if !self.extras.autocorrect_on() {
             // Turned on again later: both texts are given again then.
             self.autocorrect_revisions = [None, None];

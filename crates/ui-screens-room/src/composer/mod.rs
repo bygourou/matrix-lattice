@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use crate::theme::fonts::text;
 use commands::Slash;
-use core_api::extras::ComposerText;
+use core_api::extras::{ComposerText, CustomCommand, SplitSettings};
 use core_api::rooms::{Member, RoomSummary};
 use core_api::settings::{SettingLevel, SettingsCmd, SettingsEvt};
 use core_api::timeline::{
@@ -104,6 +104,9 @@ const TONE_KEY: &str = "composer.emoji_tone";
 /// How long the text must stay unchanged before its draft is saved: a crash loses at most this
 /// much typing.
 const DRAFT_DEBOUNCE: Duration = Duration::from_millis(1000);
+
+/// How long a split part may wait for its local echo to be queued before it counts as failed.
+const PART_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The files of a draft, in bytes in all. A draft over it is saved with its text only (the core
 /// caps the same size, see `DraftFile`).
@@ -218,6 +221,25 @@ pub struct State {
     /// The compiled text replacement rules, applied to the text before it is sent (see
     /// [`State::set_text_rules`]). Empty while the mod is off.
     text_rules: Vec<extras::text_mods::CompiledRule>,
+    /// The Split long messages settings, `None` while the mod is off.
+    split: Option<SplitSettings>,
+    /// The custom commands of the account (empty while the mod is off).
+    custom_commands: Vec<CustomCommand>,
+    /// The own user ID, for `{me}` in custom commands.
+    own_user: Option<UserId>,
+    /// The number of parts the draft would be split into by the send button: 0 when it is not
+    /// split, or in an edit.
+    split_preview: usize,
+    /// Whether the draft is longer than a split part (also in an edit, where it is not split).
+    split_exceeds: bool,
+    /// The timeline commands of the parts still waiting to be sent, in order.
+    parts_waiting: VecDeque<Command>,
+    /// The split part sent and not yet queued, if any.
+    part_in_flight: Option<PendingPart>,
+    /// The timeout tasks of the split parts in flight, for the app to run.
+    part_tasks: Vec<Task<Message>>,
+    /// Attachments held until the last split part is queued.
+    deferred_attachments: Option<(RoomId, Vec<Attachment>, Option<EventId>, Option<EventId>)>,
     /// The file name of each `SendAttachment` not answered yet, by its request. A refused one
     /// gets a notice naming the file (see [`State::on_event`]).
     attachment_requests: HashMap<RequestId, String>,
@@ -378,6 +400,13 @@ struct Pill {
     label: String,
 }
 
+/// A split part sent and waiting for the core to report it queued.
+#[derive(Debug, Clone)]
+struct PendingPart {
+    request: RequestId,
+    body: String,
+}
+
 /// What the composer sends.
 #[derive(Debug, Clone, Default, PartialEq)]
 enum Mode {
@@ -468,6 +497,15 @@ impl State {
             clean_urls: false,
             anonymise_uploads: false,
             text_rules: Vec::new(),
+            split: None,
+            custom_commands: Vec::new(),
+            own_user: None,
+            split_preview: 0,
+            split_exceeds: false,
+            parts_waiting: VecDeque::new(),
+            part_in_flight: None,
+            part_tasks: Vec::new(),
+            deferred_attachments: None,
             attachment_requests: HashMap::new(),
             attachment_waiting: VecDeque::new(),
             attachment_in_flight: None,
@@ -489,6 +527,8 @@ enum CommandError {
     /// An edit was asked while files are attached: the files would go out with the edit, so the
     /// edit does not start.
     EditWithAttachments,
+    /// The previous split message still has parts to send: wait for them before sending again.
+    SplitInProgress,
 }
 
 /// Screen messages.
@@ -585,6 +625,8 @@ pub enum Message {
     External(extras::Message),
     /// The external popover closes: Escape, a press outside it, a pick, or a right click.
     ExternalClose,
+    /// The timeout of split part `request` ran out before it was queued.
+    PartTimeout(RequestId),
 }
 
 /// What the composer asks the app to do.
@@ -684,6 +726,10 @@ impl State {
         self.clear_pills();
         self.recheck_spelling();
         self.mode = Mode::Normal;
+        self.parts_waiting.clear();
+        self.part_in_flight = None;
+        self.part_tasks.clear();
+        self.deferred_attachments = None;
         self.pending_reply = None;
         self.command_error = None;
         // The popup, the picker and the attach menu belong to the old room's draft.

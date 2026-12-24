@@ -206,6 +206,21 @@ pub enum ExtrasEvt {
         /// The rules, in the order they apply.
         rules: Vec<TextRule>,
     },
+    /// The settings of the Split long messages feature, after a read or a change.
+    SplitSettings {
+        /// The request being answered.
+        request: RequestId,
+        /// The settings.
+        settings: SplitSettings,
+    },
+    /// The custom commands of the account, in list order. `request` is `Some` when it answers a
+    /// command. It is `None` when pushed after login, or empty at logout.
+    CustomCommands {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The commands, in list order.
+        commands: Vec<CustomCommand>,
+    },
 }
 
 /// How long a room is muted by [`ExtrasCmd::MuteRoom`].

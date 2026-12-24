@@ -374,4 +374,65 @@ impl ExtrasStore {
         })?;
         Ok(())
     }
+
+    /// The settings of the Split long messages feature, with the defaults for unset values.
+    pub(in crate::extras) fn split_settings(&self) -> Result<SplitSettings, ExtrasError> {
+        self.with_conn(|conn| {
+            let defaults = SplitSettings::default();
+            let max_chars = setting_on(conn, "mod.split_long_messages.max_chars")?
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(defaults.max_chars);
+            let keep_formatting = setting_on(conn, "mod.split_long_messages.keep_formatting")?
+                .map(|value| value == "true")
+                .unwrap_or(defaults.keep_formatting);
+            let show_counter = setting_on(conn, "mod.split_long_messages.show_counter")?
+                .map(|value| value == "true")
+                .unwrap_or(defaults.show_counter);
+            Ok(SplitSettings {
+                max_chars,
+                keep_formatting,
+                show_counter,
+            })
+        })
+    }
+
+    /// Stores the settings of the Split long messages feature.
+    pub(in crate::extras) fn set_split_settings(
+        &self,
+        settings: &SplitSettings,
+    ) -> Result<(), ExtrasError> {
+        self.with_transaction(|tx| {
+            for (key, value) in [
+                (
+                    "mod.split_long_messages.max_chars",
+                    settings.max_chars.to_string(),
+                ),
+                (
+                    "mod.split_long_messages.keep_formatting",
+                    if settings.keep_formatting {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                    .to_owned(),
+                ),
+                (
+                    "mod.split_long_messages.show_counter",
+                    if settings.show_counter {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                    .to_owned(),
+                ),
+            ] {
+                tx.execute(
+                    "INSERT INTO settings (key, value) VALUES (?1, ?2) \
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![key, value],
+                )?;
+            }
+            Ok(())
+        })
+    }
 }

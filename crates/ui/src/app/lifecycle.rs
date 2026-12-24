@@ -90,6 +90,7 @@ impl App {
             thread_composer: screens::composer::State::for_thread(),
             autocorrect_revisions: [None, None],
             text_rules_revision: None,
+            custom_commands_revision: None,
             ghost_applied: false,
             saves: HashSet::new(),
             copy_image: None,

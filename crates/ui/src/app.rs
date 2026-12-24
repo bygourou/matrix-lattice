@@ -270,6 +270,9 @@ pub struct App {
     /// The text replacement rules revision last given to the composers (see
     /// [`screens::extras::State::text_rules_revision`]).
     text_rules_revision: Option<u64>,
+    /// The custom commands revision the composers hold (see
+    /// [`screens::extras::State::custom_commands_revision`]).
+    custom_commands_revision: Option<u64>,
     /// Whether the display prefs the views hold were adjusted for hiding the activity (see
     /// [`App::ghost_hides_activity`]).
     ghost_applied: bool,

@@ -24,7 +24,8 @@ use super::error::ExtrasError;
 use super::logger::Limits;
 use crate::api::extras::{
     DeletedMessage, FeatureId, Gif, GifProvider, HiddenRoom, ModChoice, RoomListSection,
-    SavedMessage, StatusMode, StoredTheme, THEME_BUNDLED, ThemeText, is_bundled_theme,
+    SavedMessage, SplitSettings, StatusMode, StoredTheme, THEME_BUNDLED, ThemeText,
+    is_bundled_theme,
 };
 use crate::api::{EventId, MxcUri, RoomId, UserId};
 use crate::ports::{PortError, SecretStore};
@@ -54,6 +55,7 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE timed_mutes (room TEXT PRIMARY KEY NOT NULL, previous_mode TEXT NOT NULL, until_ms INTEGER)",
     "CREATE TABLE text_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, position INTEGER NOT NULL, pattern TEXT NOT NULL, replacement TEXT NOT NULL, is_regex INTEGER NOT NULL, enabled INTEGER NOT NULL)",
     "CREATE TABLE thread_members (event_id TEXT PRIMARY KEY NOT NULL, room_id TEXT NOT NULL, root_id TEXT NOT NULL)",
+    "CREATE TABLE custom_commands (id INTEGER PRIMARY KEY AUTOINCREMENT, position INTEGER NOT NULL, name TEXT NOT NULL, expansion TEXT NOT NULL, send_immediately INTEGER NOT NULL)",
 ];
 
 /// A timed mute of the store: the notification mode the room had before (as a key of the mute

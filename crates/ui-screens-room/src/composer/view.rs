@@ -418,6 +418,17 @@ impl State {
         if let Some(error) = self.command_error_view() {
             stack = stack.push(error);
         }
+        if matches!(self.mode, Mode::Edit { .. }) && self.split_exceeds {
+            let hint: Element<'_, composer::Message> = container(
+                text(t!("w11-split-edit-hint"))
+                    .size(tokens.font.size_root)
+                    .color(tokens.colors.text_secondary),
+            )
+            .width(Length::Fill)
+            .padding(tokens.space.x2)
+            .into();
+            stack = stack.push(hint);
+        }
         if self.autocomplete.is_open() && recording.is_none() {
             let popup = autocomplete::view(&self.autocomplete, Arc::clone(&tokens))
                 .map(Message::Autocomplete);
@@ -483,10 +494,12 @@ impl State {
             Position::Top,
         );
         let emoji = self.emoji_popover(emoji, true);
+        let split_parts = (self.split_preview > 1).then_some(self.split_preview as u32);
         let send = editor::send_button(
             can_send.then_some(Message::Send),
             &t!("w6-panel-send-message"),
             Position::Top,
+            split_parts,
         );
         let narrow = width < NARROW_WIDTH;
         let tools: Element<'_, composer::Message> = if narrow {
@@ -778,6 +791,7 @@ impl State {
             }
             CommandError::RulesLeftNothing => t!("w10-composer-rules-left-nothing"),
             CommandError::EditWithAttachments => t!("w11-composer-edit-attachments"),
+            CommandError::SplitInProgress => t!("w11-split-in-progress"),
         };
         line = line.push(
             text(message)

@@ -6,6 +6,7 @@
 
 pub mod autocorrect;
 pub mod blur_media;
+pub mod custom_commands;
 pub mod event_links;
 mod events;
 pub mod gif_picker;
@@ -15,6 +16,8 @@ pub mod pinned_rooms;
 pub mod saved_messages;
 pub mod sections;
 pub mod settings;
+pub mod split_long_messages;
+pub mod split_messages;
 pub mod status;
 pub use crate::widgets::streamer;
 pub mod subscription_page;
@@ -230,6 +233,10 @@ pub struct State {
     themes: themes::State,
     /// The Text replace mod: the rules of the account, compiled for the composers.
     text_replace: text_replace::State,
+    /// The Split long messages mod: its settings for the composers.
+    split_long_messages: split_long_messages::State,
+    /// The Custom commands mod: the commands handed to the composers.
+    custom_commands: custom_commands::State,
 }
 
 /// The pages of the user settings' Extensions tab. Later mods add pages, shown only when
@@ -260,6 +267,10 @@ pub enum SettingsPage {
     /// The text replacement rules: each with its switch, its position and its delete, and the add
     /// form. Shown when the TextReplace feature is on.
     TextReplace,
+    /// The Split long messages settings. Shown when the SplitLongMessages feature is on.
+    SplitLongMessages,
+    /// The custom commands list editor. Shown when the CustomCommands feature is on.
+    CustomCommands,
 }
 
 /// An add awaiting its answer: the room and the word it was sent for.
@@ -493,6 +504,10 @@ pub enum Message {
     Themes(themes::Message),
     /// A message of the Text replace mod (its settings page).
     TextReplace(text_replace::Message),
+    /// A message of the Split long messages mod (its settings page).
+    SplitLongMessages(split_long_messages::Message),
+    /// A message of the Custom commands mod (its settings page).
+    CustomCommands(custom_commands::Message),
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
@@ -545,6 +560,8 @@ pub enum Intent {
         /// Whether the background is blurred.
         blurred: bool,
     },
+    /// The Custom commands mod asks the app to copy `text` to the clipboard.
+    CopyText(String),
 }
 
 impl State {
@@ -556,6 +573,8 @@ impl State {
         self.autocorrect.reset();
         self.themes.init();
         self.text_replace.reset();
+        self.split_long_messages.reset();
+        self.custom_commands.reset();
         self.pending = None;
         self.reverting = false;
         self.error = false;
@@ -771,13 +790,15 @@ impl State {
         }
     }
 
-    /// Whether the features of the mods that keep their own state are on: Autocorrect, Themes and
-    /// TextReplace.
-    pub(super) fn mod_features(&self) -> (bool, bool, bool) {
+    /// Whether the features of the mods that keep their own state are on: Autocorrect, Themes,
+    /// TextReplace, SplitLongMessages and CustomCommands.
+    pub(super) fn mod_features(&self) -> (bool, bool, bool, bool, bool) {
         (
             self.autocorrect_on(),
             self.is_enabled(FeatureId::Themes),
             self.is_enabled(FeatureId::TextReplace),
+            self.is_enabled(FeatureId::SplitLongMessages),
+            self.is_enabled(FeatureId::CustomCommands),
         )
     }
 
@@ -785,7 +806,7 @@ impl State {
     /// wherever the set of features changes, the optimistic toggle included: a mod that is
     /// told only by the core's answer never hears of a switch the toggle already applied, and
     /// stays off (the applied themes, for one, are then ignored until the next start).
-    pub(super) fn sync_mod_features(&mut self, before: (bool, bool, bool)) {
+    pub(super) fn sync_mod_features(&mut self, before: (bool, bool, bool, bool, bool)) {
         let now = self.mod_features();
         if now.0 != before.0 {
             self.autocorrect.feature_changed(now.0);
@@ -795,6 +816,12 @@ impl State {
         }
         if now.2 != before.2 {
             self.text_replace.feature_changed(now.2);
+        }
+        if now.3 != before.3 {
+            self.split_long_messages.feature_changed(now.3);
+        }
+        if now.4 != before.4 {
+            self.custom_commands.feature_changed(now.4);
         }
     }
 
@@ -941,6 +968,12 @@ impl State {
         if self.is_enabled(FeatureId::TextReplace) {
             pages.push(SettingsPage::TextReplace);
         }
+        if self.is_enabled(FeatureId::SplitLongMessages) {
+            pages.push(SettingsPage::SplitLongMessages);
+        }
+        if self.is_enabled(FeatureId::CustomCommands) {
+            pages.push(SettingsPage::CustomCommands);
+        }
         pages
     }
 
@@ -965,6 +998,21 @@ impl State {
     /// the TextReplace feature is off.
     pub fn text_rules(&self) -> &[text_mods::CompiledRule] {
         self.text_replace.compiled()
+    }
+
+    /// The settings of the Split long messages mod, or `None` while the feature is off.
+    pub fn split_settings(&self) -> Option<core_api::extras::SplitSettings> {
+        self.split_long_messages.current()
+    }
+
+    /// The custom commands the composers expand, empty while the feature is off.
+    pub fn custom_commands(&self) -> &[core_api::extras::CustomCommand] {
+        self.custom_commands.commands()
+    }
+
+    /// Changes when the custom commands given to the composers change.
+    pub fn custom_commands_revision(&self) -> u64 {
+        self.custom_commands.revision()
     }
 
     /// Changes each time the rules given by [`State::text_rules`] change: the app gives them to the

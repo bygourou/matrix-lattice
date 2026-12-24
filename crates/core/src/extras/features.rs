@@ -13,6 +13,7 @@ use crate::api::{Area, Event, ExtrasEvt, RequestId, RoomId};
 use crate::ctx::CoreCtx;
 
 use super::choices;
+use super::custom_commands;
 use super::error::ExtrasError;
 use super::gif;
 use super::hidden;
@@ -65,6 +66,10 @@ pub(super) struct StoreState {
     /// Held across a text rule change or read and its answer, and across the login push of the
     /// rules, so the lists leave in the order the store changed. Taken after `themes_order`.
     pub(super) text_rules_order: tokio::sync::Mutex<()>,
+    /// Held across a custom command change or read and its answer, and across the login push of
+    /// the commands, so the lists leave in the order the store changed. Taken after
+    /// `text_rules_order`.
+    pub(super) custom_commands_order: tokio::sync::Mutex<()>,
 }
 
 /// Handles `ExtrasCmd::GetFeatures`: answers with the enabled features.
@@ -275,6 +280,10 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                     request: None,
                     rules: Vec::new(),
                 }));
+                ctx.emit(Event::Extras(ExtrasEvt::CustomCommands {
+                    request: None,
+                    commands: Vec::new(),
+                }));
                 ctx.emit(Event::Extras(ExtrasEvt::Choices {
                     request: None,
                     choices: Vec::new(),
@@ -301,6 +310,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
     let _subscriptions = state.subscription_order.lock().await;
     let _themes = state.themes_order.lock().await;
     let _text_rules = state.text_rules_order.lock().await;
+    let _custom_commands = state.custom_commands_order.lock().await;
     let owner = user_id.clone();
     let result = match open_for(state, user_id.clone(), ctx).await {
         Ok(store) => {
@@ -322,6 +332,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 let subscriptions = subscriptions::snapshot(&store)?;
                 let choices = choices::login_choices(&store);
                 let text_rules = text_replace::login_rules(&store);
+                let custom_commands = custom_commands::login_commands(&store);
                 Ok(ids.map(|ids| {
                     (
                         enabled,
@@ -335,6 +346,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                         subscriptions,
                         choices,
                         text_rules,
+                        custom_commands,
                     )
                 }))
             })
@@ -365,6 +377,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 subs,
                 choices,
                 text_rules,
+                custom_commands,
             ),
             themes,
         ))) => {
@@ -404,6 +417,12 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 ctx.emit(Event::Extras(ExtrasEvt::TextRules {
                     request: None,
                     rules,
+                }));
+            }
+            if let Some(commands) = custom_commands {
+                ctx.emit(Event::Extras(ExtrasEvt::CustomCommands {
+                    request: None,
+                    commands,
                 }));
             }
             if let Some(choices) = choices {
@@ -518,12 +537,14 @@ mod tests {
             FeatureId::TextReplace => 17,
             FeatureId::MessageLinkPreviews => 18,
             FeatureId::PreloadOnHover => 19,
+            FeatureId::SplitLongMessages => 20,
+            FeatureId::CustomCommands => 21,
         }
     }
 
     #[test]
     fn all_lists_every_feature_once() {
-        let mut seen = [false; 20];
+        let mut seen = [false; 22];
         for feature in FeatureId::ALL {
             seen[ordinal(feature)] = true;
         }

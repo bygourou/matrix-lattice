@@ -2,6 +2,7 @@
 //! room for `@`, the joined rooms for `#`, and the commands for `/`. Emoji need no answer: the
 //! widget answers them itself.
 
+use core_api::extras::{CustomCommand, is_builtin_command};
 use core_api::rooms::{Member, MemberState, Membership, RoomSummary};
 
 use crate::t;
@@ -149,13 +150,30 @@ fn room_item(room: &RoomSummary) -> Item {
 
 /// The commands `/` offers that start with `query`, in element-web's order, each with its
 /// description.
+#[cfg(test)]
 pub fn commands(query: &str) -> Vec<Item> {
+    commands_with(query, &[])
+}
+
+/// The commands `/` offers that start with `query`: built-in ones in element-web's order, then
+/// the account's custom commands (with a `custom` tag). A built-in command wins on a name clash.
+pub fn commands_with(query: &str, custom: &[CustomCommand]) -> Vec<Item> {
     let needle = query.to_lowercase();
-    COMMANDS
+    let mut items: Vec<Item> = COMMANDS
         .iter()
         .filter(|name| name.starts_with(&needle))
         .map(|name| Item::new(format!("/{name}"), *name).with_detail(description(name)))
-        .collect()
+        .collect();
+    let tag = t!("w11-custom-commands-tag");
+    for command in custom {
+        if is_builtin_command(&command.name) || !command.name.starts_with(&needle) {
+            continue;
+        }
+        items.push(
+            Item::new(format!("/{}", command.name), command.name.as_str()).with_detail(tag.clone()),
+        );
+    }
+    items
 }
 
 /// The description of the command `name`, translated.
