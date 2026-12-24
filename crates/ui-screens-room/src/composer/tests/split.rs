@@ -119,6 +119,147 @@ fn all_parts_stay_in_a_thread() {
 }
 
 #[test]
+fn refused_part_stops_and_restores_unsent_text() {
+    let mut state = open();
+    state.set_split_settings(Some(split_settings(10, false)));
+    type_text(&mut state, "one two three four five");
+    send(&mut state);
+    let cmds = messages(&mut state);
+    let [
+        TimelineCmd::SendText {
+            request,
+            body: first,
+            ..
+        },
+    ] = cmds.as_slice()
+    else {
+        panic!("first part expected");
+    };
+    let request = *request;
+    let first = first.clone();
+    let _ = state.on_event(&Event::Error {
+        area: Area::Timeline,
+        request: Some(request),
+        kind: ErrorKind::Other("refused".to_owned()),
+    });
+    assert!(messages(&mut state).is_empty(), "no further part is sent");
+    assert!(state.part_in_flight.is_none());
+    assert!(state.parts_waiting.is_empty());
+    let restored = state.editor.text();
+    assert!(restored.contains(&first), "{restored:?}");
+    assert!(restored.contains("five"), "{restored:?}");
+    assert!(
+        state
+            .take_intents()
+            .iter()
+            .any(|intent| matches!(intent, Intent::Notify(_))),
+        "the user is told"
+    );
+}
+
+#[test]
+fn a_part_timeout_fails_and_restores_unsent_text() {
+    let mut state = open();
+    state.set_split_settings(Some(split_settings(10, false)));
+    type_text(&mut state, "one two three four five");
+    send(&mut state);
+    let cmds = messages(&mut state);
+    let [TimelineCmd::SendText { request, .. }] = cmds.as_slice() else {
+        panic!("first part expected");
+    };
+    let request = *request;
+    let _ = state.update(Message::PartTimeout(request));
+    assert!(messages(&mut state).is_empty());
+    assert!(state.part_in_flight.is_none());
+    assert!(
+        state.editor.text().contains("five"),
+        "{:?}",
+        state.editor.text()
+    );
+    assert!(
+        state
+            .take_intents()
+            .iter()
+            .any(|intent| matches!(intent, Intent::Notify(_)))
+    );
+}
+
+#[test]
+fn submit_is_blocked_while_split_parts_are_pending() {
+    let mut state = open();
+    state.set_split_settings(Some(split_settings(10, false)));
+    type_text(&mut state, "one two three four five");
+    send(&mut state);
+    let _ = messages(&mut state);
+    type_text(&mut state, "second");
+    send(&mut state);
+    assert!(
+        messages(&mut state).is_empty(),
+        "nothing overtakes the pending parts"
+    );
+    assert_eq!(state.command_error, Some(CommandError::SplitInProgress));
+    assert_eq!(state.editor.text(), "second");
+}
+
+#[test]
+fn html_bodies_are_split_as_plain_text_and_never_as_broken_html() {
+    let mut state = open();
+    state.set_split_settings(Some(split_settings(12, false)));
+    type_text(&mut state, "/html <b>one two three four five six</b>");
+    send(&mut state);
+    let mut seen = 0;
+    loop {
+        let cmds = messages(&mut state);
+        let mut answered = Vec::new();
+        for cmd in cmds {
+            if let TimelineCmd::SendText {
+                request,
+                body,
+                format,
+                ..
+            } = cmd
+            {
+                assert_eq!(
+                    format,
+                    TextFormat::Plain,
+                    "HTML falls back to plain: {body:?}"
+                );
+                assert!(body.chars().count() <= 12, "{body:?}");
+                seen += 1;
+                answered.push(request);
+            }
+        }
+        if answered.is_empty() {
+            break;
+        }
+        for request in answered {
+            let _ = state.on_event(&Event::Timeline(TimelineEvt::Queued {
+                request,
+                room: room(),
+            }));
+        }
+    }
+    assert!(seen > 1);
+}
+
+#[test]
+fn keeping_formatting_off_downgrades_every_formatted_format() {
+    let mut state = open();
+    state.set_split_settings(Some(SplitSettings {
+        max_chars: 12,
+        keep_formatting: false,
+        show_counter: false,
+    }));
+    type_text(&mut state, "/rainbow one two three four five six");
+    send(&mut state);
+    let cmds = messages(&mut state);
+    let [TimelineCmd::SendText { format, .. }] = cmds.as_slice() else {
+        panic!("first part expected");
+    };
+    assert_eq!(*format, TextFormat::Plain);
+}
+
+#[test]
 fn edits_are_not_split_and_only_hint() {
     let mut state = open();
     state.set_split_settings(Some(split_settings(10, false)));

@@ -62,6 +62,20 @@ fn builtin_command_wins_over_a_custom_command_of_the_same_name() {
 }
 
 #[test]
+fn placeholders_inside_args_are_not_expanded() {
+    let room = super::room();
+    let me = UserId::from("@me:example.org");
+    let expanded = super::super::commands::expand(
+        "Hi {args} {me} {date}",
+        "my {me}",
+        &room,
+        Some(&me),
+        "2026-01-02",
+    );
+    assert_eq!(expanded, "Hi my {me} @me:example.org 2026-01-02");
+}
+
+#[test]
 fn autocomplete_offers_custom_commands_with_the_custom_tag() {
     let custom = vec![custom_command(1, "greet", "Hi", true)];
     let items = suggest::commands_with("gre", &custom);

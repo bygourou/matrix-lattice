@@ -52,7 +52,8 @@ pub fn split_parts(text: &str, max_chars: usize, show_counter: bool) -> Vec<Stri
         let total = parts.len();
         for (index, part) in parts.iter_mut().enumerate() {
             let trimmed = part.trim_end_matches('\n');
-            *part = format!("{trimmed} ({}/{})", index + 1, total);
+            let separator = if ends_with_fence(trimmed) { "\n" } else { " " };
+            *part = format!("{trimmed}{separator}({}/{})", index + 1, total);
         }
     }
     parts
@@ -61,6 +62,24 @@ pub fn split_parts(text: &str, max_chars: usize, show_counter: bool) -> Vec<Stri
 /// The number of parts [`split_parts`] would send.
 pub fn part_count(text: &str, max_chars: usize, show_counter: bool) -> usize {
     split_parts(text, max_chars, show_counter).len().max(1)
+}
+
+/// Whether `text` ends with a closing code fence line.
+fn ends_with_fence(text: &str) -> bool {
+    let last = text.rsplit('\n').next().unwrap_or_default();
+    let indent = last.len() - last.trim_start_matches(' ').len();
+    if indent > 3 {
+        return false;
+    }
+    let rest = &last[indent..];
+    let Some(marker) = rest.chars().next() else {
+        return false;
+    };
+    if marker != '`' && marker != '~' {
+        return false;
+    }
+    let run = rest.chars().take_while(|c| *c == marker).count();
+    run >= 3 && rest[run..].trim().is_empty()
 }
 
 /// Splits without adding the counter.
@@ -96,10 +115,14 @@ fn split_text(text: &str, max_chars: usize) -> Vec<String> {
                     current.push_str(&block);
                 } else {
                     flush(&mut parts, &mut current);
-                    let pieces = split_fence(&open, &inner, close_text, max_chars);
-                    if let Some((last, rest)) = pieces.split_last() {
-                        parts.extend(rest.iter().cloned());
-                        current.push_str(last);
+                    match split_fence(&open, &inner, close_text, max_chars) {
+                        Some(pieces) => {
+                            if let Some((last, rest)) = pieces.split_last() {
+                                parts.extend(rest.iter().cloned());
+                                current.push_str(last);
+                            }
+                        }
+                        None => append_plain(&mut parts, &mut current, &block, max_chars),
                     }
                 }
             }
@@ -300,29 +323,45 @@ fn fence_close(line: &str, marker: char, len: usize) -> bool {
 
 /// Splits a fenced block that is longer than a part. Every piece keeps the opening and closing
 /// fence lines, and is cut at line boundaries inside the code when possible.
-fn split_fence(open: &str, inner: &str, close: &str, max_chars: usize) -> Vec<String> {
+fn split_fence(open: &str, inner: &str, close: &str, max_chars: usize) -> Option<Vec<String>> {
     let overhead = open.chars().count() + close.chars().count();
-    let reserve = usize::from(overhead + 1 <= max_chars);
-    let available = max_chars.saturating_sub(overhead + reserve).max(1);
+    let open_extra = usize::from(!open.ends_with('\n') && !inner.is_empty());
+    let overhead = overhead.checked_add(open_extra)?.checked_add(2)?;
+    if overhead > max_chars {
+        return None;
+    }
+    let available = max_chars.checked_sub(overhead)?.checked_add(1)?;
+    if available == 0 {
+        return None;
+    }
     if inner.chars().count() <= available {
-        return vec![fenced_part(open, inner, close)];
+        let one = fenced_part(open, inner, close);
+        return (one.chars().count() <= max_chars).then_some(vec![one]);
     }
     let mut pieces = Vec::new();
     let mut rest = inner;
     while !rest.is_empty() {
         if rest.chars().count() <= available {
-            pieces.push(fenced_part(open, rest, close));
+            let piece = fenced_part(open, rest, close);
+            if piece.chars().count() > max_chars {
+                return None;
+            }
+            pieces.push(piece);
             break;
         }
         let limit = byte_at_char(rest, available);
         let prefix = &rest[..limit];
         let cut = prefix.rfind('\n').map_or(limit, |at| at + 1);
         let cut = if cut == 0 { limit } else { cut };
-        let (piece, tail) = rest.split_at(cut);
-        pieces.push(fenced_part(open, piece, close));
+        let (piece_text, tail) = rest.split_at(cut);
+        let piece = fenced_part(open, piece_text, close);
+        if piece.chars().count() > max_chars {
+            return None;
+        }
+        pieces.push(piece);
         rest = tail;
     }
-    pieces
+    Some(pieces)
 }
 
 /// One piece of a fenced block: the fence reopened, the text, then the fence closed.
@@ -415,6 +454,36 @@ mod tests {
             assert!(part.trim_end().ends_with("```"), "{part:?}");
             assert!(part.chars().count() <= 40, "{part:?}");
         }
+    }
+
+    #[test]
+    fn counter_after_a_code_fence_goes_on_its_own_line() {
+        let code = (0..8)
+            .map(|i| format!("let value_{i:02} = {i};"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let text = format!("```rust\n{code}\n```");
+        let parts = split_parts(&text, 48, true);
+        assert!(parts.len() > 1, "{parts:?}");
+        let total = parts.len();
+        for (index, part) in parts.iter().enumerate() {
+            assert!(part.chars().count() <= 48, "{part:?}");
+            let last = part.lines().last().unwrap_or_default();
+            assert_eq!(last, format!("({}/{})", index + 1, total), "{part:?}");
+            assert!(part.lines().any(|line| line.trim() == "```"), "{part:?}");
+        }
+    }
+
+    #[test]
+    fn fence_lines_longer_than_the_limit_fall_back_to_plain_splitting() {
+        let opening = format!("```{}", "rust".repeat(12));
+        let text = format!("{opening}\nlet x = 1;\n```\nmore text here");
+        let parts = split_parts(&text, 20, false);
+        assert!(parts.len() > 1, "{parts:?}");
+        assert!(
+            parts.iter().all(|part| part.chars().count() <= 20),
+            "{parts:?}"
+        );
     }
 
     #[test]

@@ -26,10 +26,7 @@ fn open_migrates_new_store() {
 
     let store = ExtrasStore::open(&path, KEY).unwrap();
 
-    assert_eq!(
-        schema_version(&store),
-        i64::try_from(MIGRATIONS.len()).unwrap()
-    );
+    assert_eq!(schema_version(&store), 16);
 }
 
 #[test]
@@ -694,6 +691,60 @@ fn migration_v13_to_v14_keeps_the_timed_mutes_and_adds_text_rules() {
         .with_conn(|conn| conn.query_row("SELECT COUNT(*) FROM text_rules", [], |row| row.get(0)))
         .unwrap();
     assert_eq!(rules, 0);
+}
+
+#[test]
+fn migration_v15_to_v16_keeps_existing_data_and_adds_custom_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("extras.sqlite");
+    {
+        // A store written by the fifteenth version: all earlier tables are there, no custom commands.
+        let conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "key", KEY).unwrap();
+        for sql in &MIGRATIONS[..15] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 15).unwrap();
+        conn.execute(
+            "INSERT INTO features (id, enabled) VALUES ('hide-room', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('status_mode', 'away')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO thread_members (event_id, room_id, root_id) \
+             VALUES ('$reply', '!room:example.org', '$root')",
+            [],
+        )
+        .unwrap();
+    }
+
+    let store = ExtrasStore::open(&path, KEY).unwrap();
+
+    assert_eq!(schema_version(&store), 16);
+    assert!(
+        store
+            .enabled_features()
+            .unwrap()
+            .contains(&FeatureId::HideRoom)
+    );
+    assert_eq!(store.status_mode().unwrap(), StatusMode::Away);
+    let replies: i64 = store
+        .with_conn(|conn| {
+            conn.query_row("SELECT COUNT(*) FROM thread_members", [], |row| row.get(0))
+        })
+        .unwrap();
+    assert_eq!(replies, 1);
+    let commands: i64 = store
+        .with_conn(|conn| {
+            conn.query_row("SELECT COUNT(*) FROM custom_commands", [], |row| row.get(0))
+        })
+        .unwrap();
+    assert_eq!(commands, 0);
 }
 
 #[test]

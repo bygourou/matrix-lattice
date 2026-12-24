@@ -233,6 +233,10 @@ impl State {
                 self.external_popup = None;
                 Task::none()
             }
+            Message::PartTimeout(request) => {
+                let _ = self.part_failed(&request);
+                Task::none()
+            }
         };
         self.drain();
         self.settle_emoji();
@@ -242,7 +246,13 @@ impl State {
             self.draft_request = None;
             task = Task::batch([task, self.schedule_draft()]);
         }
-        task
+        if self.part_tasks.is_empty() {
+            task
+        } else {
+            let mut tasks = vec![task];
+            tasks.extend(std::mem::take(&mut self.part_tasks));
+            Task::batch(tasks)
+        }
     }
 
     /// Answers an [`Intent::Suggest`] with the members of the open room (users) or the joined
@@ -303,7 +313,7 @@ impl State {
             Event::Timeline(TimelineEvt::Queued { request, .. }) => {
                 self.attachment_requests.remove(request);
                 self.attachment_answered(request);
-                self.part_answered(request);
+                self.part_queued(request);
                 Task::none()
             }
             Event::Media(evt) => self.emoji.on_evt(evt).map(Message::Emoji),
@@ -314,7 +324,7 @@ impl State {
             } => {
                 self.emoji.on_error(request);
                 self.attachment_answered(request);
-                self.part_answered(request);
+                self.part_failed(request);
                 if self.command_requests.remove(request) {
                     self.intents
                         .push(Intent::Notify(commands::failure_text(kind)));
@@ -351,7 +361,13 @@ impl State {
             self.restore_setting(key, value);
         }
         self.settle_emoji();
-        task
+        if self.part_tasks.is_empty() {
+            task
+        } else {
+            let mut tasks = vec![task];
+            tasks.extend(std::mem::take(&mut self.part_tasks));
+            Task::batch(tasks)
+        }
     }
 
     /// The keyboard of the emoji picker (Escape closes it), while it is open. The app keeps it

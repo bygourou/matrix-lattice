@@ -230,11 +230,30 @@ pub fn expand(
     me: Option<&UserId>,
     date: &str,
 ) -> String {
-    expansion
-        .replace("{args}", args)
-        .replace("{room}", room.as_str())
-        .replace("{me}", me.map(UserId::as_str).unwrap_or(""))
-        .replace("{date}", date)
+    let mut out = String::with_capacity(expansion.len());
+    let mut rest = expansion;
+    while let Some(at) = rest.find('{') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at..];
+        let Some(end) = after.find('}') else {
+            out.push_str(after);
+            return out;
+        };
+        let value = match &after[1..end] {
+            "args" => Some(args),
+            "room" => Some(room.as_str()),
+            "me" => Some(me.map(UserId::as_str).unwrap_or("")),
+            "date" => Some(date),
+            _ => None,
+        };
+        match value {
+            Some(value) => out.push_str(value),
+            None => out.push_str(&after[..=end]),
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// A message sent as `body`, in `format`.

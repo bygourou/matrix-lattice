@@ -34,6 +34,10 @@ impl State {
         let Some(room) = self.room.clone() else {
             return;
         };
+        if self.split_in_progress() {
+            self.command_error = Some(CommandError::SplitInProgress);
+            return;
+        }
         let date = chrono::Local::now().format("%Y-%m-%d").to_string();
         // A line starting with `/` is a command, except in an edit (its text is sent as typed) or
         // when the user sends an unknown command as a message.
@@ -133,6 +137,7 @@ impl State {
             }
         }
         let had_text = !body.is_empty();
+        let pre_steps_body = body.clone();
         (body, format) = self.send_steps(body, format, kind);
         // Rules that leave nothing to send keep the text in the editor, as a refused command does.
         if had_text && body.is_empty() && attachments.is_empty() {
@@ -151,9 +156,12 @@ impl State {
                 .split
                 .filter(|_| !matches!(self.mode, Mode::Edit { .. }));
             let rich_html = format == TextFormat::Html && self.editor.is_rich();
+            let html_fallback = format == TextFormat::Html && !rich_html;
             let parts = split.and_then(|settings| {
                 let source = if rich_html {
                     self.editor.plain_text()
+                } else if html_fallback {
+                    pre_steps_body.clone()
                 } else {
                     body.clone()
                 };
@@ -167,21 +175,18 @@ impl State {
             if let Some((parts, keep_formatting)) = parts {
                 let mentions = self.editor.mentions_room();
                 for (index, part) in parts.into_iter().enumerate() {
-                    let (part_body, part_format) = if rich_html {
-                        if keep_formatting {
+                    let (part_body, part_format) = if format == TextFormat::Html {
+                        if rich_html && keep_formatting {
                             (html_text(&part), TextFormat::Html)
                         } else {
                             (part, TextFormat::Plain)
                         }
+                    } else if keep_formatting {
+                        (part, format)
+                    } else if format == TextFormat::Plain {
+                        (part, format)
                     } else {
-                        let part_format = if keep_formatting {
-                            format
-                        } else if format == TextFormat::Markdown {
-                            TextFormat::Plain
-                        } else {
-                            format
-                        };
-                        (part, part_format)
+                        (part, TextFormat::Plain)
                     };
                     let emoticons = self.emoticons_in(&part_body);
                     let mentions_room = mentions && part_body.contains("@room");
@@ -468,6 +473,13 @@ impl State {
         self.outbox.push(command);
     }
 
+    /// Whether a split message still has parts or held attachments to send.
+    pub(super) fn split_in_progress(&self) -> bool {
+        !self.parts_waiting.is_empty()
+            || self.part_in_flight.is_some()
+            || self.deferred_attachments.is_some()
+    }
+
     /// Sends the next split part waiting, unless the part sent before is not queued yet. When no
     /// part is left, the attachments held until the parts are out go.
     pub(super) fn send_next_part(&mut self) {
@@ -481,20 +493,77 @@ impl State {
             return;
         };
         if let Command::Timeline(cmd) = &command
-            && let Some(request) = Self::timeline_request(cmd)
+            && let Some((request, body)) = Self::timeline_part(cmd)
         {
-            self.part_in_flight = Some(request);
+            self.part_in_flight = Some(PendingPart {
+                request,
+                body: body.to_owned(),
+            });
+            self.part_tasks.push(Task::perform(
+                async move {
+                    tokio::time::sleep(PART_TIMEOUT).await;
+                    request
+                },
+                Message::PartTimeout,
+            ));
         }
         self.outbox.push(command);
     }
 
-    /// The core answered (queued or refused) `request`: when it is the part in flight, the next
-    /// part goes out.
-    pub(super) fn part_answered(&mut self, request: &RequestId) {
-        if self.part_in_flight.as_ref() == Some(request) {
+    /// The core queued `request`: when it is the part in flight, the next part goes out.
+    pub(super) fn part_queued(&mut self, request: &RequestId) {
+        if self
+            .part_in_flight
+            .as_ref()
+            .is_some_and(|part| &part.request == request)
+        {
             self.part_in_flight = None;
             self.send_next_part();
         }
+    }
+
+    /// The core refused or timed out `request`: stops the remaining parts, tells the user and puts
+    /// the unsent text (and any held attachments) back in the composer. Returns whether `request`
+    /// was the part in flight.
+    pub(super) fn part_failed(&mut self, request: &RequestId) -> bool {
+        let Some(pending) = self.part_in_flight.take_if(|part| &part.request == request) else {
+            return false;
+        };
+        let mut unsent = pending.body;
+        for command in self.parts_waiting.drain(..) {
+            if let Command::Timeline(cmd) = &command
+                && let Some((_, body)) = Self::timeline_part(cmd)
+            {
+                if !unsent.is_empty() {
+                    unsent.push_str("\n\n");
+                }
+                unsent.push_str(body);
+            }
+        }
+        self.part_tasks.clear();
+        if let Some((_, attachments, _, _)) = self.deferred_attachments.take() {
+            for attachment in attachments {
+                let _ = self.add_attachment(attachment);
+            }
+        }
+        if !unsent.is_empty() {
+            let text = if self.editor.text().trim().is_empty() {
+                unsent
+            } else {
+                let mut current = self.editor.text();
+                current.push_str("\n\n");
+                current.push_str(&unsent);
+                current
+            };
+            self.editor.set_text(&text);
+            self.text_replaced();
+            self.recheck_spelling();
+            self.answer_autocomplete();
+            self.text_changed();
+        }
+        self.intents
+            .push(Intent::Notify(t!("w11-split-send-failed")));
+        true
     }
 
     /// The command that sends `body` in the current mode: an edit, a reply, or a new text. In a
@@ -581,12 +650,12 @@ impl State {
         }
     }
 
-    /// The request of a timeline command a split part can be, `None` for the others.
-    fn timeline_request(cmd: &TimelineCmd) -> Option<RequestId> {
+    /// The request and text of a timeline command a split part can be, `None` for the others.
+    fn timeline_part(cmd: &TimelineCmd) -> Option<(RequestId, &str)> {
         match cmd {
-            TimelineCmd::SendText { request, .. }
-            | TimelineCmd::Reply { request, .. }
-            | TimelineCmd::SendThreadText { request, .. } => Some(*request),
+            TimelineCmd::SendText { request, body, .. }
+            | TimelineCmd::Reply { request, body, .. }
+            | TimelineCmd::SendThreadText { request, body, .. } => Some((*request, body)),
             _ => None,
         }
     }

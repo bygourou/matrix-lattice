@@ -105,6 +105,9 @@ const TONE_KEY: &str = "composer.emoji_tone";
 /// much typing.
 const DRAFT_DEBOUNCE: Duration = Duration::from_millis(1000);
 
+/// How long a split part may wait for its local echo to be queued before it counts as failed.
+const PART_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// The files of a draft, in bytes in all. A draft over it is saved with its text only (the core
 /// caps the same size, see `DraftFile`).
 const DRAFT_FILES_MAX_BYTES: usize = 20 * 1024 * 1024;
@@ -231,8 +234,10 @@ pub struct State {
     split_exceeds: bool,
     /// The timeline commands of the parts still waiting to be sent, in order.
     parts_waiting: VecDeque<Command>,
-    /// The request of the split part sent and not yet queued, if any.
-    part_in_flight: Option<RequestId>,
+    /// The split part sent and not yet queued, if any.
+    part_in_flight: Option<PendingPart>,
+    /// The timeout tasks of the split parts in flight, for the app to run.
+    part_tasks: Vec<Task<Message>>,
     /// Attachments held until the last split part is queued.
     deferred_attachments: Option<(RoomId, Vec<Attachment>, Option<EventId>, Option<EventId>)>,
     /// The file name of each `SendAttachment` not answered yet, by its request. A refused one
@@ -395,6 +400,13 @@ struct Pill {
     label: String,
 }
 
+/// A split part sent and waiting for the core to report it queued.
+#[derive(Debug, Clone)]
+struct PendingPart {
+    request: RequestId,
+    body: String,
+}
+
 /// What the composer sends.
 #[derive(Debug, Clone, Default, PartialEq)]
 enum Mode {
@@ -492,6 +504,7 @@ impl State {
             split_exceeds: false,
             parts_waiting: VecDeque::new(),
             part_in_flight: None,
+            part_tasks: Vec::new(),
             deferred_attachments: None,
             attachment_requests: HashMap::new(),
             attachment_waiting: VecDeque::new(),
@@ -514,6 +527,8 @@ enum CommandError {
     /// An edit was asked while files are attached: the files would go out with the edit, so the
     /// edit does not start.
     EditWithAttachments,
+    /// The previous split message still has parts to send: wait for them before sending again.
+    SplitInProgress,
 }
 
 /// Screen messages.
@@ -610,6 +625,8 @@ pub enum Message {
     External(extras::Message),
     /// The external popover closes: Escape, a press outside it, a pick, or a right click.
     ExternalClose,
+    /// The timeout of split part `request` ran out before it was queued.
+    PartTimeout(RequestId),
 }
 
 /// What the composer asks the app to do.
@@ -709,11 +726,10 @@ impl State {
         self.clear_pills();
         self.recheck_spelling();
         self.mode = Mode::Normal;
-        if room.is_none() {
-            self.parts_waiting.clear();
-            self.part_in_flight = None;
-            self.deferred_attachments = None;
-        }
+        self.parts_waiting.clear();
+        self.part_in_flight = None;
+        self.part_tasks.clear();
+        self.deferred_attachments = None;
         self.pending_reply = None;
         self.command_error = None;
         // The popup, the picker and the attach menu belong to the old room's draft.

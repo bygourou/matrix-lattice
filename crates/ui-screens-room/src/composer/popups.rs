@@ -258,8 +258,10 @@ impl State {
 
     /// Gives the Split long messages settings of the account, or `None` while the mod is off.
     pub fn set_split_settings(&mut self, settings: Option<SplitSettings>) {
-        self.split = settings;
-        self.update_split_preview();
+        if self.split != settings {
+            self.split = settings;
+            self.update_split_preview();
+        }
     }
 
     /// Gives the custom commands of the account (empty while the mod is off).

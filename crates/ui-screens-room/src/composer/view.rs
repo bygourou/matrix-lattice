@@ -787,6 +787,7 @@ impl State {
             }
             CommandError::RulesLeftNothing => t!("w10-composer-rules-left-nothing"),
             CommandError::EditWithAttachments => t!("w11-composer-edit-attachments"),
+            CommandError::SplitInProgress => t!("w11-split-in-progress"),
         };
         line = line.push(
             text(message)

@@ -21,11 +21,16 @@ use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
 use crate::widgets::text_field::text_field;
 
+/// Largest import text accepted, in bytes.
+const IMPORT_MAX_BYTES: usize = 512 * 1024;
+
 /// What the import/export area says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Note {
     /// The pasted text is not the JSON list of commands.
     Invalid,
+    /// The pasted text is larger than [`IMPORT_MAX_BYTES`].
+    TooLarge,
     /// The paste area was empty.
     Empty,
     /// The text was copied to the clipboard.
@@ -231,6 +236,8 @@ impl State {
 
     /// A request failed. A failed change queues a read of the stored list.
     pub fn on_error(&mut self, request: RequestId, _kind: &ErrorKind) {
+        let was_change = self.pending.contains(&request);
+        let was_refetch = self.refetch == Some(request);
         self.pending.retain(|pending| *pending != request);
         if self.save_request == Some(request) {
             self.save_request = None;
@@ -248,9 +255,11 @@ impl State {
         self.error = true;
         if self.commands.is_none() {
             self.failed = true;
-        } else {
+        } else if was_change && !was_refetch {
             self.read();
             self.refetch = self.latest;
+        } else {
+            self.refetch = None;
         }
     }
 
@@ -383,6 +392,10 @@ impl State {
     /// Parses the pasted JSON and queues the import.
     fn import(&mut self) {
         if !self.feature_on {
+            return;
+        }
+        if self.import_text.len() > IMPORT_MAX_BYTES {
+            self.note = Some(Note::TooLarge);
             return;
         }
         let text = self.import_text.trim();
@@ -646,6 +659,7 @@ impl State {
         if let Some(note) = self.note {
             let message = match note {
                 Note::Invalid => t!("w11-custom-commands-import-invalid"),
+                Note::TooLarge => t!("w11-custom-commands-import-too-large"),
                 Note::Empty => t!("w11-custom-commands-import-empty"),
                 Note::Exported => t!("w11-custom-commands-exported"),
                 Note::Failed => t!("w11-custom-commands-import-failed"),
@@ -764,6 +778,53 @@ mod tests {
         state.update(Message::Import);
         assert_eq!(state.note, Some(Note::Invalid));
         assert!(extras(&mut state).is_empty());
+    }
+
+    #[test]
+    fn oversized_import_is_refused_before_parsing() {
+        let mut state = loaded(&[]);
+        state.update(Message::ImportInput("x".repeat(IMPORT_MAX_BYTES + 1)));
+        state.update(Message::Import);
+        assert_eq!(state.note, Some(Note::TooLarge));
+        assert!(extras(&mut state).is_empty());
+    }
+
+    #[test]
+    fn persistent_read_errors_do_not_refetch_forever() {
+        let mut state = loaded(&[command(1, "hello", "Hi", false)]);
+        state.read();
+        let request = state.latest.expect("read queued");
+        let _ = extras(&mut state);
+        state.on_error(request, &ErrorKind::Network);
+        assert!(
+            extras(&mut state).is_empty(),
+            "a failed read must not retry"
+        );
+        assert!(!state.failed, "known commands stay shown with the error");
+
+        state.update(Message::Remove(1));
+        let change = extras(&mut state)
+            .into_iter()
+            .find_map(|cmd| match cmd {
+                ExtrasCmd::RemoveCustomCommand { request, .. } => Some(request),
+                _ => None,
+            })
+            .expect("remove sent");
+        state.on_error(change, &ErrorKind::Network);
+        let sent = extras(&mut state);
+        assert!(
+            matches!(sent.as_slice(), [ExtrasCmd::GetCustomCommands { .. }]),
+            "a failed change refetches once: {sent:?}"
+        );
+        let refetch = match &sent[0] {
+            ExtrasCmd::GetCustomCommands { request } => *request,
+            _ => unreachable!(),
+        };
+        state.on_error(refetch, &ErrorKind::Network);
+        assert!(
+            extras(&mut state).is_empty(),
+            "a failed refetch must not loop"
+        );
     }
 
     #[test]

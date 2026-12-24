@@ -286,6 +286,12 @@ impl State {
                 .color(colours.text_secondary)
                 .into(),
         );
+        lines.push(
+            text(t!("w11-split-html-hint"))
+                .size(tokens.font.size_body_xs)
+                .color(colours.text_secondary)
+                .into(),
+        );
         lines.push(checkbox(
             t!("w11-split-show-counter"),
             self.show_counter,

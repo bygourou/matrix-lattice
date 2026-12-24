@@ -1119,6 +1119,9 @@ w11-split-save = Save
 w11-split-invalid = Enter a whole number between 100 and 10000 characters.
 w11-split-save-failed = Couldn't save the settings. Try again.
 w11-split-edit-hint = This edit is longer than the split limit. Edits are not split into several messages.
+w11-split-in-progress = Wait for the parts of the previous message to be sent.
+w11-split-send-failed = Couldn't send all parts of the message. The unsent text is back in the composer.
+w11-split-html-hint = Rich text and HTML messages are split as plain text parts, so no markup is cut.
 
 ## Custom commands
 w11-settings-custom-commands = Custom commands
@@ -1139,7 +1142,7 @@ w11-custom-commands-delete = Delete
 w11-custom-commands-form-title = Add or edit a command
 w11-custom-commands-name = Command name (without /)
 w11-custom-commands-expansion = Expansion
-w11-custom-commands-placeholders = Placeholders: { $args } arguments, { $room } room ID, { $me } your user ID, { $date } today's date.
+w11-custom-commands-placeholders = Placeholders: {"{args}"} arguments, {"{room}"} room ID, {"{me}"} your user ID, {"{date}"} today's date.
 w11-custom-commands-builtin-clash = This name is a built-in command. Built-in commands win: choose another name.
 w11-custom-commands-duplicate = Another custom command already uses this name.
 w11-custom-commands-add = Add
@@ -1151,6 +1154,7 @@ w11-custom-commands-import-json = Paste JSON here
 w11-custom-commands-import = Import
 w11-custom-commands-export = Copy JSON
 w11-custom-commands-import-invalid = This is not a JSON list of custom commands.
+w11-custom-commands-import-too-large = The JSON is larger than 512 KB.
 w11-custom-commands-import-empty = Paste JSON first.
 w11-custom-commands-exported = The JSON was copied to the clipboard.
 w11-custom-commands-import-failed = Couldn't import the commands. Check their names and limits.

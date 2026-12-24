@@ -650,6 +650,9 @@ w11-split-save = Enregistrer
 w11-split-invalid = Saisissez un nombre entier entre 100 et 10000 caractères.
 w11-split-save-failed = Impossible d’enregistrer les réglages. Réessayez.
 w11-split-edit-hint = Cette modification dépasse la limite de découpage. Les modifications ne sont pas découpées en plusieurs messages.
+w11-split-in-progress = Attendez l’envoi des parties du message précédent.
+w11-split-send-failed = Impossible d’envoyer toutes les parties du message. Le texte non envoyé est revenu dans le compositeur.
+w11-split-html-hint = Les messages en texte enrichi et HTML sont découpés en parties en texte simple, pour ne couper aucune balise.
 
 ## Commandes personnalisées
 w11-settings-custom-commands = Commandes personnalisées
@@ -670,7 +673,7 @@ w11-custom-commands-delete = Supprimer
 w11-custom-commands-form-title = Ajouter ou modifier une commande
 w11-custom-commands-name = Nom de la commande (sans /)
 w11-custom-commands-expansion = Expansion
-w11-custom-commands-placeholders = Variables : { $args } arguments, { $room } identifiant du salon, { $me } votre identifiant, { $date } date du jour.
+w11-custom-commands-placeholders = Variables : {"{args}"} arguments, {"{room}"} identifiant du salon, {"{me}"} votre identifiant, {"{date}"} date du jour.
 w11-custom-commands-builtin-clash = Ce nom est celui d’une commande intégrée. Les commandes intégrées gagnent : choisissez un autre nom.
 w11-custom-commands-duplicate = Une autre commande personnalisée utilise déjà ce nom.
 w11-custom-commands-add = Ajouter
@@ -682,6 +685,7 @@ w11-custom-commands-import-json = Collez le JSON ici
 w11-custom-commands-import = Importer
 w11-custom-commands-export = Copier le JSON
 w11-custom-commands-import-invalid = Ce n’est pas une liste JSON de commandes personnalisées.
+w11-custom-commands-import-too-large = Le JSON dépasse 512 Ko.
 w11-custom-commands-import-empty = Collez d’abord du JSON.
 w11-custom-commands-exported = Le JSON a été copié dans le presse-papiers.
 w11-custom-commands-import-failed = Impossible d’importer les commandes. Vérifiez leurs noms et les limites.

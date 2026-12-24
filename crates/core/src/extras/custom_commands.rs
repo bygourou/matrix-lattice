@@ -145,25 +145,7 @@ pub(super) async fn import(
     let result = match checked_list(commands) {
         Ok(commands) => {
             status::for_account(state, ctx, move |store| {
-                store.with_transaction(|tx| {
-                    if !feature_on(tx, FeatureId::CustomCommands)? {
-                        return Ok(Err(ExtrasError::FeatureOff));
-                    }
-                    tx.execute("DELETE FROM custom_commands", [])?;
-                    for (position, command) in commands.iter().enumerate() {
-                        tx.execute(
-                        "INSERT INTO custom_commands (position, name, expansion, send_immediately) \
-                             VALUES (?1, ?2, ?3, ?4)",
-                        params![
-                            i64::try_from(position).unwrap_or(i64::MAX),
-                            command.name,
-                            command.expansion.0,
-                            command.send_immediately
-                        ],
-                    )?;
-                    }
-                    Ok(Ok(()))
-                })??;
+                replace_in(store, &commands)?;
                 listed(store)
             })
             .await
@@ -301,6 +283,29 @@ fn add_in(store: &ExtrasStore, input: &CommandInput) -> Result<(), ExtrasError> 
              VALUES ((SELECT COALESCE(MAX(position) + 1, 0) FROM custom_commands), ?1, ?2, ?3)",
             params![input.name, input.expansion.0, input.send_immediately],
         )?;
+        Ok(Ok(()))
+    })?
+}
+
+/// Replaces the whole table with `commands`, in order. Needs the feature on.
+fn replace_in(store: &ExtrasStore, commands: &[CommandInput]) -> Result<(), ExtrasError> {
+    store.with_transaction(|tx| {
+        if !feature_on(tx, FeatureId::CustomCommands)? {
+            return Ok(Err(ExtrasError::FeatureOff));
+        }
+        tx.execute("DELETE FROM custom_commands", [])?;
+        for (position, command) in commands.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO custom_commands (position, name, expansion, send_immediately) \
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    i64::try_from(position).unwrap_or(i64::MAX),
+                    command.name,
+                    command.expansion.0,
+                    command.send_immediately
+                ],
+            )?;
+        }
         Ok(Ok(()))
     })?
 }
@@ -493,6 +498,41 @@ mod tests {
         ];
         assert!(checked_list(bad).is_err());
         assert_eq!(listed(&store).unwrap()[0].name, "old");
+    }
+
+    #[test]
+    fn import_replaces_the_table_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        add_command(&store, "old", "Old");
+        let commands = checked_list(vec![
+            CustomCommandInput {
+                name: "first".to_owned(),
+                expansion: CommandText("One".to_owned()),
+                send_immediately: true,
+            },
+            CustomCommandInput {
+                name: "second".to_owned(),
+                expansion: CommandText("Two".to_owned()),
+                send_immediately: false,
+            },
+        ])
+        .unwrap();
+        replace_in(&store, &commands).unwrap();
+        let listed = listed(&store).unwrap();
+        assert_eq!(
+            listed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+        assert!(listed[0].send_immediately);
+        assert!(!listed[1].send_immediately);
+
+        store.set_feature(FeatureId::CustomCommands, false).unwrap();
+        assert!(matches!(
+            replace_in(&store, &commands),
+            Err(ExtrasError::FeatureOff)
+        ));
+        assert_eq!(listed.len(), 2, "feature off keeps the stored commands");
     }
 
     #[test]
