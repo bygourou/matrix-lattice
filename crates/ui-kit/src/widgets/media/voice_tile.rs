@@ -54,10 +54,7 @@ pub struct VoiceProgress {
 
 /// The label of a playback speed: `1×`, `1.5×`, `2×` or `0.5×`.
 pub fn speed_label(speed: f32) -> String {
-    t!(
-        "w10-playback-speed-value",
-        speed = format!("{speed}")
-    )
+    t!("w10-playback-speed-value", speed = format!("{speed}"))
 }
 
 /// The voice message tile. `waveform` holds the values in 0 to 1 (see [`bars`]); `duration_ms`
@@ -67,13 +64,12 @@ pub fn speed_label(speed: f32) -> String {
 /// The play button sends `on_toggle`; without it the button is disabled. A click on a bar sends
 /// `on_seek` with the fraction of the recording at that bar (its index over [`BARS`]). The
 /// Download button sends `on_download`; without it the button is disabled. `speed` shows the
-/// playback speed chip when set; clicking it sends `on_speed`.
+/// playback speed chip with its speed and the message a click sends.
 pub fn voice_tile<'a, M: Clone + 'a>(
     waveform: &[f32],
     duration_ms: Option<u64>,
     progress: Option<VoiceProgress>,
-    speed: Option<f32>,
-    on_speed: Option<M>,
+    speed: Option<(f32, M)>,
     on_toggle: Option<M>,
     on_seek: impl Fn(f32) -> M + 'a,
     on_download: Option<M>,
@@ -153,19 +149,17 @@ pub fn voice_tile<'a, M: Clone + 'a>(
         .color(time_colour);
 
     let download = button::secondary(&t!("w5-media-file-download"), on_download);
-    let mut row_items: Vec<Element<'a, M>> = vec![play.into(), waves.into(), clock_text.into()];
-    if let Some(speed) = speed {
+    let mut row_items: Vec<Element<'a, M>> = vec![play, waves.into(), clock_text.into()];
+    if let Some((speed, on_speed)) = speed {
         let chip = speed_label(speed);
         let accessible_label = t!("w10-playback-speed-chip", speed = chip.as_str());
         row_items.push(accessible::labelled(
-            button::tertiary(&chip, on_speed),
+            button::tertiary(&chip, Some(on_speed)),
             &accessible_label,
         ));
     }
     row_items.push(download.into());
-    let content = row(row_items)
-        .spacing(space)
-        .align_y(Vertical::Center);
+    let content = row(row_items).spacing(space).align_y(Vertical::Center);
     container(content)
         .padding(space)
         .style(move |_: &Theme| container::Style {
@@ -263,32 +257,13 @@ mod tests {
             &[0.5; 100],
             Some(42_000),
             Some(playing),
-            Some(1.5),
-            Some(()),
+            Some((1.5, ())),
             Some(()),
             |_| (),
             Some(()),
         );
-        let _ = voice_tile::<()>(
-            &[0.5; 100],
-            Some(42_000),
-            None,
-            None,
-            None,
-            None,
-            |_| (),
-            None,
-        );
-        let _ = voice_tile::<()>(
-            &[],
-            None,
-            None,
-            Some(0.5),
-            Some(()),
-            Some(()),
-            |_| (),
-            None,
-        );
+        let _ = voice_tile::<()>(&[0.5; 100], Some(42_000), None, None, None, |_| (), None);
+        let _ = voice_tile::<()>(&[], None, None, Some((0.5, ())), Some(()), |_| (), None);
     }
 
     #[test]

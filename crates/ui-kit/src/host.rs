@@ -454,8 +454,7 @@ pub type StartRecordingFn = dyn Fn() -> Result<Box<dyn HostRecording>, String> +
 pub type PlayAudioFn = dyn Fn(Vec<u8>) -> Result<Box<dyn HostPlayback>, String> + Send + Sync;
 
 /// Decodes and plays audio bytes at a volume in percent: see [`Host::play_sound`].
-pub type PlaySoundFn =
-    dyn Fn(Vec<u8>, u8) -> Result<Box<dyn HostPlayback>, String> + Send + Sync;
+pub type PlaySoundFn = dyn Fn(Vec<u8>, u8) -> Result<Box<dyn HostPlayback>, String> + Send + Sync;
 
 /// Checks audio bytes decode: see [`Host::validate_audio`].
 pub type ValidateAudioFn = dyn Fn(&[u8]) -> Result<(), String> + Send + Sync;
@@ -520,9 +519,11 @@ impl Default for Host {
             play_audio: Arc::new(|_: Vec<u8>| -> Result<Box<dyn HostPlayback>, String> {
                 Err(UNSUPPORTED_AUDIO.to_owned())
             }),
-            play_sound: Arc::new(|_: Vec<u8>, _: u8| -> Result<Box<dyn HostPlayback>, String> {
-                Err(UNSUPPORTED_AUDIO.to_owned())
-            }),
+            play_sound: Arc::new(
+                |_: Vec<u8>, _: u8| -> Result<Box<dyn HostPlayback>, String> {
+                    Err(UNSUPPORTED_AUDIO.to_owned())
+                },
+            ),
             validate_audio: Arc::new(|_: &[u8]| Err(UNSUPPORTED_AUDIO.to_owned())),
             updates_enabled: false,
             check_update: Arc::new(|| {

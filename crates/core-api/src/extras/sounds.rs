@@ -96,10 +96,8 @@ impl NotificationSoundSettings {
         if let Some(room_sound) = self.rooms.iter().find(|entry| &entry.room == room) {
             return Some(&room_sound.sound);
         }
-        if highlight {
-            if let Some(sound) = &self.mention {
-                return Some(sound);
-            }
+        if highlight && let Some(sound) = &self.mention {
+            return Some(sound);
         }
         self.default.as_ref()
     }

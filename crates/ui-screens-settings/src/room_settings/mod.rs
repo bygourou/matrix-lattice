@@ -357,10 +357,8 @@ impl State {
             Section::Visibility => session.security.view_visibility(can).map(Message::Security),
             Section::Roles => session.roles.view(session.is_space).map(Message::Roles),
             Section::Notifications => {
-                let mut items: Vec<Element<'a, room_settings::Message>> = vec![session
-                    .notifications
-                    .view()
-                    .map(Message::Notifications)];
+                let mut items: Vec<Element<'a, room_settings::Message>> =
+                    vec![session.notifications.view().map(Message::Notifications)];
                 items.extend(notification_views);
                 column(items)
                     .spacing(tokens.space.x4)

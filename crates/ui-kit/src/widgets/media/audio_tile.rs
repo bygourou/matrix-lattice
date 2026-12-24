@@ -41,14 +41,13 @@ const UNKNOWN_CLOCK: &str = "--:--";
 /// The play button sends `on_toggle`; without it the button is disabled. A click on a segment
 /// of the seek bar sends `on_seek` with the fraction of the file at that segment (see
 /// [`seek_fraction_from_segment`]). The Download button sends `on_download`; without it the
-/// button is disabled. `speed` shows the playback speed chip when set; clicking it sends
-/// `on_speed`.
+/// button is disabled. `speed` shows the playback speed chip with its speed and the message a
+/// click sends.
 pub fn audio_tile<'a, M: Clone + 'a>(
     name: &str,
     size: Option<u64>,
     progress: Option<VoiceProgress>,
-    speed: Option<f32>,
-    on_speed: Option<M>,
+    speed: Option<(f32, M)>,
     on_toggle: Option<M>,
     on_seek: impl Fn(f32) -> M + 'a,
     on_download: Option<M>,
@@ -90,12 +89,12 @@ pub fn audio_tile<'a, M: Clone + 'a>(
             .color(secondary),
     ]
     .spacing(space / 2.0);
-    let mut head_items: Vec<Element<'a, M>> = vec![play.into(), details.width(Length::Fill).into()];
-    if let Some(speed) = speed {
+    let mut head_items: Vec<Element<'a, M>> = vec![play, details.width(Length::Fill).into()];
+    if let Some((speed, on_speed)) = speed {
         let chip = speed_label(speed);
         let accessible_label = t!("w10-playback-speed-chip", speed = chip.as_str());
         head_items.push(accessible::labelled(
-            button::tertiary(&chip, on_speed),
+            button::tertiary(&chip, Some(on_speed)),
             &accessible_label,
         ));
     }
@@ -220,8 +219,7 @@ mod tests {
             "interview.mp3",
             Some(4_404_019),
             Some(playing),
-            Some(2.0),
-            Some(()),
+            Some((2.0, ())),
             Some(()),
             |_| (),
             Some(()),
@@ -232,19 +230,9 @@ mod tests {
             None,
             None,
             None,
-            None,
             |_| (),
             None,
         );
-        let _ = audio_tile::<()>(
-            "",
-            None,
-            None,
-            Some(1.5),
-            Some(()),
-            Some(()),
-            |_| (),
-            None,
-        );
+        let _ = audio_tile::<()>("", None, None, Some((1.5, ())), Some(()), |_| (), None);
     }
 }

@@ -256,10 +256,12 @@ impl State {
                 let on_toggle =
                     downloadable.then(|| Message::Voice(event.key.clone(), VoiceAction::Toggle));
                 let download = downloadable.then(|| Message::Download(event.key.clone()));
-                let on_speed = self
-                    .playback_speed
-                    .is_some()
-                    .then(|| Message::Voice(event.key.clone(), VoiceAction::CycleSpeed));
+                let speed = self.playback_speed.map(|speed| {
+                    (
+                        speed,
+                        Message::Voice(event.key.clone(), VoiceAction::CycleSpeed),
+                    )
+                });
                 let name = info
                     .filename
                     .clone()
@@ -268,8 +270,7 @@ impl State {
                     &name,
                     info.size,
                     self.voice_progress(&event.key),
-                    self.playback_speed,
-                    on_speed,
+                    speed,
                     on_toggle,
                     move |fraction| Message::Voice(key.clone(), VoiceAction::Seek(fraction)),
                     download,
@@ -280,16 +281,17 @@ impl State {
                 let on_toggle =
                     downloadable.then(|| Message::Voice(event.key.clone(), VoiceAction::Toggle));
                 let download = downloadable.then(|| Message::Download(event.key.clone()));
-                let on_speed = self
-                    .playback_speed
-                    .is_some()
-                    .then(|| Message::Voice(event.key.clone(), VoiceAction::CycleSpeed));
+                let speed = self.playback_speed.map(|speed| {
+                    (
+                        speed,
+                        Message::Voice(event.key.clone(), VoiceAction::CycleSpeed),
+                    )
+                });
                 voice_tile(
                     &info.waveform,
                     info.duration_ms,
                     self.voice_progress(&event.key),
-                    self.playback_speed,
-                    on_speed,
+                    speed,
                     on_toggle,
                     move |fraction| Message::Voice(key.clone(), VoiceAction::Seek(fraction)),
                     download,

@@ -518,15 +518,15 @@ fn slot_row<'a>(
             .align_y(Alignment::Center)
             .into(),
     ];
-    if let Some((note_target, note)) = &state.sounds.note {
-        if note_target == target {
-            block.push(
-                text(pick_error_text(note))
-                    .size(tokens.font.size_body_sm)
-                    .color(colours.text_critical_primary)
-                    .into(),
-            );
-        }
+    if let Some((note_target, note)) = &state.sounds.note
+        && note_target == target
+    {
+        block.push(
+            text(pick_error_text(note))
+                .size(tokens.font.size_body_sm)
+                .color(colours.text_critical_primary)
+                .into(),
+        );
     }
     column(block)
         .spacing(tokens.space.x1)

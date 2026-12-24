@@ -37,13 +37,11 @@ pub fn audio(
             .map_err(|err| err.to_string())
     });
     let play_dir = data_dir.clone();
-    let play_audio: Arc<PlayAudioFn> = Arc::new(move |bytes: Vec<u8>| {
-        decode_and_play(&bytes, 100, &play_dir)
-    });
+    let play_audio: Arc<PlayAudioFn> =
+        Arc::new(move |bytes: Vec<u8>| decode_and_play(&bytes, 100, &play_dir));
     let sound_dir = data_dir;
-    let play_sound: Arc<PlaySoundFn> = Arc::new(move |bytes: Vec<u8>, volume: u8| {
-        decode_and_play(&bytes, volume, &sound_dir)
-    });
+    let play_sound: Arc<PlaySoundFn> =
+        Arc::new(move |bytes: Vec<u8>, volume: u8| decode_and_play(&bytes, volume, &sound_dir));
     let validate_audio: Arc<ValidateAudioFn> = Arc::new(|bytes: &[u8]| {
         platform::audio::decode(bytes)
             .map(|_| ())
