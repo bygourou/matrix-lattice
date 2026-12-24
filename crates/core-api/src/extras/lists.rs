@@ -97,31 +97,51 @@ impl RoomListSection {
     }
 }
 
-/// A GIF provider of the GIF picker (W10). Giphy is the default.
+/// A source of the GIF picker (W10): animated GIFs or static image memes. Giphy is the default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum GifProvider {
-    /// Giphy (`api.giphy.com`).
+    /// Giphy (`api.giphy.com`), needs an API key.
     #[default]
     Giphy,
-    /// Klipy (`api.klipy.com`).
+    /// Klipy (`api.klipy.com`), needs an API key.
     Klipy,
+    /// urGIF (`api.urgif.com`), no API key.
+    UrGif,
+    /// Imgflip (`api.imgflip.com`), static image memes, no API key.
+    Imgflip,
+    /// Wikimedia Commons (`commons.wikimedia.org`), free-licensed images, no API key.
+    Wikimedia,
 }
 
 impl GifProvider {
     /// Every provider, in the order the UI lists them.
-    pub const ALL: [GifProvider; 2] = [GifProvider::Giphy, GifProvider::Klipy];
+    pub const ALL: [GifProvider; 5] = [
+        GifProvider::Giphy,
+        GifProvider::Klipy,
+        GifProvider::UrGif,
+        GifProvider::Imgflip,
+        GifProvider::Wikimedia,
+    ];
 
     /// The stable key of the provider, as stored on disk.
     pub fn key(self) -> &'static str {
         match self {
             Self::Giphy => "giphy",
             Self::Klipy => "klipy",
+            Self::UrGif => "urgif",
+            Self::Imgflip => "imgflip",
+            Self::Wikimedia => "wikimedia",
         }
     }
 
     /// The provider with this key, `None` for an unknown key.
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|provider| provider.key() == key)
+    }
+
+    /// Whether the provider needs an API key in the keyring to search.
+    pub fn needs_key(self) -> bool {
+        matches!(self, Self::Giphy | Self::Klipy)
     }
 }
 
@@ -135,14 +155,14 @@ pub struct GifImage {
     pub width: u32,
     /// The height in pixels, 0 when unknown.
     pub height: u32,
-    /// The MIME type, from the URL extension (`image/gif` or `image/webp`).
+    /// The MIME type of the image (`image/gif`, `image/webp`, `image/jpeg` or `image/png`).
     pub mime: String,
     /// The file size in bytes, `None` when the provider did not report one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_bytes: Option<u64>,
 }
 
-/// A GIF found by a search, or kept as a favourite.
+/// A GIF or static image found by a search, or kept as a favourite.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Gif {
     /// The provider the GIF comes from.

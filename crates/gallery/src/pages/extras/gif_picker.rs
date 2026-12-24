@@ -29,8 +29,10 @@ const ROOM: &str = "!general:example.org";
 /// The page, with fixtures `no_key` (Giphy, no key stored), `favourites` (a key stored, three
 /// favourites with mixed aspect ratios and sizes, empty query), `masonry` (the same, first tile
 /// hovered), `results` (the query "cat" searched), `key_editor` (the gear of Giphy open),
-/// `downloading` (a favourite picked, its full image not yet answered) and `download_failed` (a
-/// favourite picked, the core refuses its full image).
+/// `downloading` (a favourite picked, its full image not yet answered), `download_failed` (a
+/// favourite picked, the core refuses its full image), `keyless` (urGIF, a keyless GIF provider,
+/// the query "cat" searched), `memes` (Imgflip, static image memes, the query "a" searched) and
+/// `popular` (Imgflip, a blank query: favourites then its popular templates).
 pub fn page() -> Page {
     Page {
         name: "extras_gif_picker",
@@ -42,6 +44,9 @@ pub fn page() -> Page {
             "key_editor",
             "downloading",
             "download_failed",
+            "keyless",
+            "memes",
+            "popular",
         ],
         build,
     }
@@ -54,17 +59,26 @@ fn build(fixture: &str) -> Box<dyn PageView> {
 /// The page for `fixture`, with the screen set up as the app sets it after login, and the picker
 /// opened for the composer of the room.
 fn new_page(fixture: &str) -> GifPickerPage {
-    let mut page = match fixture {
-        "no_key" => GifPickerPage {
-            keys: fixtures::gif_keys_none(),
-            favourites: Vec::new(),
-            ..GifPickerPage::with_defaults()
+    let no_key = matches!(fixture, "no_key" | "keyless" | "memes" | "popular");
+    let no_favourites = matches!(fixture, "no_key" | "keyless" | "memes" | "popular");
+    let provider = match fixture {
+        "keyless" => GifProvider::UrGif,
+        "memes" | "popular" => GifProvider::Imgflip,
+        _ => GifProvider::Giphy,
+    };
+    let mut page = GifPickerPage {
+        provider,
+        keys: if no_key {
+            fixtures::gif_keys_none()
+        } else {
+            fixtures::gif_keys_giphy()
         },
-        _ => GifPickerPage {
-            keys: fixtures::gif_keys_giphy(),
-            favourites: fixtures::gif_favourites(),
-            ..GifPickerPage::with_defaults()
+        favourites: if no_favourites {
+            Vec::new()
+        } else {
+            fixtures::gif_favourites()
         },
+        ..GifPickerPage::with_defaults()
     };
     match fixture {
         "downloading" => page.downloads = DownloadAnswer::Hold,
@@ -77,8 +91,14 @@ fn new_page(fixture: &str) -> GifPickerPage {
         .state
         .update(Message::OpenGifPicker(RoomId::from(ROOM), None));
     page.answer_outbox();
+    // Opening on Imgflip with a blank query already advances the query generation once.
+    if provider == GifProvider::Imgflip {
+        page.searches = 1;
+    }
     match fixture {
         "results" => page.send(Message::GifSearch("cat".to_owned())),
+        "keyless" => page.send(Message::GifSearch("cat".to_owned())),
+        "memes" => page.send(Message::GifSearch("a".to_owned())),
         "masonry" => page.send(Message::GifHover(Some(0))),
         "key_editor" => page.send(Message::OpenGifKeys(GifProvider::Giphy)),
         "downloading" | "download_failed" => page.send(Message::PickGif(0)),
@@ -218,13 +238,25 @@ impl GifPickerPage {
                     provider,
                     query,
                 } => {
-                    // Like the core: a search needs the provider's key.
-                    if self.keys.contains(&provider) {
+                    // Like the core: a keyed provider needs its key, a keyless one searches as
+                    // soon as the mod is on. Imgflip filters its cached templates by name.
+                    if !provider.needs_key() || self.keys.contains(&provider) {
+                        let mut gifs = match provider {
+                            GifProvider::UrGif => fixtures::urgif_search_hits(),
+                            GifProvider::Imgflip => fixtures::imgflip_memes(),
+                            _ => fixtures::gif_search_hits(),
+                        };
+                        if provider == GifProvider::Imgflip {
+                            let needle = query.trim().to_lowercase();
+                            if !needle.is_empty() {
+                                gifs.retain(|gif| gif.title.to_lowercase().contains(&needle));
+                            }
+                        }
                         self.state.on_event(&Event::Extras(ExtrasEvt::GifResults {
                             request,
                             provider,
                             query: query.trim().to_owned(),
-                            gifs: fixtures::gif_search_hits(),
+                            gifs,
                         }));
                     } else {
                         self.refuse(request);
@@ -239,10 +271,16 @@ impl GifPickerPage {
                 }
                 ExtrasCmd::DownloadGif { request, gif } => match self.downloads {
                     DownloadAnswer::Send => {
+                        let extension = match gif.full.mime.as_str() {
+                            "image/jpeg" => "jpg",
+                            "image/png" => "png",
+                            "image/webp" => "webp",
+                            _ => "gif",
+                        };
                         self.state.on_event(&Event::Extras(ExtrasEvt::GifFile {
                             request,
-                            name: format!("{}.gif", gif.id),
-                            mime: "image/gif".to_owned(),
+                            name: format!("{}.{extension}", gif.id),
+                            mime: gif.full.mime.clone(),
                             bytes: GifBytes(Arc::new(animated_gif())),
                         }));
                     }
@@ -472,6 +510,73 @@ mod tests {
             "{out}"
         );
         assert!(!out.contains("Downloading the GIF..."), "{out}");
+    }
+
+    #[test]
+    fn keyless_provider_searches_without_a_key_and_shows_its_attribution() {
+        let mut page = new_page("keyless");
+        let log = page.take_log();
+        assert!(
+            log.iter()
+                .any(|line| line.contains("SearchGifs") && line.contains("\"cat\"")),
+            "{log:?}"
+        );
+        let out = harness::transcript(&mut page, None).expect("dump");
+        assert!(out.contains("via urGIF"), "{out}");
+        assert!(out.contains("No API key needed."), "{out}");
+        assert!(!out.contains("Add an API key"), "{out}");
+        assert!(!out.contains("No GIF found."), "{out}");
+        for title in ["cat, typing", "cat, surprised", "cat, sleepy"] {
+            assert!(out.contains(title), "{title} missing from:\n{out}");
+        }
+    }
+
+    #[test]
+    fn static_memes_show_with_their_provider_attribution() {
+        let mut page = new_page("memes");
+        let log = page.take_log();
+        assert!(
+            log.iter()
+                .any(|line| line.contains("SearchGifs") && line.contains("\"a\"")),
+            "{log:?}"
+        );
+        let out = harness::transcript(&mut page, None).expect("dump");
+        assert!(out.contains("via Imgflip"), "{out}");
+        assert!(out.contains("No API key needed."), "{out}");
+        assert!(!out.contains("Add an API key"), "{out}");
+        for title in [
+            "Drake Hotline Bling",
+            "Distracted Boyfriend",
+            "Always Has Been",
+            "Bernie I Am Once Again Asking For Your Support",
+        ] {
+            assert!(out.contains(title), "{title} missing from:\n{out}");
+        }
+    }
+
+    #[test]
+    fn imgflip_popular_templates_show_on_a_blank_query_without_favourites() {
+        let mut page = new_page("popular");
+        let log = page.take_log();
+        assert!(
+            log.iter().any(|line| line.contains("SearchGifs")
+                && line.contains("Imgflip")
+                && line.contains("\"\"")),
+            "{log:?}"
+        );
+        let out = harness::transcript(&mut page, None).expect("dump");
+        assert!(out.contains("via Imgflip"), "{out}");
+        assert!(out.contains("Popular on Imgflip"), "{out}");
+        assert!(!out.contains("No favourite GIFs yet."), "{out}");
+        for title in [
+            "Drake Hotline Bling",
+            "Distracted Boyfriend",
+            "Always Has Been",
+            "Bernie I Am Once Again Asking For Your Support",
+        ] {
+            assert!(out.contains(title), "{title} missing from:\n{out}");
+        }
+        assert_eq!(out.matches("Remove from favourites").count(), 0, "{out}");
     }
 
     #[test]

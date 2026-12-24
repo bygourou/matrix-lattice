@@ -537,3 +537,190 @@ fn a_full_gif_size_is_formatted_for_the_preview_badge() {
     assert_eq!(format_size(345_678), "338 KB");
     assert_eq!(format_size(1_258_291), "1.2 MB");
 }
+
+/// A state with the picker open on `provider`, with no key stored (a keyless provider or one
+/// whose key is missing).
+fn open_provider(provider: GifProvider) -> State {
+    let mut state = State::default();
+    state.on_event(&Event::Extras(ExtrasEvt::GifSettings {
+        request: None,
+        provider,
+        has_key: Vec::new(),
+        favourites: Vec::new(),
+    }));
+    state.open_gif_picker(RoomId::from("!a:example.org"), None);
+    let _ = queued(&mut state);
+    state
+}
+
+#[test]
+fn keyless_provider_searches_without_a_key() {
+    for provider in [
+        GifProvider::UrGif,
+        GifProvider::Imgflip,
+        GifProvider::Wikimedia,
+    ] {
+        let mut state = open_provider(provider);
+        let _ = state.update(Message::GifSearch("cat".to_owned()));
+        state.gif_search_due(state.gif.generation);
+        match queued(&mut state).as_slice() {
+            [
+                ExtrasCmd::SearchGifs {
+                    provider: sent,
+                    query,
+                    ..
+                },
+            ] => {
+                assert_eq!(*sent, provider);
+                assert_eq!(query, "cat");
+            }
+            other => panic!("expected one SearchGifs for {provider:?}, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn keyless_provider_never_opens_the_key_editor() {
+    let mut state = open_provider(GifProvider::Imgflip);
+    let _ = state.update(Message::OpenGifKeys(GifProvider::Imgflip));
+    assert!(state.gif.key_editor.is_none());
+    assert!(queued(&mut state).is_empty());
+}
+
+#[test]
+fn a_missing_key_still_stops_a_keyed_provider_search() {
+    let mut state = open_provider(GifProvider::Giphy);
+    let _ = state.update(Message::GifSearch("cat".to_owned()));
+    state.gif_search_due(state.gif.generation);
+    assert!(queued(&mut state).is_empty());
+    assert!(state.gif.results.is_empty());
+}
+
+#[test]
+fn static_image_mime_reaches_the_composer_attachment() {
+    let mut state = open_provider(GifProvider::Imgflip);
+    let _ = state.update(Message::GifSearch("drake".to_owned()));
+    state.gif_search_due(state.gif.generation);
+    let search = search_request(&mut state);
+    let mut meme = gif("181913649");
+    meme.provider = GifProvider::Imgflip;
+    meme.preview.mime = "image/jpeg".to_owned();
+    meme.full.mime = "image/jpeg".to_owned();
+    state.gif_results(search, &[meme]);
+    let _ = queued(&mut state);
+    let serial = state.gif.results[0].serial;
+    let _ = state.update(Message::PickGif(serial));
+    let request = download_request(&mut state);
+    let bytes = Arc::new(vec![0xff, 0xd8, 0xff]);
+    let (_, attachment) = state
+        .gif_file(request, "181913649.jpg", "image/jpeg", &bytes)
+        .expect("the answer is the one awaited");
+    assert_eq!(
+        attachment,
+        Attachment::new("181913649.jpg", "image/jpeg", vec![0xff, 0xd8, 0xff])
+    );
+}
+
+#[test]
+fn imgflip_blank_query_requests_popular_templates_on_open() {
+    let mut state = State::default();
+    state.on_event(&Event::Extras(ExtrasEvt::GifSettings {
+        request: None,
+        provider: GifProvider::Imgflip,
+        has_key: Vec::new(),
+        favourites: vec![gif("fav")],
+    }));
+    state.open_gif_picker(RoomId::from("!a:example.org"), None);
+    let commands = queued(&mut state);
+    let search = commands
+        .iter()
+        .find_map(|command| match command {
+            ExtrasCmd::SearchGifs {
+                request,
+                provider,
+                query,
+            } => Some((*request, *provider, query.clone())),
+            _ => None,
+        })
+        .expect("the popular templates are searched on open");
+    assert_eq!(search.1, GifProvider::Imgflip);
+    assert_eq!(search.2, "");
+
+    let mut meme = gif("181913649");
+    meme.provider = GifProvider::Imgflip;
+    meme.full.mime = "image/jpeg".to_owned();
+    meme.preview.mime = "image/jpeg".to_owned();
+    state.gif_results(search.0, &[meme]);
+    assert_eq!(state.gif.favourite_tiles.len(), 1);
+    assert_eq!(state.gif.results.len(), 1);
+    assert!(state.gif.shows_popular());
+    assert_eq!(state.gif.shown().len(), 1);
+}
+
+#[test]
+fn clearing_the_query_on_imgflip_fetches_popular_templates_again() {
+    let mut state = open_provider(GifProvider::Imgflip);
+    let _ = state.update(Message::GifSearch("drake".to_owned()));
+    state.gif_search_due(state.gif.generation);
+    let _ = search_request(&mut state);
+    let _ = state.update(Message::GifSearch(String::new()));
+    assert!(state.gif.results.is_empty());
+    state.gif_search_due(state.gif.generation);
+    match queued(&mut state).as_slice() {
+        [
+            ExtrasCmd::SearchGifs {
+                provider, query, ..
+            },
+        ] => {
+            assert_eq!(*provider, GifProvider::Imgflip);
+            assert_eq!(query, "");
+        }
+        other => panic!("expected one blank SearchGifs, got {other:?}"),
+    }
+}
+
+#[test]
+fn switching_to_imgflip_with_a_blank_query_fetches_popular_templates() {
+    let mut state = State::default();
+    state.on_event(&Event::Extras(ExtrasEvt::GifSettings {
+        request: None,
+        provider: GifProvider::Giphy,
+        has_key: vec![GifProvider::Giphy],
+        favourites: Vec::new(),
+    }));
+    state.open_gif_picker(RoomId::from("!a:example.org"), None);
+    let _ = queued(&mut state);
+    let _ = state.update(Message::SelectGifProvider(GifProvider::Imgflip));
+    let commands = queued(&mut state);
+    assert!(
+        commands.iter().any(|command| matches!(
+            command,
+            ExtrasCmd::SearchGifs {
+                provider: GifProvider::Imgflip,
+                query,
+                ..
+            } if query.is_empty()
+        )),
+        "{commands:?}"
+    );
+}
+
+#[test]
+fn leaving_imgflip_on_a_blank_query_shows_favourites_only() {
+    let mut state = open_provider(GifProvider::Imgflip);
+    let _ = state.update(Message::GifSearch("drake".to_owned()));
+    state.gif_search_due(state.gif.generation);
+    let search = search_request(&mut state);
+    state.gif_results(search, &[gif("meme")]);
+    let _ = queued(&mut state);
+    let _ = state.update(Message::GifSearch(String::new()));
+    state.gif_search_due(state.gif.generation);
+    let search = search_request(&mut state);
+    state.gif_results(search, &[gif("popular")]);
+    let _ = queued(&mut state);
+    assert!(state.gif.shows_popular());
+    let _ = state.update(Message::SelectGifProvider(GifProvider::UrGif));
+    let _ = queued(&mut state);
+    assert!(!state.gif.shows_popular());
+    assert!(state.gif.results.is_empty());
+}

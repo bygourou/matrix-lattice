@@ -55,6 +55,9 @@ pub enum ExtrasError {
     /// A GIF provider answered with data this build does not understand.
     #[error("unexpected answer from the GIF provider: {0}")]
     Provider(String),
+    /// A GIF provider is temporarily busy and asks to try again later.
+    #[error("the provider is busy, try again")]
+    ProviderBusy,
     /// The URL is not `https://`, so it is not fetched.
     #[error("refused a URL that is not https: {0}")]
     InsecureUrl(String),
