@@ -265,6 +265,11 @@ impl State {
         self.tiles.set_quote_links(on);
     }
 
+    /// Tells the thread's rows whether code link previews are on (the CodeLinkPreviews mod).
+    pub fn set_code_previews(&mut self, on: bool) {
+        self.tiles.set_code_previews(on);
+    }
+
     /// Sets the events pinned in the open room, for the Unpin entry of the replies' menus. The
     /// app passes the open room's list when it changes.
     pub fn set_pinned(&mut self, pinned: HashSet<EventId>) {

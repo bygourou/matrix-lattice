@@ -124,6 +124,13 @@ pub enum ExtrasError {
     /// contains the note.
     #[error("invalid user note: {0}")]
     InvalidUserNote(&'static str),
+    /// A code host name is not allowed, is built in, or is already in the list. The reason is a
+    /// fixed text: it never contains the host.
+    #[error("invalid code host: {0}")]
+    InvalidCodeHost(&'static str),
+    /// The code host is not one the settings hold (not built in and never added).
+    #[error("code host not found")]
+    CodeHostNotFound,
 }
 
 impl ExtrasError {
@@ -136,6 +143,7 @@ impl ExtrasError {
             | Self::SubscriptionNotFound
             | Self::ThemeNotFound
             | Self::TextRuleNotFound
+            | Self::CodeHostNotFound
             | Self::RoomNotFound => ErrorKind::NotFound,
             Self::Sdk(err) => sdk_kind(err),
             Self::Http(status) => status_kind(*status),

@@ -524,12 +524,13 @@ mod tests {
             FeatureId::MessageLinkPreviews => 18,
             FeatureId::PreloadOnHover => 19,
             FeatureId::UserNotes => 20,
+            FeatureId::CodeLinkPreviews => 21,
         }
     }
 
     #[test]
     fn all_lists_every_feature_once() {
-        let mut seen = [false; 21];
+        let mut seen = [false; 22];
         for feature in FeatureId::ALL {
             seen[ordinal(feature)] = true;
         }

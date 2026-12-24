@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use core_api::media::MapTileError;
 use core_api::timeline::{TimelineCmd, TimelineEvt, TimelineItem};
-use core_api::{Area, Command, ErrorKind, Event, MediaCmd, MediaEvt, RoomId};
+use core_api::{Area, Command, ErrorKind, Event, ExtrasCmd, ExtrasEvt, MediaCmd, MediaEvt, RoomId};
 use iced::Element;
 use iced::widget::image::Handle;
 use iced::widget::{column, container, text};
@@ -92,6 +92,8 @@ pub fn page() -> Page {
             "link_previews",
             "link_previews_disabled",
             "link_previews_image",
+            "code_previews",
+            "code_previews_more",
             "link_quotes",
             "link_quotes_loading",
             "locations",
@@ -191,6 +193,10 @@ fn tiles_page(fixture: &str, ext: Extensions) -> TilesPage {
     let room = RoomId::from("!room:example.org");
     let mut state = tiles::State::default();
     state.set_quote_links(fixture.starts_with("link_quotes"));
+    if fixture.starts_with("code_previews") {
+        state.set_room_previews(true);
+        state.set_code_previews(true);
+    }
     if fixture.starts_with("locations_map") {
         state.set_map_tiles(Some(MapTiles {
             url_template: "https://tiles.example.org/{z}/{x}/{y}.png".to_owned(),
@@ -291,6 +297,14 @@ fn answer_previews(state: &mut tiles::State, fail_maps: bool, answer_quotes: boo
             Command::Media(MediaCmd::UrlPreview { request, url }) => {
                 let preview = fixtures::preview_of(&url);
                 let _ = state.on_event(&Event::Media(MediaEvt::UrlPreview {
+                    request,
+                    url,
+                    preview,
+                }));
+            }
+            Command::Extras(ExtrasCmd::GetCodePreview { request, url }) => {
+                let preview = fixtures::code_preview_of(&url);
+                let _ = state.on_event(&Event::Extras(ExtrasEvt::CodePreview {
                     request,
                     url,
                     preview,
@@ -978,5 +992,35 @@ mod tests {
         let (light, dark) = (light.expect("light shot"), dark.expect("dark shot"));
         assert_eq!((light.0, light.1), (dark.0, dark.1));
         assert_ne!(&light.2[..4], &dark.2[..4]);
+    }
+    #[test]
+    fn code_previews_draw_the_repo_issue_and_pull_request_cards() {
+        let out = dump("code_previews");
+        for expected in [
+            "rust-lang/rust",
+            "A systems programming language.",
+            "98765 stars",
+            "A compiler bug in type inference",
+            "Issue #42",
+            "Fix the inference regression",
+            "Merged",
+            "Pull request #7",
+        ] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
+    }
+
+    #[test]
+    fn code_previews_more_draws_the_commit_and_merge_request_cards() {
+        let out = dump("code_previews_more");
+        for expected in [
+            "Fix the borrow checker crash",
+            "Commit abc1234",
+            "Add the new endpoint",
+            "Merge request !12",
+            "Open",
+        ] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
     }
 }

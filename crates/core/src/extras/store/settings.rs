@@ -398,4 +398,21 @@ impl ExtrasStore {
         self.set_setting("mod.user_notes.local", &value)
     }
 
+    /// The user-added GitLab hosts of the code link previews, in insertion order.
+    pub(in crate::extras) fn code_preview_hosts(&self) -> Result<Vec<String>, ExtrasError> {
+        let value = self.with_conn(|conn| setting_on(conn, "mod.code_previews.hosts"))?;
+        let Some(value) = value else {
+            return Ok(Vec::new());
+        };
+        Ok(serde_json::from_str(&value).unwrap_or_default())
+    }
+
+    /// Stores the user-added GitLab hosts of the code link previews.
+    pub(in crate::extras) fn set_code_preview_hosts(
+        &self,
+        hosts: &[String],
+    ) -> Result<(), ExtrasError> {
+        let value = serde_json::to_string(hosts)?;
+        self.set_setting("mod.code_previews.hosts", &value)
+    }
 }

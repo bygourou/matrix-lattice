@@ -73,6 +73,12 @@ impl State {
             Message::Themes(message) => self.themes.update(message),
             Message::TextReplace(message) => self.text_replace.update(message),
             Message::SetUserNotesLocalOnly(local) => self.set_user_notes_local_only(local),
+            Message::CodePreviews(message) => {
+                return self
+                    .code_previews
+                    .update(message)
+                    .map(Message::CodePreviews);
+            }
         }
         Task::none()
     }

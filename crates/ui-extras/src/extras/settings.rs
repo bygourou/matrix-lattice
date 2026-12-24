@@ -55,6 +55,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         SettingsPage::Autocorrect => state.autocorrect.view(&tokens).map(Message::Autocorrect),
         SettingsPage::Themes => state.themes.view(&tokens).map(Message::Themes),
         SettingsPage::TextReplace => state.text_replace.view(&tokens).map(Message::TextReplace),
+        SettingsPage::CodePreviews => state.code_previews.view(&tokens).map(Message::CodePreviews),
     };
     column![bar, body]
         .spacing(tokens.space.x4)
@@ -74,6 +75,7 @@ fn page_label(page: SettingsPage) -> String {
         SettingsPage::Autocorrect => t!("w10-settings-autocorrect"),
         SettingsPage::Themes => t!("w10-settings-themes"),
         SettingsPage::TextReplace => t!("w10-settings-text-replace"),
+        SettingsPage::CodePreviews => t!("w10-settings-code-previews"),
     }
 }
 
@@ -234,6 +236,7 @@ fn feature_name(feature: FeatureId) -> String {
         FeatureId::MessageLinkPreviews => t!("w10-feature-message-link-previews"),
         FeatureId::PreloadOnHover => t!("w10-feature-preload-on-hover"),
         FeatureId::UserNotes => t!("w10-feature-user-notes"),
+        FeatureId::CodeLinkPreviews => t!("w10-feature-code-link-previews"),
     }
 }
 
@@ -261,6 +264,7 @@ fn feature_description(feature: FeatureId) -> String {
         FeatureId::MessageLinkPreviews => t!("w10-feature-message-link-previews-description"),
         FeatureId::PreloadOnHover => t!("w10-feature-preload-on-hover-description"),
         FeatureId::UserNotes => t!("w10-feature-user-notes-description"),
+        FeatureId::CodeLinkPreviews => t!("w10-feature-code-link-previews-description"),
     }
 }
 

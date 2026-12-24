@@ -212,6 +212,7 @@ impl State {
                 self.autocorrect.reset();
                 self.themes.reset();
                 self.text_replace.reset();
+                self.code_previews.reset();
                 self.timed_mutes.clear();
                 self.timed_mutes_pending.clear();
                 self.timed_mutes_latest = None;
@@ -511,6 +512,17 @@ impl State {
                 kind,
                 ..
             } if self.themes.awaits(*request) => self.themes.on_error(*request, kind),
+            Event::Extras(ExtrasEvt::CodePreviewSettings { request, hosts }) => {
+                self.code_previews.on_settings(*request, hosts);
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                kind,
+                ..
+            } if self.code_previews.awaits(*request) => {
+                self.code_previews.on_error(*request, kind);
+            }
             Event::Extras(ExtrasEvt::GifFile {
                 request,
                 name,
@@ -540,6 +552,7 @@ impl State {
         outbox.append(&mut self.autocorrect.take_outbox());
         outbox.append(&mut self.themes.take_outbox());
         outbox.append(&mut self.text_replace.take_outbox());
+        outbox.append(&mut self.code_previews.take_outbox());
         outbox
     }
 

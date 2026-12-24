@@ -909,6 +909,11 @@ impl State {
         self.tiles.set_quote_links(on);
     }
 
+    /// Tells the timeline whether code link previews are on (the CodeLinkPreviews mod).
+    pub fn set_code_previews(&mut self, on: bool) {
+        self.tiles.set_code_previews(on);
+    }
+
     /// Sets the live share bar of the open room, from the live shares the app runs (`None` when
     /// the user shares nothing here). The app calls it after each update.
     pub fn set_live_share(&mut self, banner: Option<live_share::Banner>) {

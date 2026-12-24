@@ -57,11 +57,13 @@ pub enum FeatureId {
     PreloadOnHover,
     /// Keep private notes about people, shown on their profile and in the member list.
     UserNotes,
+    /// Show cards for GitHub and GitLab repositories, issues, pull/merge requests and commits.
+    CodeLinkPreviews,
 }
 
 impl FeatureId {
     /// Every feature, in the order the UI lists them.
-    pub const ALL: [FeatureId; 21] = [
+    pub const ALL: [FeatureId; 22] = [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::RoomListSections,
@@ -83,6 +85,7 @@ impl FeatureId {
         FeatureId::MessageLinkPreviews,
         FeatureId::PreloadOnHover,
         FeatureId::UserNotes,
+        FeatureId::CodeLinkPreviews,
     ];
 
     /// The stable key of the feature, as stored on disk.
@@ -109,6 +112,7 @@ impl FeatureId {
             Self::MessageLinkPreviews => "message-link-previews",
             Self::PreloadOnHover => "preload-on-hover",
             Self::UserNotes => "user-notes",
+            Self::CodeLinkPreviews => "code-link-previews",
         }
     }
 
@@ -132,6 +136,7 @@ impl FeatureId {
 
 mod autocorrect;
 mod cmd;
+mod code_previews;
 mod evt;
 mod lists;
 mod themes;
@@ -139,6 +144,7 @@ mod user_notes;
 
 pub use autocorrect::*;
 pub use cmd::*;
+pub use code_previews::*;
 pub use evt::*;
 pub use lists::*;
 pub use themes::*;

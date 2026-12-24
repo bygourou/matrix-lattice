@@ -2,6 +2,7 @@ use core_api::{FeatureId, UserId};
 
 use super::*;
 
+mod code_previews;
 mod logger;
 mod people;
 mod presence;

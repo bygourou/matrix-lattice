@@ -218,7 +218,7 @@ mod tests {
     /// The descriptions under the switches. The dump prints no toggle labels, so the names
     /// are checked by the screen's own tests; the descriptions show the nineteen listed features.
     /// User status is not listed for 1.0 (see `listed_features`), so it has no description here.
-    const DESCRIPTIONS: [&str; 20] = [
+    const DESCRIPTIONS: [&str; 21] = [
         "Right-click a room and choose",
         "Pin rooms from the room menu",
         "Show or hide each room list section",
@@ -239,6 +239,7 @@ mod tests {
         "Shows the message that a link to an event",
         "Opens a room in the background when the pointer rests on it",
         "Keeps private notes about people",
+        "Shows cards for GitHub and GitLab",
     ];
 
     #[test]

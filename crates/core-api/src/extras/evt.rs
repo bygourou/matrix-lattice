@@ -215,6 +215,23 @@ pub enum ExtrasEvt {
         /// The notes, sorted by user ID.
         notes: Vec<UserNote>,
     },
+    /// Answer to [`ExtrasCmd::GetCodePreview`]. `preview` is `None` when the link is not a code
+    /// link, has nothing to show, or its host is rate limited.
+    CodePreview {
+        /// The request being answered.
+        request: RequestId,
+        /// The link asked for.
+        url: String,
+        /// What the code host knows about the link, if anything.
+        preview: Option<CodePreview>,
+    },
+    /// The settings of the code link previews: the built-in hosts and the user-added GitLab hosts.
+    CodePreviewSettings {
+        /// The request being answered.
+        request: RequestId,
+        /// The hosts, built-in first, then the user-added ones in insertion order.
+        hosts: Vec<CodeHost>,
+    },
 }
 
 /// How long a room is muted by [`ExtrasCmd::MuteRoom`].

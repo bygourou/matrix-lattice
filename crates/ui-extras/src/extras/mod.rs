@@ -6,6 +6,7 @@
 
 pub mod autocorrect;
 pub mod blur_media;
+pub mod code_previews;
 pub mod event_links;
 mod events;
 pub mod gif_picker;
@@ -230,6 +231,8 @@ pub struct State {
     themes: themes::State,
     /// The Text replace mod: the rules of the account, compiled for the composers.
     text_replace: text_replace::State,
+    /// The Code link previews mod: its settings page (hosts and tokens).
+    code_previews: code_previews::State,
 }
 
 /// The pages of the user settings' Extensions tab. Later mods add pages, shown only when
@@ -260,6 +263,9 @@ pub enum SettingsPage {
     /// The text replacement rules: each with its switch, its position and its delete, and the add
     /// form. Shown when the TextReplace feature is on.
     TextReplace,
+    /// The code link previews settings: the hosts and their tokens. Shown when the
+    /// CodeLinkPreviews feature is on.
+    CodePreviews,
 }
 
 /// An add awaiting its answer: the room and the word it was sent for.
@@ -495,6 +501,8 @@ pub enum Message {
     TextReplace(text_replace::Message),
     /// The user switched the "Keep notes on this device only" sub-setting.
     SetUserNotesLocalOnly(bool),
+    /// A message of the Code link previews mod (its settings page).
+    CodePreviews(code_previews::Message),
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
@@ -558,6 +566,7 @@ impl State {
         self.autocorrect.reset();
         self.themes.init();
         self.text_replace.reset();
+        self.code_previews.reset();
         self.pending = None;
         self.reverting = false;
         self.error = false;
@@ -727,6 +736,11 @@ impl State {
         self.choices_error
     }
 
+    /// Whether the CodeLinkPreviews feature is on: cards are shown for code links.
+    pub fn code_link_previews_on(&self) -> bool {
+        self.is_enabled(FeatureId::CodeLinkPreviews)
+    }
+
     /// Whether the MessageLinkPreviews feature is on: a message that links to an event of a
     /// joined room shows the quoted message under its body.
     pub fn message_link_previews_on(&self) -> bool {
@@ -794,13 +808,14 @@ impl State {
         }
     }
 
-    /// Whether the features of the mods that keep their own state are on: Autocorrect, Themes and
-    /// TextReplace.
-    pub(super) fn mod_features(&self) -> (bool, bool, bool) {
+    /// Whether the features of the mods that keep their own state are on: Autocorrect, Themes,
+    /// TextReplace and CodePreviews.
+    pub(super) fn mod_features(&self) -> (bool, bool, bool, bool) {
         (
             self.autocorrect_on(),
             self.is_enabled(FeatureId::Themes),
             self.is_enabled(FeatureId::TextReplace),
+            self.is_enabled(FeatureId::CodeLinkPreviews),
         )
     }
 
@@ -808,7 +823,7 @@ impl State {
     /// wherever the set of features changes, the optimistic toggle included: a mod that is
     /// told only by the core's answer never hears of a switch the toggle already applied, and
     /// stays off (the applied themes, for one, are then ignored until the next start).
-    pub(super) fn sync_mod_features(&mut self, before: (bool, bool, bool)) {
+    pub(super) fn sync_mod_features(&mut self, before: (bool, bool, bool, bool)) {
         let now = self.mod_features();
         if now.0 != before.0 {
             self.autocorrect.feature_changed(now.0);
@@ -818,6 +833,9 @@ impl State {
         }
         if now.2 != before.2 {
             self.text_replace.feature_changed(now.2);
+        }
+        if now.3 != before.3 {
+            self.code_previews.feature_changed(now.3);
         }
     }
 
@@ -977,6 +995,9 @@ impl State {
         }
         if self.is_enabled(FeatureId::TextReplace) {
             pages.push(SettingsPage::TextReplace);
+        }
+        if self.is_enabled(FeatureId::CodeLinkPreviews) {
+            pages.push(SettingsPage::CodePreviews);
         }
         pages
     }
