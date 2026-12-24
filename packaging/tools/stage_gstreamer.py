@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Copy the installed GStreamer runtime into packaging/stage/gstreamer for the installer.
 
-    stage_gstreamer.py windows   [OUT]
-    stage_gstreamer.py macos EXE [OUT]     (EXE: the release binary, e.g. target/release/lattice)
+    stage_gstreamer.py windows   [EXE] [OUT]   (EXE: target/release/lattice.exe, used when it exists)
+    stage_gstreamer.py macos EXE [OUT]         (EXE: the release binary, e.g. target/release/lattice)
 
 OUT defaults to packaging/stage/gstreamer (git-ignored). The overlays in packaging/overlay/ point
-cargo-packager at it. Only the plugins and shared libraries listed under "plugins" in gstreamer.json
-are copied (D36: base, good, core and the OS decoders; no gst-libav, ugly or GPL plugins).
+cargo-packager at it. Only the plugins listed under "plugins" in gstreamer.json are copied (D36:
+base, good, core and the OS decoders; no gst-libav, ugly or GPL plugins), and of the runtime's
+shared libraries only those the app, the plugin scanner and the kept plugins load: the closure of
+their import tables (PE imports and delay imports on Windows, `otool -L` on macOS), plus
+"extra_libs" for libraries that are only loaded at run time. The full runtime holds about a
+hundred libraries the player never loads (libsoup, gnutls, cairo, pango, rsvg, the AV1 and
+Vulkan stacks...).
 
 Windows layout (matches overlay/windows.json): dll/*.dll go next to the exe, plugins/*.dll to
 lib/gstreamer-1.0, scanner/*.exe to libexec/gstreamer-1.0. GLib treats the folder of
@@ -24,9 +29,11 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
+
 
 PACKAGING = Path(__file__).resolve().parent.parent
 CONFIG = json.loads((PACKAGING / "gstreamer.json").read_text("utf-8"))
@@ -43,23 +50,110 @@ def plugin_wanted(filename, platform):
     return name in allowed
 
 
-def copy_all(src_dir, pattern, dest_dir, keep=lambda name: True):
+def closure(roots, deps_of, available):
+    """Names (keys of `available`) reachable from `roots` through `deps_of`. A dependency that is
+    not in `available` (a system library) is not followed."""
+    seen = set()
+    todo = list(roots)
+    while todo:
+        path = todo.pop()
+        for dep in deps_of(path):
+            name = dep.lower()
+            if name in available and name not in seen:
+                seen.add(name)
+                todo.append(available[name])
+    return seen
+
+
+def pe_imports(path):
+    """DLL names in the import and delay-import tables of a PE file (32 or 64 bit)."""
+    data = Path(path).read_bytes()
+
+    def u16(at):
+        return struct.unpack_from("<H", data, at)[0]
+
+    def u32(at):
+        return struct.unpack_from("<I", data, at)[0]
+
+    if data[:2] != b"MZ":
+        raise ValueError(f"{path}: not a PE file")
+    pe = u32(0x3C)
+    if data[pe:pe + 4] != b"PE\0\0":
+        raise ValueError(f"{path}: not a PE file")
+    sections_count = u16(pe + 6)
+    optional_size = u16(pe + 20)
+    optional = pe + 24
+    magic = u16(optional)
+    if magic == 0x20B:  # PE32+
+        image_base = struct.unpack_from("<Q", data, optional + 24)[0]
+        directories = optional + 112
+    elif magic == 0x10B:  # PE32
+        image_base = u32(optional + 28)
+        directories = optional + 96
+    else:
+        raise ValueError(f"{path}: unknown optional header {magic:#x}")
+    directory_count = u32(directories - 4)
+    sections = []
+    for i in range(sections_count):
+        at = optional + optional_size + 40 * i
+        virtual_size, virtual_address, raw_size, raw_at = struct.unpack_from("<IIII", data, at + 8)
+        sections.append((virtual_address, max(virtual_size, raw_size), raw_at))
+
+    def offset(rva):
+        for start, size, raw_at in sections:
+            if start <= rva < start + size:
+                return rva - start + raw_at
+        raise ValueError(f"{path}: RVA {rva:#x} is outside every section")
+
+    def name_at(rva):
+        at = offset(rva)
+        return data[at:data.index(b"\0", at)].decode("ascii", "replace")
+
+    names = []
+    if directory_count > 1 and u32(directories + 8):
+        at = offset(u32(directories + 8))
+        while any(data[at:at + 20]):
+            names.append(name_at(u32(at + 12)))
+            at += 20
+    if directory_count > 13 and u32(directories + 13 * 8):
+        at = offset(u32(directories + 13 * 8))
+        while any(data[at:at + 32]):
+            attributes, name = u32(at), u32(at + 4)
+            # Bit 0 set: the fields are RVAs; clear (old linkers): virtual addresses.
+            names.append(name_at(name if attributes & 1 else name - image_base))
+            at += 32
+    return names
+
+
+def copy_files(files, dest_dir):
     dest_dir.mkdir(parents=True, exist_ok=True)
-    files = sorted(item for item in src_dir.glob(pattern) if keep(item.name))
-    if not files:
-        sys.exit(f"no {pattern} in {src_dir} after the plugin filter: GStreamer is not installed there")
     for item in files:
         shutil.copy2(item, dest_dir / item.name)
     return len(files)
 
 
-def stage_windows(out):
+def stage_windows(out, exe):
     root = Path(os.environ.get("GSTREAMER_1_0_ROOT_MSVC_X86_64", CONFIG["windows"]["root"]))
     shutil.rmtree(out, ignore_errors=True)
-    n = copy_all(root / "bin", "*.dll", out / "dll", keep=lambda name: not DENY_LIBS.match(name))
-    n += copy_all(root / "lib" / "gstreamer-1.0", "*.dll", out / "plugins", keep=lambda name: plugin_wanted(name, "windows"))
-    n += copy_all(root / "libexec" / "gstreamer-1.0", "gst-plugin-scanner.exe", out / "scanner")
-    print(f"staged {n} files from {root}")
+    plugins = sorted(p for p in (root / "lib" / "gstreamer-1.0").glob("*.dll") if plugin_wanted(p.name, "windows"))
+    scanner = root / "libexec" / "gstreamer-1.0" / "gst-plugin-scanner.exe"
+    if not plugins or not scanner.is_file():
+        sys.exit(f"no plugins or no gst-plugin-scanner.exe under {root}: GStreamer is not installed there")
+    available = {p.name.lower(): p for p in (root / "bin").glob("*.dll") if not DENY_LIBS.match(p.name)}
+    roots = plugins + [scanner]
+    if exe is not None and exe.is_file():
+        roots.append(exe)
+    else:
+        print(f"warning: {exe} not built yet, the libraries come from app_libs only")
+    named = [n.lower() for n in CONFIG["windows"]["app_libs"] + CONFIG["windows"].get("extra_libs", [])]
+    missing = [n for n in named if n not in available]
+    if missing:
+        sys.exit(f"not in {root / 'bin'}: {', '.join(missing)}")
+    libs = closure(roots + [available[n] for n in named], pe_imports, available) | set(named)
+    n = copy_files([available[name] for name in sorted(libs)], out / "dll")
+    n += copy_files(plugins, out / "plugins")
+    n += copy_files([scanner], out / "scanner")
+    print(f"staged {n} files from {root} ({len(libs)} of {len(available)} libraries)")
 
 
 def run(*args):
@@ -68,7 +162,8 @@ def run(*args):
 
 def macho_deps(path):
     text = subprocess.run(["otool", "-L", str(path)], check=True, capture_output=True, text=True).stdout
-    return [line.split()[0] for line in text.splitlines()[1:] if line.strip()]
+    # A universal file has one "<path> (architecture x):" header line per slice.
+    return [line.split()[0] for line in text.splitlines()[1:] if line.strip() and not line.rstrip().endswith(":")]
 
 
 def is_macho(path):
@@ -95,20 +190,51 @@ def remove(item):
         item.unlink()
 
 
+def prune_macos_libs(lib, roots, deps_of):
+    """Removes from `lib` every dylib (file or symlink) that `roots` do not load. A symlink stays
+    when its target stays. Directories are left alone."""
+    entries = [item for item in lib.iterdir() if item.is_symlink() or item.is_file()]
+    # Install names may name a symlink (libglib-2.0.0.dylib -> libglib-2.0.0.dylib.x): key both.
+    available = {item.name.lower(): item.resolve() if item.is_symlink() else item for item in entries}
+    available = {name: path for name, path in available.items() if path.exists()}
+
+    def basenames(path):
+        return [dep.rsplit("/", 1)[-1] for dep in deps_of(path)]
+
+    keep = closure(roots, basenames, available)
+    keep_files = {available[name].resolve() for name in keep}
+    removed = 0
+    for item in entries:
+        target = item.resolve() if item.is_symlink() else item
+        if item.name.lower() in keep or target.resolve() in keep_files:
+            continue
+        remove(item)
+        removed += 1
+    return removed
+
+
 def stage_macos(out, exe):
     root = Path(CONFIG["macos"]["root"])
     target = out / "GStreamer.framework" / "Versions" / "1.0"
     shutil.rmtree(out, ignore_errors=True)
     target.mkdir(parents=True)
-    for sub in ("lib", "libexec"):
-        shutil.copytree(root / sub, target / sub, symlinks=True, ignore=shutil.ignore_patterns("pkgconfig", "*.a", "*.la", "cmake", "*.h"))
+    shutil.copytree(root / "lib", target / "lib", symlinks=True, ignore=shutil.ignore_patterns("pkgconfig", "*.a", "*.la", "cmake", "*.h"))
+    scanner_dir = target / "libexec" / "gstreamer-1.0"
+    scanner_dir.mkdir(parents=True)
+    scanner = scanner_dir / "gst-plugin-scanner"
+    shutil.copy2(root / "libexec" / "gstreamer-1.0" / "gst-plugin-scanner", scanner)
     # D36: drop the plugins and libraries that are not in the allow-list (gstreamer.json).
     for item in (target / "lib").iterdir():
         if DENY_LIBS.match(item.name):
             remove(item)
+    plugins = []
     for item in (target / "lib" / "gstreamer-1.0").iterdir():
         if not plugin_wanted(item.name, "macos"):
             remove(item)
+        elif is_macho(item):
+            plugins.append(item)
+    removed = prune_macos_libs(target / "lib", [exe, scanner] + plugins, macho_deps)
+    print(f"dropped {removed} libraries no kept plugin, the scanner or the app loads")
     (out / "GStreamer.framework" / "Versions" / "Current").symlink_to("1.0")
     touched = []
     for item in sorted(target.rglob("*")):
@@ -119,10 +245,8 @@ def stage_macos(out, exe):
                 run("install_name_tool", "-id", "@rpath/" + rel.as_posix(), str(item))
             retarget(item)
             touched.append(item)
-    scanner = target / "libexec" / "gstreamer-1.0" / "gst-plugin-scanner"
-    if scanner.exists():
-        # <fw>/Versions/1.0/libexec/gstreamer-1.0 -> Contents/Frameworks is five levels up.
-        subprocess.run(["install_name_tool", "-add_rpath", "@loader_path/../../../../..", str(scanner)], check=False)
+    # <fw>/Versions/1.0/libexec/gstreamer-1.0 -> Contents/Frameworks is five levels up.
+    subprocess.run(["install_name_tool", "-add_rpath", "@loader_path/../../../../..", str(scanner)], check=False)
     retarget(exe)
     subprocess.run(["install_name_tool", "-add_rpath", "@executable_path/../Frameworks", str(exe)], check=False)
     touched.append(exe)
@@ -133,7 +257,9 @@ def stage_macos(out, exe):
 
 def main(argv):
     if len(argv) >= 2 and argv[1] == "windows":
-        stage_windows(Path(argv[2]) if len(argv) > 2 else PACKAGING / "stage" / "gstreamer")
+        rest = argv[2:]
+        exe = Path(rest.pop(0)) if rest and rest[0].lower().endswith(".exe") else Path("target/release/lattice.exe")
+        stage_windows(Path(rest[0]) if rest else PACKAGING / "stage" / "gstreamer", exe)
         return 0
     if len(argv) >= 3 and argv[1] == "macos":
         stage_macos(Path(argv[3]) if len(argv) > 3 else PACKAGING / "stage" / "gstreamer", Path(argv[2]))
