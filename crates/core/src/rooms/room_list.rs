@@ -711,10 +711,15 @@ fn is_muted(room: &Room) -> bool {
 /// messages before the slice, where the server count knows the read receipt. The other way
 /// round the server count can be the smaller one (a room that does not notify for every
 /// message), so neither source wins outright and the larger one is never below either. A
-/// muted room shows no count, as Element's badge does.
+/// muted room shows no count, as Element's badge does. Once Lattice marked the room read up
+/// to its latest message, the server count is stale until a newer message arrives and only
+/// the client-side count is used (see `read_to_latest`).
 pub(crate) fn unread_messages(room: &Room) -> u64 {
     if is_muted(room) {
         return 0;
+    }
+    if super::read_state::read_to_latest(room) {
+        return room.num_unread_messages();
     }
     room.num_unread_messages()
         .max(room.unread_notification_counts().notification_count)
@@ -729,6 +734,9 @@ pub(crate) fn unread_messages(room: &Room) -> u64 {
 pub(crate) fn unread_mentions(room: &Room) -> u64 {
     if is_muted(room) {
         return 0;
+    }
+    if super::read_state::read_to_latest(room) {
+        return room.num_unread_mentions();
     }
     room.num_unread_mentions()
         .max(room.unread_notification_counts().highlight_count)
