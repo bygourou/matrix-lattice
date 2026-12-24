@@ -40,13 +40,12 @@ Run `tools/install-deps` once: it installs everything below for your OS (apt, dn
 pacman, Homebrew or winget; `--print` shows the command without running it). CI uses
 the same script.
 
-The default build (`tray`, `audio`, `video` are on by default, D28) needs GTK, the tray,
-ALSA/opus and GStreamer packages on Linux; `tools/install-deps` installs them. Other
+The default build (`tray`, `audio`, `video` are on by default, D28) needs ALSA/opus and GStreamer packages on Linux; `tools/install-deps` installs them. Other
 features need more:
 
 | Feature (`app` / `platform`) | Debian/Ubuntu packages |
 |---|---|
-| `tray` | `libgtk-3-dev libayatana-appindicator3-dev libxdo-dev` |
+| `tray` | none (pure Rust StatusNotifierItem over D-Bus; needs a tray host at runtime) |
 | `audio` | `libasound2-dev libopus-dev cmake` |
 | `camera` | `libv4l-dev libclang-dev` |
 | `screen-capture` | `libpipewire-0.3-dev libxcb1-dev libclang-dev` |

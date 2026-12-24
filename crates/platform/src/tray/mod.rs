@@ -11,7 +11,7 @@
 //! Events (click, menu items) reach the app through a [`TrayCallback`] given to the OS
 //! implementation at construction.
 //!
-//! With the `tray` feature, `linux.rs` (GTK thread), `windows.rs` (event loop thread) and
+//! With the `tray` feature, `linux.rs` (ksni StatusNotifierItem, own thread), `windows.rs` (event loop thread) and
 //! `macos.rs` (main dispatch queue, plus the Dock icon's reopen) implement [`Tray`] with
 //! tray-icon and muda. The menu texts are not English literals here:
 //! the app gives them as [`TrayLabels`] at construction, already translated.
@@ -140,7 +140,7 @@ pub(crate) fn release(slot: &AtomicBool) {
 /// Receives the [`TrayEvent`]s of an OS tray. Given to the OS implementation at
 /// construction.
 ///
-/// It runs on the OS event thread (the GTK thread on Linux, the event loop on Windows), so
+/// It runs on the OS event thread (the ksni D-Bus thread on Linux, the event loop on Windows), so
 /// it must return quickly: blocking there freezes the tray. It must not drop the tray that
 /// sent the event.
 pub type TrayCallback = Arc<dyn Fn(TrayEvent) + Send + Sync>;
@@ -150,7 +150,7 @@ pub type TrayCallback = Arc<dyn Fn(TrayEvent) + Send + Sync>;
 ///
 /// The calls come from the app thread. The Windows tray applies them on the event-loop
 /// thread that created it and fails with [`PortError::Unavailable`] anywhere else. The
-/// Linux tray queues them for its GTK thread and returns at once, so an error that happens
+/// Linux tray queues them for its tray thread and returns at once, so an error that happens
 /// there is logged, not returned.
 pub trait Tray: Send + Sync + 'static {
     /// Sets the icon for `state` and the tooltip. The tooltip is the app name, or the

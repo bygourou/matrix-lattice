@@ -42,6 +42,7 @@ pub(super) fn is_desktop_key(key: &str) -> bool {
         MINIMISE_TO_TRAY.key,
         HARDWARE_ACCELERATION.key,
         SPELL_CHECK.key,
+        APP_MENU_ENTRY.key,
         SPELL_CHECK_LANGUAGES,
         PROXY_URL,
     ]
@@ -63,18 +64,21 @@ pub(super) fn desktop_host(fixture: &str) -> DesktopHost {
             // The stored value of this fixture is off (see `desktop_value`).
             hardware_acceleration: false,
             tray: false,
+            app_menu: false,
         },
         "desktop_failed" => DesktopHost {
             autostart: Err("The start at login cannot be read.".to_owned()),
             languages,
             hardware_acceleration: true,
             tray: true,
+            app_menu: true,
         },
         _ => DesktopHost {
             autostart: Ok(AutostartState::Disabled),
             languages,
             hardware_acceleration: true,
             tray: true,
+            app_menu: true,
         },
     }
 }

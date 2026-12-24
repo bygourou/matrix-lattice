@@ -322,6 +322,8 @@ impl App {
             // Closing hides the window only where there is a tray icon to bring it back.
             self.host.close_to_tray = on && self.host.tray_supported;
             (self.host.set_tray_visible)(on);
+        } else if key == APP_MENU_ENTRY.key {
+            (self.host.set_app_menu_entry)(APP_MENU_ENTRY.read(value.as_ref()));
         } else if key == SPELL_CHECK.key {
             self.spell_check_enabled = SPELL_CHECK.read(value.as_ref());
             self.configure_spell_check();

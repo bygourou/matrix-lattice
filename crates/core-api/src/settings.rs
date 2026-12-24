@@ -136,6 +136,9 @@ bool_settings! {
     /// Device level: underline the misspelled words in the composer. Lattice's own key (Element
     /// keeps it in Electron's session).
     SPELL_CHECK = "Lattice.spellCheck", true;
+    /// Device level: list Lattice in the desktop's app menu (Linux, raw binary or AppImage only:
+    /// packages ship their own entry). Lattice's own key. Off removes the entry it wrote.
+    APP_MENU_ENTRY = "Lattice.appMenuEntry", true;
 }
 
 /// Device-level array of dictionary tags (`["en_US", "fr_FR"]`): the spellcheck languages.

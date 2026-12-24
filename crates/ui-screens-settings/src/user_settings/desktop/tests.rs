@@ -44,6 +44,7 @@ fn host(
     DesktopHost {
         autostart,
         tray,
+        app_menu: true,
         hardware_acceleration: true,
         languages: SpellLanguages {
             available: available.iter().map(|tag| (*tag).to_owned()).collect(),
@@ -113,6 +114,7 @@ fn load_queues_reads_and_asks_the_host() {
             (MINIMISE_TO_TRAY.key.to_owned(), SettingLevel::Device),
             (HARDWARE_ACCELERATION.key.to_owned(), SettingLevel::Device),
             (SPELL_CHECK.key.to_owned(), SettingLevel::Device),
+            (APP_MENU_ENTRY.key.to_owned(), SettingLevel::Device),
             (SPELL_CHECK_LANGUAGES.to_owned(), SettingLevel::Device),
             (PROXY_URL.to_owned(), SettingLevel::Device),
         ]
@@ -279,6 +281,19 @@ fn tray_switch_hidden_without_tray() {
 
     assert!(!without.tray_shown());
     assert!(with.tray_shown());
+}
+
+#[test]
+fn app_menu_switch_follows_the_host() {
+    let mut host_answer = host(Ok(AutostartState::Disabled), true, &[], &[]);
+    host_answer.app_menu = false;
+    let without = loaded(true, None, host_answer.clone());
+    host_answer.app_menu = true;
+    let with = loaded(true, None, host_answer);
+
+    assert!(!without.app_menu);
+    assert!(with.app_menu);
+    assert!(with.shown_of(APP_MENU_ENTRY), "on by default");
 }
 
 #[test]

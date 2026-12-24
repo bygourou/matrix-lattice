@@ -121,6 +121,33 @@ fn tray_setting_change_updates_close_to_tray() {
 }
 
 #[test]
+fn app_menu_setting_change_reaches_the_host() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&calls);
+    let host = Host {
+        app_menu_supported: true,
+        set_app_menu_entry: Arc::new(move |on| {
+            sink.lock().unwrap_or_else(PoisonError::into_inner).push(on)
+        }),
+        ..Host::default()
+    };
+    let mut app = App::with_host(None, host);
+
+    for on in [false, true] {
+        let _ = app.update(core_event(Event::Settings(SettingsEvt::Changed {
+            key: APP_MENU_ENTRY.key.to_owned(),
+            level: SettingLevel::Device,
+            value: Some(serde_json::json!(on)),
+        })));
+    }
+
+    assert_eq!(
+        *calls.lock().unwrap_or_else(PoisonError::into_inner),
+        [false, true]
+    );
+}
+
+#[test]
 fn spell_setting_change_configures_the_host() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&calls);
