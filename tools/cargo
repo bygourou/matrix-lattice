@@ -94,7 +94,7 @@ take_slot() {
     fi
     heavy_fd=$hfd
   fi
-  local min_avail=${LATTICE_SLOT_MIN_AVAIL_MB:-3000} avail others warned=0
+  local min_avail=${LATTICE_SLOT_MIN_AVAIL_MB:-3000} avail others warned=0 j pfd
   while :; do
     for ((i = 0; i < slots; i++)); do
       exec {fd}<"$lockdir/slot$i.lock"
@@ -102,7 +102,13 @@ take_slot() {
         # Memory gate: a build next to another one only starts with LATTICE_SLOT_MIN_AVAIL_MB
         # (3000) of MemAvailable; a lone build always starts. Measured 2026-12-24: two builds
         # took MemAvailable down to ~1.4 GB with the desktop up and 10 GB in swap.
-        others=$(ls "$lockdir"/slot*.owner 2>/dev/null | grep -vc "/slot$i.owner$")
+        others=0
+        for ((j = 0; j < slots; j++)); do
+          [ $j = $i ] && continue
+          exec {pfd}<"$lockdir/slot$j.lock"
+          flock -n "$pfd" || others=$((others + 1))
+          exec {pfd}>&-
+        done
         avail=$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo 2>/dev/null)
         if [ "$others" -gt 0 ] && [ -n "$avail" ] && [ "$avail" -lt "$min_avail" ]; then
           exec {fd}>&-

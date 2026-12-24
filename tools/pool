@@ -65,8 +65,8 @@ seed() {
   cp -a "$s/.fingerprint" "$s/build" "$d/" 2>/dev/null
   ( cd "$s/deps" && find . -maxdepth 1 -type f \( -name 'lib*.rlib' -o -name 'lib*.rmeta' -o -name 'lib*.so' \) -printf '%f\n' \
       | grep -Ev "^lib($ws)-[0-9a-f]{16}\." ) > "$d/.seed-list"
-  ( cd "$s/deps" && grep -v '\.so$' "$d/.seed-list" | xargs -r -d '\n' cp -l -t "$d/deps/" \
-      && grep '\.so$' "$d/.seed-list" | xargs -r -d '\n' cp -a -t "$d/deps/" ) || return 1
+  ( cd "$s/deps" && { grep -v '\.so$' "$d/.seed-list" || true; } | xargs -r -d '\n' cp -l -t "$d/deps/" \
+      && { grep '\.so$' "$d/.seed-list" || true; } | xargs -r -d '\n' cp -a -t "$d/deps/" ) || return 1
   echo "seeded $d from $src: $(wc -l < "$d/.seed-list") dependency files in $((SECONDS - t0))s"
   rm -f "$d/.seed-list"
 }

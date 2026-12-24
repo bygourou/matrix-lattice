@@ -15,8 +15,6 @@
 #          integration target/debug/deps were variants unused for a day.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-# Not cwd: busy() looks for processes whose cwd is in a worktree, this script included.
-cd / || exit 1
 all=0; dry=0; stale=0; days=2; only=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -27,6 +25,8 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+# Not cwd: busy() looks for processes whose cwd is in a worktree, this script included.
+cd / || exit 1
 case "$days" in ''|*[!0-9]*) echo "tools/prune-targets: --days needs a number" >&2; exit 2 ;; esac
 # The main checkout is the first entry of `git worktree list`, whichever worktree runs this.
 main=$(git -C "$root" worktree list --porcelain | awk '/^worktree /{print $2; exit}')
@@ -50,10 +50,12 @@ if [ "$stale" = 1 ]; then
   for wt in "${wts[@]}"; do
     d="$wt/target/debug"; [ -d "$d/deps" ] || continue
     # incremental session dirs, workspace test binaries and split debuginfo: by mtime;
-    # dependency artifacts: also by atime (an old dependency still in use is read by every build).
+    # dependency artifacts: also by atime (an old dependency still in use is read by every build),
+    # and not while a build runs there (cargo may have just found one fresh).
+    deps_too=1; grep -qsF "$wt " "$lockdir"/slot*.owner && deps_too=0
     list=$( { find "$d/incremental" -mindepth 1 -maxdepth 1 -type d -mtime +"$days" 2>/dev/null
               find "$d/deps" -maxdepth 1 -type f -mtime +"$days" \( -name '*.dwo' -o \( -perm -u+x ! -name '*.so' \) \)
-              find "$d/deps" -maxdepth 1 -type f -mtime +"$days" -atime +"$days" \( -name '*.rlib' -o -name '*.rmeta' -o -name '*.so' \) \
+              [ "$deps_too" = 1 ] && find "$d/deps" -maxdepth 1 -type f -mtime +"$days" -atime +"$days" \( -name '*.rlib' -o -name '*.rmeta' -o -name '*.so' \) \
                 | grep -Ev "/lib($ws)-[0-9a-f]{16}\.[a-z]+$"; } )
     [ -n "$list" ] || { echo "nothing stale in $wt"; continue; }
     size=$(echo "$list" | xargs -d '\n' du -sb 2>/dev/null | cut -f1 | gb)
