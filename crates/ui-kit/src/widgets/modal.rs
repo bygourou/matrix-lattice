@@ -62,8 +62,10 @@ pub struct Dialog<'a, M> {
     destructive_primary: bool,
     width: f32,
     /// The height of the body when it is fixed (px); `None` keeps the body at most
-    /// [`BODY_MAX_HEIGHT`] tall.
+    /// [`BODY_MAX_HEIGHT`] tall (or the height set by [`Dialog::body_max_height`]).
     body_height: Option<f32>,
+    /// The tallest the scrolling body may get (px); `None` uses [`BODY_MAX_HEIGHT`].
+    body_max_height: Option<f32>,
     close_button: bool,
 }
 
@@ -78,6 +80,7 @@ impl<'a, M: Clone + 'a> Dialog<'a, M> {
             destructive_primary: false,
             width: DEFAULT_WIDTH,
             body_height: None,
+            body_max_height: None,
             close_button: false,
         }
     }
@@ -111,6 +114,13 @@ impl<'a, M: Clone + 'a> Dialog<'a, M> {
     /// the large settings dialogs.
     pub fn body_height(mut self, height: f32) -> Self {
         self.body_height = Some(height);
+        self
+    }
+
+    /// The tallest a scrolling body may get, in px, instead of [`BODY_MAX_HEIGHT`]. The dialog
+    /// still shrinks to its content when the content is shorter.
+    pub fn body_max_height(mut self, height: f32) -> Self {
+        self.body_max_height = Some(height);
         self
     }
 
@@ -228,6 +238,7 @@ fn dialog_box<'a, M: Clone + 'a>(dialog: Dialog<'a, M>, on_dismiss: Option<M>) -
         title.into()
     };
 
+    let max_body_height = dialog.body_max_height.unwrap_or(BODY_MAX_HEIGHT);
     let body = match dialog.body_height {
         // A fixed body is a large dialog (the settings) whose panes scroll on their own: a scroll
         // area around them would add a second scrollbar.
@@ -240,7 +251,7 @@ fn dialog_box<'a, M: Clone + 'a>(dialog: Dialog<'a, M>, on_dismiss: Option<M>) -
                 .height(Length::Shrink),
         )
         .width(Length::Fill)
-        .max_height(BODY_MAX_HEIGHT),
+        .max_height(max_body_height),
     };
     let heading = column![header, body].spacing(space.x6);
     let content: Element<'a, M> =
@@ -449,8 +460,11 @@ mod tests {
     fn dialog_body_height_is_unset_by_default() {
         let plain: Dialog<'_, u8> = Dialog::new("t", text("b"));
         assert_eq!(plain.body_height, None);
+        assert_eq!(plain.body_max_height, None);
         let tall: Dialog<'_, u8> = Dialog::new("t", text("b")).body_height(640.0);
         assert_eq!(tall.body_height, Some(640.0));
+        let capped: Dialog<'_, u8> = Dialog::new("t", text("b")).body_max_height(700.0);
+        assert_eq!(capped.body_max_height, Some(700.0));
     }
 
     #[test]

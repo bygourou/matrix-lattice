@@ -1105,10 +1105,12 @@ fn recent_view<'a>(entry: Row, selected: bool, on_press: Option<Message>) -> Ele
         .size(avatar::LG)
         .square()
         .view();
+    // Shrink so the column's centre alignment centres the label under the avatar; a name
+    // wider than the tile is cut with an ellipsis at the tile's width.
     let name = ellipsis(streamer::name(&entry.name).into_owned())
         .size(tokens.font.size_body_sm)
         .color(colors.text_primary)
-        .width(Length::Fill);
+        .width(Length::Shrink);
     let content = column![avatar, name]
         .spacing(tokens.space.x1)
         .align_x(iced::alignment::Horizontal::Center)

@@ -302,6 +302,11 @@ impl App {
                         let size = settings_dialog_size(self.window_size);
                         dialog = dialog.width(size.width).body_height(size.height);
                     }
+                    Overlay::QuickSwitcher => {
+                        dialog = dialog
+                            .width(QUICK_SWITCHER_WIDTH)
+                            .body_max_height(quick_switcher_body_max_height(self.window_size));
+                    }
                     _ => {}
                 }
                 modal::layer(dialog, Some(Message::CloseOverlay))

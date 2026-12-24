@@ -27,8 +27,9 @@ const OWN_NAME: &str = "Alice Martin";
 
 /// The page, with fixtures `default` (the shell: spaces, room list, the joined room open with its
 /// timeline and composer), `right_panel` (the same, with the right panel open on room info),
-/// `settings` (the same, with the user settings dialog open) and `call_lobby` (the same, with the
-/// pre-join call lobby of the open room, as the app's room pane draws it). The fixtures `glass`, `oled` and
+/// `settings` (the same, with the user settings dialog open), `quick_switcher` (the quick switcher
+/// open over the shell) and `call_lobby` (the same, with the pre-join call lobby of the open room,
+/// as the app's room pane draws it). The fixtures `glass`, `glass_user_menu`, `oled` and
 /// `tokyo-night` are the same shell with that bundled theme applied through the Themes mod, as
 /// the app applies it (its tokens stacked over the appearance, with its backdrop behind the shell).
 pub fn page() -> Page {
@@ -38,8 +39,10 @@ pub fn page() -> Page {
             "default",
             "right_panel",
             "settings",
+            "quick_switcher",
             "call_lobby",
             "glass",
+            "glass_user_menu",
             "oled",
             "tokyo-night",
         ],
@@ -50,7 +53,7 @@ pub fn page() -> Page {
 /// The bundled theme a fixture applies, by its stored ID, `None` for a fixture without a theme.
 fn applied_theme(fixture: &str) -> Option<&'static str> {
     match fixture {
-        "glass" => Some("bundled:vibrant-glass"),
+        "glass" | "glass_user_menu" => Some("bundled:vibrant-glass"),
         "oled" => Some("bundled:oled"),
         "tokyo-night" => Some("bundled:tokyo-night"),
         _ => None,
@@ -144,6 +147,12 @@ fn app_in(fixture: &str, window: iced::Size) -> AppPage {
         }
         "settings" => {
             let _ = app.update(Message::Shell(ShellMessage::OpenSettings));
+        }
+        "quick_switcher" => {
+            let _ = app.update(Message::OpenQuickSwitcher);
+        }
+        "glass_user_menu" => {
+            let _ = app.update(Message::Shell(ShellMessage::UserMenu(true)));
         }
         "call_lobby" => {
             let _ = app.update(Message::CallView(
@@ -288,6 +297,21 @@ mod tests {
         let out = dump("settings");
         assert!(out.contains(SETTINGS_ONLY), "{out}");
         assert!(out.contains("Deactivate account"), "{out}");
+    }
+
+    #[test]
+    fn quick_switcher_opens_over_the_shell() {
+        let out = dump("quick_switcher");
+        assert!(out.contains("Quick switcher"), "{out}");
+        assert!(out.contains("Search for"), "{out}");
+        let out = dump_in("quick_switcher", iced::Size::new(600.0, 420.0));
+        assert!(out.contains("Quick switcher"), "{out}");
+    }
+
+    #[test]
+    fn glass_user_menu_opens_the_account_menu() {
+        let out = dump("glass_user_menu");
+        assert!(out.contains("All settings"), "{out}");
     }
 
     /// An image event of the fixture room, for the lightbox test.

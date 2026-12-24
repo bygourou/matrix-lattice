@@ -144,6 +144,23 @@ fn settings_dialog_size(window: Size) -> Size {
     Size::new(width, body)
 }
 
+/// Width of the quick switcher dialog (the Ctrl+K spotlight), in logical pixels. Element's
+/// Spotlight is about 800 px wide.
+const QUICK_SWITCHER_WIDTH: f32 = 800.0;
+
+/// Share of the window height the quick switcher may take (Element's Spotlight is at most 80vh).
+const QUICK_SWITCHER_HEIGHT_SHARE: f32 = 0.8;
+
+/// Height of the quick switcher dialog outside its body, in logical pixels: the glass ring, the
+/// box padding, the title row and the gap under it. Estimated from the tokens, with some slack.
+const QUICK_SWITCHER_CHROME_HEIGHT: f32 = 150.0;
+
+/// The tallest the quick switcher body may get in a window of `window` logical pixels: 80% of the
+/// window height less the dialog chrome, at least 80 px so it stays usable on a very short window.
+fn quick_switcher_body_max_height(window: Size) -> f32 {
+    (window.height * QUICK_SWITCHER_HEIGHT_SHARE - QUICK_SWITCHER_CHROME_HEIGHT).max(80.0)
+}
+
 /// The display prefs the views get: while the GhostMode feature is on, our read receipts and our
 /// typing notifications are off. A receipt is then sent private (the timelines send private
 /// receipts when the pref is off), and no typing is sent. The account prefs are kept as they are.
