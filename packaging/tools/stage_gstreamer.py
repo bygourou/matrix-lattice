@@ -20,6 +20,7 @@ gstreamer-1.0-0.dll (MSVC name, no lib prefix) as the prefix unless it is called
 
 macOS: copies the framework and rewrites every install name from the absolute
 /Library/Frameworks/GStreamer.framework/Versions/1.0/ to @rpath/GStreamer.framework/Versions/1.0/,
+keeps only the architecture of EXE in each universal file,
 adds the rpath @executable_path/../Frameworks to EXE, and ad-hoc signs what it touched
 (arm64 refuses unsigned modified binaries; cargo-packager signs again with the real identity).
 
@@ -173,6 +174,13 @@ def is_macho(path):
         return f.read(4) in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xfe\xed\xfa\xcf")
 
 
+def is_fat(path):
+    if path.is_symlink() or not path.is_file():
+        return False
+    with open(path, "rb") as f:
+        return f.read(4) == b"\xca\xfe\xba\xbe"
+
+
 def retarget(path):
     changes = []
     for dep in macho_deps(path):
@@ -236,6 +244,16 @@ def stage_macos(out, exe):
     removed = prune_macos_libs(target / "lib", [exe, scanner] + plugins, macho_deps)
     print(f"dropped {removed} libraries no kept plugin, the scanner or the app loads")
     (out / "GStreamer.framework" / "Versions" / "Current").symlink_to("1.0")
+    # The official framework is universal (x86_64 + arm64); the app is built for one arch, so the
+    # other slice of every library and plugin is dead weight (about half of the framework).
+    arch = subprocess.run(["lipo", "-archs", str(exe)], check=True, capture_output=True, text=True).stdout.split()
+    if len(arch) == 1:
+        thinned = 0
+        for item in sorted(target.rglob("*")):
+            if is_fat(item):
+                run("lipo", str(item), "-thin", arch[0], "-output", str(item))
+                thinned += 1
+        print(f"kept only the {arch[0]} slice of {thinned} universal files")
     touched = []
     for item in sorted(target.rglob("*")):
         if is_macho(item):
