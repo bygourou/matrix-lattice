@@ -75,7 +75,7 @@ pub enum ExtrasEvt {
         provider: GifProvider,
         /// The trimmed query that was searched.
         query: String,
-        /// The GIFs found; items without a usable `https://` image are left out.
+        /// The GIFs or images found; items without a usable `https://` image are left out.
         gifs: Vec<Gif>,
     },
     /// The bytes of a GIF image asked by [`ExtrasCmd::FetchGifPreview`].
@@ -91,9 +91,10 @@ pub enum ExtrasEvt {
     GifFile {
         /// The request being answered.
         request: RequestId,
-        /// A file name made of the GIF ID and the extension of its MIME type (`gif` or `webp`).
+        /// A file name made of the GIF ID and the extension of its MIME type (`gif`, `webp`,
+        /// `jpg` or `png`).
         name: String,
-        /// The MIME type of the image (`image/gif` or `image/webp`).
+        /// The MIME type of the image (`image/gif`, `image/webp`, `image/jpeg` or `image/png`).
         mime: String,
         /// The image bytes, at most 20 MiB.
         bytes: GifBytes,

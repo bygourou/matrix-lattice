@@ -253,3 +253,74 @@ fn status_mode_keys_round_trip() {
     }
     assert_eq!(StatusMode::from_key("invisible"), None);
 }
+
+#[test]
+fn gif_provider_keys_and_serde_stay_compatible() {
+    // Stored keys, old and new, round-trip.
+    for (key, provider) in [
+        ("giphy", GifProvider::Giphy),
+        ("klipy", GifProvider::Klipy),
+        ("urgif", GifProvider::UrGif),
+        ("imgflip", GifProvider::Imgflip),
+        ("wikimedia", GifProvider::Wikimedia),
+    ] {
+        assert_eq!(provider.key(), key);
+        assert_eq!(GifProvider::from_key(key), Some(provider));
+    }
+    assert_eq!(GifProvider::from_key("tenor"), None);
+
+    // Providers stored serially by an earlier build keep their names.
+    assert_eq!(
+        serde_json::from_str::<GifProvider>("\"Giphy\"").unwrap(),
+        GifProvider::Giphy
+    );
+    assert_eq!(
+        serde_json::from_str::<GifProvider>("\"Klipy\"").unwrap(),
+        GifProvider::Klipy
+    );
+    for provider in [
+        GifProvider::UrGif,
+        GifProvider::Imgflip,
+        GifProvider::Wikimedia,
+    ] {
+        let encoded = serde_json::to_string(&provider).unwrap();
+        assert_eq!(
+            serde_json::from_str::<GifProvider>(&encoded).unwrap(),
+            provider
+        );
+    }
+
+    // A favourite stored by an earlier build (two providers, no new fields) still deserializes.
+    let old = serde_json::json!({
+        "provider": "Klipy",
+        "id": "gif-1",
+        "title": "Cat",
+        "preview": {
+            "url": "https://media.klipy.com/a.webp",
+            "width": 160,
+            "height": 90,
+            "mime": "image/webp"
+        },
+        "full": {
+            "url": "https://media.klipy.com/a.gif",
+            "width": 480,
+            "height": 270,
+            "mime": "image/gif"
+        }
+    });
+    let gif: Gif = serde_json::from_value(old).unwrap();
+    assert_eq!(gif.provider, GifProvider::Klipy);
+    assert_eq!(gif.id, "gif-1");
+    assert_eq!(gif.full.mime, "image/gif");
+}
+
+#[test]
+fn only_giphy_and_klipy_need_a_key() {
+    for provider in GifProvider::ALL {
+        assert_eq!(
+            provider.needs_key(),
+            matches!(provider, GifProvider::Giphy | GifProvider::Klipy),
+            "{provider:?}"
+        );
+    }
+}

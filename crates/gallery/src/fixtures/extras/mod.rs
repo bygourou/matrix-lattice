@@ -403,6 +403,86 @@ pub fn gif_search_hits() -> Vec<Gif> {
     .collect()
 }
 
+/// The three GIFs a urGIF search for "cat" finds (keyless provider), the full GIF also used as
+/// the preview since its inline preview is a `data:` URL.
+pub fn urgif_search_hits() -> Vec<Gif> {
+    [
+        ("ug1", "cat, typing", (320, 180)),
+        ("ug2", "cat, surprised", (200, 200)),
+        ("ug3", "cat, sleepy", (180, 320)),
+    ]
+    .into_iter()
+    .map(|(id, title, (width, height))| {
+        let image = GifImage {
+            url: format!("https://share.urgif.com/{id}.gif"),
+            width,
+            height,
+            mime: "image/gif".to_owned(),
+            size_bytes: None,
+        };
+        Gif {
+            provider: GifProvider::UrGif,
+            id: id.to_owned(),
+            title: title.to_owned(),
+            preview: image.clone(),
+            full: image,
+        }
+    })
+    .collect()
+}
+
+/// Four Imgflip static image memes (keyless provider), mixed JPEG and PNG with their real sizes.
+pub fn imgflip_memes() -> Vec<Gif> {
+    [
+        (
+            "181913649",
+            "Drake Hotline Bling",
+            "30b1gx.jpg",
+            (1200, 1200),
+            "image/jpeg",
+        ),
+        (
+            "112126428",
+            "Distracted Boyfriend",
+            "1ur9b0.jpg",
+            (1200, 800),
+            "image/jpeg",
+        ),
+        (
+            "252600902",
+            "Always Has Been",
+            "46e43q.png",
+            (960, 540),
+            "image/png",
+        ),
+        (
+            "222403160",
+            "Bernie I Am Once Again Asking For Your Support",
+            "3oevdk.jpg",
+            (750, 750),
+            "image/jpeg",
+        ),
+    ]
+    .into_iter()
+    .map(|(id, name, file, (width, height), mime)| {
+        let image = GifImage {
+            url: format!("https://i.imgflip.com/{file}"),
+            width,
+            height,
+            mime: mime.to_owned(),
+            size_bytes: None,
+        };
+        Gif {
+            provider: GifProvider::Imgflip,
+            id: id.to_owned(),
+            title: name.to_owned(),
+            preview: image.clone(),
+            full: image,
+        }
+    })
+    .collect()
+}
+
 /// The features on for the Autocorrect settings page: the Autocorrect feature.
 pub fn autocorrect_on() -> BTreeSet<FeatureId> {
     [FeatureId::Autocorrect].into_iter().collect()

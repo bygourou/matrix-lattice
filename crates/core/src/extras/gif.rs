@@ -1,11 +1,13 @@
-//! The GIF picker (W10): the GIF providers' search and the image previews over `https://`, the API
-//! keys in the keyring, and the provider and favourites in the extras store. The handler in
-//! `mod.rs` only dispatches here. Keys never leave the core: the settings only list the providers
-//! that have one. Searches and previews need the GIF picker feature on for the account, and only
-//! reach the hosts of the providers (`giphy.com`, `klipy.com`).
+//! The GIF picker (W10): the GIF and meme providers' search and the image previews over
+//! `https://`, the API keys in the keyring, and the provider and favourites in the extras store.
+//! The handler in `mod.rs` only dispatches here. Keys never leave the core: the settings only
+//! list the providers that have one. Searches and previews need the GIF picker feature on for the
+//! account, and only reach the hosts of the providers (`giphy.com`, `klipy.com`, `urgif.com`,
+//! `imgflip.com`, `wikimedia.org`). Giphy and Klipy need a stored key; urGIF, Imgflip and
+//! Wikimedia Commons answer without one.
 
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use reqwest::StatusCode;
@@ -40,12 +42,29 @@ const MAX_GIF_BYTES: usize = 20 * 1024 * 1024;
 const MAX_NAME_CHARS: usize = 100;
 /// The number of redirects followed by a preview download. Each target must be an allowed host.
 const MAX_REDIRECTS: usize = 5;
-/// The domains of the GIF providers: their hosts and the subdomains of them are allowed.
-const ALLOWED_DOMAINS: [&str; 2] = ["giphy.com", "klipy.com"];
+/// The domains of the GIF and meme providers: their hosts and the subdomains of them are
+/// allowed.
+const ALLOWED_DOMAINS: [&str; 5] = [
+    "giphy.com",
+    "klipy.com",
+    "urgif.com",
+    "imgflip.com",
+    "wikimedia.org",
+];
 /// The Giphy search endpoint.
 const GIPHY_SEARCH: &str = "https://api.giphy.com/v1/gifs/search";
 /// The Klipy search endpoint.
 const KLIPY_SEARCH: &str = "https://api.klipy.com/v2/search";
+/// The urGIF search endpoint.
+const URGIF_SEARCH: &str = "https://api.urgif.com/v1/search";
+/// The Imgflip list of meme templates.
+const IMGFLIP_MEMES: &str = "https://api.imgflip.com/get_memes";
+/// The Wikimedia Commons API endpoint.
+const WIKIMEDIA_API: &str = "https://commons.wikimedia.org/w/api.php";
+/// The width of the Wikimedia Commons preview thumbnail, in pixels.
+const WIKIMEDIA_THUMB_WIDTH: u32 = 320;
+/// How long the Imgflip meme list is kept before it is fetched again (a few hours).
+const IMGFLIP_CACHE_TTL: Duration = Duration::from_secs(4 * 60 * 60);
 
 /// The HTTP client of the provider answers. It follows no redirect.
 static API_CLIENT: ClientSlot = ClientSlot::new(api_client);
@@ -137,10 +156,14 @@ pub(super) async fn set_key(
         .map(|key| key.0.trim().to_owned())
         .filter(|key| !key.is_empty());
     let result = for_account(state, ctx, move |store, secrets, user_id| {
-        let name = key_name(user_id, provider);
-        match &key {
-            Some(key) => secrets.set(&name, key).map_err(keyring_error)?,
-            None => secrets.delete(&name).map_err(keyring_error)?,
+        // A keyless provider never stores or uses a key: its commands leave the keyring and the
+        // settings as they are.
+        if provider.needs_key() {
+            let name = key_name(user_id, provider);
+            match &key {
+                Some(key) => secrets.set(&name, key).map_err(keyring_error)?,
+                None => secrets.delete(&name).map_err(keyring_error)?,
+            }
         }
         settings(store, secrets, user_id)
     })
@@ -257,14 +280,16 @@ async fn download_full(
     Ok((name, gif.full.mime.clone(), bytes))
 }
 
-/// The file name of a GIF: its ID without the characters that a file name should not carry (at
-/// most [`MAX_NAME_CHARS`] of them), then the extension of `mime`. A stem that Windows reserves
-/// (`CON`, `COM1`...) gets a `_` in front. `InvalidGif` for a MIME type that is not `image/gif` or
-/// `image/webp`.
+/// The file name of a GIF or static image: its ID without the characters that a file name should
+/// not carry (at most [`MAX_NAME_CHARS`] of them), then the extension of `mime`. A stem that
+/// Windows reserves (`CON`, `COM1`...) gets a `_` in front. `InvalidGif` for a MIME type that is
+/// not `image/gif`, `image/webp`, `image/jpeg` or `image/png`.
 fn file_name(id: &str, mime: &str) -> Result<String, ExtrasError> {
     let extension = match mime {
         "image/gif" => "gif",
         "image/webp" => "webp",
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
         _ => return Err(ExtrasError::InvalidGif),
     };
     let stem: String = id
@@ -334,7 +359,7 @@ pub(super) fn push_settings(
 fn has_keys(secrets: &dyn SecretStore, user_id: &str) -> Result<Vec<GifProvider>, ExtrasError> {
     let mut has_key = Vec::new();
     for provider in GifProvider::ALL {
-        if stored_key(secrets, user_id, provider)?.is_some() {
+        if provider.needs_key() && stored_key(secrets, user_id, provider)?.is_some() {
             has_key.push(provider);
         }
     }
@@ -390,8 +415,9 @@ fn query_of(raw: &str) -> Result<String, ExtrasError> {
     }
 }
 
-/// Searches with the key of the logged-in account. Fails with `NoAccount` without an account,
-/// `FeatureOff` when the picker is off and `GifKeyMissing` without a key for the provider.
+/// Searches with the key of the logged-in account when the provider needs one. Fails with
+/// `NoAccount` without an account, `FeatureOff` when the picker is off and `GifKeyMissing`
+/// without a key for a provider that needs one.
 async fn search_gifs(
     state: &Arc<StoreState>,
     provider: GifProvider,
@@ -399,15 +425,27 @@ async fn search_gifs(
     ctx: &CoreCtx,
 ) -> Result<Vec<Gif>, ExtrasError> {
     let owner = picker_owner(state, ctx).await?;
-    let secrets = Arc::clone(ctx.secrets());
-    let user_id = owner.clone();
-    let key = features::blocking(move || stored_key(secrets.as_ref(), &user_id, provider))
-        .await?
-        .ok_or(ExtrasError::GifKeyMissing)?;
-    let body = get_json(search_url(provider, &key, query)?, ctx).await?;
+    let key = if provider.needs_key() {
+        let secrets = Arc::clone(ctx.secrets());
+        let user_id = owner.clone();
+        features::blocking(move || stored_key(secrets.as_ref(), &user_id, provider))
+            .await?
+            .ok_or(ExtrasError::GifKeyMissing)?
+    } else {
+        String::new()
+    };
     let gifs = match provider {
-        GifProvider::Giphy => parse_giphy(&body)?,
-        GifProvider::Klipy => parse_klipy(&body)?,
+        GifProvider::Imgflip => imgflip_search(query, ctx).await?,
+        _ => {
+            let body = get_json(search_url(provider, &key, query)?, ctx).await?;
+            match provider {
+                GifProvider::Giphy => parse_giphy(&body)?,
+                GifProvider::Klipy => parse_klipy(&body)?,
+                GifProvider::UrGif => parse_urgif(&body)?,
+                GifProvider::Wikimedia => parse_wikimedia(&body)?,
+                GifProvider::Imgflip => Vec::new(),
+            }
+        }
     };
     still_owner(ctx, &owner)?;
     Ok(gifs)
@@ -430,9 +468,12 @@ fn stored_key(
     Ok(key.filter(|key| !key.is_empty()))
 }
 
-/// The search URL of `provider`, with the key and the query encoded as query parameters.
+/// The search URL of `provider`, with the key (when the provider needs one) and the query
+/// encoded as query parameters.
 fn search_url(provider: GifProvider, key: &str, query: &str) -> Result<Url, ExtrasError> {
     let limit = SEARCH_LIMIT.to_string();
+    let gsrsearch = format!("{query} filemime:image.gif");
+    let thumb_width = WIKIMEDIA_THUMB_WIDTH.to_string();
     let parsed = match provider {
         GifProvider::Giphy => Url::parse_with_params(
             GIPHY_SEARCH,
@@ -452,6 +493,24 @@ fn search_url(provider: GifProvider, key: &str, query: &str) -> Result<Url, Extr
                 ("limit", limit.as_str()),
                 ("contentfilter", "high"),
                 ("media_filter", "tinygif,gif"),
+            ],
+        ),
+        GifProvider::UrGif => {
+            Url::parse_with_params(URGIF_SEARCH, [("q", query), ("limit", limit.as_str())])
+        }
+        GifProvider::Imgflip => Url::parse(IMGFLIP_MEMES),
+        GifProvider::Wikimedia => Url::parse_with_params(
+            WIKIMEDIA_API,
+            [
+                ("action", "query"),
+                ("format", "json"),
+                ("generator", "search"),
+                ("gsrnamespace", "6"),
+                ("gsrsearch", gsrsearch.as_str()),
+                ("gsrlimit", limit.as_str()),
+                ("prop", "imageinfo"),
+                ("iiprop", "url|size|mime"),
+                ("iiurlwidth", thumb_width.as_str()),
             ],
         ),
     };
@@ -532,10 +591,278 @@ fn klipy_image(formats: &Value, names: &[&str]) -> Option<GifImage> {
     })
 }
 
-/// An image of a GIF at `url`, `None` when the URL is not `https://` on an allowed host or the file
-/// is a video. The MIME type comes from the extension: `image/webp` for `.webp`, `image/gif`
-/// otherwise.
+/// A cached Imgflip meme list and when it was fetched.
+struct ImgflipCache {
+    fetched_at: Instant,
+    memes: Vec<Gif>,
+}
+
+/// The Imgflip meme list, kept for this session until [`IMGFLIP_CACHE_TTL`] runs out.
+static IMGFLIP_CACHE: OnceLock<Mutex<Option<ImgflipCache>>> = OnceLock::new();
+
+/// The Imgflip cache, created empty on first use.
+fn imgflip_cache() -> &'static Mutex<Option<ImgflipCache>> {
+    IMGFLIP_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+/// The cached Imgflip memes while they are still fresh at `now`.
+fn cached_imgflip(now: Instant) -> Option<Vec<Gif>> {
+    let cache = imgflip_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let cache = cache.as_ref()?;
+    (now.saturating_duration_since(cache.fetched_at) < IMGFLIP_CACHE_TTL)
+        .then(|| cache.memes.clone())
+}
+
+/// Keeps `memes` as the Imgflip list fetched at `now`.
+fn store_imgflip(now: Instant, memes: Vec<Gif>) {
+    let mut cache = imgflip_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *cache = Some(ImgflipCache {
+        fetched_at: now,
+        memes,
+    });
+}
+
+/// Searches Imgflip: its meme list is fetched once and cached for the session, then filtered by
+/// name locally. Refreshes the list once the cache is older than [`IMGFLIP_CACHE_TTL`].
+async fn imgflip_search(query: &str, ctx: &CoreCtx) -> Result<Vec<Gif>, ExtrasError> {
+    let memes = match cached_imgflip(Instant::now()) {
+        Some(memes) => memes,
+        None => {
+            let url = Url::parse(IMGFLIP_MEMES)
+                .map_err(|err| ExtrasError::Provider(format!("bad search URL: {err}")))?;
+            let body = get_json(url, ctx).await?;
+            let memes = parse_imgflip(&body)?;
+            store_imgflip(Instant::now(), memes.clone());
+            memes
+        }
+    };
+    Ok(filter_imgflip(memes, query))
+}
+
+/// The Imgflip memes whose name contains `query`, ignoring case and diacritics.
+fn filter_imgflip(memes: Vec<Gif>, query: &str) -> Vec<Gif> {
+    let needle = fold_text(query.trim());
+    if needle.is_empty() {
+        return memes;
+    }
+    memes
+        .into_iter()
+        .filter(|meme| fold_text(&meme.title).contains(&needle))
+        .collect()
+}
+
+/// `text` folded for a case- and diacritics-insensitive comparison: lowercased, with the common
+/// Latin accents turned into their base letters (and combining marks dropped).
+fn fold_text(text: &str) -> String {
+    let mut folded = String::with_capacity(text.len());
+    for ch in text.chars().flat_map(char::to_lowercase) {
+        match ch {
+            '\u{0300}'..='\u{036f}' => {}
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => folded.push('a'),
+            'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => folded.push('c'),
+            'ď' | 'đ' => folded.push('d'),
+            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => folded.push('e'),
+            'ğ' => folded.push('g'),
+            'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => folded.push('i'),
+            'ľ' | 'ĺ' | 'ļ' | 'ł' => folded.push('l'),
+            'ñ' | 'ń' | 'ņ' | 'ň' => folded.push('n'),
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => folded.push('o'),
+            'ŕ' | 'ŗ' | 'ř' => folded.push('r'),
+            'ś' | 'ŝ' | 'ş' | 'š' => folded.push('s'),
+            'ß' => folded.push_str("ss"),
+            'ť' | 'ţ' => folded.push('t'),
+            'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => folded.push('u'),
+            'ý' | 'ÿ' | 'ŷ' => folded.push('y'),
+            'ź' | 'ż' | 'ž' => folded.push('z'),
+            'æ' => folded.push_str("ae"),
+            'œ' => folded.push_str("oe"),
+            'þ' => folded.push_str("th"),
+            other => folded.push(other),
+        }
+    }
+    folded
+}
+
+/// Parses an Imgflip meme list answer: the `data.memes` items with an ID and usable image.
+fn parse_imgflip(body: &Value) -> Result<Vec<Gif>, ExtrasError> {
+    if body.get("success").and_then(Value::as_bool) == Some(false) {
+        let message = body
+            .get("error_message")
+            .and_then(Value::as_str)
+            .unwrap_or("request refused");
+        return Err(ExtrasError::Provider(message.to_owned()));
+    }
+    let memes = body
+        .get("data")
+        .and_then(|data| data.get("memes"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| ExtrasError::Provider("no `data.memes` list in the answer".to_owned()))?;
+    Ok(memes.iter().filter_map(imgflip_meme).collect())
+}
+
+/// One Imgflip meme, `None` when it has no ID or no usable image.
+fn imgflip_meme(item: &Value) -> Option<Gif> {
+    let id = item.get("id").and_then(value_id)?;
+    let url = item.get("url")?.as_str()?;
+    let image = image(
+        url,
+        number(item.get("width")),
+        number(item.get("height")),
+        None,
+    )?;
+    Some(Gif {
+        provider: GifProvider::Imgflip,
+        id,
+        title: text(item, "name"),
+        preview: image.clone(),
+        full: image,
+    })
+}
+
+/// Parses a urGIF search answer: the `data` items that have an ID and usable image, without the
+/// NSFW ones. The inline `data:` preview is not fetched: the full GIF (also an `https://` image
+/// on the provider host) is used as the preview.
+fn parse_urgif(body: &Value) -> Result<Vec<Gif>, ExtrasError> {
+    Ok(list(body, "data")?.iter().filter_map(urgif_gif).collect())
+}
+
+/// One urGIF item, `None` when it is NSFW, has no ID or no usable image.
+fn urgif_gif(item: &Value) -> Option<Gif> {
+    if item
+        .get("is_nsfw")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let id = item.get("id")?.as_str()?;
+    let url = item.get("url")?.as_str()?;
+    let image = image(
+        url,
+        number(item.get("width")),
+        number(item.get("height")),
+        None,
+    )?;
+    Some(Gif {
+        provider: GifProvider::UrGif,
+        id: id.to_owned(),
+        title: tags_text(item.get("tags")),
+        preview: image.clone(),
+        full: image,
+    })
+}
+
+/// The tags of a urGIF item as its title, joined with commas. Empty when there are none.
+fn tags_text(tags: Option<&Value>) -> String {
+    tags.and_then(Value::as_array)
+        .map(|tags| {
+            tags.iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default()
+}
+
+/// Parses a Wikimedia Commons search answer: the pages of `query.pages` in search rank order
+/// (`index`), keeping the ones with a usable image info. A CirrusSearch busy answer is reported
+/// as [`ExtrasError::ProviderBusy`]; any other API error is a provider error. A search with no
+/// page is an empty list.
+fn parse_wikimedia(body: &Value) -> Result<Vec<Gif>, ExtrasError> {
+    if let Some(error) = body.get("error") {
+        let code = error.get("code").and_then(Value::as_str).unwrap_or("");
+        if code == "cirrussearch-too-busy-error" {
+            return Err(ExtrasError::ProviderBusy);
+        }
+        let info = error.get("info").and_then(Value::as_str).unwrap_or(code);
+        return Err(ExtrasError::Provider(format!(
+            "Wikimedia Commons error: {info}"
+        )));
+    }
+    let Some(pages) = body
+        .get("query")
+        .and_then(|query| query.get("pages"))
+        .and_then(Value::as_object)
+    else {
+        return Ok(Vec::new());
+    };
+    let mut entries: Vec<(u64, &str, &Value)> = pages
+        .iter()
+        .map(|(key, page)| {
+            let index = page
+                .get("index")
+                .and_then(Value::as_u64)
+                .unwrap_or(u64::MAX);
+            (index, key.as_str(), page)
+        })
+        .collect();
+    entries.sort_by_key(|(index, ..)| *index);
+    Ok(entries
+        .into_iter()
+        .filter_map(|(_, key, page)| wikimedia_gif(key, page))
+        .collect())
+}
+
+/// One Wikimedia Commons page as a GIF or image, `None` when it has no usable image info.
+fn wikimedia_gif(key: &str, page: &Value) -> Option<Gif> {
+    let info = page.get("imageinfo")?.as_array()?.first()?;
+    let url = info.get("url")?.as_str()?;
+    let mime = info.get("mime").and_then(Value::as_str);
+    let width = number(info.get("width"));
+    let height = number(info.get("height"));
+    let full = image_typed(url, width, height, bytes(info.get("size")), mime)?;
+    let preview = info
+        .get("thumburl")
+        .and_then(Value::as_str)
+        .and_then(|thumb| {
+            image_typed(
+                thumb,
+                number(info.get("thumbwidth")),
+                number(info.get("thumbheight")),
+                None,
+                None,
+            )
+        })
+        .unwrap_or_else(|| full.clone());
+    let id = page
+        .get("pageid")
+        .and_then(value_id)
+        .unwrap_or_else(|| key.to_owned());
+    let raw_title = text(page, "title");
+    let title = raw_title
+        .strip_prefix("File:")
+        .unwrap_or(&raw_title)
+        .trim()
+        .to_owned();
+    Some(Gif {
+        provider: GifProvider::Wikimedia,
+        id,
+        title,
+        preview,
+        full,
+    })
+}
+
+/// An image at `url`, `None` when the URL is not `https://` on an allowed host or the file is a
+/// video. The MIME type comes from the extension: `image/webp` for `.webp`, `image/png` for
+/// `.png`, `image/jpeg` for `.jpg`/`.jpeg`, `image/gif` otherwise.
 fn image(url: &str, width: u32, height: u32, size_bytes: Option<u64>) -> Option<GifImage> {
+    image_typed(url, width, height, size_bytes, None)
+}
+
+/// [`image`] with an optional MIME type from the provider's metadata; when `mime` is `None` or
+/// empty the type comes from the URL extension.
+fn image_typed(
+    url: &str,
+    width: u32,
+    height: u32,
+    size_bytes: Option<u64>,
+    mime: Option<&str>,
+) -> Option<GifImage> {
     if !Url::parse(url).is_ok_and(|parsed| allowed_host(&parsed)) {
         return None;
     }
@@ -543,10 +870,19 @@ fn image(url: &str, width: u32, height: u32, size_bytes: Option<u64>) -> Option<
     if path.ends_with(".mp4") || path.ends_with(".webm") {
         return None;
     }
-    let mime = if path.ends_with(".webp") {
+    let derived = if path.ends_with(".webp") {
         "image/webp"
+    } else if path.ends_with(".png") {
+        "image/png"
+    } else if path.ends_with(".jpg") || path.ends_with(".jpeg") {
+        "image/jpeg"
     } else {
         "image/gif"
+    };
+    let mime = match mime.map(str::trim).filter(|mime| !mime.is_empty()) {
+        Some(mime) if mime.starts_with("image/") => mime,
+        Some(_) => return None,
+        None => derived,
     };
     Some(GifImage {
         url: url.to_owned(),
@@ -555,6 +891,15 @@ fn image(url: &str, width: u32, height: u32, size_bytes: Option<u64>) -> Option<
         mime: mime.to_owned(),
         size_bytes,
     })
+}
+
+/// An ID field written as a JSON string or number, `None` when it is neither.
+fn value_id(value: &Value) -> Option<String> {
+    match value {
+        Value::String(id) if !id.trim().is_empty() => Some(id.clone()),
+        Value::Number(id) => Some(id.to_string()),
+        _ => None,
+    }
 }
 
 /// Whether a GIF can be stored as a favourite: an ID, and two images on an allowed host, each one
@@ -650,7 +995,12 @@ pub(super) fn build_client(
     read_timeout: Option<Duration>,
     proxy: Option<&str>,
 ) -> Result<reqwest::Client, String> {
-    let user_agent = format!("{} ({})", brand::APP_NAME, brand::APP_URL);
+    let user_agent = format!(
+        "{}/{} ({})",
+        brand::APP_NAME,
+        env!("CARGO_PKG_VERSION"),
+        brand::APP_URL
+    );
     let mut builder = reqwest::Client::builder()
         .user_agent(user_agent)
         .timeout(timeout)

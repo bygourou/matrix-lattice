@@ -537,3 +537,86 @@ fn a_full_gif_size_is_formatted_for_the_preview_badge() {
     assert_eq!(format_size(345_678), "338 KB");
     assert_eq!(format_size(1_258_291), "1.2 MB");
 }
+
+/// A state with the picker open on `provider`, with no key stored (a keyless provider or one
+/// whose key is missing).
+fn open_provider(provider: GifProvider) -> State {
+    let mut state = State::default();
+    state.on_event(&Event::Extras(ExtrasEvt::GifSettings {
+        request: None,
+        provider,
+        has_key: Vec::new(),
+        favourites: Vec::new(),
+    }));
+    state.open_gif_picker(RoomId::from("!a:example.org"), None);
+    let _ = queued(&mut state);
+    state
+}
+
+#[test]
+fn keyless_provider_searches_without_a_key() {
+    for provider in [
+        GifProvider::UrGif,
+        GifProvider::Imgflip,
+        GifProvider::Wikimedia,
+    ] {
+        let mut state = open_provider(provider);
+        let _ = state.update(Message::GifSearch("cat".to_owned()));
+        state.gif_search_due(state.gif.generation);
+        match queued(&mut state).as_slice() {
+            [
+                ExtrasCmd::SearchGifs {
+                    provider: sent,
+                    query,
+                    ..
+                },
+            ] => {
+                assert_eq!(*sent, provider);
+                assert_eq!(query, "cat");
+            }
+            other => panic!("expected one SearchGifs for {provider:?}, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn keyless_provider_never_opens_the_key_editor() {
+    let mut state = open_provider(GifProvider::Imgflip);
+    let _ = state.update(Message::OpenGifKeys(GifProvider::Imgflip));
+    assert!(state.gif.key_editor.is_none());
+    assert!(queued(&mut state).is_empty());
+}
+
+#[test]
+fn a_missing_key_still_stops_a_keyed_provider_search() {
+    let mut state = open_provider(GifProvider::Giphy);
+    let _ = state.update(Message::GifSearch("cat".to_owned()));
+    state.gif_search_due(state.gif.generation);
+    assert!(queued(&mut state).is_empty());
+    assert!(state.gif.results.is_empty());
+}
+
+#[test]
+fn static_image_mime_reaches_the_composer_attachment() {
+    let mut state = open_provider(GifProvider::Imgflip);
+    let _ = state.update(Message::GifSearch("drake".to_owned()));
+    state.gif_search_due(state.gif.generation);
+    let search = search_request(&mut state);
+    let mut meme = gif("181913649");
+    meme.provider = GifProvider::Imgflip;
+    meme.preview.mime = "image/jpeg".to_owned();
+    meme.full.mime = "image/jpeg".to_owned();
+    state.gif_results(search, &[meme]);
+    let _ = queued(&mut state);
+    let serial = state.gif.results[0].serial;
+    let _ = state.update(Message::PickGif(serial));
+    let request = download_request(&mut state);
+    let bytes = Arc::new(vec![0xff, 0xd8, 0xff]);
+    let (_, attachment) = state
+        .gif_file(request, "181913649.jpg", "image/jpeg", &bytes)
+        .expect("the answer is the one awaited");
+    assert_eq!(
+        attachment,
+        Attachment::new("181913649.jpg", "image/jpeg", vec![0xff, 0xd8, 0xff])
+    );
+}

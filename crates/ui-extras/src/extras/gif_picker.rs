@@ -169,7 +169,16 @@ fn provider_name(provider: GifProvider) -> String {
     match provider {
         GifProvider::Giphy => t!("w10-gif-provider-giphy"),
         GifProvider::Klipy => t!("w10-gif-provider-klipy"),
+        GifProvider::UrGif => t!("w10-gif-provider-urgif"),
+        GifProvider::Imgflip => t!("w10-gif-provider-imgflip"),
+        GifProvider::Wikimedia => t!("w10-gif-provider-wikimedia"),
     }
+}
+
+/// Whether search can be sent with the settings known now: a keyless provider always can, a
+/// provider with keys only when its key is stored.
+fn can_search(provider: GifProvider, has_key: &[GifProvider]) -> bool {
+    !provider.needs_key() || has_key.contains(&provider)
 }
 
 /// Whether two GIFs are the same one: the same provider and ID.
@@ -340,7 +349,7 @@ impl State {
             return;
         }
         self.gif.search_error = false;
-        if !self.gif.has_key.contains(&self.gif.provider) {
+        if !can_search(self.gif.provider, &self.gif.has_key) {
             self.gif.search_latest = None;
             self.gif.results.clear();
             self.sync_gif();
@@ -442,8 +451,12 @@ impl State {
         Some((download.target, attachment))
     }
 
-    /// The user clicked the gear of a provider: its key editor opens, empty.
+    /// The user clicked the gear of a provider: its key editor opens, empty. A keyless provider
+    /// has no key to edit, so nothing opens.
     pub(super) fn open_gif_keys(&mut self, provider: GifProvider) {
+        if !provider.needs_key() {
+            return;
+        }
         self.gif.key_editor = Some(KeyEditor {
             provider,
             key: String::new(),
@@ -748,18 +761,28 @@ pub fn view(state: &State) -> Element<'_, Message> {
         ),
         &t!("w10-gif-provider"),
     );
-    let gear = icon_button_labelled(
-        Icon::Settings,
-        ICON_SIZE,
-        Some(Message::OpenGifKeys(gif.provider)),
-        &t!(
-            "w10-gif-keys-named",
-            provider = provider_name(gif.provider).as_str()
-        ),
-    );
-    let header = row![picker, gear]
+    let mut header_items: Vec<Element<'_, Message>> = vec![picker];
+    if gif.provider.needs_key() {
+        let gear = icon_button_labelled(
+            Icon::Settings,
+            ICON_SIZE,
+            Some(Message::OpenGifKeys(gif.provider)),
+            &t!(
+                "w10-gif-keys-named",
+                provider = provider_name(gif.provider).as_str()
+            ),
+        );
+        header_items.push(gear);
+    }
+    let header = row(header_items)
         .spacing(tokens.space.x2)
         .align_y(Alignment::Center);
+    let provider_label = provider_name(gif.provider);
+    let attribution = secondary(t!(
+        "w10-gif-attribution",
+        provider = provider_label.as_str()
+    ));
+    let privacy = secondary(t!("w10-gif-privacy", provider = provider_label.as_str()));
     let search_label = t!("w10-gif-search");
     let search: Element<'_, Message> = accessible::labelled(
         text_field(None, &gif.query, &search_label, Message::GifSearch)
@@ -777,17 +800,26 @@ pub fn view(state: &State) -> Element<'_, Message> {
         .align_y(Alignment::Center)
         .width(Length::Fill);
 
-    let mut lines: Vec<Element<'_, Message>> = vec![header.into(), search_row.into()];
-    if !gif.has_key.contains(&gif.provider) {
-        lines.push(
-            text(t!(
-                "w10-gif-no-key",
-                provider = provider_name(gif.provider).as_str()
-            ))
-            .size(tokens.font.size_body_md)
-            .color(colours.text_secondary)
-            .into(),
-        );
+    let mut lines: Vec<Element<'_, Message>> = vec![
+        header.into(),
+        attribution.into(),
+        privacy.into(),
+        search_row.into(),
+    ];
+    if gif.provider.needs_key() {
+        if !gif.has_key.contains(&gif.provider) {
+            lines.push(
+                text(t!(
+                    "w10-gif-no-key",
+                    provider = provider_name(gif.provider).as_str()
+                ))
+                .size(tokens.font.size_body_md)
+                .color(colours.text_secondary)
+                .into(),
+            );
+        }
+    } else {
+        lines.push(secondary(t!("w10-gif-no-key-needed")));
     }
     if let Some(editor) = &gif.key_editor {
         lines.push(key_editor_view(
@@ -809,7 +841,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
     if shown.is_empty() {
         let empty = if blank {
             t!("w10-gif-no-favourites")
-        } else if gif.has_key.contains(&gif.provider)
+        } else if can_search(gif.provider, &gif.has_key)
             && gif.search_latest.is_none()
             && !gif.search_error
         {

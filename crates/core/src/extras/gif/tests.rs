@@ -772,6 +772,17 @@ fn allowed_host_accepts_the_providers_only() {
     assert!(allowed("https://giphy.com/a.gif"));
     assert!(allowed("https://media.giphy.com/a.gif"));
     assert!(allowed("https://api.klipy.com/v2/search"));
+    assert!(allowed("https://api.urgif.com/v1/search"));
+    assert!(allowed("https://share.urgif.com/a.gif"));
+    assert!(allowed("https://i.imgflip.com/a.jpg"));
+    assert!(allowed("https://api.imgflip.com/get_memes"));
+    assert!(allowed("https://commons.wikimedia.org/w/api.php"));
+    assert!(allowed("https://upload.wikimedia.org/a.gif"));
+    assert!(allowed("https://thumb.wikimedia.org/a.jpg"));
+    for host in ["urgif.com", "imgflip.com", "wikimedia.org"] {
+        assert!(!allowed(&format!("https://{host}.evil.example/a.gif")));
+        assert!(!allowed(&format!("https://evil{host}/a.gif")));
+    }
     assert!(!allowed("http://media.giphy.com/a.gif"));
     assert!(!allowed("https://evilgiphy.com/a.gif"));
     assert!(!allowed("https://giphy.com.evil.example/a.gif"));
@@ -919,6 +930,8 @@ fn check_proxy_accepts_socks5_and_socks5h() {
 fn file_name_keeps_the_id_and_the_extension() {
     assert_eq!(file_name("abc-1_2", "image/gif").unwrap(), "abc-1_2.gif");
     assert_eq!(file_name("abc", "image/webp").unwrap(), "abc.webp");
+    assert_eq!(file_name("abc", "image/jpeg").unwrap(), "abc.jpg");
+    assert_eq!(file_name("abc", "image/png").unwrap(), "abc.png");
     assert_eq!(file_name("../x y/", "image/gif").unwrap(), "xy.gif");
     assert_eq!(file_name("", "image/gif").unwrap(), "gif.gif");
     assert_eq!(file_name("!!", "image/gif").unwrap(), "gif.gif");
@@ -948,7 +961,7 @@ fn file_name_prefixes_windows_reserved_stems() {
 
 #[test]
 fn file_name_refuses_other_mime_types() {
-    for mime in ["image/png", "video/mp4", "image/gif; charset=x", ""] {
+    for mime in ["image/svg+xml", "video/mp4", "image/gif; charset=x", ""] {
         assert!(
             matches!(file_name("abc", mime), Err(ExtrasError::InvalidGif)),
             "{mime}"
@@ -962,7 +975,7 @@ async fn download_refuses_a_mime_type_that_cannot_be_named() {
     let (ctx, mut rx) = new_ctx(dir.path());
     let download = RequestId::next();
     let mut gif = sample("abc");
-    gif.full.mime = "image/png".to_owned();
+    gif.full.mime = "video/mp4".to_owned();
 
     let answer = send(
         &ExtrasHandler::default(),
@@ -1259,4 +1272,396 @@ fn image_refuses_other_hosts_plain_http_and_videos() {
         image("https://i.giphy.com/a.webp", 2, 3, None).map(|image| image.mime),
         Some("image/webp".to_owned())
     );
+    assert_eq!(
+        image("https://i.imgflip.com/a.jpg", 2, 3, None).map(|image| image.mime),
+        Some("image/jpeg".to_owned())
+    );
+    assert_eq!(
+        image("https://i.imgflip.com/a.PNG?x=1", 2, 3, None).map(|image| image.mime),
+        Some("image/png".to_owned())
+    );
+}
+
+#[test]
+fn urgif_answer_keeps_usable_items_and_skips_nsfw_and_foreign_hosts() {
+    let body = json!({
+        "data": [
+            {
+                "id": "ScOt3K5S",
+                "url": "https://share.urgif.com/ScOt3K5S.gif",
+                "page": "https://urgif.com/gif/ScOt3K5S",
+                "tags": ["cat", "typing"],
+                "width": 498,
+                "height": 381,
+                "preview": "data:image/png;base64,iVBORw0KGgo=",
+                "is_nsfw": false,
+                "is_ai": false
+            },
+            {
+                "id": "adult",
+                "url": "https://share.urgif.com/adult.gif",
+                "tags": ["nsfw"],
+                "width": 100,
+                "height": 100,
+                "is_nsfw": true
+            },
+            {
+                "id": "foreign",
+                "url": "https://evil.example/foreign.gif",
+                "width": 100,
+                "height": 100,
+                "is_nsfw": false
+            },
+            {
+                "id": "no-url",
+                "width": 100,
+                "height": 100,
+                "is_nsfw": false
+            }
+        ]
+    });
+
+    let gifs = parse_urgif(&body).unwrap();
+
+    assert_eq!(
+        gifs,
+        vec![Gif {
+            provider: GifProvider::UrGif,
+            id: "ScOt3K5S".to_owned(),
+            title: "cat, typing".to_owned(),
+            preview: GifImage {
+                url: "https://share.urgif.com/ScOt3K5S.gif".to_owned(),
+                width: 498,
+                height: 381,
+                mime: "image/gif".to_owned(),
+                size_bytes: None,
+            },
+            full: GifImage {
+                url: "https://share.urgif.com/ScOt3K5S.gif".to_owned(),
+                width: 498,
+                height: 381,
+                mime: "image/gif".to_owned(),
+                size_bytes: None,
+            },
+        }]
+    );
+}
+
+#[test]
+fn imgflip_answer_keeps_static_memes_with_their_mimetypes() {
+    let body = json!({
+        "success": true,
+        "data": {
+            "memes": [
+                {
+                    "id": "181913649",
+                    "name": "Drake Hotline Bling",
+                    "url": "https://i.imgflip.com/30b1gx.jpg",
+                    "width": 1200,
+                    "height": 1200,
+                    "box_count": 2,
+                    "captions": 1596250
+                },
+                {
+                    "id": "252600902",
+                    "name": "Always Has Been",
+                    "url": "https://i.imgflip.com/46e43q.png",
+                    "width": 960,
+                    "height": 540,
+                    "box_count": 2,
+                    "captions": 257250
+                },
+                {
+                    "id": "foreign",
+                    "name": "Foreign",
+                    "url": "https://evil.example/foreign.jpg",
+                    "width": 100,
+                    "height": 100
+                },
+                {
+                    "name": "No id",
+                    "url": "https://i.imgflip.com/no-id.jpg",
+                    "width": 100,
+                    "height": 100
+                }
+            ]
+        }
+    });
+
+    let gifs = parse_imgflip(&body).unwrap();
+
+    assert_eq!(
+        gifs,
+        vec![
+            Gif {
+                provider: GifProvider::Imgflip,
+                id: "181913649".to_owned(),
+                title: "Drake Hotline Bling".to_owned(),
+                preview: GifImage {
+                    url: "https://i.imgflip.com/30b1gx.jpg".to_owned(),
+                    width: 1200,
+                    height: 1200,
+                    mime: "image/jpeg".to_owned(),
+                    size_bytes: None,
+                },
+                full: GifImage {
+                    url: "https://i.imgflip.com/30b1gx.jpg".to_owned(),
+                    width: 1200,
+                    height: 1200,
+                    mime: "image/jpeg".to_owned(),
+                    size_bytes: None,
+                },
+            },
+            Gif {
+                provider: GifProvider::Imgflip,
+                id: "252600902".to_owned(),
+                title: "Always Has Been".to_owned(),
+                preview: GifImage {
+                    url: "https://i.imgflip.com/46e43q.png".to_owned(),
+                    width: 960,
+                    height: 540,
+                    mime: "image/png".to_owned(),
+                    size_bytes: None,
+                },
+                full: GifImage {
+                    url: "https://i.imgflip.com/46e43q.png".to_owned(),
+                    width: 960,
+                    height: 540,
+                    mime: "image/png".to_owned(),
+                    size_bytes: None,
+                },
+            },
+        ]
+    );
+}
+
+#[test]
+fn imgflip_refusal_and_missing_memes_are_provider_errors() {
+    let refused = json!({ "success": false, "error_message": "Invalid request" });
+    assert!(matches!(
+        parse_imgflip(&refused),
+        Err(ExtrasError::Provider(message)) if message == "Invalid request"
+    ));
+    let empty = json!({ "success": true, "data": {} });
+    assert!(matches!(
+        parse_imgflip(&empty),
+        Err(ExtrasError::Provider(_))
+    ));
+}
+
+#[test]
+fn imgflip_filter_ignores_case_and_diacritics() {
+    let meme = |id: &str, name: &str| Gif {
+        provider: GifProvider::Imgflip,
+        id: id.to_owned(),
+        title: name.to_owned(),
+        preview: GifImage {
+            url: format!("https://i.imgflip.com/{id}.jpg"),
+            width: 100,
+            height: 100,
+            mime: "image/jpeg".to_owned(),
+            size_bytes: None,
+        },
+        full: GifImage {
+            url: format!("https://i.imgflip.com/{id}.jpg"),
+            width: 100,
+            height: 100,
+            mime: "image/jpeg".to_owned(),
+            size_bytes: None,
+        },
+    };
+    let memes = vec![
+        meme("1", "Drake Hotline Bling"),
+        meme("2", "Café Cat"),
+        meme("3", "Naïve Dog"),
+        meme("4", "Cafe\u{301} Latte"),
+    ];
+    let ids = |query: &str| -> Vec<String> {
+        filter_imgflip(memes.clone(), query)
+            .into_iter()
+            .map(|meme| meme.id)
+            .collect()
+    };
+
+    assert_eq!(ids("drake"), ["1"]);
+    assert_eq!(ids("DRAKE"), ["1"]);
+    assert_eq!(ids("cafe"), ["2", "4"]);
+    assert_eq!(ids("naive"), ["3"]);
+    assert_eq!(ids("cat"), ["2"]);
+    assert!(ids("zzz").is_empty());
+}
+
+#[test]
+fn wikimedia_answer_parses_pages_in_rank_order_with_thumbnails() {
+    let body = json!({
+        "batchcomplete": true,
+        "query": {
+            "pages": {
+                "20": {
+                    "pageid": 20,
+                    "ns": 6,
+                    "title": "File:Second.gif",
+                    "index": 2,
+                    "imageinfo": [{
+                        "size": 4096,
+                        "width": 320,
+                        "height": 180,
+                        "mime": "image/gif",
+                        "url": "https://upload.wikimedia.org/wikipedia/commons/2/Second.gif",
+                        "thumburl": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/Second.gif/320px-Second.gif",
+                        "thumbwidth": 320,
+                        "thumbheight": 180
+                    }]
+                },
+                "10": {
+                    "pageid": 10,
+                    "ns": 6,
+                    "title": "File:First.jpg",
+                    "index": 1,
+                    "imageinfo": [{
+                        "size": 123456,
+                        "width": 1200,
+                        "height": 800,
+                        "mime": "image/jpeg",
+                        "url": "https://upload.wikimedia.org/wikipedia/commons/1/First.jpg",
+                        "thumburl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/First.jpg/320px-First.jpg?x=1",
+                        "thumbwidth": 320,
+                        "thumbheight": 213
+                    }]
+                },
+                "30": {
+                    "pageid": 30,
+                    "ns": 6,
+                    "title": "File:No info.gif",
+                    "index": 3
+                }
+            }
+        }
+    });
+
+    let gifs = parse_wikimedia(&body).unwrap();
+
+    assert_eq!(
+        gifs,
+        vec![
+            Gif {
+                provider: GifProvider::Wikimedia,
+                id: "10".to_owned(),
+                title: "First.jpg".to_owned(),
+                preview: GifImage {
+                    url: "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/First.jpg/320px-First.jpg?x=1".to_owned(),
+                    width: 320,
+                    height: 213,
+                    mime: "image/jpeg".to_owned(),
+                    size_bytes: None,
+                },
+                full: GifImage {
+                    url: "https://upload.wikimedia.org/wikipedia/commons/1/First.jpg".to_owned(),
+                    width: 1200,
+                    height: 800,
+                    mime: "image/jpeg".to_owned(),
+                    size_bytes: Some(123_456),
+                },
+            },
+            Gif {
+                provider: GifProvider::Wikimedia,
+                id: "20".to_owned(),
+                title: "Second.gif".to_owned(),
+                preview: GifImage {
+                    url: "https://upload.wikimedia.org/wikipedia/commons/thumb/2/Second.gif/320px-Second.gif".to_owned(),
+                    width: 320,
+                    height: 180,
+                    mime: "image/gif".to_owned(),
+                    size_bytes: None,
+                },
+                full: GifImage {
+                    url: "https://upload.wikimedia.org/wikipedia/commons/2/Second.gif".to_owned(),
+                    width: 320,
+                    height: 180,
+                    mime: "image/gif".to_owned(),
+                    size_bytes: Some(4096),
+                },
+            },
+        ]
+    );
+}
+
+#[test]
+fn wikimedia_search_without_pages_is_empty() {
+    let body = json!({ "batchcomplete": true });
+    assert_eq!(parse_wikimedia(&body).unwrap(), Vec::new());
+}
+
+#[test]
+fn wikimedia_busy_error_is_a_clear_provider_busy_error() {
+    let body = json!({
+        "error": {
+            "code": "cirrussearch-too-busy-error",
+            "info": "Search is currently too busy. Please try again later."
+        }
+    });
+
+    let err = parse_wikimedia(&body).unwrap_err();
+
+    assert!(matches!(err, ExtrasError::ProviderBusy), "{err:?}");
+    assert_eq!(
+        err.kind(),
+        ErrorKind::Other("the provider is busy, try again".to_owned())
+    );
+}
+
+#[test]
+fn wikimedia_other_error_is_a_provider_error() {
+    let body = json!({
+        "error": { "code": "badtitle", "info": "Bad title" }
+    });
+
+    assert!(
+        matches!(parse_wikimedia(&body), Err(ExtrasError::Provider(message)) if message.contains("Bad title"))
+    );
+}
+
+#[test]
+fn search_urls_for_the_keyless_providers_carry_the_query() {
+    let urgif = search_url(GifProvider::UrGif, "", "cat dog").unwrap();
+    assert_eq!(urgif.host_str(), Some("api.urgif.com"));
+    let pairs: Vec<(String, String)> = urgif.query_pairs().into_owned().collect();
+    assert!(pairs.contains(&("q".to_owned(), "cat dog".to_owned())));
+    assert!(pairs.contains(&("limit".to_owned(), SEARCH_LIMIT.to_string())));
+
+    let imgflip = search_url(GifProvider::Imgflip, "", "cat").unwrap();
+    assert_eq!(imgflip.host_str(), Some("api.imgflip.com"));
+    assert_eq!(imgflip.path(), "/get_memes");
+
+    let wikimedia = search_url(GifProvider::Wikimedia, "", "cat & dog").unwrap();
+    assert_eq!(wikimedia.host_str(), Some("commons.wikimedia.org"));
+    let pairs: Vec<(String, String)> = wikimedia.query_pairs().into_owned().collect();
+    assert!(pairs.contains(&(
+        "gsrsearch".to_owned(),
+        "cat & dog filemime:image.gif".to_owned()
+    )));
+    assert!(pairs.contains(&("gsrnamespace".to_owned(), "6".to_owned())));
+    assert!(pairs.contains(&("prop".to_owned(), "imageinfo".to_owned())));
+    assert!(pairs.contains(&("iiprop".to_owned(), "url|size|mime".to_owned())));
+    assert!(pairs.contains(&("iiurlwidth".to_owned(), "320".to_owned())));
+    assert!(pairs.contains(&("gsrlimit".to_owned(), SEARCH_LIMIT.to_string())));
+}
+
+#[test]
+fn static_image_favourites_are_valid() {
+    let mut meme = sample("meme");
+    meme.provider = GifProvider::Imgflip;
+    meme.preview = GifImage {
+        url: "https://i.imgflip.com/meme.jpg".to_owned(),
+        width: 1200,
+        height: 800,
+        mime: "image/jpeg".to_owned(),
+        size_bytes: None,
+    };
+    meme.full = meme.preview.clone();
+    assert!(valid_gif(&meme).is_ok());
+
+    meme.full.mime = "image/png".to_owned();
+    meme.full.url = "https://upload.wikimedia.org/a.png".to_owned();
+    assert!(valid_gif(&meme).is_ok());
 }
