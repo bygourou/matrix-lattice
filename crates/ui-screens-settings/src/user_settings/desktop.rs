@@ -15,8 +15,8 @@
 //! [`Intent::SetAutostart`] and the app answers with [`Message::AutostartWritten`].
 
 use core_api::settings::{
-    BoolSetting, HARDWARE_ACCELERATION, MINIMISE_TO_TRAY, PROXY_URL, ProxyError, SPELL_CHECK,
-    SPELL_CHECK_LANGUAGES, START_MINIMISED, SettingLevel, SettingsCmd, SettingsEvt,
+    APP_MENU_ENTRY, BoolSetting, HARDWARE_ACCELERATION, MINIMISE_TO_TRAY, PROXY_URL, ProxyError,
+    SPELL_CHECK, SPELL_CHECK_LANGUAGES, START_MINIMISED, SettingLevel, SettingsCmd, SettingsEvt,
     check_proxy_url,
 };
 use core_api::{Command, Event, RequestId};
@@ -55,6 +55,8 @@ pub struct State {
     /// Whether the host has a tray icon: without one the minimise-to-tray switch is disabled
     /// and off, with a note that closing quits.
     tray: bool,
+    /// Whether this run can list itself in the app menu; its switch shows only then.
+    app_menu: bool,
     /// Whether the renderer of this run is the hardware one; the hardware acceleration switch
     /// differs from it when a restart is needed. `None` until the host answers.
     renderer_hardware: Option<bool>,
@@ -150,6 +152,8 @@ pub struct DesktopHost {
     pub hardware_acceleration: bool,
     /// Whether the host has a tray icon.
     pub tray: bool,
+    /// Whether this run can list itself in the app menu (Linux, not installed by a package).
+    pub app_menu: bool,
 }
 
 /// Tab messages.
@@ -221,6 +225,7 @@ impl State {
                 MINIMISE_TO_TRAY,
                 HARDWARE_ACCELERATION,
                 SPELL_CHECK,
+                APP_MENU_ENTRY,
             ]
             .into_iter()
             .map(Item::new)
@@ -232,6 +237,7 @@ impl State {
             autostart_written: false,
             autostart_failed: false,
             tray: false,
+            app_menu: false,
             renderer_hardware: None,
             dictionaries: None,
             languages: Languages::default(),
@@ -487,6 +493,7 @@ impl State {
             }
         }
         self.tray = host.tray;
+        self.app_menu = host.app_menu;
         self.renderer_hardware = Some(host.hardware_acceleration);
         self.dictionaries = Some(host.languages);
     }
@@ -722,6 +729,9 @@ impl State {
                 t!("w11-desktop-tray-unavailable"),
             ));
         }
+        if self.app_menu {
+            content.push(switch(&self.items[4]));
+        }
         content.push(switch(&self.items[2]));
         // The renderer is chosen when the window opens: only a new process applies this switch.
         if self.renderer_restart_needed() {
@@ -841,6 +851,8 @@ fn label(setting: BoolSetting) -> String {
         t!("w11-desktop-tray")
     } else if setting == HARDWARE_ACCELERATION {
         t!("w11-desktop-hardware-acceleration")
+    } else if setting == APP_MENU_ENTRY {
+        t!("w11-desktop-app-menu", brand = brand::APP_NAME)
     } else {
         t!("w11-desktop-spell-check")
     }

@@ -347,6 +347,12 @@ pub struct Host {
     pub tray_supported: bool,
     /// Shows or hides the tray icon.
     pub set_tray_visible: Arc<dyn Fn(bool) + Send + Sync>,
+    /// Whether this run can list itself in the desktop's app menu (Linux, not installed by a
+    /// package): the Desktop tab shows the switch only then.
+    pub app_menu_supported: bool,
+    /// Writes or removes the app menu entry. Does not block: the host does the file work in the
+    /// background.
+    pub set_app_menu_entry: Arc<dyn Fn(bool) + Send + Sync>,
     /// Lists the spell check dictionaries of the system and the ones loaded now. Blocking: it
     /// scans the dictionary folders, the UI calls it on `spawn_blocking`.
     pub spell_languages: Arc<dyn Fn() -> SpellLanguages + Send + Sync>,
@@ -477,6 +483,8 @@ impl Default for Host {
             write_autostart: Arc::new(|_| Err("unsupported".to_owned())),
             tray_supported: false,
             set_tray_visible: Arc::new(|_| {}),
+            app_menu_supported: false,
+            set_app_menu_entry: Arc::new(|_| {}),
             spell_languages: Arc::new(SpellLanguages::default),
             configure_spell_check: Arc::new(|_, _| {}),
             spell_check: Arc::new(|_| Vec::new()),

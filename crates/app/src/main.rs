@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lattice_core::api::settings::{
-    HARDWARE_ACCELERATION, LANGUAGE, PROXY_URL, SPELL_CHECK, SPELL_CHECK_LANGUAGES, SYSTEM_FONT,
-    USE_SYSTEM_FONT,
+    APP_MENU_ENTRY, HARDWARE_ACCELERATION, LANGUAGE, PROXY_URL, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
+    SYSTEM_FONT, USE_SYSTEM_FONT,
 };
 use lattice_core::ports::{AccountSlot, CoreConfig};
 use lattice_core::shared::SharedStores;
@@ -92,6 +92,11 @@ fn main() -> anyhow::Result<()> {
         &paths.data_dir,
         platform::tray::SETTING_MINIMISE_TO_TRAY,
         true,
+    );
+    let app_menu_entry = lattice_core::settings::read_device_bool(
+        &paths.data_dir,
+        APP_MENU_ENTRY.key,
+        APP_MENU_ENTRY.default,
     );
     let spell_enabled = lattice_core::settings::read_device_bool(
         &paths.data_dir,
@@ -219,6 +224,12 @@ fn main() -> anyhow::Result<()> {
     let set_tray_visible = glue::tray_visibility(tray.clone());
     set_tray_visible(minimise_to_tray);
 
+    // The app menu entry of a raw binary or AppImage (Linux): written, updated or removed in the
+    // background at each start, as the setting says.
+    let app_menu_supported = platform::desktop_entry::supported();
+    let set_app_menu_entry = glue::app_menu_entry(app_menu_supported);
+    set_app_menu_entry(app_menu_entry);
+
     // The login entry is not made for a `--profile-dir` launch: the login launch could not find
     // that directory (see `glue::autostart`).
     let (read_autostart, write_autostart) =
@@ -252,6 +263,8 @@ fn main() -> anyhow::Result<()> {
         write_autostart,
         tray_supported,
         set_tray_visible,
+        app_menu_supported,
+        set_app_menu_entry,
         spell_languages: glue::spell_languages(spell.clone()),
         configure_spell_check,
         spell_check: glue::spell_checker(spell.clone()),

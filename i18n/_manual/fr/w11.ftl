@@ -172,6 +172,7 @@ w11-desktop-autostart-unreadable = Impossible de savoir si { $brand } démarre �
 w11-desktop-autostart-failed = Impossible de modifier le démarrage de { $brand } à la connexion. Réessayez.
 w11-desktop-start-minimised = Démarrer réduit
 w11-desktop-tray-unavailable = Aucune zone de notification n’est disponible sur ce bureau : fermer la fenêtre quitte l’application.
+w11-desktop-app-menu = Afficher { $brand } dans le menu des applications
 w11-desktop-hardware-restart = Le moteur de rendu change au redémarrage de { $brand }.
 w11-desktop-no-dictionaries = Aucun dictionnaire de correction orthographique n’est installé sur ce système.
 w11-desktop-load-failed = Impossible de lire ces paramètres. Sélectionnez de nouveau l’onglet pour réessayer.

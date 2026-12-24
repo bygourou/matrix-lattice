@@ -292,6 +292,7 @@ w11-desktop-autostart-failed = Could not change whether { $brand } starts at log
 w11-desktop-start-minimised = Start minimised
 w11-desktop-tray = Show tray icon and minimise window to it on close
 w11-desktop-tray-unavailable = No tray is available on this desktop, so closing the window quits.
+w11-desktop-app-menu = Show { $brand } in the app menu
 w11-desktop-hardware-acceleration = Enable hardware acceleration
 w11-desktop-hardware-restart = The graphics renderer changes when { $brand } restarts.
 w11-desktop-spell-check = Allow spell check

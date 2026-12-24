@@ -1368,3 +1368,37 @@ mod tests {
         assert!(note.silent);
     }
 }
+
+/// Writes or removes the app menu entry ([`platform::desktop_entry`]) on a background thread, in
+/// the order asked; a burst of changes applies only the last one. Does nothing when this run needs
+/// no entry (`supported` is `false`: other OS, or installed by a package).
+pub fn app_menu_entry(supported: bool) -> Arc<dyn Fn(bool) + Send + Sync> {
+    if !supported {
+        return Arc::new(|_| {});
+    }
+    let (tx, rx) = std_mpsc::channel::<bool>();
+    let spawned = std::thread::Builder::new()
+        .name("lattice-desktop-entry".to_owned())
+        .spawn(move || {
+            while let Ok(mut enabled) = rx.recv() {
+                while let Ok(later) = rx.try_recv() {
+                    enabled = later;
+                }
+                match platform::desktop_entry::sync(enabled) {
+                    Ok(outcome) => tracing::debug!(?outcome, enabled, "app menu entry"),
+                    Err(err) => tracing::warn!(%err, enabled, "cannot update the app menu entry"),
+                }
+            }
+        });
+    if let Err(err) = spawned {
+        tracing::warn!(%err, "cannot start the app menu entry thread");
+        return Arc::new(|_| {});
+    }
+    let tx = Mutex::new(tx);
+    Arc::new(move |enabled| {
+        let _ = tx
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .send(enabled);
+    })
+}

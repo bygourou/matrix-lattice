@@ -18,7 +18,9 @@ use core_api::rooms::{
 };
 use core_api::search::SearchCmd;
 use core_api::session::PresenceState;
-use core_api::settings::{EVENT_INDEXING, MINIMISE_TO_TRAY, SPELL_CHECK, SPELL_CHECK_LANGUAGES};
+use core_api::settings::{
+    APP_MENU_ENTRY, EVENT_INDEXING, MINIMISE_TO_TRAY, SPELL_CHECK, SPELL_CHECK_LANGUAGES,
+};
 use core_api::timeline::{EventKey, TimelineCmd, TimelineContent, TimelineItem};
 use core_api::{
     Command, CoreHandle, CryptoEvt, Event, EventId, ListDiff, ListKey, MxcUri, RequestId, RoomId,

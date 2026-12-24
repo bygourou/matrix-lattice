@@ -44,6 +44,7 @@ impl App {
                 let dictionaries = self.host.spell_languages.clone();
                 let languages_job = tokio::task::spawn_blocking(move || dictionaries());
                 let tray = self.host.tray_supported;
+                let app_menu = self.host.app_menu_supported;
                 let hardware_acceleration = self.host.hardware_acceleration;
                 Task::perform(
                     async move {
@@ -53,6 +54,7 @@ impl App {
                                 .unwrap_or_else(|err| Err(err.to_string())),
                             languages: languages_job.await.unwrap_or_default(),
                             tray,
+                            app_menu,
                             hardware_acceleration,
                         }
                     },
