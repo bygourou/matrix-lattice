@@ -489,13 +489,7 @@ fn window_settings(init: &WindowInit) -> window::Settings {
 /// The app id as the X11 `WM_CLASS` and the Wayland `app_id`, so the shell maps the window to
 /// `<APP_ID>.desktop`. iced sets it from [`app_settings`] first, then overwrites it with this
 /// field, which is empty by default: without it the window has no app id at all.
-#[cfg(any(
-    target_os = "linux",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd"
-))]
+#[cfg(target_os = "linux")]
 fn platform_window_settings() -> window::settings::PlatformSpecific {
     window::settings::PlatformSpecific {
         application_id: brand::APP_ID.to_owned(),
@@ -503,14 +497,8 @@ fn platform_window_settings() -> window::settings::PlatformSpecific {
     }
 }
 
-/// Elsewhere the defaults are right: Windows and macOS take the icon and the id from the bundle.
-#[cfg(not(any(
-    target_os = "linux",
-    target_os = "dragonfly",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd"
-)))]
+/// Elsewhere iced has no such field to fix (it applies the settings id itself on the BSDs).
+#[cfg(not(target_os = "linux"))]
 fn platform_window_settings() -> window::settings::PlatformSpecific {
     window::settings::PlatformSpecific::default()
 }
