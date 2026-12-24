@@ -131,6 +131,10 @@ pub enum ExtrasError {
     /// The custom command is unknown to the account (removed, or never added).
     #[error("custom command not found")]
     CustomCommandNotFound,
+    /// A notification sound file is not allowed (wrong format, empty, too large or bad name). The
+    /// reason is a fixed text: it never contains the file name or its bytes.
+    #[error("invalid notification sound: {0}")]
+    InvalidSound(&'static str),
 }
 
 impl ExtrasError {

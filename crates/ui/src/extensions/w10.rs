@@ -13,7 +13,7 @@ use super::{
     RoomTarget, SettingsScope, SettingsTarget, SpaceBarTarget, TileTarget, UserMenuTarget,
 };
 use crate::screens::extras::{
-    self, Message, gif_picker, pinned_rooms, settings, status, subscriptions,
+    self, Message, gif_picker, notification_sounds, pinned_rooms, settings, status, subscriptions,
 };
 use crate::screens::room_list;
 use crate::t;
@@ -66,6 +66,9 @@ pub fn register(extensions: &mut super::Extensions) {
     extensions.user_menu.register(Box::new(StreamerMenu));
     extensions.user_avatar.register(Box::new(StatusDot));
     extensions.tile_overlays.register(Box::new(DeletedOverlay));
+    extensions
+        .room_notifications
+        .register(Box::new(RoomNotificationSoundEntry));
 }
 
 /// The Features page of the user settings' Extensions tab.
@@ -85,6 +88,32 @@ impl Extension<SettingsTarget> for FeaturesTab {
         match target.scope {
             SettingsScope::User => Some(settings::view(extras).map(ext)),
             SettingsScope::Room(_) => None,
+        }
+    }
+}
+
+/// The room's notification sound section in the room settings Notifications tab, with the
+/// CustomNotificationSounds feature on.
+struct RoomNotificationSoundEntry;
+
+impl Extension<SettingsTarget> for RoomNotificationSoundEntry {
+    fn key(&self) -> &'static str {
+        "w10.notification-sounds"
+    }
+
+    fn view<'a>(
+        &'a self,
+        ctx: &ExtCtx<'a>,
+        target: &SettingsTarget,
+    ) -> Option<Element<'a, ExtMessage>> {
+        let extras = ctx.get::<extras::State>()?;
+        match &target.scope {
+            SettingsScope::Room(room) => {
+                let tokens = theme::active();
+                notification_sounds::room_view(extras, room, &tokens)
+                    .map(|view| view.map(|message| ext(Message::NotificationSounds(message))))
+            }
+            SettingsScope::User => None,
         }
     }
 }

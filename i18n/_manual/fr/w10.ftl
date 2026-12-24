@@ -355,3 +355,42 @@ w10-layout-irc = IRC (expérimental)
 
 # Rapport de bogue (rageshake) : envoi des journaux.
 w10-rageshake-failed = Impossible d’envoyer les journaux : { $error }
+
+# Vitesse de lecture (W11)
+w10-settings-playback-speed = Vitesse de lecture
+w10-feature-playback-speed = Vitesse de lecture
+w10-feature-playback-speed-description = Lit les messages vocaux et les fichiers audio plus vite ou plus lentement.
+w10-playback-speed-intro = Ajoute un contrôle de vitesse aux messages vocaux et aux fichiers audio : 1×, 1,5×, 2× et 0,5×. Changer la vitesse change aussi la hauteur du son.
+w10-playback-speed-off = Activez la fonctionnalité Vitesse de lecture pour changer la vitesse par défaut. Les réglages sont conservés tant qu’elle est désactivée.
+w10-playback-speed-failed = Impossible d’enregistrer le réglage de vitesse de lecture. Réessayez.
+w10-playback-speed-default = Vitesse par défaut
+w10-playback-speed-remember = Mémoriser la dernière vitesse
+w10-playback-speed-value = { $speed }×
+w10-playback-speed-chip = Vitesse de lecture : { $speed }. Cliquer pour changer.
+
+# Sons de notification personnalisés (W11)
+w10-settings-notification-sounds = Sons de notification
+w10-feature-notification-sounds = Sons de notification personnalisés
+w10-feature-notification-sounds-description = Utilisez vos propres fichiers sonores pour les notifications, globalement ou par salon.
+w10-notification-sounds-intro = Les sons personnalisés jouent exactement quand le son de notification système jouerait (les salons en sourdine et les règles de silence sont respectés). Les fichiers sont copiés dans le dossier de données de l’application : 2 Mo et 30 secondes maximum, en Ogg/Opus, WAV ou MP3.
+w10-notification-sounds-off = Activez la fonctionnalité Sons de notification personnalisés pour choisir des sons. Les sons et le volume sont conservés tant qu’elle est désactivée.
+w10-notification-sounds-failed = Impossible d’enregistrer le réglage de son de notification. Réessayez.
+w10-notification-sounds-default = Son de notification par défaut
+w10-notification-sounds-system = Son système
+w10-notification-sounds-mention = Mentions et mots-clés
+w10-notification-sounds-mention-fallback = Son de notification par défaut
+w10-notification-sounds-volume = Volume
+w10-notification-sounds-volume-percent = { $percent } %
+w10-notification-sounds-hint = Le volume s’applique à tous les sons de notification personnalisés. Le son propre à un salon prime sur le son des mentions, qui prime sur le son par défaut.
+w10-notification-sounds-room-title = Son de notification
+w10-notification-sounds-room-fallback = Son par défaut du compte
+w10-notification-sounds-change = Changer…
+w10-notification-sounds-choose = Choisir un fichier…
+w10-notification-sounds-play-test = Tester
+w10-notification-sounds-reset = Revenir au son par défaut
+w10-notification-sounds-pick-title = Choisir un son de notification
+w10-notification-sounds-error-read = Impossible de lire le fichier. Choisissez un autre fichier.
+w10-notification-sounds-error-too-large = Le fichier est trop volumineux. Choisissez un son de 2 Mo maximum.
+w10-notification-sounds-error-too-long = Le son dépasse 30 secondes. Choisissez un son plus court.
+w10-notification-sounds-error-unsupported = Ce fichier n’est pas un fichier audio pris en charge. Choisissez un fichier Ogg/Opus, WAV ou MP3.
+w10-notification-sounds-error-audio = Cette version ne peut pas décoder l’audio : les sons de notification personnalisés sont indisponibles.

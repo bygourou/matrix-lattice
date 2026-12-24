@@ -633,6 +633,16 @@ pub fn blur_media_on() -> BTreeSet<FeatureId> {
     [FeatureId::BlurMedia].into_iter().collect()
 }
 
+/// The PlaybackSpeed feature on, and nothing else.
+pub fn playback_speed_on() -> BTreeSet<FeatureId> {
+    [FeatureId::PlaybackSpeed].into_iter().collect()
+}
+
+/// The CustomNotificationSounds feature on, and nothing else.
+pub fn notification_sounds_on() -> BTreeSet<FeatureId> {
+    [FeatureId::CustomNotificationSounds].into_iter().collect()
+}
+
 /// The PreloadOnHover feature on, and nothing else.
 pub fn preload_on_hover_on() -> BTreeSet<FeatureId> {
     [FeatureId::PreloadOnHover].into_iter().collect()

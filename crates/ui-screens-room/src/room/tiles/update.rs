@@ -325,6 +325,7 @@ impl State {
         let prefs = self.prefs;
         let blur = self.blur;
         let quote_links = self.quote_links;
+        let playback_speed = self.playback_speed;
         // The inline players are stopped before the pictures are dropped with the rest.
         self.media.stop_inline();
         let mut previews = std::mem::take(&mut self.previews);
@@ -339,11 +340,18 @@ impl State {
             prefs,
             blur,
             quote_links,
+            playback_speed,
             previews,
             quotes,
             maps,
             ..Self::default()
         };
+    }
+
+    /// Tells the tiles the playback speed chip of the voice and audio tiles: `None` hides it
+    /// (the PlaybackSpeed feature is off). Kept by `clear`.
+    pub fn set_playback_speed(&mut self, speed: Option<f32>) {
+        self.playback_speed = speed;
     }
 
     /// Tells the tiles whether the pictures and videos are blurred until clicked. Kept by `clear`.

@@ -62,3 +62,5 @@ w10-preload-level-light = Claro
 w10-layout-title = Disposición da mensaxe
 w10-layout-group = Moderna
 w10-layout-bubble = Burbullas con mensaxes
+w10-notification-sounds-mention = Mencións e palabras chave
+w10-notification-sounds-room-title = Ton de notificación

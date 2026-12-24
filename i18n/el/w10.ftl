@@ -59,3 +59,5 @@ w10-layout-title = Διάταξη μηνύματος
 w10-layout-group = Μοντέρνο
 w10-layout-irc = IRC (Πειραματικό)
 w10-layout-bubble = Συννεφάκια μηνυμάτων
+w10-notification-sounds-mention = Αναφορές & λέξεις-κλειδιά
+w10-notification-sounds-room-title = Ήχος ειδοποίησης

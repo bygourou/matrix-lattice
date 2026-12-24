@@ -159,6 +159,7 @@ impl State {
                 self.leave_unavailable_page();
                 self.presence_feature_changed(status_on, ghost_on);
                 self.sync_mod_features(mods_before);
+                self.sync_playback_speed_feature();
             }
             // Only the latest request's answer applies (the read of the session, then each
             // change), as for the sections and the status mode. A push only applies while no
@@ -174,6 +175,7 @@ impl State {
                     self.choices_reverting = false;
                 }
                 self.choices = choices.clone();
+                self.sync_playback_speed_choices();
             }
             Event::Extras(ExtrasEvt::StatusMode { request, mode })
                 if match request {
@@ -214,6 +216,8 @@ impl State {
                 self.text_replace.reset();
                 self.split_long_messages.reset();
                 self.custom_commands.reset();
+                self.playback_speed_session = None;
+                self.reset_notification_sounds();
                 self.timed_mutes.clear();
                 self.timed_mutes_pending.clear();
                 self.timed_mutes_latest = None;
@@ -504,6 +508,9 @@ impl State {
             Event::Extras(ExtrasEvt::SplitSettings { request, settings }) => {
                 self.split_long_messages.on_settings(*request, settings);
             }
+            Event::Extras(ExtrasEvt::NotificationSounds { request, settings }) => {
+                self.notification_sounds_event(*request, settings);
+            }
             Event::Error {
                 area: Area::Extras,
                 request: Some(request),
@@ -522,6 +529,13 @@ impl State {
                 ..
             } if self.custom_commands.awaits(*request) => {
                 self.custom_commands.on_error(*request, kind)
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.notification_sounds_awaits(*request) => {
+                self.notification_sounds_error(*request);
             }
             Event::Error {
                 area: Area::Extras,

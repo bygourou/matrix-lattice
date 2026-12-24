@@ -3,9 +3,11 @@ use core_api::{FeatureId, UserId};
 use super::*;
 
 mod logger;
+mod playback;
 mod presence;
 mod rooms;
 mod saved;
+mod sounds;
 mod subs;
 
 /// A state whose features were read, all off. The limit fields show the defaults, as

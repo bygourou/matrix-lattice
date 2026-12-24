@@ -579,6 +579,8 @@ impl HostPlayback for FakePlayer {
 
     fn seek(&self, _position_ms: u64) {}
 
+    fn set_speed(&self, _speed: f32) {}
+
     fn stop(self: Box<Self>) {
         self.0.store(true, Ordering::SeqCst);
     }

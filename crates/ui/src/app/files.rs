@@ -46,6 +46,143 @@ pub(super) fn media_list(job: Result<MediaList, tokio::task::JoinError>) -> Medi
     job.unwrap_or_else(|err| MediaList::Failed(err.to_string()))
 }
 
+/// Reads and checks the first picked file as a custom notification sound on the blocking pool:
+/// its size, then its audio content through the host decoder. The result goes back to the
+/// Custom notification sounds mod. Nothing picked is reported as a cancelled pick.
+pub(super) fn read_notification_sound_file(
+    paths: Vec<PathBuf>,
+    validate: std::sync::Arc<crate::host::ValidateAudioFn>,
+) -> Task<Message> {
+    use core_api::extras::{NOTIFICATION_SOUND_MAX_BYTES, SoundFile};
+
+    use crate::screens::extras::Message as ExtrasMessage;
+    use crate::screens::extras::notification_sounds::{Message as SoundsMessage, PickError};
+
+    let picked = |result| {
+        Task::done(Message::Extras(ExtrasMessage::NotificationSounds(
+            SoundsMessage::FilePicked(result),
+        )))
+    };
+    let Some(path) = paths.into_iter().next() else {
+        return picked(Err(PickError::Cancelled));
+    };
+    let job =
+        tokio::task::spawn_blocking(move || read_notification_sound(&path, validate.as_ref()));
+    Task::perform(
+        async move { job.await.unwrap_or(Err(PickError::Read)) },
+        move |result| {
+            Message::Extras(ExtrasMessage::NotificationSounds(
+                SoundsMessage::FilePicked(result),
+            ))
+        },
+    )
+}
+
+/// Reads and checks a picked sound file: at most 2 MiB read with `take`, decoded with `validate`,
+/// and at most 30 seconds long.
+fn read_notification_sound(
+    path: &Path,
+    validate: &crate::host::ValidateAudioFn,
+) -> Result<core_api::extras::SoundFile, crate::screens::extras::notification_sounds::PickError> {
+    use std::io::Read;
+    use std::time::Duration;
+
+    use core_api::extras::{
+        NOTIFICATION_SOUND_MAX_BYTES, NOTIFICATION_SOUND_MAX_DURATION_SECS, SoundFile,
+    };
+
+    use crate::screens::extras::notification_sounds::PickError;
+
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("sound")
+        .to_owned();
+    let file = std::fs::File::open(path).map_err(|_| PickError::Read)?;
+    let mut bytes = Vec::new();
+    file.take(NOTIFICATION_SOUND_MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| PickError::Read)?;
+    if bytes.len() > NOTIFICATION_SOUND_MAX_BYTES {
+        return Err(PickError::TooLarge);
+    }
+    let duration = validate(&bytes).map_err(|_| PickError::Unsupported)?;
+    if duration > Duration::from_secs(NOTIFICATION_SOUND_MAX_DURATION_SECS) {
+        return Err(PickError::TooLong);
+    }
+    Ok(SoundFile { name, bytes })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screens::extras::notification_sounds::PickError;
+
+    fn picked_path(name: &str) -> PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!("lattice-{name}-{stamp}"))
+    }
+
+    #[test]
+    fn a_sound_file_is_read_and_checked() {
+        use std::time::Duration;
+        let path = picked_path("ok.ogg");
+        std::fs::write(&path, b"sound").unwrap();
+        let validate = |bytes: &[u8]| {
+            assert_eq!(bytes, b"sound");
+            Ok(Duration::from_secs(12))
+        };
+        let file = read_notification_sound(&path, &validate).expect("accepted");
+        assert_eq!(file.name, path.file_name().unwrap().to_str().unwrap());
+        assert_eq!(file.bytes, b"sound");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_sound_file_over_the_size_cap_is_bounded_while_reading() {
+        use core_api::extras::NOTIFICATION_SOUND_MAX_BYTES;
+        use std::time::Duration;
+        let path = picked_path("huge.ogg");
+        std::fs::write(&path, vec![0_u8; NOTIFICATION_SOUND_MAX_BYTES + 1]).unwrap();
+        let validate = |_: &[u8]| Ok(Duration::from_secs(1));
+        assert_eq!(
+            read_notification_sound(&path, &validate).err(),
+            Some(PickError::TooLarge)
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_sound_file_over_30_seconds_is_refused() {
+        use std::time::Duration;
+        let path = picked_path("long.ogg");
+        std::fs::write(&path, b"sound").unwrap();
+        let validate = |_: &[u8]| Ok(Duration::from_secs(31));
+        assert_eq!(
+            read_notification_sound(&path, &validate).err(),
+            Some(PickError::TooLong)
+        );
+        let validate = |_: &[u8]| Ok(Duration::from_secs(30));
+        assert!(read_notification_sound(&path, &validate).is_ok());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_undecodable_file_is_refused() {
+        let path = picked_path("bad.ogg");
+        std::fs::write(&path, b"nope").unwrap();
+        let validate = |_: &[u8]| Err("unsupported".to_owned());
+        assert_eq!(
+            read_notification_sound(&path, &validate).err(),
+            Some(PickError::Unsupported)
+        );
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// Reads the first picked file as a theme on the blocking pool, and gives its text to the Themes
 /// mod. The text is not read above the theme size limit. Nothing comes back when nothing was
 /// picked.

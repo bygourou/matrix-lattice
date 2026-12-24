@@ -12,7 +12,9 @@ mod events;
 pub mod gif_picker;
 pub mod hidden_rooms;
 pub mod message_logger;
+pub mod notification_sounds;
 pub mod pinned_rooms;
+pub mod playback_speed;
 pub mod saved_messages;
 pub mod sections;
 pub mod settings;
@@ -237,6 +239,11 @@ pub struct State {
     split_long_messages: split_long_messages::State,
     /// The Custom commands mod: the commands handed to the composers.
     custom_commands: custom_commands::State,
+    /// The playback speed chosen this session (1x -> 1.5x -> 2x -> 0.5x), `None` until the
+    /// feature is known or while it is off.
+    playback_speed_session: Option<playback_speed::PlaybackSpeed>,
+    /// The custom notification sounds of the account: sounds, volume, room overrides.
+    sounds: notification_sounds::SoundsState,
 }
 
 /// The pages of the user settings' Extensions tab. Later mods add pages, shown only when
@@ -271,6 +278,12 @@ pub enum SettingsPage {
     SplitLongMessages,
     /// The custom commands list editor. Shown when the CustomCommands feature is on.
     CustomCommands,
+    /// The default playback speed and whether the last speed is remembered. Shown when the
+    /// PlaybackSpeed feature is on.
+    PlaybackSpeed,
+    /// The custom notification sounds: default and mention sounds, volume. Shown when the
+    /// CustomNotificationSounds feature is on.
+    NotificationSounds,
 }
 
 /// An add awaiting its answer: the room and the word it was sent for.
@@ -508,6 +521,12 @@ pub enum Message {
     SplitLongMessages(split_long_messages::Message),
     /// A message of the Custom commands mod (its settings page).
     CustomCommands(custom_commands::Message),
+    /// The user chose the default playback speed.
+    SetPlaybackSpeedDefault(playback_speed::PlaybackSpeed),
+    /// The user switched remembering the last playback speed on or off.
+    SetPlaybackSpeedRemember(bool),
+    /// A message of the custom notification sounds screen or room section.
+    NotificationSounds(notification_sounds::Message),
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
@@ -562,6 +581,17 @@ pub enum Intent {
     },
     /// The Custom commands mod asks the app to copy `text` to the clipboard.
     CopyText(String),
+    /// The Custom notification sounds mod asks for a sound file: the app opens the file dialog,
+    /// validates the chosen file and gives the result back to the mod.
+    PickNotificationSound,
+    /// The mod asks to play a sound file (a Play test), at a volume in percent. The app reads the
+    /// file and plays it off the UI thread.
+    PlayNotificationSound {
+        /// The sound file to play.
+        path: std::path::PathBuf,
+        /// Volume in percent.
+        volume: u8,
+    },
 }
 
 impl State {
@@ -575,6 +605,7 @@ impl State {
         self.text_replace.reset();
         self.split_long_messages.reset();
         self.custom_commands.reset();
+        self.playback_speed_session = None;
         self.pending = None;
         self.reverting = false;
         self.error = false;
@@ -643,6 +674,7 @@ impl State {
         self.outbox.push(Command::Extras(ExtrasCmd::GetChoices {
             request: choices_read,
         }));
+        self.read_notification_sounds();
     }
 
     /// Whether `feature` is on. False while the features are not loaded.
@@ -973,6 +1005,12 @@ impl State {
         }
         if self.is_enabled(FeatureId::CustomCommands) {
             pages.push(SettingsPage::CustomCommands);
+        }
+        if self.is_enabled(FeatureId::PlaybackSpeed) {
+            pages.push(SettingsPage::PlaybackSpeed);
+        }
+        if self.is_enabled(FeatureId::CustomNotificationSounds) {
+            pages.push(SettingsPage::NotificationSounds);
         }
         pages
     }

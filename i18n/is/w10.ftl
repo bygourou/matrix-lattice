@@ -60,3 +60,5 @@ w10-layout-title = Framsetning skilaboða
 w10-layout-group = Nútímalegt
 w10-layout-irc = IRC (á tilraunastigi)
 w10-layout-bubble = Skilaboðablöðrur
+w10-notification-sounds-mention = Tilvísanir og stikkorð
+w10-notification-sounds-room-title = Hljóð með tilkynningu

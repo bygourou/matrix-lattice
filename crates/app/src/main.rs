@@ -173,7 +173,8 @@ fn main() -> anyhow::Result<()> {
 
     // The voice message recorder and player read the microphone and speaker of the settings at
     // each use: read before the data dir moves into the core.
-    let (audio_supported, start_recording, play_audio) = audio::audio(paths.data_dir.clone());
+    let (audio_supported, start_recording, play_audio, play_sound, validate_audio) =
+        audio::audio(paths.data_dir.clone());
     // One core per saved account, in index order. The first one is restored at start and the UI
     // restores the others after it (one keyring prompt at a time). With no saved account, one fresh
     // core answers the sign-in.
@@ -276,6 +277,8 @@ fn main() -> anyhow::Result<()> {
         audio_supported,
         start_recording,
         play_audio,
+        play_sound,
+        validate_audio,
         updates_enabled: updates.enabled,
         check_update: updates.check,
         install_update: updates.install,

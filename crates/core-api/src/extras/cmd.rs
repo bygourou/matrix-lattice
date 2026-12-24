@@ -611,4 +611,42 @@ pub enum ExtrasCmd {
         /// The new list, in order.
         commands: Vec<CustomCommandInput>,
     },
+    /// Reads the custom notification sounds of the account: answered with
+    /// [`ExtrasEvt::NotificationSounds`].
+    GetNotificationSounds {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Imports a custom notification sound for a slot (`room` is `None` for the account-wide
+    /// sounds, `Some` for a room's own sound). The file is checked (at most
+    /// [`NOTIFICATION_SOUND_MAX_BYTES`], OGG/Opus, WAV or MP3 by extension) and copied into the
+    /// account's data directory. Answered with [`ExtrasEvt::NotificationSounds`].
+    SetNotificationSound {
+        /// Correlates the answer.
+        request: RequestId,
+        /// Which account-wide sound to replace; ignored when `room` is set.
+        slot: NotificationSoundSlot,
+        /// The room whose own sound is replaced, or `None` for an account-wide sound.
+        room: Option<RoomId>,
+        /// The sound file to import.
+        file: SoundFile,
+    },
+    /// Removes a custom notification sound so the fallback (or the system sound) plays again.
+    /// Answered with [`ExtrasEvt::NotificationSounds`].
+    ClearNotificationSound {
+        /// Correlates the answer.
+        request: RequestId,
+        /// Which account-wide sound to remove; ignored when `room` is set.
+        slot: NotificationSoundSlot,
+        /// The room whose sound is removed, or `None` for an account-wide sound.
+        room: Option<RoomId>,
+    },
+    /// Stores the volume of custom notification sounds, 0 to [`NOTIFICATION_SOUND_VOLUME_MAX`]
+    /// percent. Answered with [`ExtrasEvt::NotificationSounds`].
+    SetNotificationSoundVolume {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The volume in percent.
+        volume: u8,
+    },
 }

@@ -72,3 +72,5 @@ w10-layout-title = Wygląd wiadomości
 w10-layout-group = Nowoczesny
 w10-layout-irc = IRC (eksperymentalny)
 w10-layout-bubble = Dymki wiadomości
+w10-notification-sounds-mention = Wzmianki i słowa kluczowe
+w10-notification-sounds-room-title = Dźwięk powiadomień

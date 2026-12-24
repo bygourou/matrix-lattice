@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use core_api::calls::CallsEvt;
 use core_api::rooms::{NotificationItem, RoomSummary, RoomsEvt};
 use core_api::{
-    Command, CoreHandle, DeviceId, Event, ListDiff, MxcUri, RequestId, RoomId, SessionCmd,
-    SessionEvt, UserId,
+    Command, CoreHandle, DeviceId, Event, ExtrasEvt, ListDiff, MxcUri, RequestId, RoomId,
+    SessionCmd, SessionEvt, UserId,
 };
 use iced::Task;
 
@@ -68,6 +68,9 @@ pub struct Slot {
     /// subscription hashes it, so it is rebuilt for the new client instead of keeping a stream
     /// of the old session.
     pub session_generation: u64,
+    /// The custom notification sounds of the account, as its core last pushed or answered them.
+    /// Kept per slot so notifications of a background account play its own sounds.
+    pub notification_sounds: core_api::extras::NotificationSoundSettings,
 }
 
 impl Slot {
@@ -88,6 +91,7 @@ impl Slot {
             state: SlotState::default(),
             restore: None,
             session_generation: 0,
+            notification_sounds: core_api::extras::NotificationSoundSettings::default(),
         }
     }
 }
@@ -300,11 +304,34 @@ impl App {
         (label, id)
     }
 
-    /// Asks the host for a desktop notification of a message of account `key`.
-    pub(super) fn send_notification(&self, key: AccountKey, item: &NotificationItem) {
+    /// Asks the host for a desktop notification of a message of account `key`. When the account
+    /// has a custom sound for the notification (and the push rules ask for a sound), that sound
+    /// plays instead of the system one, at the stored volume, exactly when the system one would.
+    pub(super) fn send_notification(&mut self, key: AccountKey, item: &NotificationItem) {
         // The Notifications tab's "for this session" switch turns desktop notifications off.
         if !self.user_settings.desktop_notifications() {
             return;
+        }
+        let mut custom = None;
+        let mut missing = false;
+        if item.is_noisy
+            && let Some(slot) = self.accounts.slots.get(&key)
+            && let Some(sound) = slot
+                .notification_sounds
+                .sound_for(&item.room, item.is_highlight)
+        {
+            if sound.path.is_file() {
+                custom = Some((sound.path.clone(), slot.notification_sounds.volume));
+            } else {
+                missing = true;
+            }
+        }
+        if missing {
+            self.refresh_notification_sounds(key);
+        }
+        let custom_plays = custom.is_some();
+        if let Some((path, volume)) = custom {
+            self.pending_sounds.push((path, volume, key));
         }
         // The StreamerMode feature hides the names and the body from the desktop, too.
         let (room_name, sender_name, body) = streamer::notification(
@@ -321,8 +348,20 @@ impl App {
             room_name,
             sender_name,
             body,
-            silent: !item.is_noisy,
+            silent: !item.is_noisy || custom_plays,
         });
+    }
+
+    /// Asks the core of account `key` for its notification sound settings again (a sound file was
+    /// missing or could not be read: the core drops the missing file and later notifications fall
+    /// back to the next sound or the system one).
+    pub(super) fn refresh_notification_sounds(&self, key: AccountKey) {
+        self.send_to(
+            key,
+            Command::Extras(core_api::ExtrasCmd::GetNotificationSounds {
+                request: RequestId::next(),
+            }),
+        );
     }
 
     /// The account the commands go to: the one being added, else the shown one.
@@ -338,6 +377,9 @@ impl App {
         let mut bound = None;
         let mut unbound = false;
         if let Some(slot) = self.accounts.slots.get_mut(&key) {
+            if let Event::Extras(ExtrasEvt::NotificationSounds { settings, .. }) = event {
+                slot.notification_sounds = settings.clone();
+            }
             if matches!(
                 event,
                 Event::Session(
@@ -380,6 +422,7 @@ impl App {
                     slot.avatar = None;
                     slot.rooms.clear();
                     slot.unread = (0, false);
+                    slot.notification_sounds = Default::default();
                     unbound = true;
                 }
                 Event::Session(SessionEvt::OwnProfile {

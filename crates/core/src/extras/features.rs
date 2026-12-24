@@ -20,8 +20,9 @@ use super::hidden;
 use super::logger;
 use super::mute;
 use super::pinned;
+use super::sounds;
 use super::status;
-use super::store::{ExtrasStore, passphrase, store_path, themes_dir};
+use super::store::{ExtrasStore, passphrase, sounds_dir, store_path, themes_dir};
 use super::subscriptions;
 use super::text_replace;
 use super::themes;
@@ -70,6 +71,9 @@ pub(super) struct StoreState {
     /// the commands, so the lists leave in the order the store changed. Taken after
     /// `text_rules_order`.
     pub(super) custom_commands_order: tokio::sync::Mutex<()>,
+    /// Held across a notification sound change or read and its answer, and across the login push
+    /// of the sounds, so the settings leave in the order the store changed.
+    pub(super) sounds_order: tokio::sync::Mutex<()>,
 }
 
 /// Handles `ExtrasCmd::GetFeatures`: answers with the enabled features.
@@ -98,6 +102,9 @@ pub(super) async fn set(
             }
             if feature == FeatureId::MessageSubscriptions {
                 subscriptions::feature_changed(state, ctx, enabled).await;
+            }
+            if feature == FeatureId::CustomNotificationSounds {
+                sounds::push(state, ctx).await;
             }
         }
         Err(err) => answer(request, Err(err), ctx),
@@ -284,6 +291,10 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                     request: None,
                     commands: Vec::new(),
                 }));
+                ctx.emit(Event::Extras(ExtrasEvt::NotificationSounds {
+                    request: None,
+                    settings: crate::api::extras::NotificationSoundSettings::default(),
+                }));
                 ctx.emit(Event::Extras(ExtrasEvt::Choices {
                     request: None,
                     choices: Vec::new(),
@@ -311,12 +322,14 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
     let _themes = state.themes_order.lock().await;
     let _text_rules = state.text_rules_order.lock().await;
     let _custom_commands = state.custom_commands_order.lock().await;
+    let _sounds = state.sounds_order.lock().await;
     let owner = user_id.clone();
     let result = match open_for(state, user_id.clone(), ctx).await {
         Ok(store) => {
             let (state, ctx) = (Arc::clone(state), ctx.clone());
             let themes_store = Arc::clone(&store);
             let themes_dir = themes_dir(&ctx.config().data_dir, &owner);
+            let sounds_path = sounds_dir(&ctx.config().data_dir, &owner);
             let pushed = blocking(move || {
                 let enabled = store.enabled_features()?;
                 let rooms = store.hidden_rooms()?;
@@ -333,6 +346,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 let choices = choices::login_choices(&store);
                 let text_rules = text_replace::login_rules(&store);
                 let custom_commands = custom_commands::login_commands(&store);
+                let sounds = sounds::login_settings(&store, &sounds_path);
                 Ok(ids.map(|ids| {
                     (
                         enabled,
@@ -347,6 +361,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                         choices,
                         text_rules,
                         custom_commands,
+                        sounds,
                     )
                 }))
             })
@@ -378,6 +393,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 choices,
                 text_rules,
                 custom_commands,
+                sounds,
             ),
             themes,
         ))) => {
@@ -429,6 +445,12 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 ctx.emit(Event::Extras(ExtrasEvt::Choices {
                     request: None,
                     choices,
+                }));
+            }
+            if let Some(settings) = sounds {
+                ctx.emit(Event::Extras(ExtrasEvt::NotificationSounds {
+                    request: None,
+                    settings,
                 }));
             }
             mute::at_login(state, ctx, &owner);
@@ -539,12 +561,14 @@ mod tests {
             FeatureId::PreloadOnHover => 19,
             FeatureId::SplitLongMessages => 20,
             FeatureId::CustomCommands => 21,
+            FeatureId::PlaybackSpeed => 22,
+            FeatureId::CustomNotificationSounds => 23,
         }
     }
 
     #[test]
     fn all_lists_every_feature_once() {
-        let mut seen = [false; 22];
+        let mut seen = [false; 24];
         for feature in FeatureId::ALL {
             seen[ordinal(feature)] = true;
         }

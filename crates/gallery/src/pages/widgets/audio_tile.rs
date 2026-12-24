@@ -19,11 +19,12 @@ const SIZE_BYTES: u64 = 4_404_019;
 /// The name of the fixtures' file.
 const NAME: &str = "interview.mp3";
 
-/// The page, with fixtures `idle` (default), `playing` and `unknown_duration`.
+/// The page, with fixtures `idle` (default), `playing`, `unknown_duration` and `fast` (with the
+/// playback speed chip).
 pub fn page() -> Page {
     Page {
         name: "audio_tile",
-        fixtures: &["idle", "playing", "unknown_duration"],
+        fixtures: &["idle", "playing", "unknown_duration", "fast"],
         build,
     }
 }
@@ -35,6 +36,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
 /// What a fixture shows: the playback of the file, if any.
 struct Scene {
     progress: Option<VoiceProgress>,
+    speed: Option<f32>,
 }
 
 /// The fixture `name`: `playing` is the file at 75 s of 300 s, `unknown_duration` is the file
@@ -53,7 +55,10 @@ fn scene(name: &str) -> Scene {
         }),
         _ => None,
     };
-    Scene { progress }
+    Scene {
+        progress,
+        speed: (name == "fast").then_some(2.0),
+    }
 }
 
 /// A message of the page, as its controls send it.
@@ -65,6 +70,8 @@ enum Msg {
     Seek(f32),
     /// The Download button.
     Download,
+    /// The playback speed chip.
+    Speed,
 }
 
 /// The page: the tile of the fixture, and what the user asked.
@@ -89,6 +96,7 @@ impl PageView for AudioPage {
             NAME,
             Some(SIZE_BYTES),
             self.scene.progress,
+            self.scene.speed.map(|speed| (speed, Msg::Speed)),
             Some(Msg::Toggle),
             Msg::Seek,
             Some(Msg::Download),
@@ -106,6 +114,7 @@ impl PageView for AudioPage {
             Msg::Toggle => self.log.push("play or pause requested".to_owned()),
             Msg::Seek(fraction) => self.log.push(format!("seek requested: {fraction:.2}")),
             Msg::Download => self.log.push("download requested".to_owned()),
+            Msg::Speed => self.log.push("speed change requested".to_owned()),
         }
     }
 
@@ -125,7 +134,7 @@ mod tests {
 
     #[test]
     fn every_fixture_builds_and_dumps() {
-        for fixture in ["idle", "playing", "unknown_duration"] {
+        for fixture in ["idle", "playing", "unknown_duration", "fast"] {
             assert!(!dump(fixture).is_empty(), "{fixture}");
         }
     }
@@ -141,5 +150,6 @@ mod tests {
             .progress
             .expect("a playing fixture");
         assert_eq!(unknown.duration_ms, None);
+        assert_eq!(scene("fast").speed, Some(2.0));
     }
 }

@@ -69,3 +69,5 @@ w10-layout-title = メッセージのレイアウト
 w10-layout-group = モダン
 w10-layout-irc = IRC（実験的）
 w10-layout-bubble = 吹き出し
+w10-notification-sounds-mention = メンションとキーワード
+w10-notification-sounds-room-title = 通知音

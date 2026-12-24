@@ -221,6 +221,14 @@ pub enum ExtrasEvt {
         /// The commands, in list order.
         commands: Vec<CustomCommand>,
     },
+    /// The custom notification sounds of the account. `request` is `Some` when it answers a
+    /// command, `None` when pushed after login, at logout (defaults), or after the feature changes.
+    NotificationSounds {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The settings of the custom notification sounds.
+        settings: NotificationSoundSettings,
+    },
 }
 
 /// How long a room is muted by [`ExtrasCmd::MuteRoom`].

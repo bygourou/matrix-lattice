@@ -66,3 +66,5 @@ w10-layout-title = შეტყობინებების ფორმა
 w10-layout-group = თანამედროვე
 w10-layout-irc = IRC (ექსპერიმენტული)
 w10-layout-bubble = შეტყობინების ბუშტები
+w10-notification-sounds-mention = ხსენებები და საკვანძო სიტყვები
+w10-notification-sounds-room-title = შეტყობინების ხმა

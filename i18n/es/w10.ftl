@@ -69,3 +69,5 @@ w10-layout-title = Diseño del mensaje
 w10-layout-group = Moderno
 w10-layout-irc = IRC (en pruebas)
 w10-layout-bubble = Burbujas de mensaje
+w10-notification-sounds-mention = Menciones y palabras clave
+w10-notification-sounds-room-title = Sonido para las notificaciones

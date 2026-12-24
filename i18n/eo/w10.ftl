@@ -51,3 +51,5 @@ w10-preload-level-light = Hela
 w10-layout-title = Aranĝo de mesaĝoj
 w10-layout-group = Moderna
 w10-layout-bubble = Mesaĝaj vezikoj
+w10-notification-sounds-mention = Mencioj kaj ĉefvortoj
+w10-notification-sounds-room-title = Sono de sciigo

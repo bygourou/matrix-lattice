@@ -69,3 +69,5 @@ w10-layout-title = 訊息佈局
 w10-layout-group = 現代
 w10-layout-irc = IRC（實驗性）
 w10-layout-bubble = 訊息泡泡
+w10-notification-sounds-mention = 提及與關鍵字
+w10-notification-sounds-room-title = 通知音效

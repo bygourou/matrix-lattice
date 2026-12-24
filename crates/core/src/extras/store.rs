@@ -36,6 +36,8 @@ const EXTRAS_DIR: &str = "extras";
 const FILE_NAME: &str = "extras.sqlite";
 /// Directory of the theme background images inside the account directory.
 const THEMES_DIR: &str = "themes";
+/// Directory of the custom notification sounds inside the account directory.
+const SOUNDS_DIR: &str = "sounds";
 
 /// Schema migrations, applied in order. Migration `n` (1-based) brings `PRAGMA user_version`
 /// from `n - 1` to `n`. Only append to this list: a store already written carries its version.
@@ -354,6 +356,12 @@ pub(crate) fn store_path(data_dir: &Path, user_id: &str) -> PathBuf {
 /// `<data_dir>/extras/<hex of user id>/themes`.
 pub(super) fn themes_dir(data_dir: &Path, user_id: &str) -> PathBuf {
     account_dir(data_dir, user_id).join(THEMES_DIR)
+}
+
+/// Where the custom notification sounds of `user_id` live:
+/// `<data_dir>/extras/<hex of user id>/sounds`.
+pub(super) fn sounds_dir(data_dir: &Path, user_id: &str) -> PathBuf {
+    account_dir(data_dir, user_id).join(SOUNDS_DIR)
 }
 
 /// The directory of the account files of `user_id`: `<data_dir>/extras/<hex of user id>`.

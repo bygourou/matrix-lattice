@@ -57,3 +57,5 @@ w10-layout-title = Bố cục tin nhắn
 w10-layout-group = Hiện đại
 w10-layout-irc = IRC (thử nghiệm)
 w10-layout-bubble = Bong bóng tin nhắn
+w10-notification-sounds-mention = Đề cập & từ khóa
+w10-notification-sounds-room-title = Âm thanh thông báo

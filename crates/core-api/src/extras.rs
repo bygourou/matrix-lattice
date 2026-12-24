@@ -59,11 +59,15 @@ pub enum FeatureId {
     SplitLongMessages,
     /// The account's own /commands and aliases that expand in the composer.
     CustomCommands,
+    /// Play voice messages and audio files faster or slower.
+    PlaybackSpeed,
+    /// Use custom sound files for notifications, globally or per room.
+    CustomNotificationSounds,
 }
 
 impl FeatureId {
     /// Every feature, in the order the UI lists them.
-    pub const ALL: [FeatureId; 22] = [
+    pub const ALL: [FeatureId; 24] = [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::RoomListSections,
@@ -86,6 +90,8 @@ impl FeatureId {
         FeatureId::PreloadOnHover,
         FeatureId::SplitLongMessages,
         FeatureId::CustomCommands,
+        FeatureId::PlaybackSpeed,
+        FeatureId::CustomNotificationSounds,
     ];
 
     /// The stable key of the feature, as stored on disk.
@@ -113,6 +119,8 @@ impl FeatureId {
             Self::PreloadOnHover => "preload-on-hover",
             Self::SplitLongMessages => "split-long-messages",
             Self::CustomCommands => "custom-commands",
+            Self::PlaybackSpeed => "playback-speed",
+            Self::CustomNotificationSounds => "custom-notification-sounds",
         }
     }
 
@@ -139,6 +147,7 @@ mod cmd;
 mod custom_commands;
 mod evt;
 mod lists;
+mod sounds;
 mod split;
 mod themes;
 
@@ -147,6 +156,7 @@ pub use cmd::*;
 pub use custom_commands::*;
 pub use evt::*;
 pub use lists::*;
+pub use sounds::*;
 pub use split::*;
 pub use themes::*;
 
