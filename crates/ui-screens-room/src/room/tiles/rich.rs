@@ -15,15 +15,15 @@ use core_api::timeline::{
     TimelineItemKind,
 };
 use iced::widget::image::Handle;
-use iced::{Color, Element, Task};
+use iced::{Element, Task};
 
 use super::Message;
 use super::message;
 use super::state;
 use crate::theme::Tokens;
-use crate::widgets::rich_text::emoji;
 use crate::widgets::rich_text::{
-    Doc, Look, Target, has_room_mention, may_hold_url, parse_mentions, rich_text_with_look,
+    Doc, Look, Target, has_room_mention, may_hold_url, parse_mentions, plain_selectable,
+    rich_text_with_look,
 };
 
 /// What a message is parsed from: its HTML, and whether its `@room` is a mention. Two sources with
@@ -340,21 +340,7 @@ pub fn body<'a>(
         }) => tokens.colors.text_secondary,
         _ => tokens.colors.text_primary,
     };
-    plain(message::body(event), tokens.font.size_body_md, colour)
-}
-
-/// The plain text of a body, with its emoji drawn in the emoji font (see `emoji::text`).
-fn plain_text(content: String, size: f32, colour: Color) -> emoji::Text {
-    emoji::text(&content)
-        .size(size)
-        .color(colour)
-        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-}
-
-/// The plain body of a message as one text. It breaks inside a word wider than the bubble (a
-/// long unbroken string) instead of running past the bubble's edge.
-fn plain<'a>(content: String, size: f32, colour: Color) -> Element<'a, Message> {
-    plain_text(content, size, colour).into()
+    plain_selectable(&message::body(event), colour)
 }
 
 #[cfg(test)]
@@ -645,34 +631,13 @@ mod tests {
         );
     }
 
-    /// The emoji of a plain body (no parsed document) are drawn in the emoji font, as the parsed
-    /// bodies are: the grey outlines of the emoji font's fallback are what this guards.
-    #[test]
-    fn plain_body_draws_its_emoji_in_the_emoji_font() {
-        use crate::theme::fonts;
-        for emoji_text in [
-            "\u{1F44D}",
-            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
-            "\u{1F1EB}\u{1F1F7}",
-            "1\u{FE0F}\u{20E3}",
-            "\u{2764}\u{FE0F}",
-        ] {
-            let content = format!("say {emoji_text} ok");
-            let runs = plain_text(content, 14.0, Color::BLACK).drawn_runs();
-            assert!(
-                runs.contains(&(emoji_text.to_owned(), Some(fonts::EMOJI))),
-                "{emoji_text:?} in the emoji font: {runs:?}"
-            );
-        }
-    }
-
     /// A 200-character word with no space breaks across lines in a 200 px bubble: the text is
     /// taller than one line (a text's width is capped at its box, so the height shows the wrap).
     #[test]
     fn a_long_unbroken_word_wraps_inside_the_bubble() {
         let height_in_bubble = |content: &str| {
             let view: Element<'_, Message> =
-                iced::widget::container(plain(content.to_owned(), 14.0, Color::BLACK))
+                iced::widget::container(plain_selectable(content, iced::Color::BLACK))
                     .width(200.0)
                     .into();
             let mut sim = iced_test::simulator(view);

@@ -66,6 +66,7 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         | "room_tiles_irc_streamer"
         | "room_tiles_bubble_streamer"
         | "room_tiles_compact" => layouts(),
+        "selection" => selection(),
         "link_previews" | "link_previews_disabled" => link_previews(),
         "link_previews_image" => link_previews_image(),
         "link_quotes" | "link_quotes_loading" => link_quotes(),
@@ -940,6 +941,23 @@ fn link_previews_image() -> Vec<TimelineItem> {
             Some("Alice"),
             "A page with a picture: https://example.org/image",
         ),
+    ]
+}
+
+/// Messages of different senders and body kinds for the selection test: a plain message, a
+/// formatted one, and one of the user's own (all one-word bodies, so a script can target them).
+fn selection() -> Vec<TimelineItem> {
+    vec![
+        day("day-1"),
+        message("plain", "@alice:example.org", Some("Alice"), "Plain"),
+        formatted(
+            "formatted",
+            "@bob:example.org",
+            Some("Bob"),
+            "Formatted",
+            "<p><strong>Formatted</strong></p>",
+        ),
+        own(message("mine", "@me:example.org", Some("Me"), "Mine")),
     ]
 }
 

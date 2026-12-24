@@ -52,6 +52,7 @@ use crate::registry::{Page, PageMsg, PageView};
 /// `locations_map` (the same rows with a tile server set: the two places have their map tile,
 /// with the attribution under it), `locations_map_loading` (the same, the tiles still loading) and
 /// `locations_map_failed` (the same, the tile server failed: the plain layout, without picture),
+/// `selection` (one-word plain, formatted and own messages for the text selection test),
 /// `room_tiles_irc` (a run, a message of another sender and an own one, in the IRC message layout)
 /// and `room_tiles_bubble` (the same rows in the message bubbles layout), `room_tiles_compact`
 /// (the same rows in the compact Modern layout, every time shown on the name line), with their
@@ -82,6 +83,7 @@ pub fn page() -> Page {
             "empty",
             "room_tiles_prefs_hidden",
             "room_tiles_twelve_hour_always",
+            "selection",
             "room_tiles_irc",
             "room_tiles_bubble",
             "room_tiles_irc_streamer",
@@ -597,6 +599,20 @@ mod tests {
         assert!(!out.contains("mxc://"), "{out}");
         assert!(out.contains("text \":missing:\""), "{out}");
         assert!(out.contains("text \"\u{1F44D}\""), "{out}");
+    }
+
+    #[test]
+    fn plain_formatted_and_own_messages_are_selectable() {
+        let mut page = build("selection");
+        let script = "double \"Plain\"\ncopy\ndouble \"Formatted\"\ncopy\ndouble \"Mine\"\ncopy\n";
+        let out = harness::transcript(page.as_mut(), Some(script)).expect("script");
+        for expected in [
+            "clipboard: \"Plain\"",
+            "clipboard: \"Formatted\"",
+            "clipboard: \"Mine\"",
+        ] {
+            assert!(out.contains(expected), "{expected} missing in:\n{out}");
+        }
     }
 
     #[test]
