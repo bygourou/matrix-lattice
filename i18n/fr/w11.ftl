@@ -292,6 +292,7 @@ w11-desktop-autostart-failed = Impossible de modifier le démarrage de { $brand 
 w11-desktop-start-minimised = Démarrer réduit
 w11-desktop-tray = Afficher l’icône dans la barre d’état et minimiser la fenêtre lors de la fermeture
 w11-desktop-tray-unavailable = Aucune zone de notification n’est disponible sur ce bureau : fermer la fenêtre quitte l’application.
+w11-desktop-app-menu = Afficher { $brand } dans le menu des applications
 w11-desktop-hardware-acceleration = Activer l’accélération matérielle
 w11-desktop-hardware-restart = Le moteur de rendu change au redémarrage de { $brand }.
 w11-desktop-spell-check = Autoriser la vérification orthographique
