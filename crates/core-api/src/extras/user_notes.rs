@@ -6,6 +6,12 @@ use super::*;
 pub const USER_NOTES_ACCOUNT_TYPE: &str = "io.github.bygourou.lattice.user_notes";
 /// The largest note, in characters.
 pub const USER_NOTE_MAX_CHARS: usize = 2000;
+/// The largest note, in UTF-8 bytes.
+pub const USER_NOTE_MAX_BYTES: usize = 6 * 1024;
+/// The largest serialized account data content holding all notes, in bytes.
+pub const USER_NOTES_TOTAL_MAX_BYTES: usize = 60 * 1024;
+/// The stable error text when a note or the notes exceed their byte budget (the UI shows it).
+pub const USER_NOTES_TOO_LARGE: &str = "user notes too large";
 /// The stored value of the UserNotesLocalOnly choice: notes on the homeserver (account data).
 pub const USER_NOTES_SYNCED: &str = "synced";
 /// The stored value of the UserNotesLocalOnly choice: notes only in the extras store.

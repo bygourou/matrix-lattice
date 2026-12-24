@@ -65,3 +65,6 @@ w10-layout-title = Berichtlayout
 w10-layout-group = Modern
 w10-layout-irc = IRC (Experimenteel)
 w10-layout-bubble = Berichtenbubbels
+w10-code-previews-remove = Verwijderen
+w10-code-previews-cancel = Annuleer
+w10-code-status-open = Openen

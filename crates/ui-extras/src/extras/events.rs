@@ -206,6 +206,7 @@ impl State {
                 self.choices_latest = None;
                 self.choices_reverting = false;
                 self.choices_error = false;
+                self.choices_error_too_large = false;
                 self.gif.clear_download();
                 self.reset_subscriptions();
                 self.reset_logger();
@@ -329,9 +330,15 @@ impl State {
             Event::Error {
                 area: Area::Extras,
                 request: Some(request),
+                kind,
                 ..
             } if self.choices_pending == Some(*request) => {
                 self.choices_error = true;
+                self.choices_error_too_large = matches!(
+                    kind,
+                    core_api::ErrorKind::Other(message)
+                        if message == core_api::extras::USER_NOTES_TOO_LARGE
+                );
                 if self.choices_reverting {
                     // The refetch failed too: the scope stays as it was last set.
                     self.choices_pending = None;

@@ -69,3 +69,7 @@ w10-layout-title = Disposizione del messaggio
 w10-layout-group = Moderno
 w10-layout-irc = IRC (sperimentale)
 w10-layout-bubble = Messaggi
+w10-code-previews-remove = Rimuovi
+w10-code-previews-cancel = Annulla
+w10-code-status-open = Apri
+w6-panel-note-saving = Salvataggio…

@@ -66,3 +66,6 @@ w10-layout-title = შეტყობინებების ფორმა
 w10-layout-group = თანამედროვე
 w10-layout-irc = IRC (ექსპერიმენტული)
 w10-layout-bubble = შეტყობინების ბუშტები
+w10-code-previews-remove = წაშლა
+w10-code-previews-cancel = გაუქმება
+w6-panel-note-saving = მიმდინარეობს შენახვა…

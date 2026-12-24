@@ -72,3 +72,7 @@ w10-layout-title = Макет повідомлення
 w10-layout-group = Сучасний
 w10-layout-irc = IRC (експериментальний)
 w10-layout-bubble = Бульбашки повідомлень
+w10-code-previews-remove = Прибрати
+w10-code-previews-cancel = Скасувати
+w10-code-status-open = Відкрити
+w6-panel-note-saving = Збереження…

@@ -219,6 +219,8 @@ pub struct State {
     choices_reverting: bool,
     /// Whether the last change of the choices failed.
     choices_error: bool,
+    /// Whether the last choices failure was the user notes byte budget.
+    choices_error_too_large: bool,
     /// The settings page shown.
     page: SettingsPage,
     /// Commands waiting for the app to send them.
@@ -607,6 +609,7 @@ impl State {
         self.choices_latest = None;
         self.choices_reverting = false;
         self.choices_error = false;
+        self.choices_error_too_large = false;
         // The reads are the latest requests: an answer to a change of the previous session can't
         // apply.
         let status_read = RequestId::next();
@@ -734,6 +737,11 @@ impl State {
     /// Whether the last change of the local-only choice failed.
     pub fn user_notes_local_only_failed(&self) -> bool {
         self.choices_error
+    }
+
+    /// Whether the failed choices change hit the notes byte budget.
+    pub fn user_notes_switch_too_large(&self) -> bool {
+        self.choices_error_too_large
     }
 
     /// Whether the CodeLinkPreviews feature is on: cards are shown for code links.
@@ -904,6 +912,7 @@ impl State {
     fn set_choice(&mut self, choice: ModChoice, value: &str) {
         self.set_choice_value(choice, value);
         self.choices_error = false;
+        self.choices_error_too_large = false;
         self.choices_reverting = false;
         let request = RequestId::next();
         self.choices_pending = Some(request);

@@ -61,3 +61,6 @@ w10-layout-title = ຮູບແບບຂໍ້ຄວາມ
 w10-layout-group = ທັນສະໄຫມ
 w10-layout-irc = (ທົດລອງ)IRC
 w10-layout-bubble = ຟອງຂໍ້ຄວາມ
+w10-code-previews-remove = ເອົາອອກ
+w10-code-previews-cancel = ຍົກເລີກ
+w10-code-status-open = ເປີດ

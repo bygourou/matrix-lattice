@@ -196,6 +196,7 @@ impl State {
                             content: &self.note_draft,
                             saving: self.note_request.is_some(),
                             failed: self.note_error,
+                            too_large: self.note_error_too_large,
                             too_long: self.note_too_long,
                         }),
                     };

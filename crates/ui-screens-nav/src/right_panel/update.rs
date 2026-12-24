@@ -167,6 +167,7 @@ impl State {
                 self.note_dirty = true;
                 self.note_due = Some(Instant::now() + NOTE_DEBOUNCE);
                 self.note_error = false;
+                self.note_error_too_large = false;
                 self.note_too_long = self.note_draft.text().chars().count() > USER_NOTE_MAX_CHARS;
             }
             Message::NoteTick => {

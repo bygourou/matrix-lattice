@@ -277,6 +277,11 @@ impl State {
             .set_code_enabled(self.previews_on() && self.code_previews);
     }
 
+    /// Clears the preview caches and in-flight preview requests (account switch).
+    pub fn reset_account(&mut self) {
+        self.previews.clear_account();
+    }
+
     /// Tells the tiles whether the CodeLinkPreviews feature is on.
     pub fn set_code_previews(&mut self, on: bool) {
         self.code_previews = on;

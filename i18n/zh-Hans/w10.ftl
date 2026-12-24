@@ -72,3 +72,7 @@ w10-layout-title = 消息布局
 w10-layout-group = 现代
 w10-layout-irc = IRC（实验性）
 w10-layout-bubble = 消息气泡
+w10-code-previews-remove = 移除
+w10-code-previews-cancel = 取消
+w10-code-status-open = 打开
+w6-panel-note-saving = 正在保存…

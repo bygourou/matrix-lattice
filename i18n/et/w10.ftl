@@ -70,3 +70,7 @@ w10-layout-title = Sõnumite paigutus
 w10-layout-group = Moodne
 w10-layout-irc = IRC (katseline )
 w10-layout-bubble = Jutumullid
+w10-code-previews-remove = Eemalda
+w10-code-previews-cancel = Loobu
+w10-code-status-open = Ava
+w6-panel-note-saving = Salvestame…

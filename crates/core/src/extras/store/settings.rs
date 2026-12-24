@@ -398,6 +398,34 @@ impl ExtrasStore {
         self.set_setting("mod.user_notes.local", &value)
     }
 
+    /// Stores the device-only notes and the local-only choice together, in one transaction, so a
+    /// storage switch never leaves a choice and a note copy disagreeing.
+    pub(in crate::extras) fn set_user_notes_local_and_choice(
+        &self,
+        notes: &BTreeMap<String, String>,
+        local: bool,
+    ) -> Result<(), ExtrasError> {
+        let value = serde_json::to_string(notes)?;
+        let choice = if local {
+            crate::api::extras::USER_NOTES_LOCAL
+        } else {
+            crate::api::extras::USER_NOTES_SYNCED
+        };
+        self.with_transaction(|tx| {
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params!["mod.user_notes.local", value],
+            )?;
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params!["choice.user-notes-local-only", choice],
+            )?;
+            Ok(())
+        })
+    }
+
     /// The user-added GitLab hosts of the code link previews, in insertion order.
     pub(in crate::extras) fn code_preview_hosts(&self) -> Result<Vec<String>, ExtrasError> {
         let value = self.with_conn(|conn| setting_on(conn, "mod.code_previews.hosts"))?;

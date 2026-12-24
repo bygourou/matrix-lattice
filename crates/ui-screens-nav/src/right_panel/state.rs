@@ -2,9 +2,18 @@ use super::*;
 
 impl State {
     /// Forgets everything of the previous account: the room, the notifications, the ignored
-    /// users and the pending requests.
-    pub fn reset_for_account(&mut self) {
+    /// users and the pending requests, after flushing a pending note save. Returns the commands
+    /// to send to the account being left.
+    pub fn reset_for_account(&mut self) -> Vec<Command> {
+        let outbox = self.flush_pending_note();
         *self = Self::default();
+        outbox
+    }
+
+    /// Saves a pending note draft now and returns the commands queued for the app to send.
+    pub fn flush_pending_note(&mut self) -> Vec<Command> {
+        self.flush_note();
+        std::mem::take(&mut self.outbox)
     }
 
     /// Sets the open room and its summary, when the app has it. A new room id clears the member
@@ -144,6 +153,7 @@ impl State {
                     if self.note_request == Some(*request) {
                         self.note_request = None;
                         self.note_error = false;
+                        self.note_error_too_large = false;
                     }
                 }
                 if let Some(user) = self.note_user.clone() {
@@ -159,10 +169,15 @@ impl State {
             }
             Event::Error {
                 request: Some(request),
+                kind,
                 ..
             } if self.note_request == Some(*request) => {
                 self.note_request = None;
                 self.note_error = true;
+                self.note_error_too_large = matches!(
+                    kind,
+                    ErrorKind::Other(message) if message == USER_NOTES_TOO_LARGE
+                );
                 self.note_dirty = true;
             }
             Event::Error {
@@ -220,6 +235,7 @@ impl State {
         self.note_due = None;
         self.note_request = None;
         self.note_error = false;
+        self.note_error_too_large = false;
         self.note_too_long = false;
     }
 
@@ -231,6 +247,7 @@ impl State {
         self.note_due = None;
         self.note_request = None;
         self.note_error = false;
+        self.note_error_too_large = false;
         self.note_too_long = false;
     }
 
@@ -255,6 +272,7 @@ impl State {
         self.note_dirty = false;
         self.note_due = None;
         self.note_error = false;
+        self.note_error_too_large = false;
         let request = RequestId::next();
         self.note_request = Some(request);
         self.outbox.push(Command::Extras(ExtrasCmd::SetUserNote {

@@ -69,3 +69,7 @@ w10-layout-title = Cynllun y neges
 w10-layout-group = Modern
 w10-layout-irc = IRC (arbrofol)
 w10-layout-bubble = Swigod negeseuon
+w10-code-previews-remove = Tynnu
+w10-code-previews-cancel = Canslo
+w10-code-status-open = Agor
+w6-panel-note-saving = Yn cadw…

@@ -72,3 +72,7 @@ w10-layout-title = Meddelandearrangemang
 w10-layout-group = Modernt
 w10-layout-irc = IRC (Experimentellt)
 w10-layout-bubble = Meddelandebubblor
+w10-code-previews-remove = Ta bort
+w10-code-previews-cancel = Avbryt
+w10-code-status-open = Öppna
+w6-panel-note-saving = Sparar …

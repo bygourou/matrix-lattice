@@ -45,3 +45,6 @@ w10-spaces-mark-all-read = همه را به عنوان خوانده شده عل�
 w10-text-replace-delete = پاک‌کردن
 w10-text-replace-add = افزودن
 w10-preload-level-light = روشن
+w10-code-previews-remove = حذف کن
+w10-code-previews-cancel = لغو
+w10-code-status-open = باز

@@ -48,3 +48,6 @@ w10-layout-title = Žinutės išdėstymas
 w10-layout-group = Modernus
 w10-layout-irc = IRC (eksperimentinis)
 w10-layout-bubble = Žinučių burbulai
+w10-code-previews-remove = Pašalinti
+w10-code-previews-cancel = Atšaukti
+w10-code-status-open = Atidaryti

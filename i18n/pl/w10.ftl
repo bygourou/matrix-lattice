@@ -72,3 +72,7 @@ w10-layout-title = Wygląd wiadomości
 w10-layout-group = Nowoczesny
 w10-layout-irc = IRC (eksperymentalny)
 w10-layout-bubble = Dymki wiadomości
+w10-code-previews-remove = Usuń
+w10-code-previews-cancel = Anuluj
+w10-code-status-open = Otwórz
+w6-panel-note-saving = Zapisywanie…

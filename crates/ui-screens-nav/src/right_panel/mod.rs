@@ -29,13 +29,13 @@ use view::{divided, is_last, paged_footer};
 use std::collections::{HashMap, HashSet};
 
 use crate::theme::fonts::text;
-use core_api::extras::{NoteText, USER_NOTE_MAX_CHARS};
+use core_api::extras::{NoteText, USER_NOTE_MAX_CHARS, USER_NOTES_TOO_LARGE};
 use core_api::media::MediaRef;
 use core_api::rooms::{Member, MemberState, NotificationEntry, RoomSummary, RoomsCmd, RoomsEvt};
 use core_api::timeline::{RoomFile, ThreadFilter, ThreadRoot};
 use core_api::{
-    Command, Event, EventId, ExtrasCmd, ExtrasEvt, ListDiff, RequestId, RoomId, TimelineCmd,
-    TimelineEvt, UserId,
+    Command, ErrorKind, Event, EventId, ExtrasCmd, ExtrasEvt, ListDiff, RequestId, RoomId,
+    TimelineCmd, TimelineEvt, UserId,
 };
 use iced::alignment::Vertical;
 use iced::widget::{container, row, space, text_editor};
@@ -138,6 +138,8 @@ pub struct State {
     note_request: Option<RequestId>,
     /// Whether the last note save failed.
     note_error: bool,
+    /// Whether the last note save failed because the notes are too large.
+    note_error_too_large: bool,
     /// Whether the draft is longer than the core accepts.
     note_too_long: bool,
     /// Commands to send to the core, taken by the app after each update.

@@ -69,3 +69,7 @@ w10-layout-title = Meldingsoppsett
 w10-layout-group = Moderne
 w10-layout-irc = IRC (eksperimentell)
 w10-layout-bubble = Meldingsbobler
+w10-code-previews-remove = Fjern
+w10-code-previews-cancel = Avbryt
+w10-code-status-open = Åpne
+w6-panel-note-saving = Lagrer …

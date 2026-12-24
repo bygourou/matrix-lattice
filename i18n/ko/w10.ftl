@@ -70,3 +70,7 @@ w10-layout-title = 메시지 레이아웃
 w10-layout-group = 모던
 w10-layout-irc = IRC(실험적)
 w10-layout-bubble = 말풍선 형식
+w10-code-previews-remove = 제거
+w10-code-previews-cancel = 취소
+w10-code-status-open = 열기
+w6-panel-note-saving = 저장 중...

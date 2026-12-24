@@ -746,6 +746,12 @@ impl State {
         self.close_room();
     }
 
+    /// Closes the open room and forgets the preview caches (account switch).
+    pub fn reset_account(&mut self) {
+        self.close_room();
+        self.tiles.reset_account();
+    }
+
     /// The open room when it is an invite we have not answered yet (the invite screen is shown).
     pub fn open_invite(&self) -> Option<&RoomId> {
         self.open_invite_summary().map(|room| &room.id)

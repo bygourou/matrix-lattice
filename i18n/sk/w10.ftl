@@ -69,3 +69,7 @@ w10-layout-title = Rozloženie správy
 w10-layout-group = Moderný
 w10-layout-irc = IRC (experimentálne)
 w10-layout-bubble = Správy v bublinách
+w10-code-previews-remove = Odstrániť
+w10-code-previews-cancel = Zrušiť
+w10-code-status-open = Otvoriť
+w6-panel-note-saving = Ukladanie…

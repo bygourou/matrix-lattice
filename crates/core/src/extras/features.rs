@@ -70,6 +70,9 @@ pub(super) struct StoreState {
     pub(super) user_notes_order: tokio::sync::Mutex<()>,
     /// The synced user notes last read from the homeserver, so a write merges with them.
     pub(super) user_notes_cache: super::user_notes::Cache,
+    /// Held across a code previews host or token change and its answer, so the read-modify-write
+    /// of the host list and the keyring is serialised.
+    pub(super) code_previews_order: tokio::sync::Mutex<()>,
 }
 
 /// Handles `ExtrasCmd::GetFeatures`: answers with the enabled features.

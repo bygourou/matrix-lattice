@@ -57,3 +57,7 @@ w10-layout-title = Bố cục tin nhắn
 w10-layout-group = Hiện đại
 w10-layout-irc = IRC (thử nghiệm)
 w10-layout-bubble = Bong bóng tin nhắn
+w10-code-previews-remove = Xoá
+w10-code-previews-cancel = Huỷ bỏ
+w10-code-status-open = Mở
+w6-panel-note-saving = Đang lưu…

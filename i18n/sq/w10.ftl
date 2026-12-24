@@ -69,3 +69,7 @@ w10-layout-title = Skemë mesazhesh
 w10-layout-group = Moderne
 w10-layout-irc = IRC (Eksperimentale)
 w10-layout-bubble = Flluska mesazhesh
+w10-code-previews-remove = Hiqe
+w10-code-previews-cancel = Anuloje
+w10-code-status-open = Hape
+w6-panel-note-saving = Po ruhet…

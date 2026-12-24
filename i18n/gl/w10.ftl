@@ -62,3 +62,6 @@ w10-preload-level-light = Claro
 w10-layout-title = Disposición da mensaxe
 w10-layout-group = Moderna
 w10-layout-bubble = Burbullas con mensaxes
+w10-code-previews-remove = Eliminar
+w10-code-previews-cancel = Cancelar
+w10-code-status-open = Abrir

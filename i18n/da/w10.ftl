@@ -69,3 +69,7 @@ w10-layout-title = Besked-layout
 w10-layout-group = Moderne
 w10-layout-irc = IRC (eksperimentel)
 w10-layout-bubble = Beskedbobler
+w10-code-previews-remove = Fjern
+w10-code-previews-cancel = Afbryd
+w10-code-status-open = Åbn
+w6-panel-note-saving = Gemmer...

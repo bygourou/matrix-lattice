@@ -63,6 +63,8 @@ pub struct NoteView<'a> {
     pub saving: bool,
     /// The last save failed.
     pub failed: bool,
+    /// The last save failed because the notes are too large.
+    pub too_large: bool,
     /// The draft is longer than the core accepts.
     pub too_long: bool,
 }
@@ -226,7 +228,12 @@ pub fn view<'a>(member: &'a Member, actions: Actions<'a>) -> Element<'a, Message
                 max = USER_NOTE_MAX_CHARS
             ))));
         } else if note.failed {
-            lines.push(inset(error_text(t!("w6-panel-note-failed"))));
+            let line = if note.too_large {
+                t!("w6-panel-note-too-large")
+            } else {
+                t!("w6-panel-note-failed")
+            };
+            lines.push(inset(error_text(line)));
         } else if note.saving {
             lines.push(inset(
                 text(t!("w6-panel-note-saving"))

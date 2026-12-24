@@ -302,6 +302,9 @@ impl App {
         for cmd in self.thread_composer.take_outbox() {
             self.send(cmd);
         }
+        for cmd in self.right_panel.flush_pending_note() {
+            self.send(cmd);
+        }
     }
 
     /// Opens the room selected in the room list, unless it is open already. Only on the shell:

@@ -68,3 +68,6 @@ w10-layout-title = Fandaharana
 w10-layout-group = Ankehitriny
 w10-layout-irc = IRC (Andrana)
 w10-layout-bubble = Hafatra miboiboika
+w10-code-previews-remove = Esorina
+w10-code-previews-cancel = Hanafoana
+w6-panel-note-saving = Tsinjo

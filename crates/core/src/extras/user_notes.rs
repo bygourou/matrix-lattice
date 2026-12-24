@@ -1,9 +1,16 @@
 //! User notes (W10): private notes about people, kept in account data (synced across the user's
 //! devices, not end-to-end encrypted) or, with the device-only choice on, in the extras store. The
 //! handler in `mod.rs` only dispatches here.
+//!
+//! Every note mutation, storage-choice change and sync update runs under `user_notes_order`.
+//! Switching local -> synced merges local and account notes with the account winning conflicts,
+//! uploads the union, and only then clears the local copy and stores the choice; a failed upload
+//! keeps local mode and returns the error to the UI. Switching synced -> local replaces the local
+//! copy with the account notes. Sync echoes older than an in-flight local write are ignored.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use matrix_sdk::Client;
 use matrix_sdk::event_handler::EventHandlerHandle;
@@ -14,7 +21,8 @@ use matrix_sdk::ruma::serde::Raw;
 use serde_json::Value;
 
 use crate::api::extras::{
-    ModChoice, NoteText, USER_NOTE_MAX_CHARS, USER_NOTES_ACCOUNT_TYPE, USER_NOTES_LOCAL, UserNote,
+    ModChoice, NoteText, USER_NOTE_MAX_BYTES, USER_NOTE_MAX_CHARS, USER_NOTES_ACCOUNT_TYPE,
+    USER_NOTES_LOCAL, USER_NOTES_TOTAL_MAX_BYTES, UserNote,
 };
 use crate::api::{Area, Event, ExtrasEvt, RequestId};
 use crate::ctx::CoreCtx;
@@ -30,13 +38,17 @@ const WATCH_TASK: &str = "extras-user-notes";
 type Notes = BTreeMap<String, String>;
 
 /// The remembered account data notes of the logged-in account, so a write can merge with what was
-/// last read or received from sync.
+/// last read or received from sync. The generation is bumped by local mutations and watched by
+/// sync echoes so an older echo is dropped.
 #[derive(Debug, Default)]
-pub(super) struct Cache(std::sync::Mutex<Notes>);
+pub(super) struct Cache {
+    notes: std::sync::Mutex<Notes>,
+    generation: AtomicU64,
+}
 
 impl Cache {
     fn get(&self) -> Notes {
-        self.0
+        self.notes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
@@ -44,7 +56,7 @@ impl Cache {
 
     fn set(&self, notes: Notes) {
         *self
-            .0
+            .notes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = notes;
     }
@@ -52,14 +64,23 @@ impl Cache {
     fn clear(&self) {
         self.set(Notes::new());
     }
+
+    fn bump_generation(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
 }
 
 /// Handles `ExtrasCmd::GetUserNotes`: answers with the active notes (local or synced).
 pub(super) async fn get(state: &Arc<StoreState>, request: RequestId, ctx: &CoreCtx) {
-    match effective_notes(state, ctx, true).await {
-        Ok(notes) => answer(request, Ok(notes), ctx),
-        Err(err) => answer(request, Err(err), ctx),
-    }
+    let result = {
+        let _order = state.user_notes_order.lock().await;
+        effective_notes(state, ctx, true).await
+    };
+    answer(request, result, ctx);
 }
 
 /// Handles `ExtrasCmd::SetUserNote`: validates the note, stores it in the active store, and answers
@@ -89,10 +110,14 @@ fn checked_note(note: &NoteText) -> Result<Option<String>, ExtrasError> {
     if note.0.chars().count() > USER_NOTE_MAX_CHARS {
         return Err(ExtrasError::InvalidUserNote("the note is too long"));
     }
+    if note.0.len() > USER_NOTE_MAX_BYTES {
+        return Err(ExtrasError::UserNotesTooLarge);
+    }
     Ok(Some(note.0.clone()))
 }
 
 /// Stores the note of `user` in the active storage and returns the active notes after the change.
+/// The caller holds `user_notes_order`.
 async fn set_note(
     state: &Arc<StoreState>,
     ctx: &CoreCtx,
@@ -104,29 +129,17 @@ async fn set_note(
     let local = local_only(&store)?;
     let result = if local {
         let mut notes = store.user_notes_local()?;
-        match &note {
-            Some(text) => {
-                notes.insert(user.as_str().to_owned(), text.clone());
-            }
-            None => {
-                notes.remove(user.as_str());
-            }
-        }
+        apply_note(&mut notes, user, note);
         store.set_user_notes_local(&notes)?;
         to_user_notes(&notes)
     } else {
         let client = ctx.client().ok_or(ExtrasError::NoAccount)?;
+        state.user_notes_cache.bump_generation();
         let mut notes = load_account(&client, state, true).await?;
-        match &note {
-            Some(text) => {
-                notes.insert(user.as_str().to_owned(), text.clone());
-            }
-            None => {
-                notes.remove(user.as_str());
-            }
-        }
+        apply_note(&mut notes, user, note);
         write_account(&client, &notes).await?;
         state.user_notes_cache.set(notes.clone());
+        state.user_notes_cache.bump_generation();
         to_user_notes(&notes)
     };
     if features::logged_in_user(ctx).as_deref() != Some(owner.as_str()) {
@@ -135,60 +148,64 @@ async fn set_note(
     Ok(result)
 }
 
-/// Called after the UserNotesLocalOnly choice changed: copies notes to the newly active store on a
-/// best-effort basis, then pushes the active notes.
-pub(super) async fn local_only_changed(state: &Arc<StoreState>, ctx: &CoreCtx, local: bool) {
-    let result = local_only_migrate(state, ctx, local).await;
-    match result {
-        Ok(notes) => ctx.emit(Event::Extras(ExtrasEvt::UserNotes {
-            request: None,
-            notes,
-        })),
-        Err(err) => {
-            tracing::warn!(error = %err, "user notes storage switch failed");
+fn apply_note(notes: &mut Notes, user: &crate::api::UserId, note: Option<String>) {
+    match note {
+        Some(text) => {
+            notes.insert(user.as_str().to_owned(), text);
+        }
+        None => {
+            notes.remove(user.as_str());
         }
     }
 }
 
-/// Copies notes between the two stores when the storage choice flips, without dropping any.
-async fn local_only_migrate(
+/// Stores the UserNotesLocalOnly choice, migrating the notes only when the stored value changes.
+/// The caller of `choices::set` gets an error when the local -> synced upload fails; the choice
+/// then stays local and the local notes are kept.
+pub(super) async fn set_local_only(
     state: &Arc<StoreState>,
     ctx: &CoreCtx,
     local: bool,
-) -> Result<Vec<UserNote>, ExtrasError> {
+) -> Result<(), ExtrasError> {
     let _order = state.user_notes_order.lock().await;
     let owner = features::logged_in_user(ctx).ok_or(ExtrasError::NoAccount)?;
     let store = features::open_for(state, owner.clone(), ctx).await?;
+    if local_only(&store)? == local {
+        return Ok(());
+    }
+    state.user_notes_cache.bump_generation();
     let notes = if local {
-        let mut local_notes = store.user_notes_local()?;
-        let account = match ctx.client() {
-            Some(client) => load_account(&client, state, true).await.unwrap_or_default(),
-            None => state.user_notes_cache.get(),
-        };
-        local_notes.extend(account);
-        store.set_user_notes_local(&local_notes)?;
-        local_notes
-    } else {
-        let local_notes = store.user_notes_local()?;
-        let mut account = match ctx.client() {
-            Some(client) => load_account(&client, state, true).await?,
-            None => state.user_notes_cache.get(),
-        };
-        if !local_notes.is_empty() {
-            account.extend(local_notes);
-            if let Some(client) = ctx.client() {
-                if let Err(err) = write_account(&client, &account).await {
-                    tracing::warn!(error = %err, "user notes could not be copied to account data");
-                }
-            }
-            state.user_notes_cache.set(account.clone());
-        }
+        // synced -> local: the local copy is replaced by the account notes, never merged with
+        // stale local entries.
+        let client = ctx.client().ok_or(ExtrasError::NoAccount)?;
+        let account = load_account(&client, state, true).await?;
+        store.set_user_notes_local_and_choice(&account, true)?;
+        state.user_notes_cache.set(account.clone());
         account
+    } else {
+        // local -> synced: upload the union, the account winning conflicts; on failure keep local
+        // mode and return the error.
+        let local_notes = store.user_notes_local()?;
+        let client = ctx.client().ok_or(ExtrasError::NoAccount)?;
+        let account = load_account(&client, state, true).await?;
+        let mut merged = local_notes;
+        merged.extend(account.clone());
+        if merged != account {
+            write_account(&client, &merged).await?;
+        }
+        store.set_user_notes_local_and_choice(&Notes::new(), false)?;
+        state.user_notes_cache.set(merged.clone());
+        merged
     };
+    state.user_notes_cache.bump_generation();
     if features::logged_in_user(ctx).as_deref() != Some(owner.as_str()) {
         return Err(ExtrasError::NoAccount);
     }
-    Ok(to_user_notes(&notes))
+    ctx.emit(Event::Extras(ExtrasEvt::UserNotes {
+        request: None,
+        notes: to_user_notes(&notes),
+    }));
+    Ok(())
 }
 
 /// The active notes of the logged-in account. `fresh` asks the server for synced notes.
@@ -261,12 +278,17 @@ async fn load_account(
 }
 
 /// Writes the synced notes to account data (raw PUT, no typed content so custom keys never appear).
+/// Enforces the total serialized byte budget before any network call.
 async fn write_account(client: &Client, notes: &Notes) -> Result<(), ExtrasError> {
     let map: serde_json::Map<String, Value> = notes
         .iter()
         .map(|(user, note)| (user.clone(), Value::String(note.clone())))
         .collect();
     let value = Value::Object(map);
+    let serialized = serde_json::to_string(&value)?;
+    if serialized.len() > USER_NOTES_TOTAL_MAX_BYTES {
+        return Err(ExtrasError::UserNotesTooLarge);
+    }
     let raw = serde_json::value::to_raw_value(&value)?;
     let raw = Raw::<AnyGlobalAccountDataEventContent>::from_json(raw);
     client
@@ -348,6 +370,8 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                 Some(attached)
             }
             None => {
+                let _order = state.user_notes_order.lock().await;
+                state.user_notes_cache.bump_generation();
                 state.user_notes_cache.clear();
                 ctx.emit(Event::Extras(ExtrasEvt::UserNotes {
                     request: None,
@@ -393,10 +417,24 @@ async fn on_sync(
     let Ok(Some(content)) = raw.get_field::<Value>("content") else {
         return;
     };
+    let parsed = parse_value(&content);
+    let before = state.user_notes_cache.generation();
+    let _order = state.user_notes_order.lock().await;
+    if state.user_notes_cache.generation() != before {
+        // A local mutation ran while this echo waited for the lock: the echo is older.
+        return;
+    }
     if features::logged_in_user(ctx).as_deref() != Some(owner) {
         return;
     }
-    let notes = parse_value(&content);
+    // Re-read the local account data store, which may already hold a newer sync event.
+    let notes = match ctx.client() {
+        Some(client) => match client.account().account_data_raw(account_type()).await {
+            Ok(Some(content)) => parse_content(&content).unwrap_or(parsed),
+            _ => parsed,
+        },
+        None => parsed,
+    };
     state.user_notes_cache.set(notes.clone());
     let effective = match features::open_for(state, owner.to_owned(), ctx).await {
         Ok(store) => match local_only(&store) {
@@ -416,6 +454,7 @@ async fn on_sync(
 
 /// Pushes the effective notes after login.
 async fn push_login(state: &Arc<StoreState>, ctx: &CoreCtx, client: &Client, owner: &str) {
+    let _order = state.user_notes_order.lock().await;
     let account = load_account(client, state, true).await.unwrap_or_default();
     state.user_notes_cache.set(account.clone());
     let effective = match features::open_for(state, owner.to_owned(), ctx).await {
@@ -436,6 +475,7 @@ async fn push_login(state: &Arc<StoreState>, ctx: &CoreCtx, client: &Client, own
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -446,7 +486,7 @@ mod tests {
     use wiremock::{Mock, Request, Respond, ResponseTemplate};
 
     use super::*;
-    use crate::api::extras::{ExtrasCmd, USER_NOTE_MAX_CHARS};
+    use crate::api::extras::{ExtrasCmd, USER_NOTE_MAX_CHARS, USER_NOTES_TOO_LARGE};
     use crate::api::{ErrorKind, ExtrasEvt, UserId};
     use crate::ctx::AreaHandler;
     use crate::extras::ExtrasHandler;
@@ -456,6 +496,7 @@ mod tests {
     struct Endpoint {
         stored: Arc<Mutex<Option<Value>>>,
         puts: Arc<Mutex<Vec<Value>>>,
+        reject_put: Arc<AtomicBool>,
     }
 
     struct Answer {
@@ -474,6 +515,12 @@ mod tests {
                         "error": "Account data not found"
                     })),
                 };
+            }
+            if self.endpoint.reject_put.load(AtomicOrdering::SeqCst) {
+                return ResponseTemplate::new(500).set_body_json(json!({
+                    "errcode": "M_UNKNOWN",
+                    "error": "rejected"
+                }));
             }
             let content: Value = serde_json::from_slice(&request.body).unwrap();
             *self.endpoint.stored.lock().unwrap() = Some(content.clone());
@@ -694,6 +741,195 @@ mod tests {
         };
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].note.0, "From another device");
+    }
+
+    async fn set_choice(
+        handler: &ExtrasHandler,
+        ctx: &CoreCtx,
+        rx: &mut broadcast::Receiver<Event>,
+        value: &str,
+    ) -> Option<Event> {
+        let request = RequestId::next();
+        handler
+            .handle(
+                ExtrasCmd::SetChoice {
+                    request,
+                    choice: ModChoice::UserNotesLocalOnly,
+                    value: value.to_owned(),
+                },
+                &ctx,
+            )
+            .await;
+        await_event(rx, Duration::from_secs(5), move |evt| match evt {
+            Event::Extras(ExtrasEvt::Choices {
+                request: Some(r), ..
+            }) => *r == request,
+            Event::Error {
+                request: Some(r), ..
+            } => *r == request,
+            _ => false,
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn failed_local_to_synced_upload_keeps_local_mode_and_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, ctx, mut rx, endpoint) = setup(dir.path()).await;
+        let handler = ExtrasHandler::default();
+        let answer = set_choice(&handler, &ctx, &mut rx, USER_NOTES_LOCAL).await;
+        assert!(
+            matches!(answer, Some(Event::Extras(ExtrasEvt::Choices { .. }))),
+            "{answer:?}"
+        );
+        let set = RequestId::next();
+        send(
+            &handler,
+            &ctx,
+            &mut rx,
+            ExtrasCmd::SetUserNote {
+                request: set,
+                user: UserId::from("@alice:example.org"),
+                note: NoteText("Keep me".to_owned()),
+            },
+            set,
+        )
+        .await;
+        endpoint.reject_put.store(true, AtomicOrdering::SeqCst);
+        let answer = set_choice(&handler, &ctx, &mut rx, "synced").await;
+        assert!(
+            matches!(
+                answer,
+                Some(Event::Error {
+                    area: Area::Extras,
+                    ..
+                })
+            ),
+            "{answer:?}"
+        );
+        // The choice stays local and the local note is still readable.
+        let get = RequestId::next();
+        let answer = send(
+            &handler,
+            &ctx,
+            &mut rx,
+            ExtrasCmd::GetUserNotes { request: get },
+            get,
+        )
+        .await;
+        assert!(
+            matches!(
+                &answer,
+                Some(Event::Extras(ExtrasEvt::UserNotes { notes, .. }))
+                    if notes.len() == 1 && notes[0].note.0 == "Keep me"
+            ),
+            "{answer:?}"
+        );
+        assert!(endpoint.puts.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn switching_does_not_resurrect_cleared_local_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, ctx, mut rx, _endpoint) = setup(dir.path()).await;
+        let handler = ExtrasHandler::default();
+        let _ = set_choice(&handler, &ctx, &mut rx, USER_NOTES_LOCAL).await;
+        let set = RequestId::next();
+        send(
+            &handler,
+            &ctx,
+            &mut rx,
+            ExtrasCmd::SetUserNote {
+                request: set,
+                user: UserId::from("@bob:example.org"),
+                note: NoteText("Old local".to_owned()),
+            },
+            set,
+        )
+        .await;
+        let _ = set_choice(&handler, &ctx, &mut rx, "synced").await;
+        // Delete Bob from the synced notes.
+        let clear = RequestId::next();
+        send(
+            &handler,
+            &ctx,
+            &mut rx,
+            ExtrasCmd::SetUserNote {
+                request: clear,
+                user: UserId::from("@bob:example.org"),
+                note: NoteText(String::new()),
+            },
+            clear,
+        )
+        .await;
+        // Back to local: the local copy must be replaced by the account notes (empty), not
+        // resurrect the old local note.
+        let _ = set_choice(&handler, &ctx, &mut rx, USER_NOTES_LOCAL).await;
+        let get = RequestId::next();
+        let answer = send(
+            &handler,
+            &ctx,
+            &mut rx,
+            ExtrasCmd::GetUserNotes { request: get },
+            get,
+        )
+        .await;
+        assert_eq!(
+            answer,
+            Some(Event::Extras(ExtrasEvt::UserNotes {
+                request: Some(get),
+                notes: Vec::new(),
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn total_account_data_budget_is_enforced() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, ctx, mut rx, endpoint) = setup(dir.path()).await;
+        let mut content = serde_json::Map::new();
+        for index in 0..12 {
+            content.insert(
+                format!("@user{index}:example.org"),
+                Value::String("x".repeat(6000)),
+            );
+        }
+        *endpoint.stored.lock().unwrap() = Some(Value::Object(content));
+        endpoint.puts.lock().unwrap().clear();
+        let handler = ExtrasHandler::default();
+        let set = RequestId::next();
+        let answer = send(
+            &handler,
+            &ctx,
+            &mut rx,
+            ExtrasCmd::SetUserNote {
+                request: set,
+                user: UserId::from("@new:example.org"),
+                note: NoteText("small".to_owned()),
+            },
+            set,
+        )
+        .await;
+        assert_eq!(
+            answer,
+            Some(Event::Error {
+                area: Area::Extras,
+                request: Some(set),
+                kind: ErrorKind::Other(USER_NOTES_TOO_LARGE.to_owned()),
+            })
+        );
+        assert!(endpoint.puts.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn per_note_byte_budget_is_enforced() {
+        let note = NoteText("😀".repeat(USER_NOTE_MAX_CHARS));
+        assert!(matches!(
+            checked_note(&note),
+            Err(ExtrasError::UserNotesTooLarge)
+        ));
+        let small = NoteText("a".repeat(USER_NOTE_MAX_CHARS));
+        assert!(checked_note(&small).is_ok());
     }
 
     #[test]

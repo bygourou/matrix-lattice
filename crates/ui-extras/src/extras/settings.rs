@@ -160,8 +160,13 @@ fn feature_block<'a>(state: &State, tokens: &Tokens, feature: FeatureId) -> Elem
             );
         }
         if state.user_notes_local_only_failed() {
+            let line = if state.user_notes_switch_too_large() {
+                t!("w10-user-notes-too-large")
+            } else {
+                t!("w10-user-notes-switch-failed")
+            };
             block = block.push(
-                text(t!("w10-preload-aggressiveness-failed"))
+                text(line)
                     .size(tokens.font.size_body_sm)
                     .color(tokens.colors.text_critical_primary),
             );

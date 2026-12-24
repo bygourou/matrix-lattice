@@ -75,3 +75,60 @@ fn leaving_the_member_flushes_a_pending_note() {
         [Command::Extras(ExtrasCmd::SetUserNote { .. })]
     ));
 }
+
+#[test]
+fn reset_for_account_flushes_the_pending_note() {
+    let mut state = noted_panel();
+    let carol = UserId::from("@carol:lattice.test");
+    let _ = state.update(Message::OpenMember(carol.clone()));
+    let _ = state.take_outbox();
+    let _ = state.update(Message::NoteEdit(iced::widget::text_editor::Action::Edit(
+        iced::widget::text_editor::Edit::Insert('!'),
+    )));
+    let commands = state.reset_for_account();
+    match commands.as_slice() {
+        [Command::Extras(ExtrasCmd::SetUserNote { user, .. })] => assert_eq!(user, &carol),
+        other => panic!("expected SetUserNote on reset, got {other:?}"),
+    }
+    assert!(state.note_user.is_none());
+    assert!(state.note_draft.text().is_empty());
+}
+
+#[test]
+fn flush_pending_note_returns_the_command_for_app_exit() {
+    let mut state = noted_panel();
+    let _ = state.update(Message::OpenMember(UserId::from("@carol:lattice.test")));
+    let _ = state.take_outbox();
+    let _ = state.update(Message::NoteEdit(iced::widget::text_editor::Action::Edit(
+        iced::widget::text_editor::Edit::Insert('!'),
+    )));
+    let commands = state.flush_pending_note();
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Extras(ExtrasCmd::SetUserNote { .. })]
+    ));
+}
+
+#[test]
+fn too_large_note_error_is_flagged() {
+    let mut state = noted_panel();
+    let _ = state.update(Message::OpenMember(UserId::from("@carol:lattice.test")));
+    let _ = state.take_outbox();
+    let _ = state.update(Message::NoteEdit(iced::widget::text_editor::Action::Edit(
+        iced::widget::text_editor::Edit::Insert('!'),
+    )));
+    state.note_due = Some(Instant::now() - Duration::from_millis(1));
+    let _ = state.update(Message::NoteTick);
+    let request = match state.take_outbox().as_slice() {
+        [Command::Extras(ExtrasCmd::SetUserNote { request, .. })] => *request,
+        other => panic!("expected SetUserNote, got {other:?}"),
+    };
+    state.on_event(&Event::Error {
+        area: Area::Extras,
+        request: Some(request),
+        kind: ErrorKind::Other(USER_NOTES_TOO_LARGE.to_owned()),
+    });
+    assert!(state.note_error);
+    assert!(state.note_error_too_large);
+    assert!(state.note_dirty);
+}

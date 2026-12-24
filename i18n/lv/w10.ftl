@@ -69,3 +69,7 @@ w10-layout-title = Ziņas izkārtojums
 w10-layout-group = Mūsdienīgs
 w10-layout-irc = IRC (eksperimentāls)
 w10-layout-bubble = Ziņu burbuļi
+w10-code-previews-remove = Dzēst
+w10-code-previews-cancel = Atcelt
+w10-code-status-open = Atvērt
+w6-panel-note-saving = Saglabāšana...

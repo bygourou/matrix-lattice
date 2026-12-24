@@ -51,3 +51,6 @@ w10-preload-level-light = Hela
 w10-layout-title = Aranĝo de mesaĝoj
 w10-layout-group = Moderna
 w10-layout-bubble = Mesaĝaj vezikoj
+w10-code-previews-remove = Forigi
+w10-code-previews-cancel = Nuligi
+w10-code-status-open = Malfermi

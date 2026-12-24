@@ -31,15 +31,30 @@ pub(super) async fn set(
     value: String,
     ctx: &CoreCtx,
 ) {
-    let local = value == crate::api::extras::USER_NOTES_LOCAL;
+    if choice == ModChoice::UserNotesLocalOnly {
+        if !choice.values().contains(&value.as_str()) {
+            answer(
+                request,
+                Err(ExtrasError::InvalidChoice(
+                    "the value is not allowed for this choice",
+                )),
+                ctx,
+            );
+            return;
+        }
+        let local = value == crate::api::extras::USER_NOTES_LOCAL;
+        let result = match super::user_notes::set_local_only(state, ctx, local).await {
+            Ok(()) => for_account(state, ctx, read_all).await,
+            Err(err) => Err(err),
+        };
+        answer(request, result, ctx);
+        return;
+    }
     let result = for_account(state, ctx, move |store| {
         store.set_choice(choice, &value)?;
         read_all(store)
     })
     .await;
-    if result.is_ok() && choice == ModChoice::UserNotesLocalOnly {
-        super::user_notes::local_only_changed(state, ctx, local).await;
-    }
     answer(request, result, ctx);
 }
 

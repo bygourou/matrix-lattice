@@ -59,3 +59,7 @@ w10-layout-title = Διάταξη μηνύματος
 w10-layout-group = Μοντέρνο
 w10-layout-irc = IRC (Πειραματικό)
 w10-layout-bubble = Συννεφάκια μηνυμάτων
+w10-code-previews-remove = Αφαίρεση
+w10-code-previews-cancel = Ακύρωση
+w10-code-status-open = Άνοιγμα
+w6-panel-note-saving = Γίνεται αποθήκευση...

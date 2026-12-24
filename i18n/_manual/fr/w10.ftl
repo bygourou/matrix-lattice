@@ -402,3 +402,6 @@ w6-panel-note-saving = Enregistrement…
 w6-panel-note-failed = Impossible d’enregistrer la note. Réessayez.
 w6-panel-note-too-long = La note est trop longue (au maximum { $max } caractères).
 w6-panel-has-note = A une note
+w6-panel-note-too-large = Vos notes sont trop volumineuses pour être enregistrées. Raccourcissez-les et réessayez (au maximum 6 Ko par note et 60 Ko au total).
+w10-user-notes-switch-failed = Impossible de changer l’emplacement des notes. Vos notes restent sur cet appareil.
+w10-user-notes-too-large = Vos notes sont trop volumineuses pour être synchronisées. Raccourcissez-les et réessayez (au maximum 60 Ko au total).

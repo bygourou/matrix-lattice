@@ -72,3 +72,7 @@ w10-layout-title = Izgled poruke
 w10-layout-group = Suvremeni
 w10-layout-irc = IRC (eksperimentalno)
 w10-layout-bubble = Oblačići s porukama
+w10-code-previews-remove = Ukloni
+w10-code-previews-cancel = Otkazati
+w10-code-status-open = Otvori
+w6-panel-note-saving = U tijeku je spremanje…

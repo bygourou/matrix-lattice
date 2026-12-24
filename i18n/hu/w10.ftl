@@ -72,3 +72,7 @@ w10-layout-title = Üzenet elrendezése
 w10-layout-group = Modern
 w10-layout-irc = IRC (kísérleti)
 w10-layout-bubble = Üzenetbuborékok
+w10-code-previews-remove = Eltávolítás
+w10-code-previews-cancel = Mégse
+w10-code-status-open = Megnyitás
+w6-panel-note-saving = Mentés…

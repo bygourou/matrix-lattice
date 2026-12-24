@@ -59,3 +59,7 @@ w10-layout-title = Viestien asettelu
 w10-layout-group = Moderni
 w10-layout-irc = IRC (kokeellinen)
 w10-layout-bubble = Viestikuplat
+w10-code-previews-remove = Poista
+w10-code-previews-cancel = Peruuta
+w10-code-status-open = Avaa
+w6-panel-note-saving = Tallennetaan…

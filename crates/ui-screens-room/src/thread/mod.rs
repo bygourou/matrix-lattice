@@ -224,6 +224,12 @@ impl State {
         self.reset();
     }
 
+    /// Closes the thread and forgets the preview caches (account switch).
+    pub fn reset_account(&mut self) {
+        self.reset();
+        self.tiles.reset_account();
+    }
+
     /// The open thread, `None` when no thread is open. The app subscribes to its list.
     pub fn key(&self) -> Option<(&RoomId, &EventId)> {
         let room = self.room.as_ref()?;

@@ -480,3 +480,6 @@ w6-panel-note-saving = Saving…
 w6-panel-note-failed = Could not save the note. Try again.
 w6-panel-note-too-long = The note is too long (at most { $max } characters).
 w6-panel-has-note = Has a note
+w6-panel-note-too-large = Your notes are too large to save. Shorten them and try again (at most 6 KB per note and 60 KB in total).
+w10-user-notes-switch-failed = Could not change where notes are stored. Your notes stay on this device.
+w10-user-notes-too-large = Your notes are too large to sync. Shorten them and try again (at most 60 KB in total).

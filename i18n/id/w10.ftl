@@ -69,3 +69,7 @@ w10-layout-title = Tata letak pesan
 w10-layout-group = Modern
 w10-layout-irc = IRC (eksperimental)
 w10-layout-bubble = Gelembung pesan
+w10-code-previews-remove = Hapus
+w10-code-previews-cancel = Batalkan
+w10-code-status-open = Buka
+w6-panel-note-saving = Menyimpan…

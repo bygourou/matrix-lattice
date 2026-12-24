@@ -42,6 +42,8 @@ const MISS_TTL: Duration = Duration::from_secs(2 * 60);
 const DEFAULT_COOLDOWN: Duration = Duration::from_secs(5 * 60);
 /// Most previews kept in memory; the cache is cleared when it is full.
 const MAX_CACHED: usize = 300;
+/// The number of requests to one host that may run at the same time.
+const MAX_FETCHES_PER_HOST: usize = 2;
 
 /// The HTTP client of the API requests, built on first use with the device proxy.
 static CLIENT: ClientSlot = ClientSlot::new(code_client);
@@ -102,6 +104,11 @@ struct CacheEntry {
 #[derive(Debug, Default)]
 pub(super) struct Cache {
     inner: Mutex<CacheInner>,
+    /// One async lock per URL: concurrent requests for the same link coalesce on the first
+    /// fetch's result.
+    url_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// A small per-host concurrency limiter.
+    host_limits: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
 }
 
 #[derive(Debug, Default)]
@@ -153,6 +160,37 @@ impl Cache {
         self.lock()
             .cooldowns
             .insert(host.to_owned(), now + duration);
+    }
+
+    /// The async lock that serialises fetches of the same URL.
+    fn url_lock(&self, url: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self
+            .url_locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(lock) = locks.get(url) {
+            return Arc::clone(lock);
+        }
+        if locks.len() >= MAX_CACHED {
+            locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+        }
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        locks.insert(url.to_owned(), Arc::clone(&lock));
+        lock
+    }
+
+    /// The per-host semaphore, created with [`MAX_FETCHES_PER_HOST`] permits.
+    fn host_limit(&self, host: &str) -> Arc<tokio::sync::Semaphore> {
+        let mut limits = self
+            .host_limits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(limit) = limits.get(host) {
+            return Arc::clone(limit);
+        }
+        let limit = Arc::new(tokio::sync::Semaphore::new(MAX_FETCHES_PER_HOST));
+        limits.insert(host.to_owned(), Arc::clone(&limit));
+        limit
     }
 }
 
@@ -206,6 +244,17 @@ async fn preview_of(
     if cache.cooling(&target.host, now) {
         return Ok(None);
     }
+    // Coalesce in-flight fetches of the same URL: the first one fetches, the others wait on the
+    // per-URL lock and then find the cached result.
+    let url_lock = cache.url_lock(url);
+    let _url_guard = url_lock.lock().await;
+    let now = Instant::now();
+    if let Some(cached) = cache.get(url, now) {
+        return Ok(cached);
+    }
+    if cache.cooling(&target.host, now) {
+        return Ok(None);
+    }
     let token = read_token(ctx, &owner_for_store, &target.host).await?;
     if features::logged_in_user(ctx).as_deref() != Some(owner.as_str()) {
         return Err(ExtrasError::NoAccount);
@@ -213,6 +262,18 @@ async fn preview_of(
     let Some(client) = api_client(ctx) else {
         return Ok(None);
     };
+    let host_limit = cache.host_limit(&target.host);
+    let _permit = host_limit
+        .acquire_owned()
+        .await
+        .map_err(|_| ExtrasError::Network("host limit closed".to_owned()))?;
+    let now = Instant::now();
+    if let Some(cached) = cache.get(url, now) {
+        return Ok(cached);
+    }
+    if cache.cooling(&target.host, now) {
+        return Ok(None);
+    }
     let api_base = api_base(&target);
     match fetch_with(client, &api_base, &target, token.as_deref()).await {
         Ok(preview) => {
@@ -696,6 +757,7 @@ fn number(value: &Value, key: &str) -> Option<u64> {
 /// Handles `ExtrasCmd::GetCodePreviewSettings`: answers with the hosts and whether each has a
 /// token stored.
 pub(super) async fn get_settings(state: &Arc<StoreState>, request: RequestId, ctx: &CoreCtx) {
+    let _order = state.code_previews_order.lock().await;
     let result = for_account(state, ctx, |store, secrets, user_id| {
         settings(store, secrets, user_id)
     })
@@ -710,6 +772,7 @@ pub(super) async fn add_host(
     host: String,
     ctx: &CoreCtx,
 ) {
+    let _order = state.code_previews_order.lock().await;
     let result = match normalize_host(&host) {
         Some(host) => {
             for_account(state, ctx, move |store, secrets, user_id| {
@@ -740,6 +803,7 @@ pub(super) async fn remove_host(
     host: String,
     ctx: &CoreCtx,
 ) {
+    let _order = state.code_previews_order.lock().await;
     let result = match normalize_host(&host) {
         Some(host) => {
             if BUILTIN_HOSTS.iter().any(|(built_in, _)| *built_in == host) {
@@ -774,6 +838,7 @@ pub(super) async fn set_token(
     token: Option<Secret>,
     ctx: &CoreCtx,
 ) {
+    let _order = state.code_previews_order.lock().await;
     let token = token
         .map(|token| token.0.trim().to_owned())
         .filter(|token| !token.is_empty());
@@ -953,6 +1018,118 @@ mod tests {
             TargetKind::Commit("deadbeef".to_owned())
         );
         assert!(target("https://unknown.example.org/group/project").is_none());
+    }
+
+    #[test]
+    fn rejects_lookalike_hosts() {
+        for url in [
+            "https://github.com.evil.example/a/b",
+            "https://evilgithub.com/a/b",
+            "https://gitlab.com.evil.example/a/b",
+            "https://evilgitlab.com/a/b",
+            "https://github.com@evil.example/a/b",
+            "https://evil.example/github.com/a/b",
+            "https://gitlab.example.org.evil.test/group/project",
+            "https://evil.gitlab.example.org/group/project",
+            "https://notgithub.com/a/b",
+            "http://github.com.evil.example/a/b",
+        ] {
+            assert!(target(url).is_none(), "{url} was accepted as a code link");
+        }
+        assert!(target("https://www.github.com/rust-lang/rust").is_some());
+        assert!(target("https://GitHub.com/rust-lang/rust").is_some());
+    }
+
+    #[test]
+    fn cache_coalesces_url_locks_and_limits_host_concurrency() {
+        let cache = Cache::default();
+        let first = cache.url_lock("https://github.com/a/b");
+        let same = cache.url_lock("https://github.com/a/b");
+        assert!(Arc::ptr_eq(&first, &same));
+        let other = cache.url_lock("https://github.com/c/d");
+        assert!(!Arc::ptr_eq(&first, &other));
+        let limit = cache.host_limit("github.com");
+        assert_eq!(limit.available_permits(), MAX_FETCHES_PER_HOST);
+        let p1 = limit.clone().try_acquire_owned().unwrap();
+        let p2 = limit.clone().try_acquire_owned().unwrap();
+        assert!(limit.clone().try_acquire_owned().is_err());
+        drop(p1);
+        assert!(limit.clone().try_acquire_owned().is_ok());
+        drop(p2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_host_add_and_remove_are_serialized() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use tokio::sync::broadcast;
+
+        use crate::api::extras::ExtrasCmd;
+        use crate::ctx::AreaHandler;
+        use crate::extras::ExtrasHandler;
+        use crate::test_util::{self, await_event};
+
+        let server = MatrixMockServer::new().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (events, mut rx) = broadcast::channel(64);
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(server.client_builder().build().await));
+        let handler = ExtrasHandler::default();
+        let first = RequestId::next();
+        let second = RequestId::next();
+        tokio::join!(
+            handler.handle(
+                ExtrasCmd::AddCodePreviewHost {
+                    request: first,
+                    host: "one.example.org".to_owned(),
+                },
+                &ctx,
+            ),
+            handler.handle(
+                ExtrasCmd::AddCodePreviewHost {
+                    request: second,
+                    host: "two.example.org".to_owned(),
+                },
+                &ctx,
+            ),
+        );
+        let remove = RequestId::next();
+        let third = RequestId::next();
+        tokio::join!(
+            handler.handle(
+                ExtrasCmd::RemoveCodePreviewHost {
+                    request: remove,
+                    host: "one.example.org".to_owned(),
+                },
+                &ctx,
+            ),
+            handler.handle(
+                ExtrasCmd::AddCodePreviewHost {
+                    request: third,
+                    host: "three.example.org".to_owned(),
+                },
+                &ctx,
+            ),
+        );
+        let get = RequestId::next();
+        handler
+            .handle(ExtrasCmd::GetCodePreviewSettings { request: get }, &ctx)
+            .await;
+        let answer = await_event(&mut rx, Duration::from_secs(5), move |evt| {
+            matches!(
+                evt,
+                Event::Extras(ExtrasEvt::CodePreviewSettings { request, .. }) if *request == get
+            )
+        })
+        .await;
+        let Some(Event::Extras(ExtrasEvt::CodePreviewSettings { hosts, .. })) = answer else {
+            panic!("no settings answer: {answer:?}");
+        };
+        let custom: Vec<&str> = hosts
+            .iter()
+            .filter(|host| !host.built_in)
+            .map(|host| host.host.as_str())
+            .collect();
+        assert_eq!(custom, ["two.example.org", "three.example.org"]);
     }
 
     #[test]
