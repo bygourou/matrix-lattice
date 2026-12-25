@@ -620,12 +620,14 @@ pub fn english() -> &'static Language {
 def langs_rs_text(ws_names, generated):
     """generated: {tag: [ws, ...]} for the languages that have at least one file."""
     out = [LANGS_HEAD]
-    out.append("const ENGLISH: &[(&str, &str)] = &[\n")
+    # One line per file, whatever its length: `merge=union` would mix entries of several lines.
+    skip = "#[rustfmt::skip]\n"
+    out.append(f"{skip}const ENGLISH: &[(&str, &str)] = &[\n")
     for ws in ws_names:
         out.append(f'    ("{ws}.ftl", include_str!("../../../../i18n/en/{ws}.ftl")),\n')
     out.append("];\n")
     for tag in sorted(generated):
-        out.append(f"\nconst {const_name(tag)}: &[(&str, &str)] = &[\n")
+        out.append(f"\n{skip}const {const_name(tag)}: &[(&str, &str)] = &[\n")
         for ws in generated[tag]:
             out.append(f'    ("{ws}.ftl", include_str!("../../../../i18n/{tag}/{ws}.ftl")),\n')
         out.append("];\n")

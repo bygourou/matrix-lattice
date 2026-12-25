@@ -20,7 +20,8 @@ use crate::extras::ExtrasStore;
 use crate::test_util::{await_event, test_config};
 
 /// How long an event is waited for.
-const TIMEOUT: Duration = Duration::from_secs(5);
+// Longer than the usual 5 s: a login opens an encrypted store, seconds in a debug build under load.
+const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A started handler, the account logged in on it, and the events it sent.
 pub(super) struct LoggedIn {
