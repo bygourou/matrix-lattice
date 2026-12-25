@@ -201,7 +201,9 @@ pub(super) fn extension_items(
     ext: &Extensions,
     ctx: &ExtCtx<'_>,
     target: &Target,
+    event: &EventItem,
 ) -> Vec<MenuItem> {
+    let text = extras::mods::translate::text_of(event);
     match &target.key {
         EventKey::Remote(event) => ext
             .message_menu
@@ -210,6 +212,7 @@ pub(super) fn extension_items(
                 &MessageTarget {
                     room: target.room.clone(),
                     event: event.clone(),
+                    text: text.map(|text| MessageText(text.to_owned())),
                 },
             )
             .into_iter()

@@ -115,6 +115,7 @@ impl App {
         self.sync_quote_links();
         self.sync_user_notes();
         self.sync_code_previews();
+        self.sync_translations();
         self.sync_preload_on_hover();
         self.sync_streamer_mode();
         self.sync_ghost_mode();

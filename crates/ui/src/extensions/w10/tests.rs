@@ -185,6 +185,7 @@ fn message_menu_offers_save_then_remove_only_when_enabled() {
     let target = MessageTarget {
         room: RoomId::from("!room:example.org"),
         event: EventId::from("$event"),
+        text: None,
     };
     let mut extras: extras::State = Default::default();
     let ctx = ExtCtx::new(&extras);

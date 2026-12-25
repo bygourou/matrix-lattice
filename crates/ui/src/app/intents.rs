@@ -259,6 +259,14 @@ impl App {
             }
             // The extras screen turns it into `OpenOverlay` when it gives its intents.
             screens::extras::Intent::OpenModDialog(_) => Task::none(),
+            // The same, into `OpenExtensionsSettings`.
+            screens::extras::Intent::OpenModSettings(_) => Task::none(),
+            screens::extras::Intent::ReplaceDraft {
+                room,
+                thread,
+                old,
+                new,
+            } => self.replace_draft(&room, thread.as_ref(), &old.0, new.0),
             screens::extras::Intent::CloseOverlay => {
                 if self.overlay == Some(Overlay::Extras) {
                     self.extras.overlay_closed();
@@ -272,7 +280,9 @@ impl App {
             }
             // The "+N" button: the Subscriptions settings page, in the user settings. Another
             // dialog stays and the intent is dropped (open_intent does nothing then).
-            screens::extras::Intent::OpenSubscriptionSettings => {
+            // The same for the settings page of a mod, which the extras screen selected.
+            screens::extras::Intent::OpenSubscriptionSettings
+            | screens::extras::Intent::OpenExtensionsSettings => {
                 if self.overlay == Some(Overlay::Extras) {
                     self.extras.overlay_closed();
                     self.overlay = None;
@@ -332,6 +342,59 @@ impl App {
             screens::extras::Intent::PlayNotificationSound { path, volume } => {
                 let account = self.shown_key();
                 self.play_sound_file(path, volume, true, Some(account))
+            }
+        }
+    }
+
+    /// Puts `new` in place of the draft `old` of a composer, as one edit that can be undone. A
+    /// composer that moved to another room, or whose text changed since, is left as it is.
+    fn replace_draft(
+        &mut self,
+        room: &RoomId,
+        thread: Option<&EventId>,
+        old: &str,
+        new: String,
+    ) -> Task<Message> {
+        let composer = match thread {
+            Some(_) => &mut self.thread_composer,
+            None => &mut self.composer,
+        };
+        if composer.room() != Some(room) || composer.thread() != thread || composer.text() != old {
+            self.info_toast(t!("mod-translate-draft-changed"));
+            return Task::none();
+        }
+        let message = screens::composer::Message::ReplaceRange {
+            range: 0..old.len(),
+            with: ComposerText(new),
+        };
+        let task = composer.update(message);
+        match thread {
+            Some(_) => task.map(Message::ThreadComposer),
+            None => task.map(Message::Composer),
+        }
+    }
+
+    /// Tells the Translate mod the text its messages have now, in the timelines that show them: an
+    /// edited or removed message loses its translation before it is drawn again.
+    pub(super) fn sync_translations(&mut self) {
+        for (room, event) in self.extras.mods().translate.messages() {
+            let key = EventKey::Remote(event);
+            let in_room = (self.room.timeline_room() == Some(&room))
+                .then(|| self.room.event(&key))
+                .flatten();
+            let in_thread = self
+                .thread
+                .key()
+                .filter(|(of, _)| *of == room)
+                .and_then(|_| self.thread.event(&key));
+            let EventKey::Remote(event) = &key else {
+                continue;
+            };
+            if let Some(item) = in_room.or(in_thread) {
+                let text = screens::extras::mods::translate::text_of(item).map(str::to_owned);
+                self.extras
+                    .translate_mut()
+                    .message_changed(&room, event, text.as_deref());
             }
         }
     }

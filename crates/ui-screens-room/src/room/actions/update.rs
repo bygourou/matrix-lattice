@@ -299,7 +299,7 @@ impl State {
         // The extension entries are built only for the menu that is open (the bar's options
         // menu or the context menu), since they share one list.
         let extra = if options_open || menu_open {
-            extension_items(ext, ctx, &target)
+            extension_items(ext, ctx, &target, event)
         } else {
             Vec::new()
         };
