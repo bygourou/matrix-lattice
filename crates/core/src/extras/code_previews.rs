@@ -540,10 +540,9 @@ fn retry_after(headers: &HeaderMap) -> Option<Duration> {
     if let Some(value) = headers
         .get("retry-after")
         .and_then(|value| value.to_str().ok())
+        && let Ok(seconds) = value.trim().parse::<u64>()
     {
-        if let Ok(seconds) = value.trim().parse::<u64>() {
-            return Some(Duration::from_secs(seconds));
-        }
+        return Some(Duration::from_secs(seconds));
     }
     let reset = headers
         .get("x-ratelimit-reset")
@@ -780,7 +779,7 @@ pub(super) async fn add_host(
                 if BUILTIN_HOSTS.iter().any(|(built_in, _)| *built_in == host) {
                     return Err(ExtrasError::InvalidCodeHost("the host is built in"));
                 }
-                if hosts.iter().any(|existing| *existing == host) {
+                if hosts.contains(&host) {
                     return Err(ExtrasError::InvalidCodeHost(
                         "the host is already in the list",
                     ));
@@ -847,7 +846,7 @@ pub(super) async fn set_token(
             for_account(state, ctx, move |store, secrets, user_id| {
                 let hosts = store.code_preview_hosts()?;
                 let known = BUILTIN_HOSTS.iter().any(|(built_in, _)| *built_in == host)
-                    || hosts.iter().any(|existing| *existing == host);
+                    || hosts.contains(&host);
                 if !known {
                     return Err(ExtrasError::CodeHostNotFound);
                 }
@@ -945,10 +944,10 @@ fn normalize_host(raw: &str) -> Option<String> {
     {
         return None;
     }
-    if let Some(port) = port {
-        if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
+    if let Some(port) = port
+        && (port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        return None;
     }
     Some(text)
 }

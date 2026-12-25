@@ -269,10 +269,10 @@ async fn load_account(
             }
         }
     }
-    if let Ok(Some(content)) = client.account().account_data_raw(account_type()).await {
-        if let Ok(notes) = parse_content(&content) {
-            return Ok(notes);
-        }
+    if let Ok(Some(content)) = client.account().account_data_raw(account_type()).await
+        && let Ok(notes) = parse_content(&content)
+    {
+        return Ok(notes);
     }
     Ok(state.user_notes_cache.get())
 }
@@ -312,10 +312,10 @@ fn parse_value(value: &Value) -> Notes {
         return notes;
     };
     for (user, note) in map {
-        if let Some(note) = note.as_str() {
-            if !note.trim().is_empty() {
-                notes.insert(user.clone(), note.to_owned());
-            }
+        if let Some(note) = note.as_str()
+            && !note.trim().is_empty()
+        {
+            notes.insert(user.clone(), note.to_owned());
         }
     }
     notes
@@ -765,7 +765,7 @@ mod tests {
                     choice: ModChoice::UserNotesLocalOnly,
                     value: value.to_owned(),
                 },
-                &ctx,
+                ctx,
             )
             .await;
         await_event(rx, Duration::from_secs(5), move |evt| match evt {

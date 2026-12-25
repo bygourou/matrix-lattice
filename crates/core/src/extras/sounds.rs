@@ -256,25 +256,21 @@ fn set_in(
         name: name.to_owned(),
     };
     let written = match room {
-        None => store
-            .set_setting(key, &serde_json::to_string(&stored_sound)?)
-            .map_err(ExtrasError::from),
+        None => store.set_setting(key, &serde_json::to_string(&stored_sound)?),
         Some(room) => {
             let mut rooms = stored_rooms(store)?;
             rooms.insert(room.as_str().to_owned(), stored_sound);
-            store
-                .set_setting(KEY_ROOMS, &serde_json::to_string(&rooms)?)
-                .map_err(ExtrasError::from)
+            store.set_setting(KEY_ROOMS, &serde_json::to_string(&rooms)?)
         }
     };
     if let Err(err) = written {
         let _ = remove_if_exists(&dir.join(&file));
         return Err(err);
     }
-    if let Some(old) = old {
-        if old.file != file {
-            let _ = remove_if_exists(&dir.join(&old.file));
-        }
+    if let Some(old) = old
+        && old.file != file
+    {
+        let _ = remove_if_exists(&dir.join(&old.file));
     }
     listed(store, dir)
 }
@@ -320,14 +316,14 @@ fn key_of(slot: NotificationSoundSlot) -> &'static str {
 
 /// The value of a setting of the store, `None` when it is not set.
 fn setting(store: &ExtrasStore, key: &str) -> Result<Option<String>, ExtrasError> {
-    Ok(store.with_conn(|conn| {
+    store.with_conn(|conn| {
         conn.query_row(
             "SELECT value FROM settings WHERE key = ?1",
             params![key],
             |row| row.get::<_, String>(0),
         )
         .optional()
-    })?)
+    })
 }
 
 /// Removes a setting row.
