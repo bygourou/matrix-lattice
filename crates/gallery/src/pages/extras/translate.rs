@@ -189,9 +189,9 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         return Box::new(core);
     }
     let items = rows::items("messages");
-    let (event, text) = first_text(&items);
-    let click = translate::Message::Translate(room.clone(), event, text);
-    core.apply(click);
+    if let Some((event, text)) = first_text(&items) {
+        core.apply(translate::Message::Translate(room.clone(), event, text));
+    }
     if fixture.starts_with("consent") {
         return Box::new(core);
     }
@@ -208,20 +208,17 @@ fn build(fixture: &str) -> Box<dyn PageView> {
 }
 
 /// The first message with a text to translate.
-fn first_text(items: &[TimelineItem]) -> (EventId, TranslateText) {
-    items
-        .iter()
-        .find_map(|item| {
-            let TimelineItemKind::Event(event) = &item.kind else {
-                return None;
-            };
-            let EventKey::Remote(id) = &event.key else {
-                return None;
-            };
-            let text = translate::text_of(event)?;
-            Some((id.clone(), TranslateText(text.to_owned())))
-        })
-        .expect("the fixture has a text message")
+fn first_text(items: &[TimelineItem]) -> Option<(EventId, TranslateText)> {
+    items.iter().find_map(|item| {
+        let TimelineItemKind::Event(event) = &item.kind else {
+            return None;
+        };
+        let EventKey::Remote(id) = &event.key else {
+            return None;
+        };
+        let text = translate::text_of(event)?;
+        Some((id.clone(), TranslateText(text.to_owned())))
+    })
 }
 
 /// The first messages of a timeline, the first one with its translation.
