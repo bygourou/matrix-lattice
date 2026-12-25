@@ -115,7 +115,7 @@ if [ "$types" = 1 ]; then
   echo "OK check ${t_check}s ($crate${features:+ +$features}; types only)"; exit 0
 fi
 
-if [ "$full" = 1 ] || [ -n "$target" ]; then
+if [ "$full" = 1 ] || [ "$ship" = 1 ] || [ -n "$target" ]; then
   t0=$SECONDS
   if ! tools/cargo clippy --locked -p "$crate" --all-targets "${tflag[@]}" "${fflag[@]}" --message-format=short -q -- -D warnings >>"$log" 2>&1; then
     echo "FAIL clippy ($crate):"
