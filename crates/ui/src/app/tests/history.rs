@@ -229,3 +229,69 @@ fn history_keys_and_mouse_buttons_map_to_steps() {
         Some(Message::History(NavStep::Forward))
     ));
 }
+
+#[test]
+fn a_step_to_an_event_of_a_hidden_room_opens_the_room_through_the_waiting_path() {
+    let mut app = joined3();
+    click(&mut app, A);
+    let _ = app.open_event(RoomId::from(B), EventId::from("$hit:lattice.test"));
+    let _ = app.flush();
+    click(&mut app, C);
+    // B leaves the visible list (another space).
+    let _ = app.update(room_list_diff(ListDiff::Reset(vec![
+        room_summary(A, Membership::Joined),
+        room_summary(C, Membership::Joined),
+    ])));
+    let _ = app.update(Message::History(NavStep::Back));
+    assert_eq!(app.pending_open.as_ref().map(RoomId::as_str), Some(B));
+    let _ = app.update(room_list_diff(ListDiff::Reset(vec![
+        room_summary(A, Membership::Joined),
+        room_summary(B, Membership::Joined),
+        room_summary(C, Membership::Joined),
+    ])));
+    assert_eq!(current(&app), Some(B));
+    assert_eq!(entries(&app).len(), 3);
+}
+
+#[test]
+fn an_event_open_that_opens_nothing_leaves_no_mark() {
+    let mut app = shell_with_rooms(&[(A, Membership::Joined)]);
+    click(&mut app, A);
+    let _ = app.open_event(RoomId::from(B), EventId::from("$hit:lattice.test"));
+    assert!(app.nav_event.is_none() && app.nav_replay.is_none());
+    let _ = app.update(room_list_diff(ListDiff::Reset(vec![
+        room_summary(A, Membership::Joined),
+        room_summary(B, Membership::Joined),
+    ])));
+    click(&mut app, B);
+    assert_eq!(
+        entries(&app)[1],
+        NavEntry {
+            room: RoomId::from(B),
+            event: None,
+        }
+    );
+}
+
+#[test]
+fn a_click_drops_the_mark_of_a_waiting_step() {
+    let mut app = joined3();
+    click(&mut app, A);
+    click(&mut app, B);
+    let _ = app.update(room_list_diff(ListDiff::Reset(vec![
+        room_summary(B, Membership::Joined),
+        room_summary(C, Membership::Joined),
+    ])));
+    // The step waits for A; the user clicks C instead, then A comes back and is clicked.
+    let _ = app.update(Message::History(NavStep::Back));
+    click(&mut app, C);
+    assert!(app.nav_replay.is_none());
+    let _ = app.update(room_list_diff(ListDiff::Reset(vec![
+        room_summary(A, Membership::Joined),
+        room_summary(B, Membership::Joined),
+        room_summary(C, Membership::Joined),
+    ])));
+    click(&mut app, A);
+    let rooms: Vec<_> = entries(&app).into_iter().map(|e| e.room).collect();
+    assert_eq!(rooms.last(), Some(&RoomId::from(A)));
+}

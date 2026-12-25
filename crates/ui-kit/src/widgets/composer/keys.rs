@@ -101,6 +101,13 @@ pub(super) fn binding(
             return Some(Binding::Custom(Message::EditLast));
         }
         Key::Named(Named::Insert) if modifiers == Modifiers::SHIFT => return Some(paste()),
+        // Alt+Left/Right are the history keys there (Cmd+[ / Cmd+] on macOS, where Option+arrows
+        // move by word): left to the app, the caret stays.
+        Key::Named(Named::ArrowLeft | Named::ArrowRight)
+            if !cfg!(target_os = "macos") && modifiers == Modifiers::ALT =>
+        {
+            return None;
+        }
         _ => {}
     }
 
@@ -243,6 +250,31 @@ mod tests {
             Modifiers::LOGO
         } else {
             Modifiers::CTRL
+        }
+    }
+
+    #[test]
+    fn alt_arrows_are_left_to_the_history_keys_off_macos() {
+        for (key, code) in [
+            (Named::ArrowLeft, Code::ArrowLeft),
+            (Named::ArrowRight, Code::ArrowRight),
+        ] {
+            let got = binding(
+                press(Key::Named(key), code, Modifiers::ALT, FOCUSED),
+                false,
+                false,
+            );
+            if cfg!(target_os = "macos") {
+                assert!(got.is_some(), "Option+arrows still move by word");
+            } else {
+                assert!(got.is_none());
+            }
+            let plain = binding(
+                press(Key::Named(key), code, Modifiers::empty(), FOCUSED),
+                false,
+                false,
+            );
+            assert!(plain.is_some());
         }
     }
 

@@ -641,6 +641,9 @@ impl App {
                 if matches!(m, screens::room_list::Message::Open(_)) {
                     self.close_explore();
                     self.pending_open = None;
+                    // A click is a new navigation: no mark of an earlier open applies to it.
+                    self.nav_event = None;
+                    self.nav_replay = None;
                 }
                 self.room_list.update(m).map(Message::from)
             }

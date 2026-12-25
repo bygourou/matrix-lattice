@@ -150,15 +150,26 @@ impl App {
     /// The funnel every open goes through: a room, or an event of a room. A new navigation is
     /// recorded in the history once the room view takes it; a history step is not.
     pub(super) fn go(&mut self, target: NavTarget, how: OpenHow) -> Task<Message> {
+        let room = target.room.clone();
         match how {
             OpenHow::Replace => self.nav_replay = None,
             OpenHow::History => self.nav_replay = Some(target.clone()),
         }
-        match target.event {
+        self.nav_event = None;
+        let task = match target.event.clone() {
+            // An unlisted room (a space or the filter hides it) cannot take a jump: a history
+            // step still opens the room through the waiting path, so it lands somewhere.
+            Some(_) if how == OpenHow::History && !self.room_is_listed(&target.room) => {
+                self.open_room_now(&target.room)
+            }
             Some(event) => {
+                if !self.room_is_listed(&target.room) {
+                    // Nothing opens: no mark may stay for a later open of the room.
+                    self.nav_replay = None;
+                    return self.open_event_now(target.room, event);
+                }
                 // A jump inside the room shown opens nothing: it is recorded here.
-                let shown = self.room.current() == Some(&target.room);
-                if shown && self.room_is_listed(&target.room) {
+                if self.room.current() == Some(&target.room) {
                     self.record_history(&target.room, Some(event.clone()));
                 } else {
                     self.nav_event = Some((target.room.clone(), event.clone()));
@@ -166,7 +177,17 @@ impl App {
                 self.open_event_now(target.room, event)
             }
             None => self.open_room_now(&target.room),
+        };
+        // An open neither started (the selection opens a listed room at the next flush) nor
+        // waiting leaves no mark behind.
+        if self.room.current() != Some(&room)
+            && !self.room_is_listed(&room)
+            && self.pending_open.as_ref() != Some(&room)
+        {
+            self.nav_event = None;
+            self.nav_replay = None;
         }
+        task
     }
 
     /// Records that `room` is now shown (see the module doc). The event comes from the open that
