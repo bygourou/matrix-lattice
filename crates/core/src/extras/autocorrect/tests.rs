@@ -294,7 +294,7 @@ fn check_body_sends_the_user_name_and_the_key_only_when_set() {
 #[test]
 fn the_key_name_is_per_account() {
     assert_eq!(
-        key_name("@alice:example.org"),
+        format!("@alice:example.org/{KEY_NAME}"),
         "@alice:example.org/languagetool-api-key"
     );
 }
@@ -804,7 +804,10 @@ async fn the_key_is_stored_in_the_keyring_and_only_its_presence_is_answered() {
     let owner = features::logged_in_user(&ctx).unwrap();
     let secrets = ctx.secrets();
     assert_eq!(
-        secrets.get(&key_name(&owner)).unwrap().as_deref(),
+        secrets
+            .get(&format!("{owner}/{KEY_NAME}"))
+            .unwrap()
+            .as_deref(),
         Some("lt-secret-key")
     );
 }

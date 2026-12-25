@@ -11,6 +11,7 @@ mod extras_test;
 mod features;
 mod gif;
 mod hidden;
+mod http;
 mod logger;
 mod mods;
 mod mute;

@@ -9,21 +9,19 @@
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use futures_util::StreamExt;
-use reqwest::StatusCode;
 use serde_json::Value;
 use url::Url;
 
 use crate::api::extras::{FeatureId, Gif, GifBytes, GifImage, GifProvider, Secret};
-use crate::api::settings::{ProxyError, check_proxy_url};
 use crate::api::{Area, Event, ExtrasEvt, RequestId};
 use crate::ctx::CoreCtx;
 use crate::ports::SecretStore;
 
 use super::error::ExtrasError;
 use super::features::{self, StoreState, feature_owner, for_account, still_owner};
+use super::http::{self, ClientSlot, Hosts};
 use super::mods::{Account, ModHooks};
-use super::store::{ExtrasStore, keyring_error};
+use super::store::ExtrasStore;
 
 /// The number of GIFs asked to a provider by one search.
 const SEARCH_LIMIT: u32 = 24;
@@ -41,17 +39,15 @@ const MAX_PREVIEW_BYTES: usize = 10 * 1024 * 1024;
 const MAX_GIF_BYTES: usize = 20 * 1024 * 1024;
 /// The number of characters of the GIF ID kept in the file name of a download.
 const MAX_NAME_CHARS: usize = 100;
-/// The number of redirects followed by a preview download. Each target must be an allowed host.
-const MAX_REDIRECTS: usize = 5;
 /// The domains of the GIF and meme providers: their hosts and the subdomains of them are
 /// allowed.
-const ALLOWED_DOMAINS: [&str; 5] = [
+const HOSTS: Hosts = Hosts(&[
     "giphy.com",
     "klipy.com",
     "urgif.com",
     "imgflip.com",
     "wikimedia.org",
-];
+]);
 /// The Giphy search endpoint.
 const GIPHY_SEARCH: &str = "https://api.giphy.com/v1/gifs/search";
 /// The Klipy search endpoint.
@@ -73,34 +69,6 @@ static API_CLIENT: ClientSlot = ClientSlot::new(api_client);
 static PREVIEW_CLIENT: ClientSlot = ClientSlot::new(preview_client);
 /// The HTTP client of the full GIF downloads: a longer total timeout and a read timeout.
 static FULL_CLIENT: ClientSlot = ClientSlot::new(full_client);
-
-/// An HTTP client, built on first use by `build`, with the device proxy of that first call. The
-/// proxy is fixed for the process (`CoreConfig::proxy`, a change needs a restart), so every later
-/// call gets the same one. A build error is kept, so that every request fails the same way.
-pub(super) struct ClientSlot {
-    cell: OnceLock<Result<reqwest::Client, String>>,
-    build: fn(Option<&str>) -> Result<reqwest::Client, String>,
-}
-
-impl ClientSlot {
-    pub(super) const fn new(build: fn(Option<&str>) -> Result<reqwest::Client, String>) -> Self {
-        Self {
-            cell: OnceLock::new(),
-            build,
-        }
-    }
-
-    /// The client, built with `proxy` if it is the first call, or the error that building it gave.
-    pub(super) fn get(
-        &'static self,
-        proxy: Option<&str>,
-    ) -> Result<&'static reqwest::Client, ExtrasError> {
-        self.cell
-            .get_or_init(|| (self.build)(proxy))
-            .as_ref()
-            .map_err(|err| ExtrasError::Network(err.clone()))
-    }
-}
 
 /// The settings of an account, as the UI sees them.
 #[derive(Debug, Default, PartialEq)]
@@ -153,18 +121,11 @@ pub(super) async fn set_key(
     key: Option<Secret>,
     ctx: &CoreCtx,
 ) {
-    let key = key
-        .map(|key| key.0.trim().to_owned())
-        .filter(|key| !key.is_empty());
     let result = for_account(state, ctx, move |store, secrets, user_id| {
         // A keyless provider never stores or uses a key: its commands leave the keyring and the
         // settings as they are.
         if provider.needs_key() {
-            let name = key_name(user_id, provider);
-            match &key {
-                Some(key) => secrets.set(&name, key).map_err(keyring_error)?,
-                None => secrets.delete(&name).map_err(keyring_error)?,
-            }
+            http::store_key(secrets, user_id, &key_name(provider), key)?;
         }
         settings(store, secrets, user_id)
     })
@@ -370,7 +331,9 @@ impl ModHooks for Mod {
 fn has_keys(secrets: &dyn SecretStore, user_id: &str) -> Result<Vec<GifProvider>, ExtrasError> {
     let mut has_key = Vec::new();
     for provider in GifProvider::ALL {
-        if provider.needs_key() && stored_key(secrets, user_id, provider)?.is_some() {
+        if provider.needs_key()
+            && http::stored_key(secrets, user_id, &key_name(provider))?.is_some()
+        {
             has_key.push(provider);
         }
     }
@@ -410,9 +373,11 @@ async fn search_gifs(
     let key = if provider.needs_key() {
         let secrets = Arc::clone(ctx.secrets());
         let user_id = owner.clone();
-        features::blocking(move || stored_key(secrets.as_ref(), &user_id, provider))
-            .await?
-            .ok_or(ExtrasError::GifKeyMissing)?
+        features::blocking(move || {
+            http::stored_key(secrets.as_ref(), &user_id, &key_name(provider))
+        })
+        .await?
+        .ok_or(ExtrasError::GifKeyMissing)?
     } else {
         String::new()
     };
@@ -433,21 +398,9 @@ async fn search_gifs(
     Ok(gifs)
 }
 
-/// The keyring entry of the key of `provider` for `user_id`.
-fn key_name(user_id: &str, provider: GifProvider) -> String {
-    format!("{user_id}/gif-key-{}", provider.key())
-}
-
-/// The API key of `provider` for `user_id`, `None` when none is stored or it is empty.
-fn stored_key(
-    secrets: &dyn SecretStore,
-    user_id: &str,
-    provider: GifProvider,
-) -> Result<Option<String>, ExtrasError> {
-    let key = secrets
-        .get(&key_name(user_id, provider))
-        .map_err(keyring_error)?;
-    Ok(key.filter(|key| !key.is_empty()))
+/// The keyring entry of the key of `provider`, under the user ID.
+fn key_name(provider: GifProvider) -> String {
+    format!("gif-key-{}", provider.key())
 }
 
 /// The search URL of `provider`, with the key (when the provider needs one) and the query
@@ -845,7 +798,7 @@ fn image_typed(
     size_bytes: Option<u64>,
     mime: Option<&str>,
 ) -> Option<GifImage> {
-    if !Url::parse(url).is_ok_and(|parsed| allowed_host(&parsed)) {
+    if !Url::parse(url).is_ok_and(|parsed| HOSTS.allows(&parsed)) {
         return None;
     }
     let path = url.split(['?', '#']).next()?.to_ascii_lowercase();
@@ -889,26 +842,12 @@ fn value_id(value: &Value) -> Option<String> {
 fn valid_gif(gif: &Gif) -> Result<(), ExtrasError> {
     let images_ok = [&gif.preview, &gif.full].into_iter().all(|image| {
         image.mime.starts_with("image/")
-            && Url::parse(&image.url).is_ok_and(|url| allowed_host(&url))
+            && Url::parse(&image.url).is_ok_and(|url| HOSTS.allows(&url))
     });
     if gif.id.trim().is_empty() || !images_ok {
         return Err(ExtrasError::InvalidGif);
     }
     Ok(())
-}
-
-/// Whether `url` is `https://` on a provider's domain: the domain itself or one of its subdomains.
-fn allowed_host(url: &Url) -> bool {
-    url.scheme() == "https"
-        && url
-            .host_str()
-            .is_some_and(|host| ALLOWED_DOMAINS.iter().any(|domain| is_under(host, domain)))
-}
-
-/// Whether `host` is `domain` or a subdomain of it. `evilgiphy.com` is not under `giphy.com`.
-fn is_under(host: &str, domain: &str) -> bool {
-    host.strip_suffix(domain)
-        .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
 }
 
 /// The array `field` of an answer. Fails with `Provider` when the answer has none.
@@ -950,7 +889,7 @@ fn number(value: Option<&Value>) -> u32 {
 
 /// The client of the provider answers: no redirect, the request timeout.
 fn api_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
-    build_client(
+    http::client(
         reqwest::redirect::Policy::none(),
         REQUEST_TIMEOUT,
         None,
@@ -958,79 +897,15 @@ fn api_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
     )
 }
 
-/// The client of the previews: the request timeout, and the redirects of [`preview_redirect`].
+/// The client of the previews: the request timeout, and the redirects of [`HOSTS`].
 fn preview_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
-    build_client(preview_redirect(), REQUEST_TIMEOUT, None, proxy)
+    http::client(HOSTS.redirects(), REQUEST_TIMEOUT, None, proxy)
 }
 
 /// The client of the full GIFs: the longer [`FULL_TIMEOUT`], a [`READ_TIMEOUT`] between reads, and
-/// the redirects of [`preview_redirect`].
+/// the redirects of [`HOSTS`].
 fn full_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
-    build_client(preview_redirect(), FULL_TIMEOUT, Some(READ_TIMEOUT), proxy)
-}
-
-/// Builds a client with the total `timeout`, an optional read timeout, the `redirect` rule, and
-/// the device `proxy` (see [`with_proxy`]).
-pub(super) fn build_client(
-    redirect: reqwest::redirect::Policy,
-    timeout: Duration,
-    read_timeout: Option<Duration>,
-    proxy: Option<&str>,
-) -> Result<reqwest::Client, String> {
-    let user_agent = format!(
-        "{}/{} ({})",
-        brand::APP_NAME,
-        env!("CARGO_PKG_VERSION"),
-        brand::APP_URL
-    );
-    let mut builder = reqwest::Client::builder()
-        .user_agent(user_agent)
-        .timeout(timeout)
-        .redirect(redirect);
-    if let Some(read_timeout) = read_timeout {
-        builder = builder.read_timeout(read_timeout);
-    }
-    with_proxy(builder, proxy)
-        .build()
-        .map_err(|err| err.without_url().to_string())
-}
-
-/// Gives `builder` the device proxy, the same rule as the session clients. `None` or a blank value
-/// keeps reqwest's defaults (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` from the environment). A value
-/// that is not an `http` or `https` URL, or that reqwest does not parse, is logged and ignored.
-/// The warning never shows the URL: it may hold a password.
-pub(super) fn with_proxy(
-    builder: reqwest::ClientBuilder,
-    proxy: Option<&str>,
-) -> reqwest::ClientBuilder {
-    match proxy.map(str::trim).filter(|url| !url.is_empty()) {
-        None => builder,
-        Some(url) => match check_proxy(url) {
-            Ok(proxy) => builder.proxy(proxy),
-            Err(err) => {
-                tracing::warn!(error = %err, "proxy setting ignored, connecting directly");
-                builder
-            }
-        },
-    }
-}
-
-/// Parses a proxy setting: the pure rule of [`check_proxy_url`], then the parser reqwest uses for
-/// the proxy itself. The errors never carry the URL.
-fn check_proxy(url: &str) -> Result<reqwest::Proxy, ProxyError> {
-    check_proxy_url(url)?;
-    reqwest::Proxy::all(url).map_err(|_| ProxyError::Invalid)
-}
-
-/// The redirects of a preview: followed only to an allowed host, at most [`MAX_REDIRECTS`].
-fn preview_redirect() -> reqwest::redirect::Policy {
-    reqwest::redirect::Policy::custom(|attempt| {
-        if allowed_host(attempt.url()) && attempt.previous().len() < MAX_REDIRECTS {
-            attempt.follow()
-        } else {
-            attempt.error("redirect refused: not an allowed host or too many redirects")
-        }
-    })
+    http::client(HOSTS.redirects(), FULL_TIMEOUT, Some(READ_TIMEOUT), proxy)
 }
 
 /// The preview URL as `https://` on an allowed host. `InsecureUrl` when it is not `https://`, and
@@ -1040,56 +915,16 @@ fn preview_url(raw: &str) -> Result<Url, ExtrasError> {
     if url.scheme() != "https" {
         return Err(ExtrasError::InsecureUrl(raw.to_owned()));
     }
-    if !allowed_host(&url) {
+    if !HOSTS.allows(&url) {
         return Err(ExtrasError::InvalidGif);
     }
     Ok(url)
 }
 
-/// A transport failure, without the URL (a search URL carries the key).
-pub(super) fn network(err: reqwest::Error) -> ExtrasError {
-    ExtrasError::Network(err.without_url().to_string())
-}
-
-/// `Http` for an error status.
-pub(super) fn check_status(status: StatusCode) -> Result<(), ExtrasError> {
-    if status.is_success() {
-        Ok(())
-    } else {
-        Err(ExtrasError::Http(status.as_u16()))
-    }
-}
-
-/// The body of `response`, at most `cap` bytes. Fails with `TooLarge` when it is bigger: judged by
-/// the announced length first, then by the bytes received.
-pub(super) async fn read_capped(
-    response: reqwest::Response,
-    cap: usize,
-) -> Result<Vec<u8>, ExtrasError> {
-    if response
-        .content_length()
-        .is_some_and(|len| len > cap as u64)
-    {
-        return Err(ExtrasError::TooLarge);
-    }
-    let mut bytes = Vec::new();
-    let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(network)?;
-        if bytes.len() + chunk.len() > cap {
-            return Err(ExtrasError::TooLarge);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
-}
-
 /// Fetches a JSON answer of a provider, at most [`MAX_JSON_BYTES`].
 async fn get_json(url: Url, ctx: &CoreCtx) -> Result<Value, ExtrasError> {
     let client = API_CLIENT.get(ctx.config().proxy.as_deref())?;
-    let response = client.get(url).send().await.map_err(network)?;
-    check_status(response.status())?;
-    let body = read_capped(response, MAX_JSON_BYTES).await?;
+    let body = http::fetch(client.get(url), MAX_JSON_BYTES).await?;
     serde_json::from_slice(&body).map_err(|err| ExtrasError::Provider(err.to_string()))
 }
 
@@ -1105,9 +940,7 @@ async fn fetch_image(
     let url = preview_url(raw)?;
     let owner = feature_owner(state, ctx, FeatureId::GifPicker).await?;
     let client = client.get(ctx.config().proxy.as_deref())?;
-    let response = client.get(url).send().await.map_err(network)?;
-    check_status(response.status())?;
-    let bytes = read_capped(response, cap).await?;
+    let bytes = http::fetch(client.get(url), cap).await?;
     still_owner(ctx, &owner)?;
     Ok(bytes)
 }

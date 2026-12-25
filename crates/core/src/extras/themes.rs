@@ -24,7 +24,7 @@ use crate::ctx::CoreCtx;
 
 use super::error::ExtrasError;
 use super::features::{self, StoreState};
-use super::gif::{self, ClientSlot};
+use super::http::{self, ClientSlot};
 use super::store::{ExtrasStore, themes_dir};
 
 /// The time one theme download may take.
@@ -44,7 +44,7 @@ static FETCH_CLIENT: ClientSlot = ClientSlot::new(fetch_client);
 
 /// The client of a theme download, with the device proxy.
 fn fetch_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
-    gif::build_client(
+    http::client(
         reqwest::redirect::Policy::none(),
         FETCH_TIMEOUT,
         None,
@@ -260,9 +260,7 @@ fn require_feature(store: &ExtrasStore) -> Result<(), ExtrasError> {
 /// The body of a GET of `url`, at most `cap` bytes, as UTF-8 text. A redirect is not followed, so
 /// it is an error status. The URL stays out of the errors.
 async fn download(client: &reqwest::Client, url: Url, cap: usize) -> Result<String, ExtrasError> {
-    let response = client.get(url).send().await.map_err(gif::network)?;
-    gif::check_status(response.status())?;
-    let bytes = gif::read_capped(response, cap).await?;
+    let bytes = http::fetch(client.get(url), cap).await?;
     String::from_utf8(bytes).map_err(|_| ExtrasError::InvalidTheme("the file is not UTF-8 text"))
 }
 

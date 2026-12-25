@@ -22,7 +22,7 @@ use crate::ctx::CoreCtx;
 
 use super::error::ExtrasError;
 use super::features::{self, StoreState};
-use super::gif::{self, ClientSlot};
+use super::http::{self, ClientSlot};
 use super::store::{ExtrasStore, keyring_error};
 
 /// The built-in code hosts, in settings order.
@@ -56,7 +56,7 @@ fn code_client(proxy: Option<&str>) -> Result<Client, String> {
         .user_agent(user_agent)
         .timeout(REQUEST_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none());
-    gif::with_proxy(builder, proxy)
+    http::with_proxy(builder, proxy)
         .build()
         .map_err(|err| err.without_url().to_string())
 }

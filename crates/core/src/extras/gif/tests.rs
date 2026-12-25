@@ -4,12 +4,16 @@ use std::time::Duration;
 use matrix_sdk::test_utils::mocks::MatrixMockServer;
 use serde_json::json;
 use tokio::sync::broadcast;
+use wiremock::matchers::{any, method, path, query_param};
+use wiremock::{Mock, ResponseTemplate};
 
 use super::*;
 use crate::api::extras::Secret;
-use crate::api::{ErrorKind, ExtrasCmd};
+use crate::api::{Command, ErrorKind, ExtrasCmd};
 use crate::ctx::AreaHandler;
 use crate::extras::ExtrasHandler;
+use crate::extras::extras_test::logged_in;
+use crate::extras::http::mock::MockApi;
 use crate::ports::{CoreConfig, PortError, SecretStore};
 use crate::test_util::{self, MemorySecrets, await_event};
 
@@ -777,7 +781,7 @@ fn preview_url_refuses_plain_http() {
 
 #[test]
 fn allowed_host_accepts_the_providers_only() {
-    let allowed = |raw: &str| Url::parse(raw).is_ok_and(|url| allowed_host(&url));
+    let allowed = |raw: &str| Url::parse(raw).is_ok_and(|url| HOSTS.allows(&url));
 
     assert!(allowed("https://giphy.com/a.gif"));
     assert!(allowed("https://media.giphy.com/a.gif"));
@@ -817,123 +821,6 @@ fn favourite_must_be_a_usable_gif() {
         valid_gif(&plain_http),
         Err(ExtrasError::InvalidGif)
     ));
-}
-
-#[tokio::test]
-async fn read_capped_refuses_a_body_over_the_cap() {
-    let server = wiremock::MockServer::start().await;
-    wiremock::Mock::given(wiremock::matchers::any())
-        .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(vec![7u8; 100]))
-        .mount(&server)
-        .await;
-    let client = reqwest::Client::new();
-
-    let fits = client.get(server.uri()).send().await.unwrap();
-    assert_eq!(read_capped(fits, 100).await.unwrap().len(), 100);
-
-    let too_big = client.get(server.uri()).send().await.unwrap();
-    assert!(matches!(
-        read_capped(too_big, 99).await,
-        Err(ExtrasError::TooLarge)
-    ));
-}
-
-#[tokio::test]
-async fn read_capped_refuses_a_gif_over_the_gif_cap() {
-    let server = wiremock::MockServer::start().await;
-    wiremock::Mock::given(wiremock::matchers::any())
-        .respond_with(
-            wiremock::ResponseTemplate::new(200).set_body_bytes(vec![7u8; MAX_GIF_BYTES + 1]),
-        )
-        .mount(&server)
-        .await;
-    let response = reqwest::Client::new()
-        .get(server.uri())
-        .send()
-        .await
-        .unwrap();
-    assert!(matches!(
-        read_capped(response, MAX_GIF_BYTES).await,
-        Err(ExtrasError::TooLarge)
-    ));
-}
-
-#[tokio::test]
-async fn build_client_sends_requests_through_a_valid_proxy() {
-    // The host does not resolve, so the GIF can only come through the proxy, a mock server
-    // that receives the absolute URL.
-    let proxy = wiremock::MockServer::start().await;
-    wiremock::Mock::given(wiremock::matchers::path("/preview.gif"))
-        .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(b"GIF89a".to_vec()))
-        .expect(1)
-        .mount(&proxy)
-        .await;
-    let client = build_client(
-        reqwest::redirect::Policy::none(),
-        REQUEST_TIMEOUT,
-        None,
-        Some(&proxy.uri()),
-    )
-    .unwrap();
-
-    let body = client
-        .get("http://previews.invalid/preview.gif")
-        .send()
-        .await
-        .unwrap()
-        .bytes()
-        .await
-        .unwrap();
-
-    assert_eq!(body.as_ref(), b"GIF89a");
-}
-
-#[tokio::test]
-async fn build_client_connects_directly_without_a_usable_proxy() {
-    // No proxy, a blank one, and values refused by the check: all keep reqwest's defaults,
-    // so the mock server answers directly.
-    let server = wiremock::MockServer::start().await;
-    wiremock::Mock::given(wiremock::matchers::any())
-        .respond_with(wiremock::ResponseTemplate::new(200))
-        .mount(&server)
-        .await;
-
-    for proxy in [
-        None,
-        Some("   "),
-        Some("ftp://127.0.0.1:1"),
-        Some("not a url"),
-    ] {
-        let client = build_client(
-            reqwest::redirect::Policy::none(),
-            REQUEST_TIMEOUT,
-            None,
-            proxy,
-        )
-        .unwrap();
-
-        let status = client.get(server.uri()).send().await.unwrap().status();
-        assert_eq!(status, 200, "{proxy:?}");
-    }
-}
-
-#[test]
-fn check_proxy_errors_do_not_show_the_url() {
-    // The scheme is shown, the credentials of the URL never are.
-    let err = check_proxy("ftp://user:secret@127.0.0.1:1").unwrap_err();
-
-    assert_eq!(err, ProxyError::Scheme("ftp".to_owned()));
-    assert!(!err.to_string().contains("secret"));
-}
-
-#[test]
-fn check_proxy_accepts_socks5_and_socks5h() {
-    for url in [
-        "socks5://127.0.0.1:1080",
-        "socks5h://user:pw@proxy.test:1080",
-    ] {
-        assert!(check_proxy(url).is_ok(), "{url}");
-    }
 }
 
 #[test]
@@ -1675,4 +1562,75 @@ fn static_image_favourites_are_valid() {
     meme.full.mime = "image/png".to_owned();
     meme.full.url = "https://upload.wikimedia.org/a.png".to_owned();
     assert!(valid_gif(&meme).is_ok());
+}
+
+#[tokio::test]
+async fn search_asks_giphy_with_the_key_and_answers_the_gifs() {
+    let giphy = MockApi::for_host("api.giphy.com").await;
+    let image = json!({"url": "https://media.giphy.com/cat.gif", "width": "200", "height": "100"});
+    Mock::given(method("GET"))
+        .and(path("/v1/gifs/search"))
+        .and(query_param("api_key", "secret-key"))
+        .and(query_param("q", "cat"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [{
+            "id": "cat",
+            "title": "A cat",
+            "images": {"fixed_width": image, "original": image}
+        }]})))
+        .expect(1)
+        .mount(&giphy)
+        .await;
+    let mut account = logged_in().await;
+    account
+        .send(|request| {
+            Command::Extras(ExtrasCmd::SetGifKey {
+                request,
+                provider: GifProvider::Giphy,
+                key: Some(Secret(" secret-key ".to_owned())),
+            })
+        })
+        .await;
+
+    let answer = account.send(search_cats).await;
+
+    match answer {
+        Event::Extras(ExtrasEvt::GifResults { gifs, .. }) => {
+            assert_eq!(gifs.len(), 1);
+            assert_eq!(gifs[0].title, "A cat");
+        }
+        other => panic!("expected the GIFs, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_refused_search_answers_an_error() {
+    let giphy = MockApi::for_host("api.giphy.com").await;
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&giphy)
+        .await;
+    let mut account = logged_in().await;
+    account
+        .send(|request| {
+            Command::Extras(ExtrasCmd::SetGifKey {
+                request,
+                provider: GifProvider::Giphy,
+                key: Some(Secret("secret-key".to_owned())),
+            })
+        })
+        .await;
+
+    let answer = account.send(search_cats).await;
+
+    assert!(matches!(answer, Event::Error { .. }), "{answer:?}");
+    assert!(!format!("{answer:?}").contains("secret-key"));
+}
+
+/// The command that searches Giphy for `cat`.
+fn search_cats(request: RequestId) -> Command {
+    Command::Extras(ExtrasCmd::SearchGifs {
+        request,
+        provider: GifProvider::Giphy,
+        query: "cat".to_owned(),
+    })
 }
