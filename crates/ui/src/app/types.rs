@@ -268,6 +268,9 @@ pub enum Message {
     /// Alt+Shift+Down (`true`) or Alt+Shift+Up (`false`): opens the next or previous room with
     /// unread messages.
     UnreadRoom(bool),
+    /// Alt+Left / Alt+Right (Cmd+[ / Cmd+] on macOS) or the mouse back/forward buttons: a step
+    /// in the history of visited rooms (17.14).
+    History(super::history::NavStep),
     /// The user gave input: a key press, a mouse button press, a wheel scroll, or the window
     /// gained focus. Sets the presence back to Online (see [`crate::presence`]).
     UserActivity,

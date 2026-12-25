@@ -317,9 +317,24 @@ const fn bind(action: Action, keys: KeyCombo, supported: bool) -> Binding {
     }
 }
 
+/// The history keys. On macOS Option+Left/Right moves by word in every text field, so the keys are
+/// Cmd+[ and Cmd+], as in element-web and the browsers there. Elsewhere Alt+Left/Right, which
+/// text fields do not use for editing.
+const HISTORY_BACK: KeyCombo = if cfg!(target_os = "macos") {
+    ctrl(KeyName::Char('['))
+} else {
+    alt(named(Named::ArrowLeft))
+};
+const HISTORY_FORWARD: KeyCombo = if cfg!(target_os = "macos") {
+    ctrl(KeyName::Char(']'))
+} else {
+    alt(named(Named::ArrowRight))
+};
+
 /// The default bindings, in the order of the settings tab within a category. The keys are those
-/// of Linux and Windows. Element's macOS-only defaults (open user settings, go home, the history
-/// keys) are listed with the Ctrl key, which is not their key on macOS, and stay unsupported.
+/// of Linux and Windows, except the history keys (see [`HISTORY_BACK`]). Element's macOS-only
+/// defaults (open user settings, go home) are listed with the Ctrl key, which is not their key on
+/// macOS, and stay unsupported.
 const DEFAULTS: &[Binding] = &[
     // Navigation
     bind(Action::ToggleUserMenu, ctrl(KeyName::Char('`')), false),
@@ -346,16 +361,8 @@ const DEFAULTS: &[Binding] = &[
     bind(Action::SelectPrevRoom, alt(named(Named::ArrowUp)), true),
     bind(Action::OpenUserSettings, ctrl(KeyName::Char(',')), false),
     bind(Action::SwitchToSpaceByNumber, ctrl(KeyName::Digits), false),
-    bind(
-        Action::PreviousVisitedRoomOrSpace,
-        alt(named(Named::ArrowLeft)),
-        false,
-    ),
-    bind(
-        Action::NextVisitedRoomOrSpace,
-        alt(named(Named::ArrowRight)),
-        false,
-    ),
+    bind(Action::PreviousVisitedRoomOrSpace, HISTORY_BACK, true),
+    bind(Action::NextVisitedRoomOrSpace, HISTORY_FORWARD, true),
     bind(Action::NextLandmark, ctrl(named(Named::F6)), false),
     bind(
         Action::PreviousLandmark,
