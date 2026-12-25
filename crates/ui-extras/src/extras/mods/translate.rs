@@ -279,11 +279,13 @@ impl UiMod for State {
                     Some(key) => TranslateKey::Set(key.clone()),
                     None => TranslateKey::Keep,
                 };
-                self.save(|request| TranslateCmd::SetService {
+                if self.save(|request| TranslateCmd::SetService {
                     request,
                     service,
                     key,
-                });
+                }) {
+                    self.form.edited = false;
+                }
             }
             Message::RemoveKey => {
                 if let Some(settings) = &self.settings {
@@ -295,7 +297,11 @@ impl UiMod for State {
                     });
                 }
             }
-            Message::Forget => self.save(|request| TranslateCmd::ForgetService { request }),
+            Message::Forget => {
+                if self.save(|request| TranslateCmd::ForgetService { request }) {
+                    self.form.edited = false;
+                }
+            }
             Message::Target(target) => self.set_options(|options| options.target = target),
             Message::DraftLanguage(target) => {
                 self.set_options(|options| options.draft_target = target);
@@ -663,7 +669,10 @@ impl State {
             // The answer awaited is newer than this push.
             return;
         }
-        if saved {
+        if saved && self.form.edited {
+            // Typed on since the save: the form keeps what was typed.
+            self.form.saving = None;
+        } else if saved {
             self.form = Form::of(settings);
             self.form.saved = true;
         } else if !self.form.edited && self.form.saving.is_none() {
@@ -690,6 +699,8 @@ impl State {
         if saving {
             self.form.saving = None;
             self.form.problem = Some(problem);
+            // What was typed is not stored: it stays.
+            self.form.edited = true;
         }
         if self.latest == Some(request) {
             self.latest = None;
@@ -710,14 +721,15 @@ impl State {
         request
     }
 
-    /// Queues a change of the service.
-    fn save(&mut self, command: impl FnOnce(RequestId) -> TranslateCmd) {
+    /// Queues a change of the service, one at a time. Tells whether it did.
+    fn save(&mut self, command: impl FnOnce(RequestId) -> TranslateCmd) -> bool {
         if self.settings.is_none() || self.form.saving.is_some() {
-            return;
+            return false;
         }
         self.form.saved = false;
         self.form.problem = None;
         self.form.saving = Some(self.change(command));
+        true
     }
 
     /// Changes the options at once, and queues the change.

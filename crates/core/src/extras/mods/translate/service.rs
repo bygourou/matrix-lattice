@@ -19,7 +19,7 @@ use url::{Host, Url};
 
 use crate::api::extras::{
     Secret, TRANSLATE_MAX_CHARS, TranslateAddress, TranslateFailure, TranslateLanguage,
-    TranslateProvider, TranslateService,
+    TranslateProvider, TranslateService, TranslateText,
 };
 use crate::extras::error::ExtrasError;
 use crate::extras::http::{self, ClientSlot, is_loopback};
@@ -190,31 +190,26 @@ impl<'a> Parts<'a> {
     pub(super) fn of(text: &'a str) -> Option<Self> {
         let mut pieces = Vec::new();
         let (mut start, mut at) = (0, 0);
-        let mut fence: Option<&str> = None;
+        let mut open: Option<Fence> = None;
         for line in text.split_inclusive('\n') {
-            let marker = ["```", "~~~"]
-                .into_iter()
-                .find(|marker| line.trim_start().starts_with(marker));
             let end = at + line.len();
-            match (fence, marker) {
-                (None, Some(marker)) => {
+            let fence = Fence::of(line);
+            match (open, fence) {
+                (None, Some(fence)) => {
                     push_prose(&mut pieces, &text[start..at]);
                     start = at;
-                    fence = Some(marker);
+                    open = Some(fence);
                 }
-                // A closing fence has nothing after it.
-                (Some(open), Some(marker))
-                    if open == marker && line.trim().trim_matches(['`', '~']).is_empty() =>
-                {
+                (Some(opening), Some(fence)) if fence.closes(opening) => {
                     pieces.push(Piece::Kept(&text[start..end]));
                     start = end;
-                    fence = None;
+                    open = None;
                 }
                 _ => {}
             }
             at = end;
         }
-        match fence {
+        match open {
             // An open block runs to the end of the text.
             Some(_) => pieces.push(Piece::Kept(&text[start..])),
             None => push_prose(&mut pieces, &text[start..]),
@@ -251,6 +246,37 @@ impl<'a> Parts<'a> {
     }
 }
 
+/// A line that opens or closes a code block, as in Markdown: at least three of the same mark.
+#[derive(Clone, Copy)]
+struct Fence {
+    mark: char,
+    length: usize,
+    /// Whether nothing follows the marks: only then can it close a block.
+    bare: bool,
+}
+
+impl Fence {
+    fn of(line: &str) -> Option<Self> {
+        let line = line.trim();
+        let mark = line.chars().next().filter(|ch| matches!(ch, '`' | '~'))?;
+        let rest = line.trim_start_matches(mark);
+        // The marks are one byte each.
+        let length = line.len() - rest.len();
+        // "```a```" on one line is inline code.
+        let inline = mark == '`' && rest.contains('`');
+        (length >= 3 && !inline).then_some(Self {
+            mark,
+            length,
+            bare: rest.is_empty(),
+        })
+    }
+
+    /// Whether this line closes the block that `opening` opened: a shorter fence is code in it.
+    fn closes(self, opening: Self) -> bool {
+        self.bare && self.mark == opening.mark && self.length >= opening.length
+    }
+}
+
 /// Adds `text` as prose, its blanks around it kept apart. Without a letter it is kept whole: there
 /// is nothing to translate in a number or an emoji.
 fn push_prose<'a>(pieces: &mut Vec<Piece<'a>>, text: &'a str) {
@@ -268,13 +294,13 @@ fn push_prose<'a>(pieces: &mut Vec<Piece<'a>>, text: &'a str) {
 /// A translation, and what is told of it.
 #[derive(Debug)]
 pub(super) struct Translated {
-    pub(super) text: String,
+    pub(super) text: TranslateText,
     /// The code of the language found, when the server named one of the table.
     pub(super) source: Option<String>,
     pub(super) host: TranslateAddress,
 }
 
-/// Sends the text to the service, once. The key only goes to `service`, which the caller read it
+/// Sends the text to the service. The key only goes to `service`, which the caller read it
 /// for, and no redirect is followed.
 pub(super) async fn request(
     service: &TranslateService,
@@ -295,15 +321,31 @@ pub(super) async fn request(
     }
     .map_err(|_| TranslateFailure::Unreachable)?;
     let base = service.address.0.as_str();
-    let mut texts = parts.prose();
-    let batched = texts.len() <= MAX_BATCH;
-    if !batched {
-        texts = vec![parts.whole];
+    if service.provider == TranslateProvider::OpenAiCompatible {
+        // The whole text: the model is told to leave the code as it is.
+        let body = chat_body(&service.model.0, parts.whole, target);
+        let mut post = client.post(format!("{base}/chat/completions")).json(&body);
+        if let Some(key) = key {
+            post = post.header(AUTHORIZATION, secret_header("Bearer", key)?);
+        }
+        let answer = exchange(post, service.provider, MODEL_TIMEOUT).await?;
+        return finished(chat_answer(&answer, parts.whole), None, service);
     }
-    let (translated, source) = match service.provider {
-        TranslateProvider::LibreTranslate => {
+    let mut translated = Vec::new();
+    let mut source = None;
+    // More than one request only for a text cut by dozens of code blocks.
+    for texts in parts.prose().chunks(MAX_BATCH) {
+        let answer = if service.provider == TranslateProvider::DeepL {
+            let key = key.ok_or(TranslateFailure::MissingKey)?;
+            let body = json!({ "text": texts, "target_lang": deepl_code(target) });
+            let post = client
+                .post(format!("{base}/v2/translate"))
+                .header(AUTHORIZATION, secret_header("DeepL-Auth-Key", key)?)
+                .json(&body);
+            deepl_answer(&exchange(post, service.provider, TIMEOUT).await?)
+        } else {
             let mut body = json!({
-                "q": if let [text] = texts.as_slice() { json!(text) } else { json!(texts) },
+                "q": if let [text] = texts { json!(text) } else { json!(texts) },
                 "source": "auto",
                 "target": libretranslate_code(target),
                 "format": "text",
@@ -313,35 +355,12 @@ pub(super) async fn request(
             }
             let post = client.post(format!("{base}/translate")).json(&body);
             libretranslate_answer(&exchange(post, service.provider, TIMEOUT).await?)
-        }
-        TranslateProvider::DeepL => {
-            let key = key.ok_or(TranslateFailure::MissingKey)?;
-            let body = json!({ "text": texts, "target_lang": deepl_code(target) });
-            let post = client
-                .post(format!("{base}/v2/translate"))
-                .header(AUTHORIZATION, secret_header("DeepL-Auth-Key", key)?)
-                .json(&body);
-            deepl_answer(&exchange(post, service.provider, TIMEOUT).await?)
-        }
-        TranslateProvider::OpenAiCompatible => {
-            // The whole text: the model is told to leave the code as it is.
-            let body = chat_body(&service.model.0, parts.whole, target);
-            let mut post = client.post(format!("{base}/chat/completions")).json(&body);
-            if let Some(key) = key {
-                post = post.header(AUTHORIZATION, secret_header("Bearer", key)?);
-            }
-            let answer = exchange(post, service.provider, MODEL_TIMEOUT).await?;
-            let text = chat_answer(&answer, parts.whole);
-            return finished(text, None, service);
-        }
+        };
+        let (answers, found) = answer.ok_or(TranslateFailure::UnexpectedAnswer)?;
+        translated.extend(answers);
+        source = source.or(found);
     }
-    .ok_or(TranslateFailure::UnexpectedAnswer)?;
-    let text = if batched {
-        parts.filled(&translated)
-    } else {
-        translated.into_iter().next()
-    };
-    finished(text, source, service)
+    finished(parts.filled(&translated), source, service)
 }
 
 /// The translation to show: cleaned, and refused when it is blank or out of proportion.
@@ -355,7 +374,7 @@ fn finished(
         return Err(TranslateFailure::UnexpectedAnswer);
     }
     Ok(Translated {
-        text,
+        text: TranslateText(text),
         source,
         host: host_of(service),
     })
@@ -621,6 +640,10 @@ mod tests {
         assert_eq!(prose("a\n```\nb\n~~~\nc"), Some(vec!["a"]));
         assert_eq!(prose("```\nb"), None);
         assert_eq!(prose("12:30 👍"), None);
+        // As in Markdown: a shorter fence, or one of the other mark, is code.
+        assert_eq!(prose("a\n````\nb\n```\nc\n````\nd"), Some(vec!["a", "d"]));
+        assert_eq!(prose("a\n```\nb\n```~~~\nc\n```"), Some(vec!["a"]));
+        assert_eq!(prose("```a``` b"), Some(vec!["```a``` b"]));
         let text = "\n a\n```\nb\n```\n\n12\n```\nc\n```\nd";
         let parts = Parts::of(text).unwrap();
         let translated = ["A".to_owned(), "D".to_owned()];

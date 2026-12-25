@@ -321,6 +321,24 @@ fn a_refused_save_keeps_the_form_and_says_why() {
 }
 
 #[test]
+fn what_is_typed_during_a_save_stays() {
+    let mut state = ready();
+    let _ = state.update(Message::Save);
+    let request = match commands(&mut state).as_slice() {
+        [TranslateCmd::SetService { request, .. }] => *request,
+        other => panic!("expected a save, got {other:?}"),
+    };
+    let _ = state.update(Message::Key(Secret("typed".to_owned())));
+    let answered = TranslateEvt::Settings {
+        request: Some(request),
+        settings: settings(),
+    };
+    answer(&mut state, answered);
+    assert!(state.form.saving.is_none());
+    assert_eq!(state.form.key, Some(Secret("typed".to_owned())));
+}
+
+#[test]
 fn a_core_error_shows_under_the_message() {
     let mut state = ready();
     click(&mut state, "$1", "Hello");

@@ -124,7 +124,7 @@ pub(super) async fn handle(state: &Arc<StoreState>, cmd: TranslateCmd, ctx: &Cor
             let result = translate(state, room.as_str(), &text, &target, consent, ctx).await;
             let event = result.map(|done| TranslateEvt::Translation {
                 request,
-                text: TranslateText(done.text),
+                text: done.text,
                 source: done.source,
                 host: done.host,
             });

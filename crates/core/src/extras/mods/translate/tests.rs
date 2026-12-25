@@ -488,6 +488,29 @@ async fn libretranslate_translates_around_the_code_blocks() {
 }
 
 #[tokio::test]
+async fn code_is_not_sent_however_many_blocks_there_are() {
+    let api = MockApi::for_host(HOST).await;
+    let echo = |request: &wiremock::Request| {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        ResponseTemplate::new(200).set_body_json(json!({ "translatedText": body["q"] }))
+    };
+    Mock::given(method("POST"))
+        .respond_with(echo)
+        .mount(&api)
+        .await;
+    let mut account = account().await;
+    set(&mut account, libre(HOST), TranslateKey::Keep).await;
+    let text = "prose\n```\nsecret\n```\n".repeat(60);
+    let answer = ask_and_agree(&mut account, UNKNOWN_ROOM, &text).await;
+    assert_eq!(translated(answer), text);
+    let sent = api.received_requests().await.unwrap();
+    assert_eq!(sent.len(), 2);
+    for request in sent {
+        assert!(!String::from_utf8_lossy(&request.body).contains("secret"));
+    }
+}
+
+#[tokio::test]
 async fn deepl_uses_the_server_and_the_header_of_its_key() {
     for (key, host) in [
         ("some-key:fx", "api-free.deepl.com"),
