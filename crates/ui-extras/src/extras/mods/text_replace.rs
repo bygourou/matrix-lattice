@@ -14,14 +14,16 @@ use std::fmt;
 
 use crate::theme::fonts::text;
 use core_api::extras::{
-    RuleText, TEXT_RULE_PATTERN_MAX_CHARS, TEXT_RULE_REPLACEMENT_MAX_CHARS, TEXT_RULES_MAX,
-    TextRule,
+    ModEvt, RuleText, TEXT_RULE_PATTERN_MAX_CHARS, TEXT_RULE_REPLACEMENT_MAX_CHARS, TEXT_RULES_MAX,
+    TextReplaceCmd, TextReplaceEvt, TextRule,
 };
-use core_api::{Command, ErrorKind, ExtrasCmd, RequestId};
+use core_api::{Area, Command, ErrorKind, Event, ExtrasEvt, FeatureId, RequestId};
 use iced::widget::{column, row};
-use iced::{Element, Length};
+use iced::{Element, Length, Task};
 
-use super::text_mods::{self, CompiledRule, RuleError};
+use super::UiMod;
+
+use super::super::text_mods::{self, CompiledRule, RuleError};
 use crate::t;
 use crate::theme::Tokens;
 use crate::widgets::button;
@@ -112,20 +114,14 @@ pub enum Message {
     Remove(u64),
 }
 
-impl State {
-    /// Forgets the session: the rules, the form, the requests in flight and the commands waiting to
-    /// be sent. The compiled rules stop being applied.
-    pub fn reset(&mut self) {
-        let revision = self.revision + 1;
-        *self = Self {
-            revision,
-            ..Self::default()
-        };
-    }
+impl UiMod for State {
+    type Message = Message;
+    const FEATURE: FeatureId = FeatureId::TextReplace;
+    const SETTINGS_PAGE: bool = true;
 
-    /// Called when the TextReplace feature is switched on or off. The rules are read when it is on
-    /// and not known yet. The compiled rules change at once.
-    pub fn feature_changed(&mut self, on: bool) {
+    /// The rules are read when the feature is on and they are not known yet. The compiled rules
+    /// change at once.
+    fn feature_changed(&mut self, on: bool) {
         self.feature_on = on;
         if on && self.rules.is_none() && self.latest.is_none() {
             self.read();
@@ -133,6 +129,45 @@ impl State {
         self.recompute();
     }
 
+    fn on_event(&mut self, event: &Event) {
+        match event {
+            Event::Extras(ExtrasEvt::Mod(ModEvt::TextReplace(TextReplaceEvt::Rules {
+                request,
+                rules,
+            }))) => self.on_list(*request, rules),
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                kind,
+            } if self.awaits(*request) => self.on_error(*request, kind),
+            _ => {}
+        }
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        self.apply(message);
+        Task::none()
+    }
+
+    fn take_outbox(&mut self) -> Vec<Command> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// The compiled rules stop being applied: the revision goes on, so the composers drop them.
+    fn reset(&mut self) {
+        let revision = self.revision + 1;
+        *self = Self {
+            revision,
+            ..Self::default()
+        };
+    }
+
+    fn settings_view(&self, tokens: &Tokens) -> Element<'_, Message> {
+        self.view(tokens)
+    }
+}
+
+impl State {
     /// The compiled enabled rules, in list order.
     pub fn compiled(&self) -> &[CompiledRule] {
         &self.compiled
@@ -143,13 +178,8 @@ impl State {
         self.revision
     }
 
-    /// Takes the commands to send to the core.
-    pub fn take_outbox(&mut self) -> Vec<Command> {
-        std::mem::take(&mut self.outbox)
-    }
-
     /// Whether `request` is a request of this mod still awaiting its answer.
-    pub fn awaits(&self, request: RequestId) -> bool {
+    fn awaits(&self, request: RequestId) -> bool {
         self.pending.contains(&request) || self.latest == Some(request)
     }
 
@@ -168,17 +198,16 @@ impl State {
     fn read(&mut self) {
         let request = RequestId::next();
         self.latest = Some(request);
-        self.outbox
-            .push(Command::Extras(ExtrasCmd::GetTextRules { request }));
+        self.outbox.push(TextReplaceCmd::List { request }.into());
     }
 
     /// Queues a change; its answer replaces the list when it is the latest request. Returns the
     /// request, to follow its answer.
-    fn queue_change(&mut self, make: impl FnOnce(RequestId) -> ExtrasCmd) -> RequestId {
+    fn queue_change(&mut self, make: impl FnOnce(RequestId) -> TextReplaceCmd) -> RequestId {
         let request = RequestId::next();
         self.pending.push(request);
         self.latest = Some(request);
-        self.outbox.push(Command::Extras(make(request)));
+        self.outbox.push(make(request).into());
         request
     }
 
@@ -186,7 +215,7 @@ impl State {
     /// list. A push (no request) replaces it only while no change is in flight, and an empty push
     /// (logout) always does. The answer to the add of the form clears the form, even when a later
     /// change has made it stale.
-    pub fn on_list(&mut self, request: Option<RequestId>, rules: &[TextRule]) {
+    fn on_list(&mut self, request: Option<RequestId>, rules: &[TextRule]) {
         if self.add_request.is_some() && self.add_request == request {
             self.add_request = None;
             self.clear_form();
@@ -216,7 +245,7 @@ impl State {
 
     /// A request failed. A failed change shows its error and queues one read, to show the stored
     /// list again. A failed add keeps the form as typed. A failed read shows the list as not loaded.
-    pub fn on_error(&mut self, request: RequestId, _kind: &ErrorKind) {
+    fn on_error(&mut self, request: RequestId, _kind: &ErrorKind) {
         self.pending.retain(|pending| *pending != request);
         if self.add_request == Some(request) {
             self.add_request = None;
@@ -268,7 +297,7 @@ impl State {
     }
 
     /// Handles a message of the page.
-    pub fn update(&mut self, message: Message) {
+    fn apply(&mut self, message: Message) {
         match message {
             Message::PatternInput(pattern) => {
                 self.pattern = pattern.0;
@@ -296,7 +325,7 @@ impl State {
         let pattern = RuleText(self.pattern.clone());
         let replacement = RuleText(self.replacement.clone());
         let regex = self.regex;
-        let request = self.queue_change(|request| ExtrasCmd::AddTextRule {
+        let request = self.queue_change(|request| TextReplaceCmd::Add {
             request,
             pattern,
             replacement,
@@ -320,7 +349,7 @@ impl State {
         let pattern = rule.pattern.clone();
         let replacement = rule.replacement.clone();
         let regex = rule.regex;
-        self.queue_change(|request| ExtrasCmd::UpdateTextRule {
+        self.queue_change(|request| TextReplaceCmd::Update {
             request,
             id,
             pattern,
@@ -333,20 +362,20 @@ impl State {
     /// Queues the move of a rule one place up or down.
     fn move_rule(&mut self, id: u64, up: bool) {
         if self.feature_on && self.rules.is_some() {
-            self.queue_change(|request| ExtrasCmd::MoveTextRule { request, id, up });
+            self.queue_change(|request| TextReplaceCmd::Move { request, id, up });
         }
     }
 
     /// Queues the delete of a rule.
     fn remove(&mut self, id: u64) {
         if self.feature_on && self.rules.is_some() {
-            self.queue_change(|request| ExtrasCmd::RemoveTextRule { request, id });
+            self.queue_change(|request| TextReplaceCmd::Remove { request, id });
         }
     }
 
     /// Renders the page: the intro, the rules with their switch, their moves and their delete,
     /// then the add form.
-    pub fn view<'a>(&self, tokens: &Tokens) -> Element<'a, Message> {
+    fn view<'a>(&self, tokens: &Tokens) -> Element<'a, Message> {
         let colours = &tokens.colors;
         let mut lines: Vec<Element<'a, Message>> = vec![
             text(t!("w10-text-replace-intro"))
@@ -550,7 +579,8 @@ fn critical<'a>(tokens: &Tokens, line: String) -> Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core_api::extras::RuleText;
+    use core_api::ExtrasCmd;
+    use core_api::extras::ModCmd;
 
     fn rule(id: u64, pattern: &str, regex: bool) -> TextRule {
         TextRule {
@@ -567,7 +597,7 @@ mod tests {
         let mut state = State::default();
         state.feature_changed(true);
         let request = take(&mut state).into_iter().find_map(|cmd| match cmd {
-            ExtrasCmd::GetTextRules { request } => Some(request),
+            TextReplaceCmd::List { request } => Some(request),
             _ => None,
         });
         state.on_list(request, rules);
@@ -575,13 +605,13 @@ mod tests {
     }
 
     /// The commands queued so far.
-    fn take(state: &mut State) -> Vec<ExtrasCmd> {
+    fn take(state: &mut State) -> Vec<TextReplaceCmd> {
         state
             .take_outbox()
             .into_iter()
             .map(|command| match command {
-                Command::Extras(cmd) => cmd,
-                _ => panic!("the text replace mod only sends extras commands"),
+                Command::Extras(ExtrasCmd::Mod(ModCmd::TextReplace(cmd))) => cmd,
+                _ => panic!("the text replace mod only sends its own commands"),
             })
             .collect()
     }
@@ -592,7 +622,7 @@ mod tests {
         state.feature_changed(true);
         let sent = take(&mut state);
         assert_eq!(sent.len(), 1);
-        assert!(matches!(sent[0], ExtrasCmd::GetTextRules { .. }));
+        assert!(matches!(sent[0], TextReplaceCmd::List { .. }));
         // The read is still awaited: switching the feature off and on does not read again.
         state.feature_changed(false);
         state.feature_changed(true);
@@ -602,14 +632,14 @@ mod tests {
     #[test]
     fn latest_answer_wins() {
         let mut state = loaded(&[rule(1, "a", false)]);
-        state.update(Message::Toggle(1, false));
+        state.apply(Message::Toggle(1, false));
         let first = match take(&mut state).remove(0) {
-            ExtrasCmd::UpdateTextRule { request, .. } => request,
+            TextReplaceCmd::Update { request, .. } => request,
             _ => panic!("expected an update"),
         };
-        state.update(Message::Toggle(1, true));
+        state.apply(Message::Toggle(1, true));
         let second = match take(&mut state).remove(0) {
-            ExtrasCmd::UpdateTextRule { request, .. } => request,
+            TextReplaceCmd::Update { request, .. } => request,
             _ => panic!("expected an update"),
         };
         state.on_list(Some(second), &[rule(1, "newer", false)]);
@@ -622,8 +652,8 @@ mod tests {
     fn compiled_rules_change_only_on_answers_and_feature_toggles() {
         let mut state = loaded(&[rule(1, "a", false)]);
         let revision = state.revision();
-        state.update(Message::PatternInput(RuleText("typed".to_owned())));
-        state.update(Message::RegexToggle(true));
+        state.apply(Message::PatternInput(RuleText("typed".to_owned())));
+        state.apply(Message::RegexToggle(true));
         assert_eq!(state.revision(), revision);
         state.feature_changed(false);
         assert!(state.compiled().is_empty());
@@ -633,34 +663,33 @@ mod tests {
     #[test]
     fn invalid_regex_blocks_add_and_shows_the_error() {
         let mut state = loaded(&[]);
-        state.update(Message::PatternInput(RuleText("(".to_owned())));
-        state.update(Message::RegexToggle(true));
+        state.apply(Message::PatternInput(RuleText("(".to_owned())));
+        state.apply(Message::RegexToggle(true));
         assert!(state.form_error.is_some());
         assert!(!state.can_add());
-        state.update(Message::Add);
+        state.apply(Message::Add);
         assert!(take(&mut state).is_empty());
     }
 
     /// The request of a command, when it has one.
-    fn request_of(cmd: &ExtrasCmd) -> Option<RequestId> {
+    fn request_of(cmd: &TextReplaceCmd) -> Option<RequestId> {
         match cmd {
-            ExtrasCmd::GetTextRules { request }
-            | ExtrasCmd::AddTextRule { request, .. }
-            | ExtrasCmd::UpdateTextRule { request, .. }
-            | ExtrasCmd::RemoveTextRule { request, .. }
-            | ExtrasCmd::MoveTextRule { request, .. } => Some(*request),
-            _ => None,
+            TextReplaceCmd::List { request }
+            | TextReplaceCmd::Add { request, .. }
+            | TextReplaceCmd::Update { request, .. }
+            | TextReplaceCmd::Remove { request, .. }
+            | TextReplaceCmd::Move { request, .. } => Some(*request),
         }
     }
 
     /// A state with the form filled in as `teh` → `the`, and its add sent: returns the request.
     fn sent_add(state: &mut State) -> RequestId {
-        state.update(Message::PatternInput(RuleText("teh".to_owned())));
-        state.update(Message::ReplacementInput(RuleText("the".to_owned())));
-        state.update(Message::Add);
+        state.apply(Message::PatternInput(RuleText("teh".to_owned())));
+        state.apply(Message::ReplacementInput(RuleText("the".to_owned())));
+        state.apply(Message::Add);
         let sent = take(state);
         match sent.first() {
-            Some(ExtrasCmd::AddTextRule {
+            Some(TextReplaceCmd::Add {
                 request,
                 pattern,
                 replacement,
@@ -695,7 +724,7 @@ mod tests {
     fn second_add_is_blocked_while_one_is_pending() {
         let mut state = loaded(&[]);
         sent_add(&mut state);
-        state.update(Message::Add);
+        state.apply(Message::Add);
         assert!(take(&mut state).is_empty());
         assert!(!state.can_add());
     }
@@ -703,14 +732,14 @@ mod tests {
     #[test]
     fn error_clears_on_the_next_list_answer_but_not_on_the_refetch() {
         let mut state = loaded(&[rule(3, "a", false)]);
-        state.update(Message::Remove(3));
+        state.apply(Message::Remove(3));
         let request = request_of(&take(&mut state)[0]).expect("a request");
         state.on_error(request, &ErrorKind::Other("refused".to_owned()));
         assert!(state.error);
         let refetch = request_of(&take(&mut state)[0]).expect("a request");
         state.on_list(Some(refetch), &[rule(3, "a", false)]);
         assert!(state.error, "the stored list is shown with the error");
-        state.update(Message::Toggle(3, false));
+        state.apply(Message::Toggle(3, false));
         let answer = request_of(&take(&mut state)[0]).expect("a request");
         state.on_list(Some(answer), &[rule(3, "a", false)]);
         assert!(!state.error);
@@ -719,7 +748,7 @@ mod tests {
     #[test]
     fn reset_drops_the_commands_waiting_to_be_sent() {
         let mut state = loaded(&[rule(1, "a", false)]);
-        state.update(Message::Toggle(1, false));
+        state.apply(Message::Toggle(1, false));
         state.reset();
         assert!(take(&mut state).is_empty());
     }
@@ -727,14 +756,14 @@ mod tests {
     #[test]
     fn remove_and_move_dispatch_with_the_id() {
         let mut state = loaded(&[rule(3, "a", false)]);
-        state.update(Message::Remove(3));
-        state.update(Message::MoveUp(3));
-        state.update(Message::MoveDown(3));
+        state.apply(Message::Remove(3));
+        state.apply(Message::MoveUp(3));
+        state.apply(Message::MoveDown(3));
         let sent = take(&mut state);
-        assert!(matches!(sent[0], ExtrasCmd::RemoveTextRule { id: 3, .. }));
+        assert!(matches!(sent[0], TextReplaceCmd::Remove { id: 3, .. }));
         assert!(matches!(
             sent[1],
-            ExtrasCmd::MoveTextRule {
+            TextReplaceCmd::Move {
                 id: 3,
                 up: true,
                 ..
@@ -742,7 +771,7 @@ mod tests {
         ));
         assert!(matches!(
             sent[2],
-            ExtrasCmd::MoveTextRule {
+            TextReplaceCmd::Move {
                 id: 3,
                 up: false,
                 ..
@@ -754,23 +783,23 @@ mod tests {
     fn feature_off_refuses_the_changes() {
         let mut state = loaded(&[rule(3, "a", false)]);
         state.feature_changed(false);
-        state.update(Message::Remove(3));
-        state.update(Message::Toggle(3, false));
+        state.apply(Message::Remove(3));
+        state.apply(Message::Toggle(3, false));
         assert!(take(&mut state).is_empty());
     }
 
     #[test]
     fn failed_change_refetches_the_list() {
         let mut state = loaded(&[rule(3, "a", false)]);
-        state.update(Message::Remove(3));
+        state.apply(Message::Remove(3));
         let request = match take(&mut state).remove(0) {
-            ExtrasCmd::RemoveTextRule { request, .. } => request,
+            TextReplaceCmd::Remove { request, .. } => request,
             _ => panic!("expected a remove"),
         };
         state.on_error(request, &ErrorKind::Other("refused".to_owned()));
         assert!(state.error);
         let sent = take(&mut state);
-        assert!(matches!(sent[0], ExtrasCmd::GetTextRules { .. }));
+        assert!(matches!(sent[0], TextReplaceCmd::List { .. }));
     }
 
     #[test]

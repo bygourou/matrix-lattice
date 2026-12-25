@@ -51,7 +51,7 @@ MR-notes process from the global instructions does not apply here.
 |---|---|
 | Your role's loop | `docs/roles/{orchestrator,implementer,reviewer}.md` |
 | Shared rules every implementer/tester brief points to | `docs/roles/brief.md` |
-| Area rules (read the one you touch) | `docs/rules/{core,ui,platform}.md` |
+| Area rules (read the one you touch) | `docs/rules/{core,ui,platform}.md`; a Features mod: `docs/rules/mods.md` |
 | How to test, build slots, timeouts | `docs/testing.md` |
 | Plan file format (`plan/*.md`) | `plan/FORMAT.md` |
 | Why X was chosen | `docs/decisions.md` |

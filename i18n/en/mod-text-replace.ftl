@@ -1,0 +1,27 @@
+# Text replace. Its ids are older than the `mod-<key>-` prefix of the new mods.
+w10-feature-text-replace = Text replace
+w10-feature-text-replace-description = Replaces the words or patterns you choose in the messages you send, just before they are sent. Code blocks and inline code are left as typed.
+w10-text-replace-intro = Each rule replaces the text of a message with its replacement before the message is sent. A rule is plain text or a regular expression.
+w10-text-replace-off = Turn on the Text replace feature to change the rules. The rules are kept while it is off, but not applied.
+w10-text-replace-loading = Loading the rules…
+w10-text-replace-failed = Couldn't load the replacement rules.
+w10-text-replace-action-failed = Couldn't save the change. The rules are shown as stored.
+w10-text-replace-none = No replacements yet.
+w10-text-replace-regex-badge = Regular expression
+w10-text-replace-rule-invalid = This rule is not applied: { $reason }
+w10-text-replace-enabled = Enabled
+w10-text-replace-up = Move up
+w10-text-replace-down = Move down
+w10-text-replace-delete = Delete
+w10-text-replace-pattern = Pattern
+w10-text-replace-replacement = Replacement
+w10-text-replace-regex = Regular expression
+w10-text-replace-invalid = Invalid expression: { $reason }
+w10-text-replace-add = Add
+w10-text-replace-limits = A pattern has at most { $pattern } characters, a replacement at most { $replacement }, and the list keeps at most { $count } rules.
+w10-text-replace-reason-empty = the pattern is empty
+w10-text-replace-reason-empty-match = the expression matches an empty text, so it would insert the replacement everywhere
+w10-text-replace-reason-too-big = the expression is too large
+w10-text-replace-reason-syntax = the expression is not a valid regular expression
+w10-text-replace-dollar-hint = In a regular expression, { $group } is the text of the first group, and { $dollar } is a dollar sign.
+w10-composer-rules-left-nothing = Your replacement rules left nothing to send

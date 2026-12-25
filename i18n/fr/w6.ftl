@@ -22,6 +22,7 @@ auth-error-account-open = Ce compte est déjà connecté.
 auth-error-other = Une erreur est survenue. Veuillez réessayer.
 auth-picker-title = Choisissez un serveur
 auth-picker-hint = Saisissez un nom de serveur, comme matrix.org, ou l’adresse d’un serveur d’accueil.
+auth-picker-invalid = Cela ne ressemble pas à une adresse de serveur valide.
 auth-picker-label = Nom ou URL du serveur
 auth-browser-title = Rendez-vous dans votre navigateur pour terminer la connexion
 auth-browser-body = Terminez la connexion dans votre navigateur. Cet écran continue une fois l’opération terminée.

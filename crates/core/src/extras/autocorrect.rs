@@ -20,8 +20,8 @@ use crate::ports::SecretStore;
 
 use super::error::ExtrasError;
 use super::features::{self, StoreState};
-use super::gif::{self, ClientSlot};
-use super::store::{ExtrasStore, keyring_error};
+use super::http::{self, ClientSlot, is_loopback};
+use super::store::ExtrasStore;
 
 /// Store key of the server URL.
 const KEY_SERVER: &str = "autocorrect.server_url";
@@ -48,35 +48,11 @@ const MAX_IGNORED_CHARS: usize = 500;
 
 /// The client of a server on this machine. It never uses a system proxy: the text and the key go
 /// in clear over http, and must not be handed to a proxy.
-static LOCAL_CHECK_CLIENT: ClientSlot = ClientSlot::new(local_check_client);
+static LOCAL_CHECK_CLIENT: ClientSlot =
+    ClientSlot::new(|_| http::user_server_client(CHECK_TIMEOUT, true, None));
 /// The client of a remote server (https). It uses the system proxy, TLS protects the form.
-static REMOTE_CHECK_CLIENT: ClientSlot = ClientSlot::new(remote_check_client);
-
-/// The client of a server on this machine. The device proxy is never used.
-fn local_check_client(_proxy: Option<&str>) -> Result<reqwest::Client, String> {
-    check_client(true, None)
-}
-
-/// The client of a remote server, with the device proxy.
-fn remote_check_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
-    check_client(false, proxy)
-}
-
-/// Builds a check client: no redirect (the form never goes to another host), the [`CHECK_TIMEOUT`],
-/// no proxy at all when `local`, otherwise the device `proxy` (see [`gif::with_proxy`]).
-fn check_client(local: bool, proxy: Option<&str>) -> Result<reqwest::Client, String> {
-    let user_agent = format!("{} ({})", brand::APP_NAME, brand::APP_URL);
-    let mut builder = reqwest::Client::builder()
-        .user_agent(user_agent)
-        .timeout(CHECK_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none());
-    builder = if local {
-        builder.no_proxy()
-    } else {
-        gif::with_proxy(builder, proxy)
-    };
-    builder.build().map_err(|err| err.without_url().to_string())
-}
+static REMOTE_CHECK_CLIENT: ClientSlot =
+    ClientSlot::new(|proxy| http::user_server_client(CHECK_TIMEOUT, false, proxy));
 
 /// The settings the UI sends with [`ExtrasCmd::SetAutocorrectSettings`], before they are checked.
 pub(super) struct SettingsInput {
@@ -141,15 +117,8 @@ pub(super) async fn set_key(
     ctx: &CoreCtx,
 ) {
     let _order = state.autocorrect_order.lock().await;
-    let key = key
-        .map(|key| key.0.trim().to_owned())
-        .filter(|key| !key.is_empty());
     let result = for_account(state, ctx, move |store, secrets, user_id| {
-        let name = key_name(user_id);
-        match &key {
-            Some(key) => secrets.set(&name, key).map_err(keyring_error)?,
-            None => secrets.delete(&name).map_err(keyring_error)?,
-        }
+        http::store_key(secrets, user_id, KEY_NAME, key)?;
         settings_now(store, secrets, user_id)
     })
     .await;
@@ -299,18 +268,14 @@ async fn send_check(base: &str, body: String, proxy: Option<&str>) -> Result<Vec
     } else {
         REMOTE_CHECK_CLIENT.get(proxy)?
     };
-    let response = client
+    let request = client
         .post(format!("{base}/v2/check"))
         .header(
             reqwest::header::CONTENT_TYPE,
             "application/x-www-form-urlencoded",
         )
-        .body(body)
-        .send()
-        .await
-        .map_err(gif::network)?;
-    gif::check_status(response.status())?;
-    gif::read_capped(response, MAX_ANSWER_BYTES).await
+        .body(body);
+    http::fetch(request, MAX_ANSWER_BYTES).await
 }
 
 /// Whether the normalized server URL `base` is on this machine.
@@ -545,22 +510,6 @@ fn normalize_server(raw: &str) -> Result<String, ExtrasError> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
-/// Whether the host of `url` is this machine: `localhost`, a loopback address, or an IPv4-mapped
-/// loopback address (`[::ffff:127.0.0.1]`). A name that only starts with them is not.
-fn is_loopback(url: &Url) -> bool {
-    match url.host() {
-        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
-        Some(url::Host::Ipv4(address)) => address.is_loopback(),
-        Some(url::Host::Ipv6(address)) => {
-            address.is_loopback()
-                || address
-                    .to_ipv4_mapped()
-                    .is_some_and(|mapped| mapped.is_loopback())
-        }
-        None => false,
-    }
-}
-
 /// The language code: `auto` when empty, otherwise letters, digits, `-` or `_`.
 fn normalize_language(raw: &str) -> Result<String, ExtrasError> {
     let language = raw.trim();
@@ -623,17 +572,15 @@ fn checked_ignored(rule: &str, text: &ComposerText) -> Result<(String, String), 
     }
 }
 
-/// The keyring entry of the LanguageTool key of `user_id`.
-fn key_name(user_id: &str) -> String {
-    format!("{user_id}/languagetool-api-key")
-}
+/// The keyring entry of the LanguageTool key, under the user ID.
+const KEY_NAME: &str = "languagetool-api-key";
 
 /// The API key of `user_id`, read once: `None` when none is stored, when it is empty, or when the
 /// keyring cannot be read. An unreadable keyring means no key: a local server still checks. The
 /// failure is logged at debug level, never with the key or the text.
 fn read_key(secrets: &dyn SecretStore, user_id: &str) -> Option<String> {
-    match secrets.get(&key_name(user_id)) {
-        Ok(key) => key.filter(|key| !key.is_empty()),
+    match http::stored_key(secrets, user_id, KEY_NAME) {
+        Ok(key) => key,
         Err(err) => {
             tracing::debug!(error = %err, "LanguageTool key unreadable: checking without a key");
             None

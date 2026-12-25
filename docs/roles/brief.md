@@ -3,7 +3,8 @@
 Every implementer and tester brief points here instead of repeating these rules. The brief
 itself gives the task, the files to write, and the report length.
 
-1. Read `AGENTS.md` and the rule file of your area (`docs/rules/{core,ui,platform}.md`).
+1. Read `AGENTS.md` and the rule file of your area (`docs/rules/{core,ui,platform}.md`;
+   `mods.md` for a Features mod).
    Read only the files the brief names.
 2. Checks: inner loop is plain `tools/check -p <crate> [filter]` (fmt + the crate's unit tests
    only; `--types` = `cargo check --tests` only, fastest), with a timeout of 600 s or more.
@@ -25,7 +26,8 @@ itself gives the task, the files to write, and the report length.
 6. No new dependencies and no `Cargo.toml` edits.
 7. i18n: add keys only to `i18n/en/<file>.ftl` and `i18n/_manual/fr/<file>.ftl`. Run
    `python3 tools/import_element_i18n.py` locally to test, but commit only `en` and `_manual/fr`.
-   The lead regenerates the rest.
+   The lead regenerates the rest. Exception: with a new `.ftl` file, commit the generated ones
+   and `ui-kit/src/i18n/langs.rs` too, or its strings show as raw keys.
 8. Commit on your own `ws/` branch: small commits, clear messages, no AI attribution.
    Never merge into `main`, never push.
 9. When resuming a dead predecessor's work, read `git log main..` and `git diff` first.

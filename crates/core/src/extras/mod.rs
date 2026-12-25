@@ -1,14 +1,19 @@
-//! Extras area (W10). The handler only dispatches; features live in sibling files.
+//! Extras area (W10). The handler only dispatches; features live in sibling files, the newer mods
+//! in `mods/<mod>.rs` (see [`mods`]).
 
 mod autocorrect;
 mod choices;
 mod code_previews;
 mod custom_commands;
 mod error;
+#[cfg(test)]
+mod extras_test;
 mod features;
 mod gif;
 mod hidden;
+mod http;
 mod logger;
+mod mods;
 mod mute;
 mod pinned;
 mod saved;
@@ -18,7 +23,6 @@ mod split;
 mod status;
 mod store;
 mod subscriptions;
-mod text_replace;
 mod themes;
 mod user_notes;
 
@@ -243,55 +247,6 @@ impl AreaHandler for ExtrasHandler {
             ExtrasCmd::UnmuteRoom { request, room } => {
                 mute::unmute(&self.state, request, room, ctx).await
             }
-            ExtrasCmd::GetTextRules { request } => {
-                text_replace::get(&self.state, request, ctx).await
-            }
-            ExtrasCmd::AddTextRule {
-                request,
-                pattern,
-                replacement,
-                regex,
-            } => {
-                text_replace::add(
-                    &self.state,
-                    request,
-                    text_replace::RuleInput {
-                        pattern,
-                        replacement,
-                        regex,
-                    },
-                    ctx,
-                )
-                .await
-            }
-            ExtrasCmd::UpdateTextRule {
-                request,
-                id,
-                pattern,
-                replacement,
-                regex,
-                enabled,
-            } => {
-                text_replace::update(
-                    &self.state,
-                    request,
-                    id,
-                    text_replace::RuleInput {
-                        pattern,
-                        replacement,
-                        regex,
-                    },
-                    enabled,
-                    ctx,
-                )
-                .await
-            }
-            ExtrasCmd::RemoveTextRule { request, id } => {
-                text_replace::remove(&self.state, request, id, ctx).await
-            }
-            ExtrasCmd::MoveTextRule { request, id, up } => {
-                text_replace::move_rule(&self.state, request, id, up, ctx).await
-            }
             ExtrasCmd::GetUserNotes { request } => user_notes::get(&self.state, request, ctx).await,
             ExtrasCmd::SetUserNote {
                 request,
@@ -386,6 +341,7 @@ impl AreaHandler for ExtrasHandler {
             ExtrasCmd::SetNotificationSoundVolume { request, volume } => {
                 sounds::set_volume(&self.state, request, volume, ctx).await
             }
+            ExtrasCmd::Mod(cmd) => mods::handle(&self.state, cmd, ctx).await,
         }
     }
 

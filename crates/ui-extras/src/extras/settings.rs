@@ -15,6 +15,7 @@ use super::{
     Message, SettingsPage, State, blur_media, hidden_rooms, message_logger, notification_sounds,
     playback_speed, sections, subscriptions,
 };
+use crate::i18n::tr;
 use crate::t;
 use crate::theme::{self, Tokens};
 use crate::widgets::radio::radio_group_disabled;
@@ -55,7 +56,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         SettingsPage::Subscriptions => subscriptions::view(state, &tokens),
         SettingsPage::Autocorrect => state.autocorrect.view(&tokens).map(Message::Autocorrect),
         SettingsPage::Themes => state.themes.view(&tokens).map(Message::Themes),
-        SettingsPage::TextReplace => state.text_replace.view(&tokens).map(Message::TextReplace),
+        SettingsPage::Mod(page) => state.mods.settings_view(page, &tokens).map(Message::Mod),
         SettingsPage::SplitLongMessages => state
             .split_long_messages
             .view(&tokens)
@@ -87,7 +88,7 @@ fn page_label(page: SettingsPage) -> String {
         SettingsPage::Subscriptions => t!("w10-settings-subscriptions"),
         SettingsPage::Autocorrect => t!("w10-settings-autocorrect"),
         SettingsPage::Themes => t!("w10-settings-themes"),
-        SettingsPage::TextReplace => t!("w10-settings-text-replace"),
+        SettingsPage::Mod(page) => tr(page.feature().name_key()),
         SettingsPage::SplitLongMessages => t!("w11-settings-split-long-messages"),
         SettingsPage::CustomCommands => t!("w11-settings-custom-commands"),
         SettingsPage::PlaybackSpeed => t!("w10-settings-playback-speed"),
@@ -147,8 +148,8 @@ fn features_page<'a>(state: &State, tokens: &Tokens) -> Element<'a, Message> {
 fn feature_block<'a>(state: &State, tokens: &Tokens, feature: FeatureId) -> Element<'a, Message> {
     let loaded = state.features.is_some();
     let on_toggle = loaded.then_some(move |enabled: bool| Message::Toggle(feature, enabled));
-    let switch = toggle(feature_name(feature), state.is_enabled(feature), on_toggle);
-    let description = text(feature_description(feature))
+    let switch = toggle(tr(feature.name_key()), state.is_enabled(feature), on_toggle);
+    let description = text(tr(feature.description_key()))
         .size(tokens.font.size_body_sm)
         .color(tokens.colors.text_secondary)
         .width(Length::Fill);
@@ -238,72 +239,6 @@ fn feature_block<'a>(state: &State, tokens: &Tokens, feature: FeatureId) -> Elem
     block.into()
 }
 
-/// The name of a feature, as shown on its switch.
-fn feature_name(feature: FeatureId) -> String {
-    match feature {
-        FeatureId::HideRoom => t!("w10-feature-hide-room"),
-        FeatureId::PinRooms => t!("w10-feature-pin-rooms"),
-        FeatureId::RoomListSections => t!("w10-feature-room-list-sections"),
-        FeatureId::StatusControl => t!("w10-feature-status-control"),
-        FeatureId::UserStatus => t!("w10-feature-user-status"),
-        FeatureId::MessageLogger => t!("w10-feature-message-logger"),
-        FeatureId::SaveMessage => t!("w10-feature-save-message"),
-        FeatureId::MessageSubscriptions => t!("w10-feature-message-subscriptions"),
-        FeatureId::GifPicker => t!("w10-feature-gif-picker"),
-        FeatureId::Autocorrect => t!("w10-feature-autocorrect"),
-        FeatureId::Themes => t!("w10-feature-themes"),
-        FeatureId::CleanUrls => t!("w10-feature-clean-urls"),
-        FeatureId::AnonymiseUploads => t!("w10-feature-anonymise-uploads"),
-        FeatureId::BlurMedia => t!("w10-feature-blur-media"),
-        FeatureId::GhostMode => t!("w10-feature-ghost-mode"),
-        FeatureId::StreamerMode => t!("w10-feature-streamer-mode"),
-        FeatureId::TimedMute => t!("w10-feature-timed-mute"),
-        FeatureId::TextReplace => t!("w10-feature-text-replace"),
-        FeatureId::MessageLinkPreviews => t!("w10-feature-message-link-previews"),
-        FeatureId::PreloadOnHover => t!("w10-feature-preload-on-hover"),
-        FeatureId::SplitLongMessages => t!("w11-feature-split-long-messages"),
-        FeatureId::CustomCommands => t!("w11-feature-custom-commands"),
-        FeatureId::PlaybackSpeed => t!("w10-feature-playback-speed"),
-        FeatureId::CustomNotificationSounds => t!("w10-feature-notification-sounds"),
-        FeatureId::UserNotes => t!("w10-feature-user-notes"),
-        FeatureId::CodeLinkPreviews => t!("w10-feature-code-link-previews"),
-    }
-}
-
-/// The description of a feature, shown under its switch.
-fn feature_description(feature: FeatureId) -> String {
-    match feature {
-        FeatureId::HideRoom => t!("w10-feature-hide-room-description"),
-        FeatureId::PinRooms => t!("w10-feature-pin-rooms-description"),
-        FeatureId::RoomListSections => t!("w10-feature-room-list-sections-description"),
-        FeatureId::StatusControl => t!("w10-feature-status-control-description"),
-        FeatureId::UserStatus => t!("w10-feature-user-status-description"),
-        FeatureId::MessageLogger => t!("w10-feature-message-logger-description"),
-        FeatureId::SaveMessage => t!("w10-feature-save-message-description"),
-        FeatureId::MessageSubscriptions => t!("w10-feature-message-subscriptions-description"),
-        FeatureId::GifPicker => t!("w10-feature-gif-picker-description"),
-        FeatureId::Autocorrect => t!("w10-feature-autocorrect-description"),
-        FeatureId::Themes => t!("w10-feature-themes-description"),
-        FeatureId::CleanUrls => t!("w10-feature-clean-urls-description"),
-        FeatureId::AnonymiseUploads => t!("w10-feature-anonymise-uploads-description"),
-        FeatureId::BlurMedia => t!("w10-feature-blur-media-description"),
-        FeatureId::GhostMode => t!("w10-feature-ghost-mode-description"),
-        FeatureId::StreamerMode => t!("w10-feature-streamer-mode-description"),
-        FeatureId::TimedMute => t!("w10-feature-timed-mute-description"),
-        FeatureId::TextReplace => t!("w10-feature-text-replace-description"),
-        FeatureId::MessageLinkPreviews => t!("w10-feature-message-link-previews-description"),
-        FeatureId::PreloadOnHover => t!("w10-feature-preload-on-hover-description"),
-        FeatureId::SplitLongMessages => t!("w11-feature-split-long-messages-description"),
-        FeatureId::CustomCommands => t!("w11-feature-custom-commands-description"),
-        FeatureId::PlaybackSpeed => t!("w10-feature-playback-speed-description"),
-        FeatureId::CustomNotificationSounds => {
-            t!("w10-feature-notification-sounds-description")
-        }
-        FeatureId::UserNotes => t!("w10-feature-user-notes-description"),
-        FeatureId::CodeLinkPreviews => t!("w10-feature-code-link-previews-description"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,10 +260,12 @@ mod tests {
     #[test]
     fn every_feature_has_a_name_and_a_description() {
         for feature in FeatureId::ALL {
-            for text in [feature_name(feature), feature_description(feature)] {
+            for text in [feature.name_key(), feature.description_key()].map(tr) {
                 assert!(!text.is_empty(), "{feature:?}: empty text");
                 assert!(
-                    !text.starts_with("w10-"),
+                    !["w10-", "w11-", "mod-"]
+                        .iter()
+                        .any(|key| text.starts_with(key)),
                     "{feature:?}: untranslated {text}"
                 );
             }

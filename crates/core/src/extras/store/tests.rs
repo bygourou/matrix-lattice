@@ -1580,3 +1580,128 @@ fn thread_replies_are_remembered_across_reopen() {
         None
     );
 }
+
+/// The version of a mod in `mod_schema`, `None` without a row.
+fn mod_version(conn: &Connection, module: &str) -> Option<i64> {
+    conn.query_row(
+        "SELECT version FROM mod_schema WHERE module = ?1",
+        params![module],
+        |row| row.get(0),
+    )
+    .optional()
+    .unwrap()
+}
+
+#[test]
+fn a_released_store_opens_unchanged_and_an_older_build_can_still_open_it() {
+    // A store as Lattice 1.0 left it: the sixteen shared migrations, no `mod_schema`.
+    assert_eq!(MIGRATIONS.len(), 16, "the list is closed: see ModHooks");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("extras.sqlite");
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "key", KEY).unwrap();
+        for sql in MIGRATIONS {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 16).unwrap();
+        conn.execute_batch(
+            "INSERT INTO features (id, enabled) VALUES ('text-replace', 1), ('gif-picker', 0); \
+             INSERT INTO settings (key, value) VALUES ('choice.blur-media-scope', 'non-dm'), \
+             ('mod.code_previews.hosts', '[\"git.example.org\"]'); \
+             INSERT INTO text_rules (position, pattern, replacement, is_regex, enabled) \
+             VALUES (0, 'teh', 'the', 0, 1); \
+             INSERT INTO gif_settings (key, value) VALUES ('provider', 'klipy')",
+        )
+        .unwrap();
+    }
+
+    let store = ExtrasStore::open(&path, KEY).unwrap();
+
+    let enabled = store.enabled_features().unwrap();
+    assert!(enabled.contains(&FeatureId::TextReplace));
+    assert!(!enabled.contains(&FeatureId::GifPicker));
+    assert_eq!(store.choice(ModChoice::BlurMediaScope).unwrap(), "non-dm");
+    assert_eq!(store.code_preview_hosts().unwrap(), ["git.example.org"]);
+    assert_eq!(store.gif_provider().unwrap(), GifProvider::Klipy);
+    let rules: i64 = store
+        .with_conn(|conn| conn.query_row("SELECT COUNT(*) FROM text_rules", [], |row| row.get(0)))
+        .unwrap();
+    assert_eq!(rules, 1);
+    // The older build refuses a `user_version` it does not know: the mods never raise it.
+    assert_eq!(schema_version(&store), 16);
+}
+
+#[test]
+fn mod_migrations_are_applied_once_each_and_apart_from_the_other_mods() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let first: &[&str] = &["CREATE TABLE mod_a (id INTEGER)"];
+    migrate_mods(&mut conn, &[("a", first), ("none", &[])]).unwrap();
+    assert_eq!(mod_version(&conn, "a"), Some(1));
+    assert_eq!(mod_version(&conn, "none"), None);
+
+    // The next release: `a` has a second migration, and `b` is new. `CREATE TABLE mod_a` would
+    // fail if it ran again.
+    let second: &[&str] = &[
+        "CREATE TABLE mod_a (id INTEGER)",
+        "ALTER TABLE mod_a ADD COLUMN name TEXT",
+    ];
+    let schemas: &[(&str, &[&str])] = &[("b", &["CREATE TABLE mod_b (id INTEGER)"]), ("a", second)];
+    migrate_mods(&mut conn, schemas).unwrap();
+    migrate_mods(&mut conn, schemas).unwrap();
+    assert_eq!(mod_version(&conn, "a"), Some(2));
+    assert_eq!(mod_version(&conn, "b"), Some(1));
+
+    // An older build leaves the newer schema alone.
+    migrate_mods(&mut conn, &[("a", first)]).unwrap();
+    assert_eq!(mod_version(&conn, "a"), Some(2));
+}
+
+#[test]
+fn a_failed_mod_migration_is_rolled_back_and_not_recorded() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let broken: &[&str] = &["CREATE TABLE mod_a (id INTEGER); NOT SQL"];
+
+    assert!(migrate_mods(&mut conn, &[("a", broken)]).is_err());
+
+    assert_eq!(mod_version(&conn, "a"), None);
+    let tables: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'mod_a'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 0);
+}
+
+#[test]
+fn mod_settings_round_trip_and_fall_back_to_the_defaults() {
+    #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+    #[serde(default)]
+    struct Sample {
+        name: String,
+        added_later: u32,
+    }
+    const SAMPLE: ModSettings<Sample> = ModSettings::new("mod.sample.settings");
+    let dir = tempfile::tempdir().unwrap();
+    let store = ExtrasStore::open(&dir.path().join("extras.sqlite"), KEY).unwrap();
+    assert_eq!(SAMPLE.read(&store).unwrap(), Sample::default());
+
+    let value = Sample {
+        name: "a".to_owned(),
+        added_later: 3,
+    };
+    SAMPLE.write(&store, &value).unwrap();
+    assert_eq!(SAMPLE.read(&store).unwrap(), value);
+
+    store
+        .set_setting("mod.sample.settings", r#"{"name": "old"}"#)
+        .unwrap();
+    assert_eq!(SAMPLE.read(&store).unwrap().name, "old");
+
+    store
+        .set_setting("mod.sample.settings", "not json")
+        .unwrap();
+    assert_eq!(SAMPLE.read(&store).unwrap(), Sample::default());
+}

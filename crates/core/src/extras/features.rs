@@ -11,20 +11,19 @@ use crate::api::extras::{
 };
 use crate::api::{Area, Event, ExtrasEvt, RequestId, RoomId};
 use crate::ctx::CoreCtx;
+use crate::ports::SecretStore;
 
-use super::choices;
 use super::custom_commands;
 use super::error::ExtrasError;
-use super::gif;
 use super::hidden;
 use super::logger;
+use super::mods::{Account, Mods};
 use super::mute;
 use super::pinned;
 use super::sounds;
 use super::status;
-use super::store::{ExtrasStore, passphrase, sounds_dir, store_path, themes_dir};
+use super::store::{ExtrasStore, feature_on, passphrase, sounds_dir, store_path, themes_dir};
 use super::subscriptions;
-use super::text_replace;
 use super::themes;
 
 /// Key of the watcher task that opens the store at login.
@@ -64,12 +63,9 @@ pub(super) struct StoreState {
     /// Failed restores of each timed-muted room in a row, by room ID. Cleared on a restore and on
     /// logout; a room that reaches the limit is dropped.
     pub(super) mute_failures: Mutex<BTreeMap<String, u32>>,
-    /// Held across a text rule change or read and its answer, and across the login push of the
-    /// rules, so the lists leave in the order the store changed. Taken after `themes_order`.
-    pub(super) text_rules_order: tokio::sync::Mutex<()>,
     /// Held across a custom command change or read and its answer, and across the login push of
     /// the commands, so the lists leave in the order the store changed. Taken after
-    /// `text_rules_order`.
+    /// `themes_order`.
     pub(super) custom_commands_order: tokio::sync::Mutex<()>,
     /// Held across a notification sound change or read and its answer, and across the login push
     /// of the sounds, so the settings leave in the order the store changed.
@@ -82,6 +78,9 @@ pub(super) struct StoreState {
     /// Held across a code previews host or token change and its answer, so the read-modify-write
     /// of the host list and the keyring is serialised.
     pub(super) code_previews_order: tokio::sync::Mutex<()>,
+    /// The mods of the table in `mods.rs`, each with its own state. The locks above belong to the
+    /// mods older than it.
+    pub(super) mods: Mods,
 }
 
 /// Handles `ExtrasCmd::GetFeatures`: answers with the enabled features.
@@ -99,6 +98,7 @@ pub(super) async fn set(
     enabled: bool,
     ctx: &CoreCtx,
 ) {
+    let owner = logged_in_user(ctx);
     match set_and_read(state, feature, enabled, ctx).await {
         Ok((enabled_features, logged)) => {
             answer(request, Ok(enabled_features), ctx);
@@ -114,9 +114,30 @@ pub(super) async fn set(
             if feature == FeatureId::CustomNotificationSounds {
                 sounds::push(state, ctx).await;
             }
+            if let Some(account) = current_account(state, owner, ctx).await {
+                state.mods.feature_changed(&account, feature).await;
+            }
         }
         Err(err) => answer(request, Err(err), ctx),
     }
+}
+
+/// The account `owner` with its open store, for the hooks of the mods. `None` when it is no longer
+/// the logged-in one, or when the store does not open.
+async fn current_account(
+    state: &Arc<StoreState>,
+    owner: Option<String>,
+    ctx: &CoreCtx,
+) -> Option<Account> {
+    let user = owner?;
+    still_owner(ctx, &user).ok()?;
+    let store = open_for(state, user.clone(), ctx).await.ok()?;
+    Some(Account {
+        state: Arc::clone(state),
+        ctx: ctx.clone(),
+        user,
+        store,
+    })
 }
 
 /// Starts the watcher: at each login it opens the account's store and pushes its features; at
@@ -236,6 +257,9 @@ fn answer(request: RequestId, result: Result<Vec<FeatureId>, ExtrasError>, ctx: 
 /// retries it. At logout the cached store is dropped and no hidden room stays published.
 async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
     let mut changes = ctx.client_changes();
+    // The account whose mods were logged in: a quick switch can replace it without a logout seen
+    // here, and its state must not reach the next account.
+    let mut mods_of: Option<String> = None;
     loop {
         let user_id = changes
             .borrow_and_update()
@@ -248,6 +272,13 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                 let cache = lock(&state.cache);
                 state.pinned.send_replace(Vec::new());
                 drop(cache);
+                if mods_of
+                    .as_ref()
+                    .is_some_and(|previous| *previous != user_id)
+                {
+                    state.mods.logout(&ctx);
+                }
+                mods_of = Some(user_id.clone());
                 push_at_login(&state, user_id, &ctx).await;
             }
             None => {
@@ -261,6 +292,8 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                 drop(cache);
                 subscriptions::logout(&state, &ctx);
                 mute::logout(&state, &ctx);
+                mods_of = None;
+                state.mods.logout(&ctx);
                 ctx.emit(Event::Extras(ExtrasEvt::HiddenRooms {
                     request: None,
                     rooms: Vec::new(),
@@ -286,14 +319,9 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                     max_entries: LOGGER_DEFAULT_ENTRIES,
                     max_body: LOGGER_DEFAULT_BODY,
                 }));
-                ctx.emit(gif::event(None, gif::Settings::default()));
                 ctx.emit(Event::Extras(ExtrasEvt::Themes {
                     request: None,
                     themes: Vec::new(),
-                }));
-                ctx.emit(Event::Extras(ExtrasEvt::TextRules {
-                    request: None,
-                    rules: Vec::new(),
                 }));
                 ctx.emit(Event::Extras(ExtrasEvt::CustomCommands {
                     request: None,
@@ -302,10 +330,6 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
                 ctx.emit(Event::Extras(ExtrasEvt::NotificationSounds {
                     request: None,
                     settings: crate::api::extras::NotificationSoundSettings::default(),
-                }));
-                ctx.emit(Event::Extras(ExtrasEvt::Choices {
-                    request: None,
-                    choices: Vec::new(),
                 }));
                 ctx.emit(Event::Extras(ExtrasEvt::StatusMode {
                     request: None,
@@ -321,14 +345,14 @@ async fn run_watch(state: Arc<StoreState>, ctx: CoreCtx) {
 
 /// Opens the store of a newly logged-in account, publishes its hidden and pinned rooms, and
 /// pushes its features, hidden rooms, pinned rooms, hidden room list sections, saved messages,
-/// GIF settings, the choices and forced presence mode (last). Nothing is pushed when the account changed during
-/// the open: the answer would be for an account that is no longer the logged-in one.
+/// what the mods of `mods.rs` push, the themes and forced presence mode (last). Nothing is pushed
+/// when the account changed during the open: the answer would be for an account that is no longer
+/// the logged-in one.
 async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) {
     // Held to the end of the pushes: a subscription command or a live match cannot push a list of
     // the previous state between the read below and the push of it.
     let _subscriptions = state.subscription_order.lock().await;
     let _themes = state.themes_order.lock().await;
-    let _text_rules = state.text_rules_order.lock().await;
     let _custom_commands = state.custom_commands_order.lock().await;
     let _sounds = state.sounds_order.lock().await;
     let owner = user_id.clone();
@@ -336,6 +360,12 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
         Ok(store) => {
             let (state, ctx) = (Arc::clone(state), ctx.clone());
             let themes_store = Arc::clone(&store);
+            let account = Account {
+                state: Arc::clone(&state),
+                ctx: ctx.clone(),
+                user: owner.clone(),
+                store: Arc::clone(&store),
+            };
             let themes_dir = themes_dir(&ctx.config().data_dir, &owner);
             let sounds_path = sounds_dir(&ctx.config().data_dir, &owner);
             let pushed = blocking(move || {
@@ -343,7 +373,6 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 let rooms = store.hidden_rooms()?;
                 let hidden_sections = store.hidden_sections()?;
                 let saved = store.saved_messages()?;
-                let gif = gif::push_settings(&store, ctx.secrets().as_ref(), &user_id)?;
                 if !hidden::publish(&state, &ctx, &store)? {
                     return Ok(None);
                 }
@@ -351,8 +380,6 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 let mode = status::login_mode(&store);
                 let logged = logger::login_events(&store);
                 let subscriptions = subscriptions::snapshot(&store)?;
-                let choices = choices::login_choices(&store);
-                let text_rules = text_replace::login_rules(&store);
                 let custom_commands = custom_commands::login_commands(&store);
                 let sounds = sounds::login_settings(&store, &sounds_path);
                 Ok(ids.map(|ids| {
@@ -362,12 +389,9 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                         hidden_sections,
                         ids,
                         saved,
-                        gif,
                         mode,
                         logged,
                         subscriptions,
-                        choices,
-                        text_rules,
                         custom_commands,
                         sounds,
                     )
@@ -378,7 +402,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 // The themes are read in their own step: a failure skips only their push.
                 Ok(Some(pushed)) => {
                     let themes = blocking(move || themes::listed(&themes_store, &themes_dir)).await;
-                    Ok(Some((pushed, themes)))
+                    Ok(Some((pushed, themes, account)))
                 }
                 Ok(None) => Ok(None),
                 Err(err) => Err(err),
@@ -394,16 +418,14 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 hidden_sections,
                 ids,
                 messages,
-                gif,
                 mode,
                 logged,
                 subs,
-                choices,
-                text_rules,
                 custom_commands,
                 sounds,
             ),
             themes,
+            account,
         ))) => {
             ctx.emit(Event::Extras(ExtrasEvt::Features {
                 request: None,
@@ -429,7 +451,7 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 ctx.emit(event);
             }
             subscriptions::emit_at_login(state, ctx, &owner, subs);
-            ctx.emit(gif::event(None, gif));
+            state.mods.login(&account).await;
             match themes {
                 Ok(themes) => ctx.emit(Event::Extras(ExtrasEvt::Themes {
                     request: None,
@@ -437,22 +459,10 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
                 })),
                 Err(err) => tracing::warn!(error = %err, "theme list unavailable at login"),
             }
-            if let Some(rules) = text_rules {
-                ctx.emit(Event::Extras(ExtrasEvt::TextRules {
-                    request: None,
-                    rules,
-                }));
-            }
             if let Some(commands) = custom_commands {
                 ctx.emit(Event::Extras(ExtrasEvt::CustomCommands {
                     request: None,
                     commands,
-                }));
-            }
-            if let Some(choices) = choices {
-                ctx.emit(Event::Extras(ExtrasEvt::Choices {
-                    request: None,
-                    choices,
                 }));
             }
             if let Some(settings) = sounds {
@@ -476,6 +486,53 @@ async fn push_at_login(state: &Arc<StoreState>, user_id: String, ctx: &CoreCtx) 
             // store open at each pass, so the mutes still end.
             mute::at_login(state, ctx, &owner);
         }
+    }
+}
+
+/// Runs `f` on a blocking thread with the store and the keyring of the logged-in account, and its
+/// user ID. Fails with `NoAccount` when the account changed during the work: the answer must not go
+/// to another account.
+pub(super) async fn for_account<T, F>(
+    state: &Arc<StoreState>,
+    ctx: &CoreCtx,
+    f: F,
+) -> Result<T, ExtrasError>
+where
+    F: FnOnce(&ExtrasStore, &dyn SecretStore, &str) -> Result<T, ExtrasError> + Send + 'static,
+    T: Send + 'static,
+{
+    let owner = logged_in_user(ctx).ok_or(ExtrasError::NoAccount)?;
+    let store = open_for(state, owner.clone(), ctx).await?;
+    let secrets = Arc::clone(ctx.secrets());
+    let user_id = owner.clone();
+    let value = blocking(move || f(&store, secrets.as_ref(), &user_id)).await?;
+    still_owner(ctx, &owner)?;
+    Ok(value)
+}
+
+/// The logged-in account, once `feature` is checked to be on for it. Fails with `NoAccount` without
+/// an account and with `FeatureOff` when the feature is off. A mod that sends requests calls it
+/// before each one.
+pub(super) async fn feature_owner(
+    state: &Arc<StoreState>,
+    ctx: &CoreCtx,
+    feature: FeatureId,
+) -> Result<String, ExtrasError> {
+    let owner = logged_in_user(ctx).ok_or(ExtrasError::NoAccount)?;
+    let store = open_for(state, owner.clone(), ctx).await?;
+    if !blocking(move || store.with_conn(|conn| feature_on(conn, feature))).await? {
+        return Err(ExtrasError::FeatureOff);
+    }
+    still_owner(ctx, &owner)?;
+    Ok(owner)
+}
+
+/// Fails with `NoAccount` when the logged-in account is no longer `owner`.
+pub(super) fn still_owner(ctx: &CoreCtx, owner: &str) -> Result<(), ExtrasError> {
+    if logged_in_user(ctx).as_deref() == Some(owner) {
+        Ok(())
+    } else {
+        Err(ExtrasError::NoAccount)
     }
 }
 
@@ -541,56 +598,6 @@ mod tests {
             _ => false,
         })
         .await
-    }
-
-    /// Position of a feature, written as an exhaustive match: a new variant does not compile
-    /// until it is given a place here.
-    fn ordinal(feature: FeatureId) -> usize {
-        match feature {
-            FeatureId::HideRoom => 0,
-            FeatureId::PinRooms => 1,
-            FeatureId::RoomListSections => 2,
-            FeatureId::StatusControl => 3,
-            FeatureId::UserStatus => 4,
-            FeatureId::MessageLogger => 5,
-            FeatureId::SaveMessage => 6,
-            FeatureId::MessageSubscriptions => 7,
-            FeatureId::GifPicker => 8,
-            FeatureId::Autocorrect => 9,
-            FeatureId::Themes => 10,
-            FeatureId::CleanUrls => 11,
-            FeatureId::AnonymiseUploads => 12,
-            FeatureId::BlurMedia => 13,
-            FeatureId::GhostMode => 14,
-            FeatureId::StreamerMode => 15,
-            FeatureId::TimedMute => 16,
-            FeatureId::TextReplace => 17,
-            FeatureId::MessageLinkPreviews => 18,
-            FeatureId::PreloadOnHover => 19,
-            FeatureId::SplitLongMessages => 20,
-            FeatureId::CustomCommands => 21,
-            FeatureId::PlaybackSpeed => 22,
-            FeatureId::CustomNotificationSounds => 23,
-            FeatureId::UserNotes => 24,
-            FeatureId::CodeLinkPreviews => 25,
-        }
-    }
-
-    #[test]
-    fn all_lists_every_feature_once() {
-        let mut seen = [false; 26];
-        for feature in FeatureId::ALL {
-            seen[ordinal(feature)] = true;
-        }
-        assert!(seen.iter().all(|present| *present), "{seen:?}");
-        assert_eq!(FeatureId::ALL.len(), seen.len());
-    }
-
-    #[test]
-    fn feature_keys_round_trip() {
-        for feature in FeatureId::ALL {
-            assert_eq!(FeatureId::from_key(feature.key()), Some(feature));
-        }
     }
 
     #[tokio::test]
