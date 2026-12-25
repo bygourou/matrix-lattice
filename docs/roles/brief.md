@@ -3,7 +3,8 @@
 Every implementer and tester brief points here instead of repeating these rules. The brief
 itself gives the task, the files to write, and the report length.
 
-1. Read `AGENTS.md` and the rule file of your area (`docs/rules/{core,ui,platform}.md`).
+1. Read `AGENTS.md` and the rule file of your area (`docs/rules/{core,ui,platform}.md`;
+   `mods.md` for a Features mod).
    Read only the files the brief names.
 2. Checks: inner loop is plain `tools/check -p <crate> [filter]` (fmt + the crate's unit tests
    only; `--types` = `cargo check --tests` only, fastest), with a timeout of 600 s or more.

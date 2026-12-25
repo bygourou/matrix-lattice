@@ -20,7 +20,8 @@
   A change to a widget, token or translation belongs in `ui-kit`.
 - Menus, settings tabs, composer buttons, space-bar slots and tile overlays must also
   render the entries of the extension registries (`ui/src/extensions/mod.rs`); a
-  workstream adds entries only in its own `ui/src/extensions/<ws>.rs`.
+  workstream adds entries only in its own `ui/src/extensions/<ws>.rs`, a mod in
+  `ui/src/extensions/mods/<mod>.rs` (`docs/rules/mods.md`).
 - Gallery pages and fixtures go in your workstream's folder
   (`gallery/src/{pages,fixtures}/<widgets|screens|call|extras>/`; `pages/reference/` holds
 the reference slice), registered in that
