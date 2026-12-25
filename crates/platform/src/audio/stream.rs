@@ -79,10 +79,8 @@ pub trait Player: Send + Sync {
 pub(crate) struct Cursor {
     samples: Arc<[f32]>,
     rate: u32,
-    /// Latest seek target in source samples, written by `seek`.
-    seek_pos: AtomicU64,
-    /// Incremented on every seek; lets the callback tell new seeks from old progress.
-    seek_gen: AtomicU64,
+    /// Packed seek generation and target (see `pack_seek`), written by `seek`.
+    seek: AtomicU64,
     /// Playback progress in source samples, written only by the audio callback.
     progress: AtomicU64,
     /// Generation the callback has acknowledged, so `status` uses the seek target until then.
@@ -99,14 +97,38 @@ pub(crate) const MIN_SPEED: f32 = 0.25;
 /// The fastest playback speed a cursor accepts.
 pub(crate) const MAX_SPEED: f32 = 4.0;
 
+/// Fractional source-sample bits in a packed seek command.
+const SEEK_FRAC_BITS: u32 = 16;
+/// Bits reserved for the fixed-point source position in a packed seek command.
+const SEEK_POS_BITS: u32 = 45;
+/// Bits reserved for the seek generation in a packed seek command.
+const SEEK_SEQ_BITS: u32 = 64 - SEEK_POS_BITS;
+const SEEK_POS_SCALE: f64 = (1u64 << SEEK_FRAC_BITS) as f64;
+const SEEK_POS_MASK: u64 = (1u64 << SEEK_POS_BITS) - 1;
+const SEEK_SEQ_MASK: u64 = (1u64 << SEEK_SEQ_BITS) - 1;
+
+/// Packs a seek generation and source position into one consistent atomic value.
+fn pack_seek(seq: u64, frames: f64) -> u64 {
+    let fixed = (frames.max(0.0) * SEEK_POS_SCALE)
+        .round()
+        .min(SEEK_POS_MASK as f64) as u64;
+    ((seq & SEEK_SEQ_MASK) << SEEK_POS_BITS) | fixed
+}
+
+/// Unpacks a seek generation and source position.
+fn unpack_seek(packed: u64) -> (u64, f64) {
+    let seq = (packed >> SEEK_POS_BITS) & SEEK_SEQ_MASK;
+    let frames = (packed & SEEK_POS_MASK) as f64 / SEEK_POS_SCALE;
+    (seq, frames)
+}
+
 impl Cursor {
     /// A cursor at the start of `samples`, which play at `rate` Hz.
     pub(crate) fn new(samples: Arc<[f32]>, rate: u32) -> Self {
         Self {
             samples,
             rate: rate.max(1),
-            seek_pos: AtomicU64::new(0.0_f64.to_bits()),
-            seek_gen: AtomicU64::new(0),
+            seek: AtomicU64::new(0),
             progress: AtomicU64::new(0.0_f64.to_bits()),
             ack_gen: AtomicU64::new(0),
             finished_gen: AtomicU64::new(u64::MAX),
@@ -117,9 +139,7 @@ impl Cursor {
 
     /// Current seek command: its generation and target source position in samples.
     fn seek_state(&self) -> (u64, f64) {
-        let seq = self.seek_gen.load(Ordering::Acquire);
-        let pos = f64::from_bits(self.seek_pos.load(Ordering::Acquire));
-        (seq, pos)
+        unpack_seek(self.seek.load(Ordering::Acquire))
     }
 
     /// Acknowledges seek `seq` with playback at `pos` source samples.
@@ -148,15 +168,15 @@ impl Cursor {
         let paused = self.paused.load(Ordering::Acquire);
         let len = self.samples.len() as f64;
         let (frames, finished) = loop {
-            let seq = self.seek_gen.load(Ordering::Acquire);
+            let (seq, target) = self.seek_state();
             let ack = self.ack_gen.load(Ordering::Acquire);
             let frames = if ack != seq {
-                f64::from_bits(self.seek_pos.load(Ordering::Acquire))
+                target
             } else {
                 f64::from_bits(self.progress.load(Ordering::Acquire))
             };
             let finished = self.finished_gen.load(Ordering::Acquire) == seq;
-            if self.seek_gen.load(Ordering::Acquire) == seq {
+            if self.seek_state().0 == seq {
                 break (frames, finished);
             }
         };
@@ -181,10 +201,19 @@ impl Cursor {
     /// Moves the playback head to `to`, clamped to the length, and clears `finished`.
     pub(crate) fn seek(&self, to: Duration) {
         let frame = to.as_secs_f64() * f64::from(self.rate);
-        let frame = frame.min(self.samples.len() as f64);
-        // Publish the target first, then the new generation that makes it visible.
-        self.seek_pos.store(frame.to_bits(), Ordering::Release);
-        self.seek_gen.fetch_add(1, Ordering::AcqRel);
+        let frame = frame.clamp(0.0, self.samples.len() as f64);
+        loop {
+            let current = self.seek.load(Ordering::Acquire);
+            let seq = ((current >> SEEK_POS_BITS).wrapping_add(1)) & SEEK_SEQ_MASK;
+            let next = pack_seek(seq, frame);
+            if self
+                .seek
+                .compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                break;
+            }
+        }
     }
 
     /// Changes the playback speed, clamped to [`MIN_SPEED`]..=[`MAX_SPEED`].
@@ -230,6 +259,7 @@ pub(crate) struct PlaybackEngine {
     done: bool,
     audible: bool,
     short: bool,
+    crossfade_from_seek: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -243,7 +273,7 @@ impl PlaybackEngine {
     pub(crate) fn new(cursor: Arc<Cursor>) -> Self {
         let stretcher = Stretcher::new(cursor.rate);
         let hop = stretcher.hop();
-        let short = cursor.samples.len() < stretcher.window_len();
+        let short = cursor.samples.len() <= hop * (MAX_SPEED as usize);
         let (seq, pos) = cursor.seek_state();
         let mode = if cursor.speed() == 1.0 {
             Mode::Direct
@@ -272,6 +302,7 @@ impl PlaybackEngine {
             done: false,
             audible: false,
             short,
+            crossfade_from_seek: false,
         }
     }
 
@@ -282,6 +313,7 @@ impl PlaybackEngine {
         }
         self.sync_seek();
         if self.cursor.is_paused() {
+            self.prepare_pause();
             out.fill(0.0);
             self.audible = false;
             return;
@@ -294,6 +326,7 @@ impl PlaybackEngine {
         while written < out.len() {
             self.sync_seek();
             if self.cursor.is_paused() {
+                self.prepare_pause();
                 out[written..].fill(0.0);
                 self.audible = false;
                 return;
@@ -373,6 +406,7 @@ impl PlaybackEngine {
             self.direct_pos = target;
             self.cursor.ack_seek(seq, target);
             self.audible = false;
+            self.crossfade_from_seek = false;
             return;
         }
         if active {
@@ -394,24 +428,41 @@ impl PlaybackEngine {
                     self.stretcher.start_at(target);
                 }
             }
+            self.crossfade_from_seek = true;
             self.cursor.ack_seek(seq, target);
             self.audible = false;
             return;
         }
+        self.reset_clean(target);
+        self.cursor.ack_seek(seq, target);
+    }
+
+    /// Drops any pending pre-seek crossfade and restarts cleanly at `pos`.
+    fn reset_clean(&mut self, pos: f64) {
         self.hop_len = 0;
         self.hop_pos = 0;
         self.hop_stale = false;
         self.hop_last = false;
         self.hop_switch_direct = false;
-        self.direct_pos = target;
+        self.crossfade_from_seek = false;
+        self.direct_pos = pos;
+        self.play_pos = pos;
         if self.cursor.speed() == 1.0 {
             self.mode = Mode::Direct;
         } else {
             self.mode = Mode::Stretch;
         }
-        self.stretcher.reset(target);
-        self.cursor.ack_seek(seq, target);
+        self.stretcher.reset(pos);
         self.audible = false;
+    }
+
+    /// Before a paused callback returns, discard seek-crossfade audio that would replay
+    /// pre-seek samples on resume.
+    fn prepare_pause(&mut self) {
+        if self.hop_stale || self.crossfade_from_seek {
+            let pos = self.play_pos;
+            self.reset_clean(pos);
+        }
     }
 
     /// Builds a hop that crossfades from the old direct source to `target` over one hop.
@@ -475,6 +526,7 @@ impl PlaybackEngine {
         while written < out.len() {
             self.sync_seek();
             if self.cursor.is_paused() {
+                self.prepare_pause();
                 out[written..].fill(0.0);
                 self.audible = false;
                 return;
@@ -553,6 +605,7 @@ impl PlaybackEngine {
         if stale {
             return;
         }
+        self.crossfade_from_seek = false;
         if last {
             let len = self.cursor.samples.len() as f64;
             self.play_pos = len;
@@ -927,6 +980,30 @@ mod tests {
             .collect()
     }
 
+    fn chirp(rate: u32, len: usize) -> Vec<f32> {
+        let f0 = 180.0_f64;
+        let f1 = 1_400.0_f64;
+        let seconds = len as f64 / f64::from(rate);
+        (0..len)
+            .map(|i| {
+                let t = i as f64 / f64::from(rate);
+                let phase = std::f64::consts::TAU * (f0 * t + 0.5 * (f1 - f0) * t * t / seconds);
+                (0.6 * phase.sin()) as f32
+            })
+            .collect()
+    }
+
+    fn render_frames(engine: &mut PlaybackEngine, frames: usize, block: usize) -> Vec<f32> {
+        let mut out = Vec::with_capacity(frames);
+        let mut buf = vec![0.0_f32; block.max(1)];
+        while out.len() < frames {
+            let want = (frames - out.len()).min(buf.len());
+            engine.fill_mono(&mut buf[..want]);
+            out.extend_from_slice(&buf[..want]);
+        }
+        out
+    }
+
     fn engine_of(samples: &[f32], rate: u32, speed: f32) -> (Arc<Cursor>, PlaybackEngine) {
         let cursor = Arc::new(Cursor::new(samples.to_vec().into(), rate));
         cursor.set_speed(speed);
@@ -969,14 +1046,14 @@ mod tests {
         let rate = SAMPLE_RATE;
         let samples = sine(220.0, rate, 1.0, 0.5);
         let peak = samples.iter().fold(0.0_f32, |m, &v| m.max(v.abs()));
-        let window = Stretcher::new(rate).window_len();
+        let hop = Stretcher::new(rate).hop();
         for &speed in &[0.5_f32, 1.5, 2.0] {
             let (cursor, mut engine) = engine_of(&samples, rate, speed);
             let out = render_until_done(&cursor, &mut engine, 1, 200_000);
             let expected = samples.len() as f64 / f64::from(speed);
             assert!(
-                (out.len() as f64 - expected).abs() <= window as f64,
-                "speed {speed}: len {} not within {window} of {expected}",
+                (out.len() as f64 - expected).abs() <= hop as f64,
+                "speed {speed}: len {} not within {hop} of {expected}",
                 out.len()
             );
             assert!(out.iter().all(|v| v.is_finite()), "speed {speed}");
@@ -985,9 +1062,17 @@ mod tests {
                 out_peak <= peak + 1e-4,
                 "speed {speed}: peak {out_peak} above input {peak}"
             );
-            // Skip the first/last 10% and measure zero crossings on the rest.
+            // Skip the first/last 10%: steady gain must be close to 1, and the pitch must
+            // stay 220 Hz.
             let skip = out.len() / 10;
             let middle = &out[skip..out.len() - skip];
+            let rms = (middle.iter().map(|v| v * v).sum::<f32>() / middle.len() as f32).sqrt();
+            let expected_rms = 0.5 / std::f32::consts::SQRT_2;
+            let ratio = rms / expected_rms;
+            assert!(
+                (0.92..=1.03).contains(&ratio),
+                "speed {speed}: steady gain ratio {ratio:.3}"
+            );
             let freq = frequency(middle, rate);
             let error = (freq - 220.0).abs() / 220.0;
             assert!(
@@ -1144,6 +1229,244 @@ mod tests {
         for other in &rendered[1..] {
             assert_eq!(&rendered[0], other);
         }
+    }
+
+    #[test]
+    fn wsola_tail_covers_end_without_click() {
+        let rate = SAMPLE_RATE;
+        let hop = Stretcher::new(rate).hop();
+        for len in [48_000usize, 48_317, 45_123, 48_991] {
+            let samples = chirp(rate, len);
+            let source_end = *samples.last().unwrap();
+            assert!(source_end.abs() > 0.1, "chirp must end nonzero");
+            for &speed in &[0.5_f32, 1.5, 2.0] {
+                let (cursor, mut engine) = engine_of(&samples, rate, speed);
+                let out = render_until_done(&cursor, &mut engine, 1, 300_000);
+                let expected = len as f64 / f64::from(speed);
+                assert!(
+                    (out.len() as f64 - expected).abs() <= hop as f64,
+                    "len {len} speed {speed}: output {} vs {expected}",
+                    out.len()
+                );
+                let last = *out.last().unwrap();
+                assert!(
+                    (last - source_end).abs() < 0.02,
+                    "len {len} speed {speed}: last sample {last} != source end {source_end}"
+                );
+                // After the last sample comes silence: that step must not exceed the step
+                // the source itself has at its end.
+                assert!(
+                    last.abs() <= source_end.abs() + 0.02,
+                    "len {len} speed {speed}: end click {last} vs {source_end}"
+                );
+                let tail_step = out
+                    .windows(2)
+                    .rev()
+                    .take(hop / 2)
+                    .map(|w| (w[1] - w[0]).abs())
+                    .fold(0.0_f32, f32::max);
+                assert!(
+                    tail_step < 0.25,
+                    "len {len} speed {speed}: tail discontinuity {tail_step}"
+                );
+                assert!(out.iter().all(|v| v.is_finite()));
+                assert!(cursor.status().finished);
+            }
+        }
+    }
+
+    #[test]
+    fn wsola_short_band_clips_keep_beginning_and_end() {
+        let rate = SAMPLE_RATE;
+        for &(len, speed) in &[(1_920usize, 4.0_f32), (1_440, 2.0), (2_000, 3.0)] {
+            let mut samples: Vec<f32> = (0..len)
+                .map(|i| {
+                    if i < 200 {
+                        0.6
+                    } else if i >= len - 200 {
+                        0.4
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            // Make the middle distinct too, so a shifted start is obvious.
+            for (i, sample) in samples.iter_mut().enumerate().skip(200).take(len - 400) {
+                *sample = ((i as f32) * 0.05).sin() * 0.3;
+            }
+            let (cursor, mut engine) = engine_of(&samples, rate, speed);
+            let out = render_until_done(&cursor, &mut engine, 1, 5_000);
+            let expected = len as f64 / f64::from(speed);
+            assert!(
+                (out.len() as f64 - expected).abs() <= 1.0,
+                "len {len} speed {speed}: output {} vs {expected}",
+                out.len()
+            );
+            assert!(
+                out.iter().take(10).all(|v| (*v - 0.6).abs() < 0.05),
+                "len {len} speed {speed}: beginning skipped, first {:?}",
+                &out[..out.len().min(10)]
+            );
+            assert!(
+                out.iter().rev().take(10).all(|v| (*v - 0.4).abs() < 0.05),
+                "len {len} speed {speed}: tail skipped, last {:?}",
+                &out[out.len().saturating_sub(10)..]
+            );
+            assert!(out.iter().all(|v| v.is_finite()));
+            assert!(cursor.status().finished);
+        }
+    }
+
+    #[test]
+    fn wsola_speed_change_updates_tempo_and_position() {
+        let rate = SAMPLE_RATE;
+        let samples = chirp(rate, 96_000);
+        let hop = Stretcher::new(rate).hop();
+        let (cursor, mut engine) = engine_of(&samples, rate, 1.0);
+        let first = 4_800usize;
+        let mut start = vec![0.0_f32; first];
+        engine.fill_mono(&mut start);
+        assert_eq!(cursor.status().position, Duration::from_millis(100));
+        assert_eq!(start, samples[..first]);
+        cursor.set_speed(2.0);
+        let rest = render_until_done(&cursor, &mut engine, 1, 100_000);
+        let expected = first as f64 + (samples.len() - first) as f64 / 2.0;
+        assert!(
+            ((first + rest.len()) as f64 - expected).abs() <= (hop * 2) as f64,
+            "total {} vs {expected}",
+            first + rest.len()
+        );
+        let status = cursor.status();
+        assert!(status.finished);
+        assert_eq!(status.position, status.duration);
+    }
+
+    #[test]
+    fn wsola_seek_content_comes_from_target() {
+        let rate = SAMPLE_RATE;
+        // Distinct constants before and after the target.
+        let samples: Vec<f32> = (0..48_000)
+            .map(|i| if i < 24_000 { 0.5 } else { -0.5 })
+            .collect();
+        let (cursor, mut engine) = engine_of(&samples, rate, 1.5);
+        let _ = render_frames(&mut engine, 2_000, 257);
+        cursor.seek(Duration::from_millis(600));
+        let after = render_frames(&mut engine, 5_000, 257);
+        // Past the seek crossfade, everything must be the target's -0.5 marker.
+        let settled = &after[2 * 720..];
+        assert!(
+            settled.iter().all(|v| (*v + 0.5).abs() < 0.02),
+            "seek output did not settle on target: first few {:?}",
+            &settled[..settled.len().min(8)]
+        );
+        assert!(cursor.status().position >= Duration::from_millis(600));
+    }
+
+    #[test]
+    fn wsola_seek_while_paused_starts_at_target() {
+        let rate = SAMPLE_RATE;
+        let samples = chirp(rate, 48_000);
+        let target = 24_000usize;
+        let (cursor, mut engine) = engine_of(&samples, rate, 1.5);
+        let _ = render_frames(&mut engine, 1_000, 128);
+        cursor.pause();
+        cursor.seek(Duration::from_secs_f64(target as f64 / f64::from(rate)));
+        let mut zeros = [1.0_f32; 256];
+        engine.fill_mono(&mut zeros);
+        assert!(zeros.iter().all(|v| *v == 0.0));
+        cursor.resume();
+        let mut after = [0.0_f32; 64];
+        engine.fill_mono(&mut after);
+        for (i, got) in after.iter().enumerate() {
+            assert!(
+                (*got - samples[target + i]).abs() < 1e-6,
+                "sample {i}: {got} != {}",
+                samples[target + i]
+            );
+        }
+    }
+
+    #[test]
+    fn wsola_pause_resume_after_seek_starts_at_target() {
+        let rate = SAMPLE_RATE;
+        let samples = chirp(rate, 48_000);
+        let target = 24_000usize;
+        let (cursor, mut engine) = engine_of(&samples, rate, 1.5);
+        // Leave a partially consumed hop pending, then seek while playing.
+        let first = render_frames(&mut engine, 100, 100);
+        assert!(first.iter().all(|v| v.is_finite()));
+        cursor.seek(Duration::from_secs_f64(target as f64 / f64::from(rate)));
+        // Process the seek and consume only part of the old hop, then pause before the
+        // new (target) hop starts.
+        let _ = render_frames(&mut engine, 50, 50);
+        cursor.pause();
+        let mut zeros = [1.0_f32; 200];
+        engine.fill_mono(&mut zeros);
+        assert!(zeros.iter().all(|v| *v == 0.0));
+        cursor.resume();
+        let mut after = [0.0_f32; 100];
+        engine.fill_mono(&mut after);
+        for (i, got) in after.iter().enumerate() {
+            assert!(
+                (*got - samples[target + i]).abs() < 1e-6,
+                "after resume sample {i}: {got} != {}",
+                samples[target + i]
+            );
+        }
+    }
+
+    #[test]
+    fn wsola_block_size_independence_with_seek_and_speed_change() {
+        let rate = SAMPLE_RATE;
+        let samples = chirp(rate, 96_000);
+        let mut rendered: Vec<Vec<f32>> = Vec::new();
+        for &block in &[1usize, 17, 256, 1024] {
+            let (cursor, mut engine) = engine_of(&samples, rate, 1.5);
+            let mut out = Vec::new();
+            out.extend(render_frames(&mut engine, 3_000, block));
+            cursor.set_speed(2.0);
+            out.extend(render_frames(&mut engine, 3_000, block));
+            cursor.seek(Duration::from_millis(500));
+            out.extend(render_frames(&mut engine, 3_000, block));
+            cursor.set_speed(0.5);
+            out.extend(render_frames(&mut engine, 3_000, block));
+            rendered.push(out);
+        }
+        for other in &rendered[1..] {
+            assert_eq!(&rendered[0], other);
+        }
+    }
+
+    #[test]
+    fn seek_state_snapshot_is_consistent() {
+        use std::sync::Barrier;
+        let cursor = Arc::new(Cursor::new(vec![0.0_f32].into(), 1));
+        let barrier = Arc::new(Barrier::new(2));
+        let done = Arc::new(AtomicBool::new(false));
+        let writer_cursor = Arc::clone(&cursor);
+        let writer_barrier = Arc::clone(&barrier);
+        let writer_done = Arc::clone(&done);
+        let writer = std::thread::spawn(move || {
+            writer_barrier.wait();
+            for i in 1..=200_000u64 {
+                writer_cursor.seek(Duration::from_secs(i & 1));
+            }
+            writer_done.store(true, Ordering::Release);
+        });
+        barrier.wait();
+        let mut bad = None;
+        while !done.load(Ordering::Acquire) || bad.is_none() {
+            let (seq, pos) = cursor.seek_state();
+            if pos != (seq & 1) as f64 {
+                bad = Some((seq, pos));
+                break;
+            }
+            if done.load(Ordering::Acquire) {
+                break;
+            }
+        }
+        writer.join().unwrap();
+        assert_eq!(bad, None, "inconsistent seek snapshot {bad:?}");
     }
 
     #[test]

@@ -13,7 +13,6 @@
 
 /// Frame parameters and preallocated buffers for one audio stream.
 pub(crate) struct Stretcher {
-    window_len: usize,
     hop: usize,
     search: usize,
     window: Vec<f32>,
@@ -53,7 +52,6 @@ impl Stretcher {
             })
             .collect();
         Self {
-            window_len,
             hop,
             search,
             window,
@@ -69,11 +67,6 @@ impl Stretcher {
     /// Length of one synthesis hop in samples.
     pub(crate) fn hop(&self) -> usize {
         self.hop
-    }
-
-    /// Length of the analysis/synthesis window in samples.
-    pub(crate) fn window_len(&self) -> usize {
-        self.window_len
     }
 
     /// The most recently generated hop.
@@ -115,22 +108,16 @@ impl Stretcher {
         let speed_f = f64::from(speed);
         let last = self.nominal + hop_f * speed_f >= len - 1e-9;
 
-        let chosen = match self.prev_chosen {
-            None => {
-                let mut chosen = self.nominal.round() as i64;
-                if last && speed > 1.0 && self.nominal + hop_f < len {
-                    chosen = (len - hop_f).round() as i64;
-                }
-                chosen.max(0)
-            }
-            Some(prev) => {
-                if last && self.nominal + hop_f < len {
-                    ((len - hop_f).round() as i64).max(prev + 1)
-                } else {
-                    self.search(samples, prev)
-                }
-            }
+        let mut chosen = match self.prev_chosen {
+            None => self.nominal.round() as i64,
+            Some(prev) => self.search(samples, prev),
         };
+        chosen = chosen.max(0);
+        // The final first-half hop must play the last samples at full weight; anchor it to
+        // `len - hop`, so no tail samples are dropped and the end matches the source's own.
+        if last {
+            chosen = (samples.len() as i64 - hop as i64).max(0);
+        }
 
         let overlap = self.tail_active;
         for j in 0..hop {
