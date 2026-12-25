@@ -116,7 +116,7 @@ impl ModChoice {
             Self::PlaybackSpeedDefault => PLAYBACK_SPEED_NORMAL,
             Self::PlaybackSpeedRemember => PLAYBACK_SPEED_REMEMBER_OFF,
             Self::PlaybackSpeedLast => PLAYBACK_SPEED_NORMAL,
-            Self::UserNotesLocalOnly => USER_NOTES_SYNCED,
+            Self::UserNotesLocalOnly => USER_NOTES_LOCAL,
         }
     }
 

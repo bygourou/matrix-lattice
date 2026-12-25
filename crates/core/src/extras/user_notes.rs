@@ -452,17 +452,23 @@ async fn on_sync(
     }));
 }
 
-/// Pushes the effective notes after login.
+/// Pushes the effective notes after login. A device-only account never fetches account data.
 async fn push_login(state: &Arc<StoreState>, ctx: &CoreCtx, client: &Client, owner: &str) {
     let _order = state.user_notes_order.lock().await;
-    let account = load_account(client, state, true).await.unwrap_or_default();
-    state.user_notes_cache.set(account.clone());
-    let effective = match features::open_for(state, owner.to_owned(), ctx).await {
+    let local = match features::open_for(state, owner.to_owned(), ctx).await {
         Ok(store) => match local_only(&store) {
-            Ok(true) => store.user_notes_local().unwrap_or_default(),
-            _ => account,
+            Ok(true) => Some(store.user_notes_local().unwrap_or_default()),
+            _ => None,
         },
-        Err(_) => account,
+        Err(_) => None,
+    };
+    let effective = match local {
+        Some(notes) => notes,
+        None => {
+            let account = load_account(client, state, true).await.unwrap_or_default();
+            state.user_notes_cache.set(account.clone());
+            account
+        }
     };
     if features::logged_in_user(ctx).as_deref() != Some(owner) {
         return;
@@ -582,6 +588,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (_server, ctx, mut rx, endpoint) = setup(dir.path()).await;
         let handler = ExtrasHandler::default();
+        let _ = set_choice(&handler, &ctx, &mut rx, "synced").await;
         let set = RequestId::next();
         let answer = send(
             &handler,
@@ -725,13 +732,14 @@ mod tests {
             .client()
             .and_then(|client| client.user_id().map(ToString::to_string))
             .expect("a client is logged in");
-        let state = Arc::new(StoreState::default());
+        let handler = ExtrasHandler::default();
+        let _ = set_choice(&handler, &ctx, &mut rx, "synced").await;
         let event = json!({
             "type": USER_NOTES_ACCOUNT_TYPE,
             "content": {"@carol:example.org": "From another device"}
         });
         let raw = Raw::from_json(serde_json::value::to_raw_value(&event).unwrap());
-        on_sync(&state, &ctx, &owner, &raw).await;
+        on_sync(&handler.state, &ctx, &owner, &raw).await;
         let got = await_event(&mut rx, Duration::from_secs(5), |evt| {
             matches!(evt, Event::Extras(ExtrasEvt::UserNotes { .. }))
         })
@@ -770,6 +778,36 @@ mod tests {
             _ => false,
         })
         .await
+    }
+
+    #[tokio::test]
+    async fn fresh_install_defaults_to_local_and_uploads_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, ctx, mut rx, endpoint) = setup(dir.path()).await;
+        let handler = ExtrasHandler::default();
+        let set = RequestId::next();
+        let answer = send(
+            &handler,
+            &ctx,
+            &mut rx,
+            ExtrasCmd::SetUserNote {
+                request: set,
+                user: UserId::from("@alice:example.org"),
+                note: NoteText("Fresh local note".to_owned()),
+            },
+            set,
+        )
+        .await;
+        assert!(
+            matches!(
+                &answer,
+                Some(Event::Extras(ExtrasEvt::UserNotes { notes, .. }))
+                    if notes.len() == 1 && notes[0].note.0 == "Fresh local note"
+            ),
+            "{answer:?}"
+        );
+        assert!(endpoint.puts.lock().unwrap().is_empty());
+        assert!(endpoint.stored.lock().unwrap().is_none());
     }
 
     #[tokio::test]
@@ -897,6 +935,7 @@ mod tests {
         *endpoint.stored.lock().unwrap() = Some(Value::Object(content));
         endpoint.puts.lock().unwrap().clear();
         let handler = ExtrasHandler::default();
+        let _ = set_choice(&handler, &ctx, &mut rx, "synced").await;
         let set = RequestId::next();
         let answer = send(
             &handler,

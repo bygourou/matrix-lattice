@@ -436,8 +436,9 @@ w10-layout-bubble = Message bubbles
 
 w10-feature-user-notes = User notes
 w10-feature-user-notes-description = Keeps private notes about people, shown on their profile and in the member list.
-w10-user-notes-hint = Stored on your homeserver, not encrypted.
+w10-user-notes-hint = Notes stay on this device by default.
 w10-user-notes-local = Keep notes on this device only
+w10-user-notes-synced = Sync notes through my Matrix account (stored on your homeserver, not end-to-end encrypted)
 w10-feature-code-link-previews = Code link previews
 w10-feature-code-link-previews-description = Shows cards for GitHub and GitLab repositories, issues, pull/merge requests and commits.
 w10-settings-code-previews = Code link previews

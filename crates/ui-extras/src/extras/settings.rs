@@ -164,10 +164,14 @@ fn feature_block<'a>(state: &State, tokens: &Tokens, feature: FeatureId) -> Elem
         );
         let local = state.user_notes_local_only();
         let disabled = !state.user_notes_on() || !state.user_notes_local_only_loaded();
-        block = block.push(toggle(
-            t!("w10-user-notes-local"),
-            local,
-            (!disabled).then_some(Message::SetUserNotesLocalOnly),
+        let local_label = t!("w10-user-notes-local");
+        let synced_label = t!("w10-user-notes-synced");
+        let options = [(true, local_label.as_str()), (false, synced_label.as_str())];
+        block = block.push(radio_group_disabled(
+            &options,
+            Some(local),
+            Message::SetUserNotesLocalOnly,
+            disabled,
         ));
         if state.user_notes_on() && !state.user_notes_local_only_loaded() {
             block = block.push(
@@ -308,6 +312,14 @@ mod tests {
     fn user_status_is_not_listed_for_1_0() {
         assert!(listed_features().all(|feature| feature != FeatureId::UserStatus));
         assert!(listed_features().any(|feature| feature == FeatureId::StatusControl));
+    }
+
+    #[test]
+    fn user_notes_storage_labels_explain_sync_privacy() {
+        let local = t!("w10-user-notes-local");
+        let synced = t!("w10-user-notes-synced");
+        assert!(!local.is_empty());
+        assert!(synced.contains("not end-to-end encrypted"), "{synced}");
     }
 
     #[test]

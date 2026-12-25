@@ -777,7 +777,8 @@ impl State {
 
     /// Whether the user wants notes on this device only.
     pub fn user_notes_local_only(&self) -> bool {
-        self.choice_value(ModChoice::UserNotesLocalOnly) == Some(core_api::extras::USER_NOTES_LOCAL)
+        self.choice_value(ModChoice::UserNotesLocalOnly)
+            .is_none_or(|value| value == core_api::extras::USER_NOTES_LOCAL)
     }
 
     /// Whether the local-only choice was read (or changed) since the session started.

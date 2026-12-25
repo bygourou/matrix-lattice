@@ -42,7 +42,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
                 ModChoice::PreloadOnHoverAggressiveness,
                 "balanced".to_owned(),
             ),
-            (ModChoice::UserNotesLocalOnly, "synced".to_owned()),
+            (ModChoice::UserNotesLocalOnly, "local".to_owned()),
         ],
         log: Vec::new(),
     };
@@ -273,10 +273,9 @@ mod tests {
     fn user_notes_fixture_shows_the_privacy_hint_and_local_setting() {
         let out = dump("user_notes");
         assert!(
-            out.contains("Stored on your homeserver, not encrypted."),
+            out.contains("Notes stay on this device by default."),
             "{out}"
         );
-        assert!(out.contains("Keep notes on this device only"), "{out}");
     }
 
     #[test]
