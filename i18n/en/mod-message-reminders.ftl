@@ -14,7 +14,6 @@ mod-message-reminders-change-title = Change reminder
 mod-message-reminders-list-title = Reminders
 mod-message-reminders-in-hour = In one hour
 mod-message-reminders-evening = This evening
-mod-message-reminders-tomorrow = Tomorrow morning
 mod-message-reminders-monday = Next Monday
 mod-message-reminders-custom = Another time
 mod-message-reminders-choice = { $name } ({ $when })

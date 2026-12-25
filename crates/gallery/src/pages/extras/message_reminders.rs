@@ -231,7 +231,7 @@ mod tests {
             ("empty", "No reminders"),
             ("loading", "Loading…"),
             ("error", "Couldn't load your reminders"),
-            ("picker", "Tomorrow morning"),
+            ("picker", "Set reminder"),
             ("custom", "1 Dec 2099 at 09:30"),
             ("unreadable", "Type a day like"),
             ("change", "Remove reminder"),

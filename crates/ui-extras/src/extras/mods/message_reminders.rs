@@ -78,7 +78,8 @@ impl Preset {
         match self {
             Self::InOneHour => t!("mod-message-reminders-in-hour"),
             Self::ThisEvening => t!("mod-message-reminders-evening"),
-            Self::Tomorrow => t!("mod-message-reminders-tomorrow"),
+            // Its moment names it: "Tomorrow at 09:00".
+            Self::Tomorrow => String::new(),
             Self::NextMonday => t!("mod-message-reminders-monday"),
             Self::Custom => t!("mod-message-reminders-custom"),
         }
@@ -504,27 +505,44 @@ impl State {
     }
 
     fn moment_text(&self, at_ms: u64, now_ms: u64) -> String {
-        let format = if self.twelve_hour {
+        time::moment_label(at_ms, now_ms, &local_zone(), self.clock_format())
+    }
+
+    fn clock_format(&self) -> ClockFormat {
+        if self.twelve_hour {
             ClockFormat::H12
         } else {
             ClockFormat::H24
-        };
-        time::moment_label(at_ms, now_ms, &local_zone(), format)
+        }
     }
 
     fn picker_view<'a>(&'a self, picker: &'a Picker, tokens: &Tokens) -> Element<'a, Message> {
         let labels: Vec<(Preset, String)> = Preset::ALL
             .into_iter()
-            .filter_map(|preset| match preset.moment(picker.opened_ms) {
-                Some(at) => Some((
+            .filter_map(|preset| {
+                let at = match preset.moment(picker.opened_ms) {
+                    Some(at) => at,
+                    None if preset == Preset::Custom => return Some((preset, preset.name())),
+                    None => return None,
+                };
+                let when = match preset {
+                    Preset::InOneHour | Preset::ThisEvening => {
+                        time::clock(at, &local_zone(), self.clock_format())
+                    }
+                    _ => self.moment_text(at, picker.opened_ms),
+                };
+                Some((
                     preset,
-                    t!(
-                        "mod-message-reminders-choice",
-                        name = preset.name(),
-                        when = self.moment_text(at, picker.opened_ms)
-                    ),
-                )),
-                None => (preset == Preset::Custom).then(|| (preset, preset.name())),
+                    if preset == Preset::Tomorrow {
+                        when
+                    } else {
+                        t!(
+                            "mod-message-reminders-choice",
+                            name = preset.name(),
+                            when = when
+                        )
+                    },
+                ))
             })
             .collect();
         let options: Vec<(Preset, &str)> = labels
