@@ -3,7 +3,42 @@
 All notable changes to Lattice are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [1.0.0] - unreleased
+## [1.0.1] - 2026-12-25
+
+The first release with Windows and macOS installers next to the Linux packages.
+
+### Added
+
+- Windows and macOS builds. They have been tested much less than the Linux build: please report what breaks.
+- Quick switcher: finds rooms hidden by the room list, shows recent rooms and searches, and has search shortcuts.
+- Copy or save an image from the message menu.
+- GIF picker: sources that need no API key (urGIF, Imgflip, Wikimedia Commons), including meme templates.
+- Preload a room when you hover it, with light, balanced and aggressive levels.
+- Animated WebP and APNG images play on hover, like GIFs.
+- Thread summaries are cards with a media preview.
+- Linux: an app menu entry when you run the AppImage or the plain binary.
+
+### Changed
+
+- Smaller Windows and macOS installers: only the media plugins Lattice uses are bundled.
+- The Linux tray icon no longer needs GTK.
+- Banners and toasts stack at the top right, below the header.
+- Messages line up with the composer, in rooms and in threads.
+- Updated the Matrix SDK to 0.20.1, with its security fixes.
+
+### Fixed
+
+- Rooms could stay unread after you had read them.
+- Lattice could keep running after its window was closed.
+- The window had no icon on Linux, and the tray icon could show "…" instead.
+- Menus and popovers were see-through with a glass theme.
+- Plain text messages could not be selected.
+- The timeline jumped when you scrolled away from an older message or changed the message layout.
+- After verifying a device, Lattice asks for the recovery key when private keys are still missing.
+- Search finds the previous text again after an edit is deleted.
+- Direct messages without a picture show the other person's avatar.
+
+## [1.0.0] - 2026-12-22
 
 The first release of Lattice, a native Matrix client for Linux. Windows and macOS builds come in 1.0.1. It has no
 Electron and no web view.

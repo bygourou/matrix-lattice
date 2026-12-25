@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/brand", "crates/core-api", "crates/core", "crates/ui-kit", "crates/ui-extras", "crates/ui-screens-misc", "crates/ui-screens-settings", "crates/ui-screens-room", "crates/ui-screens-nav", "crates/ui", "crates/platform", "crates/app", "crates/gallery", "crates/hack"]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 rust-version = "1.99"
 license = "AGPL-3.0-or-later"

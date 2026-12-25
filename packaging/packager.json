@@ -3,7 +3,7 @@
   "name": "lattice",
   "productName": "Lattice",
   "identifier": "io.github.bygourou.lattice",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Lattice, a native Matrix client",
   "longDescription": "Lattice is a native Matrix client: fast and smooth, with no Electron and no web view.",
   "category": "SocialNetworking",
