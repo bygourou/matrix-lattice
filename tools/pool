@@ -63,6 +63,12 @@ seed() {
   ws=$(awk -F'"' '/^name *=/{gsub("-","_",$2); print $2}' "$root"/crates/*/Cargo.toml | sort -u | paste -sd'|')
   mkdir -p "$d/deps" || return 1
   cp -a "$s/.fingerprint" "$s/build" "$d/" 2>/dev/null
+  # A CMake build dir only works at the path it was made for: drop those, their build script reruns.
+  local cache unit
+  while read -r cache; do
+    unit=${cache#"$d/build/"}; unit=${unit%%/*}
+    rm -rf "${d:?}/build/$unit/out" "$d/.fingerprint/${unit%-*}"-*
+  done < <(find "$d/build" -maxdepth 5 -name CMakeCache.txt)
   ( cd "$s/deps" && find . -maxdepth 1 -type f \( -name 'lib*.rlib' -o -name 'lib*.rmeta' -o -name 'lib*.so' \) -printf '%f\n' \
       | grep -Ev "^lib($ws)-[0-9a-f]{16}\." ) > "$d/.seed-list"
   ( cd "$s/deps" && { grep -v '\.so$' "$d/.seed-list" || true; } | xargs -r -d '\n' cp -l -t "$d/deps/" \
