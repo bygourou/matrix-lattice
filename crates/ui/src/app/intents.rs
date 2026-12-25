@@ -385,7 +385,7 @@ impl App {
             let in_thread = self
                 .thread
                 .key()
-                .filter(|(of, _)| *of == room)
+                .filter(|(of, _)| *of == &room)
                 .and_then(|_| self.thread.event(&key));
             let EventKey::Remote(event) = &key else {
                 continue;
