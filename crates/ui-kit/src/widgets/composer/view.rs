@@ -209,7 +209,7 @@ pub fn send_button<'a, M: Clone + 'a>(
             },
             ..iced_button::Style::default()
         });
-    let trigger: Element<'a, M> = accessible::labelled(trigger, label).into();
+    let trigger: Element<'a, M> = accessible::labelled(trigger, label);
     let content: Element<'a, M> = match parts {
         Some(count) if count > 1 => {
             let badge: Element<'a, M> = container(badge::badge(count, badge::Kind::Neutral))
