@@ -253,8 +253,7 @@ mod tests {
             .lines()
             .find(|line| line.contains(&format!("text \"{wanted}\"")))
             .unwrap_or_else(|| panic!("{wanted} missing from:\n{out}"));
-        let bounds = line_bounds(line.trim_start()).expect("text bounds");
-        bounds
+        line_bounds(line.trim_start()).expect("text bounds")
     }
 
     #[test]
