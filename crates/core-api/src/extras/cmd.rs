@@ -482,59 +482,6 @@ pub enum ExtrasCmd {
         /// The room to unmute.
         room: RoomId,
     },
-    /// Reads the text replacement rules of the account, in list order: answered with
-    /// [`ExtrasEvt::TextRules`]. The rules are kept whether the TextReplace feature is on or not.
-    GetTextRules {
-        /// Correlates the answer.
-        request: RequestId,
-    },
-    /// Adds a rule at the end of the list. Answered with [`ExtrasEvt::TextRules`] (the list after
-    /// the change). `FeatureOff` while the TextReplace feature is off; the pattern is 1 to
-    /// [`TEXT_RULE_PATTERN_MAX_CHARS`] characters, the replacement at most
-    /// [`TEXT_RULE_REPLACEMENT_MAX_CHARS`], and an account keeps at most [`TEXT_RULES_MAX`] rules.
-    AddTextRule {
-        /// Correlates the answer.
-        request: RequestId,
-        /// The text to find, or the regular expression.
-        pattern: RuleText,
-        /// The text put in place of each match.
-        replacement: RuleText,
-        /// Whether the pattern is a regular expression.
-        regex: bool,
-    },
-    /// Changes a rule, keeping its place. Answered with [`ExtrasEvt::TextRules`]. The limits of
-    /// [`ExtrasCmd::AddTextRule`] apply, and the feature must be on.
-    UpdateTextRule {
-        /// Correlates the answer.
-        request: RequestId,
-        /// The rule to change.
-        id: u64,
-        /// The new text to find, or regular expression.
-        pattern: RuleText,
-        /// The new replacement.
-        replacement: RuleText,
-        /// Whether the new pattern is a regular expression.
-        regex: bool,
-        /// Whether the rule is applied.
-        enabled: bool,
-    },
-    /// Removes a rule. Answered with [`ExtrasEvt::TextRules`].
-    RemoveTextRule {
-        /// Correlates the answer.
-        request: RequestId,
-        /// The rule to remove.
-        id: u64,
-    },
-    /// Moves a rule one place up (`up`) or down in the list; a rule already at the edge stays
-    /// where it is. Answered with [`ExtrasEvt::TextRules`].
-    MoveTextRule {
-        /// Correlates the answer.
-        request: RequestId,
-        /// The rule to move.
-        id: u64,
-        /// `true` to move it up (earlier, applied before), `false` to move it down.
-        up: bool,
-    },
     /// Reads the private user notes of the account: answered with [`ExtrasEvt::UserNotes`].
     GetUserNotes {
         /// Correlates the answer.
@@ -708,4 +655,6 @@ pub enum ExtrasCmd {
         /// The volume in percent.
         volume: u8,
     },
+    /// A command of a mod that has its own file in `mods/`.
+    Mod(ModCmd),
 }

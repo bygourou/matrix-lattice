@@ -5,6 +5,12 @@ use std::collections::BTreeMap;
 
 use super::*;
 
+/// The device-only user notes, by user ID.
+const USER_NOTES_LOCAL: ModSettings<BTreeMap<String, String>> =
+    ModSettings::new("mod.user_notes.local");
+/// The user-added GitLab hosts of the code link previews.
+const CODE_PREVIEW_HOSTS: ModSettings<Vec<String>> = ModSettings::new("mod.code_previews.hosts");
+
 impl ExtrasStore {
     /// Remembers that each `(room, event, root)` is a reply of thread `root`. A redaction strips
     /// the relation from an event, so this is the only record of its thread afterwards.
@@ -382,11 +388,7 @@ impl ExtrasStore {
     pub(in crate::extras) fn user_notes_local(
         &self,
     ) -> Result<BTreeMap<String, String>, ExtrasError> {
-        let value = self.with_conn(|conn| setting_on(conn, "mod.user_notes.local"))?;
-        let Some(value) = value else {
-            return Ok(BTreeMap::new());
-        };
-        Ok(serde_json::from_str(&value).unwrap_or_default())
+        USER_NOTES_LOCAL.read(self)
     }
 
     /// Stores the device-only user notes of the account.
@@ -394,8 +396,7 @@ impl ExtrasStore {
         &self,
         notes: &BTreeMap<String, String>,
     ) -> Result<(), ExtrasError> {
-        let value = serde_json::to_string(notes)?;
-        self.set_setting("mod.user_notes.local", &value)
+        USER_NOTES_LOCAL.write(self, notes)
     }
 
     /// Stores the device-only notes and the local-only choice together, in one transaction, so a
@@ -428,11 +429,7 @@ impl ExtrasStore {
 
     /// The user-added GitLab hosts of the code link previews, in insertion order.
     pub(in crate::extras) fn code_preview_hosts(&self) -> Result<Vec<String>, ExtrasError> {
-        let value = self.with_conn(|conn| setting_on(conn, "mod.code_previews.hosts"))?;
-        let Some(value) = value else {
-            return Ok(Vec::new());
-        };
-        Ok(serde_json::from_str(&value).unwrap_or_default())
+        CODE_PREVIEW_HOSTS.read(self)
     }
 
     /// Stores the user-added GitLab hosts of the code link previews.
@@ -440,9 +437,9 @@ impl ExtrasStore {
         &self,
         hosts: &[String],
     ) -> Result<(), ExtrasError> {
-        let value = serde_json::to_string(hosts)?;
-        self.set_setting("mod.code_previews.hosts", &value)
+        CODE_PREVIEW_HOSTS.write(self, &hosts.to_vec())
     }
+
     /// The settings of the Split long messages feature, with the defaults for unset values.
     pub(in crate::extras) fn split_settings(&self) -> Result<SplitSettings, ExtrasError> {
         self.with_conn(|conn| {

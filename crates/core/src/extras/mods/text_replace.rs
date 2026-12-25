@@ -1,8 +1,8 @@
 //! The text replacement rules (W10 mod 6.10): the account's rules, in the order they apply to the
 //! composer text before a message is sent. The core keeps and orders them; the UI compiles and
 //! applies them. The rules are kept whether the TextReplace feature is on or not, but adding and
-//! changing one needs the feature on. Removing and moving are always allowed. The handler in
-//! `mod.rs` only dispatches here.
+//! changing one needs the feature on. Removing and moving are always allowed. The worked example of
+//! a mod with one file (`docs/rules/mods.md`).
 
 use std::sync::Arc;
 
@@ -10,42 +10,95 @@ use rusqlite::{Connection, params};
 
 use crate::api::extras::{
     FeatureId, RuleText, TEXT_RULE_PATTERN_MAX_CHARS, TEXT_RULE_REPLACEMENT_MAX_CHARS,
-    TEXT_RULES_MAX, TextRule,
+    TEXT_RULES_MAX, TextReplaceCmd, TextReplaceEvt, TextRule,
 };
-use crate::api::{Area, Event, ExtrasEvt, RequestId};
+use crate::api::{Area, Event, RequestId};
 use crate::ctx::CoreCtx;
 
-use super::error::ExtrasError;
-use super::features::StoreState;
-use super::status;
-use super::store::{ExtrasStore, feature_on, from_column, to_column};
+use super::super::error::ExtrasError;
+use super::super::features::StoreState;
+use super::super::status;
+use super::super::store::{ExtrasStore, feature_on, from_column, to_column};
+use super::{Account, ModHooks};
 
-/// The texts of a rule, as a command gives them.
-pub(super) struct RuleInput {
-    /// The text to find, or the regular expression.
-    pub(super) pattern: RuleText,
-    /// The text put in place of each match.
-    pub(super) replacement: RuleText,
-    /// Whether the pattern is a regular expression.
-    pub(super) regex: bool,
+/// The state of the mod.
+#[derive(Debug, Default)]
+pub(in crate::extras) struct Mod {
+    /// Held across a rule change or read and its answer, and across the login push of the rules,
+    /// so the lists leave in the order the store changed.
+    order: tokio::sync::Mutex<()>,
 }
 
-/// Handles `ExtrasCmd::GetTextRules`: answers with the rules, in list order.
-pub(super) async fn get(state: &Arc<StoreState>, request: RequestId, ctx: &CoreCtx) {
-    let _order = state.text_rules_order.lock().await;
+impl ModHooks for Mod {
+    async fn login(&self, account: &Account) {
+        let _order = self.order.lock().await;
+        if let Some(rules) = account.read("text rules", listed).await {
+            account.push(event(None, rules));
+        }
+    }
+
+    fn logout(&self, ctx: &CoreCtx) {
+        ctx.emit(event(None, Vec::new()));
+    }
+}
+
+/// Handles a command of the mod.
+pub(super) async fn handle(state: &Arc<StoreState>, cmd: TextReplaceCmd, ctx: &CoreCtx) {
+    let _order = state.mods.text_replace.order.lock().await;
+    match cmd {
+        TextReplaceCmd::List { request } => get(state, request, ctx).await,
+        TextReplaceCmd::Add {
+            request,
+            pattern,
+            replacement,
+            regex,
+        } => {
+            let input = RuleInput {
+                pattern,
+                replacement,
+                regex,
+            };
+            add(state, request, input, ctx).await;
+        }
+        TextReplaceCmd::Update {
+            request,
+            id,
+            pattern,
+            replacement,
+            regex,
+            enabled,
+        } => {
+            let input = RuleInput {
+                pattern,
+                replacement,
+                regex,
+            };
+            update(state, request, id, input, enabled, ctx).await;
+        }
+        TextReplaceCmd::Remove { request, id } => remove(state, request, id, ctx).await,
+        TextReplaceCmd::Move { request, id, up } => move_rule(state, request, id, up, ctx).await,
+    }
+}
+
+/// The texts of a rule, as a command gives them.
+struct RuleInput {
+    /// The text to find, or the regular expression.
+    pattern: RuleText,
+    /// The text put in place of each match.
+    replacement: RuleText,
+    /// Whether the pattern is a regular expression.
+    regex: bool,
+}
+
+/// Handles `TextReplaceCmd::List`: answers with the rules, in list order.
+async fn get(state: &Arc<StoreState>, request: RequestId, ctx: &CoreCtx) {
     let result = status::for_account(state, ctx, listed).await;
     answer(request, result, ctx);
 }
 
-/// Handles `ExtrasCmd::AddTextRule`: the texts are checked first, and nothing is stored when one
+/// Handles `TextReplaceCmd::Add`: the texts are checked first, and nothing is stored when one
 /// is refused. `FeatureOff` while the feature is off.
-pub(super) async fn add(
-    state: &Arc<StoreState>,
-    request: RequestId,
-    input: RuleInput,
-    ctx: &CoreCtx,
-) {
-    let _order = state.text_rules_order.lock().await;
+async fn add(state: &Arc<StoreState>, request: RequestId, input: RuleInput, ctx: &CoreCtx) {
     let result = match check(&input) {
         Ok(()) => {
             status::for_account(state, ctx, move |store| {
@@ -59,9 +112,9 @@ pub(super) async fn add(
     answer(request, result, ctx);
 }
 
-/// Handles `ExtrasCmd::UpdateTextRule`: changes the texts and the flag of a rule, keeping its
+/// Handles `TextReplaceCmd::Update`: changes the texts and the flag of a rule, keeping its
 /// place. `FeatureOff` while the feature is off, `TextRuleNotFound` for an unknown rule.
-pub(super) async fn update(
+async fn update(
     state: &Arc<StoreState>,
     request: RequestId,
     id: u64,
@@ -69,7 +122,6 @@ pub(super) async fn update(
     enabled: bool,
     ctx: &CoreCtx,
 ) {
-    let _order = state.text_rules_order.lock().await;
     let result = match check(&input) {
         Ok(()) => {
             status::for_account(state, ctx, move |store| {
@@ -83,9 +135,8 @@ pub(super) async fn update(
     answer(request, result, ctx);
 }
 
-/// Handles `ExtrasCmd::RemoveTextRule`. An unknown rule is `TextRuleNotFound`.
-pub(super) async fn remove(state: &Arc<StoreState>, request: RequestId, id: u64, ctx: &CoreCtx) {
-    let _order = state.text_rules_order.lock().await;
+/// Handles `TextReplaceCmd::Remove`. An unknown rule is `TextRuleNotFound`.
+async fn remove(state: &Arc<StoreState>, request: RequestId, id: u64, ctx: &CoreCtx) {
     let result = status::for_account(state, ctx, move |store| {
         if !store.with_transaction(|tx| remove_on(tx, id))? {
             return Err(ExtrasError::TextRuleNotFound);
@@ -96,15 +147,8 @@ pub(super) async fn remove(state: &Arc<StoreState>, request: RequestId, id: u64,
     answer(request, result, ctx);
 }
 
-/// Handles `ExtrasCmd::MoveTextRule`: one place up or down. A rule at the edge stays where it is.
-pub(super) async fn move_rule(
-    state: &Arc<StoreState>,
-    request: RequestId,
-    id: u64,
-    up: bool,
-    ctx: &CoreCtx,
-) {
-    let _order = state.text_rules_order.lock().await;
+/// Handles `TextReplaceCmd::Move`: one place up or down. A rule at the edge stays where it is.
+async fn move_rule(state: &Arc<StoreState>, request: RequestId, id: u64, up: bool, ctx: &CoreCtx) {
     let result = status::for_account(state, ctx, move |store| {
         if !store.with_transaction(|tx| move_on(tx, id, up))? {
             return Err(ExtrasError::TextRuleNotFound);
@@ -116,28 +160,19 @@ pub(super) async fn move_rule(
 }
 
 /// The rules of the store, in list order. Read at login, and for every answer.
-pub(super) fn listed(store: &ExtrasStore) -> Result<Vec<TextRule>, ExtrasError> {
+fn listed(store: &ExtrasStore) -> Result<Vec<TextRule>, ExtrasError> {
     store.with_conn(list_on)
 }
 
-/// The rules pushed at login. A read failure is logged and only skips their push.
-pub(super) fn login_rules(store: &ExtrasStore) -> Option<Vec<TextRule>> {
-    match listed(store) {
-        Ok(rules) => Some(rules),
-        Err(err) => {
-            tracing::warn!(error = %err, "text rules unreadable at login");
-            None
-        }
-    }
+/// The `Rules` event, answering `request` or pushed when it is `None`.
+fn event(request: Option<RequestId>, rules: Vec<TextRule>) -> Event {
+    TextReplaceEvt::Rules { request, rules }.into()
 }
 
 /// Emits the rules after a change or a read, or the error the UI can show.
 fn answer(request: RequestId, result: Result<Vec<TextRule>, ExtrasError>, ctx: &CoreCtx) {
     match result {
-        Ok(rules) => ctx.emit(Event::Extras(ExtrasEvt::TextRules {
-            request: Some(request),
-            rules,
-        })),
+        Ok(rules) => ctx.emit(event(Some(request), rules)),
         Err(err) => ctx.error(Area::Extras, Some(request), err.kind()),
     }
 }
@@ -289,16 +324,13 @@ fn list_on(conn: &Connection) -> rusqlite::Result<Vec<TextRule>> {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::time::Duration;
 
-    use matrix_sdk::test_utils::mocks::MatrixMockServer;
-    use tokio::sync::broadcast;
+    use matrix_sdk::ruma::{owned_device_id, owned_user_id};
 
     use super::*;
-    use crate::api::{ErrorKind, ExtrasCmd};
-    use crate::ctx::AreaHandler;
-    use crate::extras::ExtrasHandler;
-    use crate::test_util::{self, await_event};
+    use crate::api::extras::ModEvt;
+    use crate::api::{ErrorKind, ExtrasEvt};
+    use crate::extras::extras_test::logged_in;
 
     const KEY: &str = "correct-horse-battery";
 
@@ -547,107 +579,87 @@ mod tests {
         assert_eq!(rules[0].replacement.0, "<$1>");
     }
 
-    /// A handler with a logged-in account, and the receiver for its events.
-    async fn logged_in(
-        dir: &Path,
-    ) -> (
-        ExtrasHandler,
-        CoreCtx,
-        broadcast::Receiver<Event>,
-        MatrixMockServer,
-    ) {
-        let server = MatrixMockServer::new().await;
-        let (events, rx) = broadcast::channel(256);
-        let ctx = CoreCtx::new(test_util::test_config(dir), events);
-        let handler = ExtrasHandler::default();
-        handler.start(&ctx);
-        ctx.set_client(Some(server.client_builder().build().await));
-        (handler, ctx, rx, server)
-    }
-
-    #[tokio::test]
-    async fn login_pushes_the_rules_and_logout_empties_them() {
-        let dir = tempfile::tempdir().unwrap();
-        let server = MatrixMockServer::new().await;
-        let (events, mut rx) = broadcast::channel(256);
-        let ctx = CoreCtx::new(test_util::test_config(dir.path()), events);
-        let handler = ExtrasHandler::default();
-        handler.start(&ctx);
-
-        ctx.set_client(Some(server.client_builder().build().await));
-        crate::extras::features::warm_account_store(&handler.state, &ctx).await;
-        let pushed = await_event(&mut rx, Duration::from_secs(5), |evt| {
-            matches!(
-                evt,
-                Event::Extras(ExtrasEvt::TextRules { request: None, .. })
-            )
-        })
-        .await;
-        assert!(pushed.is_some(), "no login push");
-
-        ctx.set_client(None);
-        let cleared = await_event(&mut rx, Duration::from_secs(5), |evt| {
-            matches!(
-                evt,
-                Event::Extras(ExtrasEvt::TextRules { request: None, rules })
-                    if rules.is_empty()
-            )
-        })
-        .await;
-        assert!(cleared.is_some(), "no logout push");
-    }
-
-    #[tokio::test]
-    async fn add_with_the_feature_off_answers_an_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let (handler, ctx, mut rx, _server) = logged_in(dir.path()).await;
-        let request = RequestId::next();
-
-        handler
-            .handle(
-                ExtrasCmd::AddTextRule {
-                    request,
-                    pattern: RuleText("teh".to_owned()),
-                    replacement: RuleText("the".to_owned()),
-                    regex: false,
-                },
-                &ctx,
-            )
-            .await;
-
-        let answer = await_event(
-            &mut rx,
-            Duration::from_secs(5),
-            move |evt| matches!(evt, Event::Error { request: Some(r), .. } if *r == request),
+    /// Whether `event` is a push of the rules (no request) with `count` rules.
+    fn pushes(event: &Event, count: usize) -> bool {
+        matches!(
+            event,
+            Event::Extras(ExtrasEvt::Mod(ModEvt::TextReplace(TextReplaceEvt::Rules {
+                request: None,
+                rules,
+            }))) if rules.len() == count
         )
-        .await;
-        match answer {
-            Some(Event::Error { kind, .. }) => {
-                assert!(matches!(kind, ErrorKind::Other(_)), "{kind:?}");
-            }
-            other => panic!("expected an error, got {other:?}"),
+    }
+
+    /// The command that adds the rule `teh` to `the`.
+    fn add_teh(request: RequestId) -> TextReplaceCmd {
+        TextReplaceCmd::Add {
+            request,
+            pattern: RuleText("teh".to_owned()),
+            replacement: RuleText("the".to_owned()),
+            regex: false,
         }
     }
 
     #[tokio::test]
-    async fn get_answers_the_rules_with_the_request() {
-        let dir = tempfile::tempdir().unwrap();
-        let (handler, ctx, mut rx, _server) = logged_in(dir.path()).await;
-        let request = RequestId::next();
+    async fn login_pushes_the_rules_and_logout_empties_them() {
+        let mut account = logged_in().await;
+        account.pushed(|event| pushes(event, 0)).await;
+        account.turn_on(FeatureId::TextReplace).await;
+        account.send(add_teh).await;
 
-        handler
-            .handle(ExtrasCmd::GetTextRules { request }, &ctx)
-            .await;
+        account.log_out();
+        account.pushed(|event| pushes(event, 0)).await;
 
-        let answer = await_event(&mut rx, Duration::from_secs(5), move |evt| {
-            matches!(
-                evt,
-                Event::Extras(ExtrasEvt::TextRules { request: Some(r), .. }) if *r == request
+        account
+            .ctx
+            .set_client(Some(account.server.client_builder().build().await));
+        account.pushed(|event| pushes(event, 1)).await;
+    }
+
+    #[tokio::test]
+    async fn switching_accounts_empties_the_rules_before_the_next_login() {
+        let mut account = logged_in().await;
+        account.pushed(|event| pushes(event, 0)).await;
+        account.turn_on(FeatureId::TextReplace).await;
+        account.send(add_teh).await;
+
+        // The watcher sees the second client only: the logout in between is missed.
+        let other = account
+            .server
+            .client_builder()
+            .logged_in_with_token(
+                "other-token".to_owned(),
+                owned_user_id!("@other:example.org"),
+                owned_device_id!("OTHER"),
             )
-        })
-        .await;
+            .build()
+            .await;
+        account.ctx.set_client(Some(other));
+
+        // One empty push from the logout, then one from the login of the empty account.
+        account.pushed(|event| pushes(event, 0)).await;
+        account.pushed(|event| pushes(event, 0)).await;
+    }
+
+    #[tokio::test]
+    async fn add_answers_the_rules_and_needs_the_feature() {
+        let mut account = logged_in().await;
+        assert!(matches!(
+            account.send(add_teh).await,
+            Event::Error {
+                kind: ErrorKind::Other(_),
+                ..
+            }
+        ));
+
+        account.turn_on(FeatureId::TextReplace).await;
+        let answer = account.send(add_teh).await;
+
         match answer {
-            Some(Event::Extras(ExtrasEvt::TextRules { rules, .. })) => assert!(rules.is_empty()),
+            Event::Extras(ExtrasEvt::Mod(ModEvt::TextReplace(TextReplaceEvt::Rules {
+                request: Some(_),
+                rules,
+            }))) => assert_eq!(rules.len(), 1),
             other => panic!("expected the rules, got {other:?}"),
         }
     }

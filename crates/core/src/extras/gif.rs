@@ -21,7 +21,8 @@ use crate::ctx::CoreCtx;
 use crate::ports::SecretStore;
 
 use super::error::ExtrasError;
-use super::features::{self, StoreState};
+use super::features::{self, StoreState, feature_owner, for_account, still_owner};
+use super::mods::{Account, ModHooks};
 use super::store::{ExtrasStore, keyring_error};
 
 /// The number of GIFs asked to a provider by one search.
@@ -103,17 +104,17 @@ impl ClientSlot {
 
 /// The settings of an account, as the UI sees them.
 #[derive(Debug, Default, PartialEq)]
-pub(super) struct Settings {
+struct Settings {
     /// The provider the account uses.
-    pub(super) provider: GifProvider,
+    provider: GifProvider,
     /// The providers with a non-empty API key stored.
-    pub(super) has_key: Vec<GifProvider>,
+    has_key: Vec<GifProvider>,
     /// The favourite GIFs, newest added first.
-    pub(super) favourites: Vec<Gif>,
+    favourites: Vec<Gif>,
 }
 
 /// The `GifSettings` event for `settings`, answering `request` or pushed when `request` is `None`.
-pub(super) fn event(request: Option<RequestId>, settings: Settings) -> Event {
+fn event(request: Option<RequestId>, settings: Settings) -> Event {
     Event::Extras(ExtrasEvt::GifSettings {
         request,
         provider: settings.provider,
@@ -322,7 +323,7 @@ fn is_windows_reserved(stem: &str) -> bool {
 }
 
 /// The settings of the account: its provider, the providers with a key, and its favourites.
-pub(super) fn settings(
+fn settings(
     store: &ExtrasStore,
     secrets: &dyn SecretStore,
     user_id: &str,
@@ -334,25 +335,35 @@ pub(super) fn settings(
     })
 }
 
-/// The settings pushed at login. A keyring that cannot be read gives no provider with a key, with a
-/// warning: the other pushes of the login must still happen. The key itself is never logged.
-pub(super) fn push_settings(
-    store: &ExtrasStore,
-    secrets: &dyn SecretStore,
-    user_id: &str,
-) -> Result<Settings, ExtrasError> {
-    let has_key = match has_keys(secrets, user_id) {
-        Ok(has_key) => has_key,
-        Err(err) => {
-            tracing::warn!(error = %err, "GIF keys unreadable at login");
-            Vec::new()
+/// The state of the mod: none.
+#[derive(Debug, Default)]
+pub(super) struct Mod;
+
+impl ModHooks for Mod {
+    /// Pushes the settings. A keyring that cannot be read gives no provider with a key, with a
+    /// warning. The key itself is never logged.
+    async fn login(&self, account: &Account) {
+        let secrets = Arc::clone(account.ctx.secrets());
+        let user_id = account.user.clone();
+        let settings = account.read("GIF settings", move |store| {
+            let has_key = has_keys(secrets.as_ref(), &user_id).unwrap_or_else(|err| {
+                tracing::warn!(error = %err, "GIF keys unreadable at login");
+                Vec::new()
+            });
+            Ok(Settings {
+                provider: store.gif_provider()?,
+                has_key,
+                favourites: store.gif_favourites()?,
+            })
+        });
+        if let Some(settings) = settings.await {
+            account.push(event(None, settings));
         }
-    };
-    Ok(Settings {
-        provider: store.gif_provider()?,
-        has_key,
-        favourites: store.gif_favourites()?,
-    })
+    }
+
+    fn logout(&self, ctx: &CoreCtx) {
+        ctx.emit(event(None, Settings::default()));
+    }
 }
 
 /// The providers that have a non-empty key for `user_id`.
@@ -364,45 +375,6 @@ fn has_keys(secrets: &dyn SecretStore, user_id: &str) -> Result<Vec<GifProvider>
         }
     }
     Ok(has_key)
-}
-
-/// Runs `f` on a blocking thread with the store and the keyring of the logged-in account. Fails
-/// with `NoAccount` when the account changed during the work: the answer must not go to another
-/// account.
-async fn for_account<T, F>(state: &Arc<StoreState>, ctx: &CoreCtx, f: F) -> Result<T, ExtrasError>
-where
-    F: FnOnce(&ExtrasStore, &dyn SecretStore, &str) -> Result<T, ExtrasError> + Send + 'static,
-    T: Send + 'static,
-{
-    let owner = features::logged_in_user(ctx).ok_or(ExtrasError::NoAccount)?;
-    let store = features::open_for(state, owner.clone(), ctx).await?;
-    let secrets = Arc::clone(ctx.secrets());
-    let user_id = owner.clone();
-    let value = features::blocking(move || f(&store, secrets.as_ref(), &user_id)).await?;
-    still_owner(ctx, &owner)?;
-    Ok(value)
-}
-
-/// The logged-in account, once its GIF picker is checked to be on. Fails with `NoAccount` without an
-/// account and with `FeatureOff` when the feature is off. No request is sent before this passes.
-async fn picker_owner(state: &Arc<StoreState>, ctx: &CoreCtx) -> Result<String, ExtrasError> {
-    let owner = features::logged_in_user(ctx).ok_or(ExtrasError::NoAccount)?;
-    let store = features::open_for(state, owner.clone(), ctx).await?;
-    let enabled = features::blocking(move || store.enabled_features()).await?;
-    if !enabled.contains(&FeatureId::GifPicker) {
-        return Err(ExtrasError::FeatureOff);
-    }
-    still_owner(ctx, &owner)?;
-    Ok(owner)
-}
-
-/// Fails with `NoAccount` when the logged-in account is no longer `owner`.
-fn still_owner(ctx: &CoreCtx, owner: &str) -> Result<(), ExtrasError> {
-    if features::logged_in_user(ctx).as_deref() == Some(owner) {
-        Ok(())
-    } else {
-        Err(ExtrasError::NoAccount)
-    }
 }
 
 /// The trimmed search query, `EmptyQuery` when nothing is left.
@@ -434,7 +406,7 @@ async fn search_gifs(
     query: &str,
     ctx: &CoreCtx,
 ) -> Result<Vec<Gif>, ExtrasError> {
-    let owner = picker_owner(state, ctx).await?;
+    let owner = feature_owner(state, ctx, FeatureId::GifPicker).await?;
     let key = if provider.needs_key() {
         let secrets = Arc::clone(ctx.secrets());
         let user_id = owner.clone();
@@ -1131,7 +1103,7 @@ async fn fetch_image(
     ctx: &CoreCtx,
 ) -> Result<Vec<u8>, ExtrasError> {
     let url = preview_url(raw)?;
-    let owner = picker_owner(state, ctx).await?;
+    let owner = feature_owner(state, ctx, FeatureId::GifPicker).await?;
     let client = client.get(ctx.config().proxy.as_deref())?;
     let response = client.get(url).send().await.map_err(network)?;
     check_status(response.status())?;

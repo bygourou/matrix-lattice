@@ -1,0 +1,10 @@
+# Lists where each branch only adds whole lines of its own: a merge keeps the lines of both sides.
+# The compiler or the tests catch a bad mix. langs.rs is generated: rerun
+# tools/import_element_i18n.py after the merge, it puts its lines in order.
+crates/core-api/src/extras/features.rs merge=union
+crates/core-api/src/extras/mods.rs merge=union
+crates/core/src/extras/mods.rs merge=union
+crates/ui-extras/src/extras/mods.rs merge=union
+crates/ui/src/extensions/mods.rs merge=union
+crates/gallery/src/pages/extras/mod.rs merge=union
+crates/ui-kit/src/i18n/langs.rs merge=union

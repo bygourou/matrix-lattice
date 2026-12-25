@@ -22,6 +22,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::error::ExtrasError;
 use super::logger::Limits;
+use super::mods::SCHEMAS;
 use crate::api::extras::{
     DeletedMessage, FeatureId, Gif, GifProvider, HiddenRoom, ModChoice, RoomListSection,
     SavedMessage, SplitSettings, StatusMode, StoredTheme, THEME_BUNDLED, ThemeText,
@@ -39,8 +40,9 @@ const THEMES_DIR: &str = "themes";
 /// Directory of the custom notification sounds inside the account directory.
 const SOUNDS_DIR: &str = "sounds";
 
-/// Schema migrations, applied in order. Migration `n` (1-based) brings `PRAGMA user_version`
-/// from `n - 1` to `n`. Only append to this list: a store already written carries its version.
+/// The shared schema migrations, applied in order. Migration `n` (1-based) brings
+/// `PRAGMA user_version` from `n - 1` to `n`. This list is closed: a mod's tables go in its own
+/// [`ModHooks::MIGRATIONS`](super::mods::ModHooks), so two branches never take the same number.
 const MIGRATIONS: &[&str] = &[
     "CREATE TABLE features (id TEXT PRIMARY KEY NOT NULL, enabled INTEGER NOT NULL)",
     "CREATE TABLE hidden_rooms (room_id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, hidden_at INTEGER NOT NULL)",
@@ -129,6 +131,7 @@ impl ExtrasStore {
         conn.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
             .map_err(|err| ExtrasError::Unreadable(err.to_string()))?;
         migrate(&mut conn)?;
+        migrate_mods(&mut conn, SCHEMAS)?;
         seed_bundled(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -346,6 +349,41 @@ fn migrate(conn: &mut Connection) -> Result<(), ExtrasError> {
     Ok(())
 }
 
+/// Applies the migrations each mod has not applied yet to this store, each in its own transaction.
+/// `mod_schema` records their number per mod, apart from `user_version`: a build from before that
+/// table still opens the store. A mod recorded at a newer version is left as it is, so the other
+/// mods still work with an older build.
+fn migrate_mods(conn: &mut Connection, schemas: &[(&str, &[&str])]) -> Result<(), ExtrasError> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS mod_schema \
+         (module TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL)",
+    )?;
+    for &(module, migrations) in schemas {
+        let applied = conn
+            .query_row(
+                "SELECT version FROM mod_schema WHERE module = ?1",
+                params![module],
+                |row| row.get::<_, usize>(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        if applied > migrations.len() {
+            tracing::warn!(module, applied, "mod schema written by a newer version");
+        }
+        for (index, sql) in migrations.iter().enumerate().skip(applied) {
+            let tx = conn.transaction()?;
+            tx.execute_batch(sql)?;
+            tx.execute(
+                "INSERT INTO mod_schema (module, version) VALUES (?1, ?2) \
+                 ON CONFLICT(module) DO UPDATE SET version = excluded.version",
+                params![module, index + 1],
+            )?;
+            tx.commit()?;
+        }
+    }
+    Ok(())
+}
+
 /// Where the store of `user_id` lives: `<data_dir>/extras/<hex of user id>/extras.sqlite`.
 /// The hex encoding keeps any user id to one safe path component.
 pub(crate) fn store_path(data_dir: &Path, user_id: &str) -> PathBuf {
@@ -451,8 +489,11 @@ pub(super) fn keyring_error(err: PortError) -> ExtrasError {
     ExtrasError::Keyring(err.to_string())
 }
 
+mod mod_settings;
 mod rooms;
 mod settings;
+
+pub(super) use mod_settings::ModSettings;
 
 #[cfg(test)]
 mod tests;

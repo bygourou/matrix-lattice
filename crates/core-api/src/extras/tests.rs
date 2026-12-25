@@ -136,7 +136,7 @@ fn a_text_rule_debug_does_not_show_the_texts() {
     assert!(!line.contains("secret"), "{line}");
     assert!(line.contains("pattern_len: 13"), "{line}");
     assert!(line.contains("replacement_len: 13"), "{line}");
-    let command = ExtrasCmd::AddTextRule {
+    let command = TextReplaceCmd::Add {
         request: RequestId::next(),
         pattern: RuleText("secretpattern".to_owned()),
         replacement: RuleText("secretreplace".to_owned()),
@@ -338,4 +338,148 @@ fn a_custom_command_debug_does_not_show_the_expansion() {
     assert!(line.contains("expansion_len: 16"), "{line}");
     assert!(is_builtin_command("/ME"));
     assert!(!is_builtin_command("greet"));
+}
+
+/// The features as they are stored by the released builds: the serde name, the key on disk, the
+/// default and the translation key of the name. A row never changes; a new feature adds one.
+const STORED_FEATURES: [(&str, &str, bool, &str); 26] = [
+    ("HideRoom", "hide-room", false, "w10-feature-hide-room"),
+    ("PinRooms", "pin-rooms", true, "w10-feature-pin-rooms"),
+    (
+        "RoomListSections",
+        "room-list-sections",
+        true,
+        "w10-feature-room-list-sections",
+    ),
+    (
+        "StatusControl",
+        "status-control",
+        true,
+        "w10-feature-status-control",
+    ),
+    (
+        "UserStatus",
+        "user-status",
+        false,
+        "w10-feature-user-status",
+    ),
+    (
+        "MessageLogger",
+        "message-logger",
+        false,
+        "w10-feature-message-logger",
+    ),
+    (
+        "SaveMessage",
+        "save-message",
+        false,
+        "w10-feature-save-message",
+    ),
+    (
+        "MessageSubscriptions",
+        "message-subscriptions",
+        false,
+        "w10-feature-message-subscriptions",
+    ),
+    ("GifPicker", "gif-picker", true, "w10-feature-gif-picker"),
+    (
+        "Autocorrect",
+        "autocorrect",
+        false,
+        "w10-feature-autocorrect",
+    ),
+    ("Themes", "themes", false, "w10-feature-themes"),
+    ("CleanUrls", "clean-urls", false, "w10-feature-clean-urls"),
+    (
+        "AnonymiseUploads",
+        "anonymise-uploads",
+        false,
+        "w10-feature-anonymise-uploads",
+    ),
+    ("BlurMedia", "blur-media", false, "w10-feature-blur-media"),
+    ("GhostMode", "ghost-mode", false, "w10-feature-ghost-mode"),
+    (
+        "StreamerMode",
+        "streamer-mode",
+        false,
+        "w10-feature-streamer-mode",
+    ),
+    ("TimedMute", "timed-mute", false, "w10-feature-timed-mute"),
+    (
+        "TextReplace",
+        "text-replace",
+        false,
+        "w10-feature-text-replace",
+    ),
+    (
+        "MessageLinkPreviews",
+        "message-link-previews",
+        false,
+        "w10-feature-message-link-previews",
+    ),
+    (
+        "PreloadOnHover",
+        "preload-on-hover",
+        true,
+        "w10-feature-preload-on-hover",
+    ),
+    (
+        "SplitLongMessages",
+        "split-long-messages",
+        false,
+        "w11-feature-split-long-messages",
+    ),
+    (
+        "CustomCommands",
+        "custom-commands",
+        false,
+        "w11-feature-custom-commands",
+    ),
+    (
+        "PlaybackSpeed",
+        "playback-speed",
+        false,
+        "w10-feature-playback-speed",
+    ),
+    (
+        "CustomNotificationSounds",
+        "custom-notification-sounds",
+        false,
+        "w10-feature-notification-sounds",
+    ),
+    ("UserNotes", "user-notes", false, "w10-feature-user-notes"),
+    (
+        "CodeLinkPreviews",
+        "code-link-previews",
+        false,
+        "w10-feature-code-link-previews",
+    ),
+];
+
+#[test]
+fn stored_features_keep_their_keys_names_and_defaults() {
+    let features = FeatureId::ALL.into_iter().take(STORED_FEATURES.len());
+    for (feature, (variant, key, default, name)) in features.zip(STORED_FEATURES) {
+        assert_eq!(format!("{feature:?}"), variant);
+        assert_eq!(serde_json::to_value(feature).unwrap(), variant);
+        assert_eq!(feature.key(), key);
+        assert_eq!(feature.default_enabled(), default, "{key}");
+        assert_eq!(feature.name_key(), name);
+        assert_eq!(feature.description_key(), format!("{name}-description"));
+    }
+    assert!(FeatureId::ALL.len() >= STORED_FEATURES.len());
+}
+
+#[test]
+fn feature_keys_are_unique_and_new_mods_are_off_by_default() {
+    let keys: std::collections::BTreeSet<&str> =
+        FeatureId::ALL.into_iter().map(FeatureId::key).collect();
+    assert_eq!(keys.len(), FeatureId::ALL.len());
+    for feature in FeatureId::ALL {
+        assert_eq!(FeatureId::from_key(feature.key()), Some(feature));
+    }
+    for feature in FeatureId::ALL.into_iter().skip(STORED_FEATURES.len()) {
+        assert!(!feature.default_enabled(), "{feature:?}");
+        assert_eq!(feature.name_key(), format!("mod-{}", feature.key()));
+    }
 }

@@ -10,6 +10,7 @@ use crate::ctx::CoreCtx;
 
 use super::error::ExtrasError;
 use super::features::StoreState;
+use super::mods::{Account, ModHooks};
 use super::status::for_account;
 use super::store::ExtrasStore;
 
@@ -58,16 +59,25 @@ pub(super) async fn set(
     answer(request, result, ctx);
 }
 
-/// The choices pushed at login, `None` when the store cannot read them: they are not pushed, with a
-/// warning, and the other pushes of the login still happen.
-pub(super) fn login_choices(store: &ExtrasStore) -> Option<Choices> {
-    match read_all(store) {
-        Ok(choices) => Some(choices),
-        Err(err) => {
-            tracing::warn!(error = %err, "mod choices unreadable at login");
-            None
+/// The state of the choices: none.
+#[derive(Debug, Default)]
+pub(super) struct Mod;
+
+impl ModHooks for Mod {
+    async fn login(&self, account: &Account) {
+        if let Some(choices) = account.read("mod choices", read_all).await {
+            account.push(event(None, choices));
         }
     }
+
+    fn logout(&self, ctx: &CoreCtx) {
+        ctx.emit(event(None, Vec::new()));
+    }
+}
+
+/// The `Choices` event, answering `request` or pushed when it is `None`.
+fn event(request: Option<RequestId>, choices: Choices) -> Event {
+    Event::Extras(ExtrasEvt::Choices { request, choices })
 }
 
 /// The value of every choice of the account.
@@ -81,10 +91,7 @@ fn read_all(store: &ExtrasStore) -> Result<Choices, ExtrasError> {
 /// Emits the answer to a request, or the error the UI can show.
 fn answer(request: RequestId, result: Result<Choices, ExtrasError>, ctx: &CoreCtx) {
     match result {
-        Ok(choices) => ctx.emit(Event::Extras(ExtrasEvt::Choices {
-            request: Some(request),
-            choices,
-        })),
+        Ok(choices) => ctx.emit(event(Some(request), choices)),
         Err(err) => ctx.error(Area::Extras, Some(request), err.kind()),
     }
 }
