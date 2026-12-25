@@ -3,8 +3,10 @@
 
 use super::*;
 
+mod message_reminders;
 mod text_replace;
 
+pub use message_reminders::*;
 pub use text_replace::*;
 
 /// Generates [`ModCmd`] and [`ModEvt`] from the rows, and the conversions up to [`Command`] and
@@ -48,4 +50,5 @@ macro_rules! mod_table {
 // One row per mod, in one line: `Variant(Commands, Events);`, with the variant of its `FeatureId`.
 mod_table! {
     TextReplace(TextReplaceCmd, TextReplaceEvt);
+    MessageReminders(MessageRemindersCmd, MessageRemindersEvt);
 }
