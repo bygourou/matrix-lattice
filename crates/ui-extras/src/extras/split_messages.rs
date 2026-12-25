@@ -212,7 +212,7 @@ fn best_cut(text: &str, max_chars: usize) -> (usize, bool) {
         .char_indices()
         .filter(|(index, c)| *index > 0 && c.is_whitespace())
         .map(|(index, _)| index)
-        .last();
+        .next_back();
     if let Some(at) = word {
         return (at, true);
     }
