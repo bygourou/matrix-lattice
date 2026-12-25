@@ -12,6 +12,7 @@ pub mod decode;
 pub mod encode;
 pub mod ogg;
 pub mod stream;
+pub mod stretch;
 pub mod waveform;
 
 pub use cpal_io::{CpalPlayer, CpalRecorder};

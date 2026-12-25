@@ -19,7 +19,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, Host, SampleFormat, SizedSample, StreamConfig, SupportedStreamConfig};
 
 use super::stream::{
-    Cursor, Playback, PlaybackStatus, Player, Recorder, Recording, RecordingStatus,
+    Cursor, Playback, PlaybackEngine, PlaybackStatus, Player, Recorder, Recording, RecordingStatus,
     recording_status, resample_linear,
 };
 use super::{AudioError, Pcm, VoiceClip, VoiceEncoder};
@@ -314,24 +314,40 @@ fn output_stream(
     }
 }
 
-/// Output stream of samples `T`, filled from the cursor on each callback.
+/// Output stream of samples `T`, filled from the cursor on each callback. The engine and
+/// its buffers are built here, once; the callback only writes into a fixed stack scratch.
 fn build_output<T: SizedSample + 'static>(
     device: &Device,
     config: StreamConfig,
     cursor: Arc<Cursor>,
     convert: fn(f32) -> T,
 ) -> Result<cpal::Stream, AudioError> {
-    let channels = usize::from(config.channels);
-    // Reused by every callback: it only grows when the device asks for a larger buffer.
-    let mut mono: Vec<f32> = Vec::new();
+    let channels = usize::from(config.channels).max(1);
+    let mut engine = PlaybackEngine::new(cursor);
     device
         .build_output_stream::<T, _, _>(
             config,
             move |out: &mut [T], _| {
-                mono.resize(out.len(), 0.0);
-                cursor.fill(&mut mono, channels);
-                for (sample, &value) in out.iter_mut().zip(mono.iter()) {
-                    *sample = convert(value);
+                let mut mono = [0.0_f32; 1024];
+                let mut done = 0;
+                while done < out.len() {
+                    let frames = ((out.len() - done) / channels).min(mono.len());
+                    if frames == 0 {
+                        break;
+                    }
+                    engine.fill_mono(&mut mono[..frames]);
+                    for (i, &value) in mono[..frames].iter().enumerate() {
+                        let converted = convert(value);
+                        let base = done + i * channels;
+                        for channel in 0..channels {
+                            out[base + channel] = converted;
+                        }
+                    }
+                    done += frames * channels;
+                }
+                if done < out.len() {
+                    // A trailing partial frame cannot happen with a valid device config.
+                    out[done..].fill(convert(0.0));
                 }
             },
             report_stream_error,
