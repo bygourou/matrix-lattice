@@ -9,8 +9,8 @@ editor, app lock before tabs. Wave-1 lanes may each append "migration 16": the l
 ## Wave 1 — small, local (started before the foundation, old shape)
 - [x] 17.1 Split long messages — lane 11-composer
 - [x] 17.2 Custom /commands — lane 11-composer, after 17.1
-- [ ] 17.3 User notes — lane 11-people
-- [ ] 17.7 Code link previews — lane 11-people, after 17.3
+- [x] 17.3 User notes — lane 11-people
+- [x] 17.7 Code link previews — lane 11-people, after 17.3
 - [x] 17.4 Playback speed (pitch kept, WSOLA) — lane 11-audio
 - [x] 17.9 Custom notification sounds — lane 11-audio, after 17.4
 
@@ -29,7 +29,7 @@ editor, app lock before tabs. Wave-1 lanes may each append "migration 16": the l
 - [ ] 17.5 Message reminders (+ notification click carries an event id) — lane D. M
 - [ ] 17.6 Translate messages (explicit click only; LibreTranslate, DeepL, OpenAI-compatible) — lane E. M/L
 - [ ] 17.8 Search filters, local index only (spike first) — lane F. M
-- [ ] 17.14 Back/forward history (navigation funnel) — lane J. S/M
+- [x] 17.14 Back/forward history (navigation funnel) — lane J. S/M
 
 ## Wave 3 — structural
 - [ ] 17.10 Room folders & labels (local) — lane H. L
