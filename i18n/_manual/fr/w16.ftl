@@ -73,3 +73,5 @@ w16-voip-camera-failed = La caméra ne peut pas être activée dans cet appel.
 w16-spaces-candidates-failed = Impossible de charger les salons à ajouter. Réessayez.
 w16-redacted-by = Message supprimé par { $name }
 w16-redacted-by-reason = Message supprimé par { $name } : { $reason }
+w16-call-answered = {$name} a répondu à l’appel
+w16-call-declined = {$name} a refusé l’appel

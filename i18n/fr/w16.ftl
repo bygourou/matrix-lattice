@@ -58,6 +58,8 @@ w16-threads-count = { $count ->
    *[other] { $count } fils non lus
 }
 w16-call-started = { $name } a commencé un appel
+w16-call-answered = {$name} a répondu à l’appel
+w16-call-declined = {$name} a refusé l’appel
 w16-call-missed = Appel manqué
 w16-call-ended = Appel terminé
 w16-voip-incoming-voice = Appel vocal entrant de { $room }

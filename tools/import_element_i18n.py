@@ -29,6 +29,8 @@ dir), so a worktree needs no symlink.
 Usage: tools/import_element_i18n.py [--check] [-v]
   --check    write nothing; exit 1 if an output (an .ftl file or langs.rs) would change.
              Prints one line; with -v, the per-language table and the list of changed files.
+             Also exits 1 when an English message has no French one (from Element or from
+             _manual/fr): French is the second language the app is written in.
   -v         verbose: the full report (always printed when writing).
 """
 
@@ -549,7 +551,7 @@ LANGS_HEAD = """//! The table of languages the app ships. [`languages`](super::l
 //!
 //! - one [`Language`] per folder `i18n/<tag>/`, `tag` is the BCP-47 folder name (`fr`, `pt-BR`);
 //! - `sources` lists one `(file name, include_str!(...))` per workstream file of that folder
-//!   (`w5.ftl`, `w6.ftl`, `w8.ftl`, `w10.ftl`, `w11.ftl`); a file that is not listed is not loaded;
+//!   (`w5.ftl`, `w10.ftl`…) or per mod (`mod-<key>.ftl`); a file that is not listed is not loaded;
 //! - [`LANGUAGES`] is the user-facing list: English first, the others sorted by tag;
 //! - [`QA_LANGUAGES`] holds the pseudo-locales (`qa: true`): listed only by
 //!   `languages_with_qa()`, so QA can pick them, not the user.
@@ -695,6 +697,7 @@ def build(warn):
     outputs = {}
     generated = {}
     summary = []
+    without_french = []  # "<ws>.ftl: <id>"
     for tag in sorted(set(element) | set(manual)):
         if tag not in ENDONYMS:
             warn(f"no endonym for {tag}, its name is the tag")
@@ -723,6 +726,8 @@ def build(warn):
             elif message.ident in imported:
                 lines = imported[message.ident]
             else:
+                if tag == "fr":
+                    without_french.append(f"{ws}.ftl: {message.ident}")
                 continue
             files.setdefault(ws, []).append(lines)
         emitted = 0
@@ -739,7 +744,7 @@ def build(warn):
         summary.append((tag, matched, emitted, from_manual))
 
     outputs[LANGS_RS_REL] = langs_rs_text(ws_names, generated)
-    return outputs, summary, len(english), unsupported, ws_names
+    return outputs, summary, len(english), unsupported, ws_names, without_french
 
 
 def stale_files(wanted):
@@ -773,7 +778,7 @@ def main():
         print("warning: " + text, file=sys.stderr)
 
     try:
-        outputs, summary, total, unsupported, ws_names = build(warn)
+        outputs, summary, total, unsupported, ws_names, without_french = build(warn)
     except (FluentError, OSError, ValueError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 2
@@ -786,7 +791,15 @@ def main():
     stale = stale_files(set(outputs))
     differs = changed + [path.relative_to(ROOT).as_posix() + " (stale)" for path in stale]
 
+    if without_french:
+        print(
+            f"i18n: {len(without_french)} English message(s) without French, add them to "
+            f"i18n/_manual/fr/: {', '.join(without_french)}"
+        )
+
     if args.check and not args.verbose:
+        if without_french:
+            return 1
         if differs:
             print(f"i18n: {len(differs)} of {len(outputs)} outputs would change (-v lists them)")
             return 1
@@ -805,6 +818,7 @@ def main():
     if args.check:
         if differs:
             print("would change: " + ", ".join(differs))
+        if differs or without_french:
             return 1
         print("up to date")
         return 0
