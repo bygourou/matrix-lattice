@@ -12,7 +12,7 @@ in each folder below (its ids keep the older `w10-` prefix).
 | State, settings page, dialog (`UiMod`) | `ui-extras/src/extras/mods/<mod>.rs` | `mods.rs` beside |
 | Menu entries, composer buttons, tiles | `ui/src/extensions/mods/<mod>.rs` (if any) | `mods.rs` beside |
 | Gallery page on `FakeExtrasCore` | `gallery/src/pages/extras/<mod>.rs` | `mod.rs` beside |
-| Strings | `i18n/en/mod-<key>.ftl`, `i18n/_manual/fr/mod-<key>.ftl` | `import_element_i18n.py` |
+| Strings | `i18n/en/mod-<key>.ftl`, `i18n/_manual/fr/mod-<key>.ftl` | found by `tools/import_element_i18n.py`: run it |
 
 Registration lists hold one line per mod and merge by themselves (`merge=union` in
 `.gitattributes`). Keep each row on one line, don't reorder them. `langs.rs` is generated: run the
@@ -46,4 +46,5 @@ import again after a merge.
   without it, and on a `TODO` left by the scaffold.
 - **Gallery.** Fixtures for loading, empty, error, long content, and the dialog if there is one.
 - **Entries.** An entry reads `extras::State::is_enabled` and sends its message with `ext(..)`.
-  A mod asks the app for things through `Intent`: `OpenModDialog`, `CloseOverlay`, `Toast`.
+  A mod asks for its dialog, its closing or a toast
+  through `Intent`: `OpenModDialog`, `CloseOverlay`, `Toast`.

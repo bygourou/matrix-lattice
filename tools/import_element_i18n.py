@@ -799,8 +799,8 @@ def main():
 
     if without_french:
         print(
-            f"i18n: {len(without_french)} English message(s) without French, add them to "
-            f"i18n/_manual/fr/: {', '.join(without_french)}"
+            f"i18n: {len(without_french)} message(s) without French (add them to "
+            f"i18n/_manual/fr/) or with a TODO left: {', '.join(without_french)}"
         )
 
     if args.check and not args.verbose:

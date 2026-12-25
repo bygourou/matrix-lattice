@@ -80,9 +80,12 @@ impl Account {
         }
     }
 
-    /// Sends an event to the UI.
+    /// Sends an event to the UI, unless the account is no longer the logged-in one: its state must
+    /// not show in the next session.
     pub(super) fn push(&self, event: impl Into<Event>) {
-        self.ctx.emit(event.into());
+        if features::still_owner(&self.ctx, &self.user).is_ok() {
+            self.ctx.emit(event.into());
+        }
     }
 }
 
@@ -133,4 +136,45 @@ mod_table! {
     gif;
     text_replace: TextReplace;
     choices;
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::api::RequestId;
+    use crate::api::extras::TextReplaceEvt;
+    use crate::extras::extras_test::logged_in;
+
+    use super::*;
+
+    /// Never equal to a push of the login: those have no request.
+    fn rules_event(request: RequestId) -> Event {
+        TextReplaceEvt::Rules {
+            request: Some(request),
+            rules: Vec::new(),
+        }
+        .into()
+    }
+
+    #[tokio::test]
+    async fn push_is_dropped_once_the_account_is_gone() {
+        let test = logged_in().await;
+        let account = Account {
+            state: Arc::default(),
+            ctx: test.ctx.clone(),
+            user: "@someone.else:example.org".to_owned(),
+            store: test.store().await,
+        };
+        let mut events = test.ctx.subscribe_events();
+        let dropped = rules_event(RequestId::next());
+        account.push(dropped.clone());
+        let marker = rules_event(RequestId::next());
+        test.ctx.emit(marker.clone());
+        loop {
+            let event = events.recv().await.unwrap();
+            assert_ne!(event, dropped);
+            if event == marker {
+                break;
+            }
+        }
+    }
 }

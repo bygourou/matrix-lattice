@@ -504,11 +504,12 @@ def main():
         print(f"  {where}:")
         for line in lines:
             print("    " + line.strip())
+    ui_check = "\n  tools/check -p ui extensions" if entry else ""
     print(f"""
 Then:
   python3 tools/import_element_i18n.py     (again after each change of the strings)
   tools/check -p core-api extras && tools/check -p core {module}
-  tools/check -p ui-extras && tools/check -p gallery {module}
+  tools/check -p ui-extras && tools/check -p gallery {module}{ui_check}
 Commit the generated files too (i18n/<lang>/mod-{key}.ftl, langs.rs): the build needs them.
 The TODO left in i18n fail `import_element_i18n.py --check`. Checklist: docs/rules/mods.md""")
     return 0

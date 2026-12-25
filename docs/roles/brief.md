@@ -26,7 +26,8 @@ itself gives the task, the files to write, and the report length.
 6. No new dependencies and no `Cargo.toml` edits.
 7. i18n: add keys only to `i18n/en/<file>.ftl` and `i18n/_manual/fr/<file>.ftl`. Run
    `python3 tools/import_element_i18n.py` locally to test, but commit only `en` and `_manual/fr`.
-   The lead regenerates the rest.
+   The lead regenerates the rest. Exception: with a new `.ftl` file, commit the generated ones
+   and `ui-kit/src/i18n/langs.rs` too, or its strings show as raw keys.
 8. Commit on your own `ws/` branch: small commits, clear messages, no AI attribution.
    Never merge into `main`, never push.
 9. When resuming a dead predecessor's work, read `git log main..` and `git diff` first.

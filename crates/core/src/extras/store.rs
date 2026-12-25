@@ -119,8 +119,8 @@ pub struct ExtrasStore {
 
 impl ExtrasStore {
     /// Opens (or creates) the store at `path`, unlocks it with `key` and migrates it to the
-    /// latest schema. A wrong key, or a schema newer than this build, is reported as
-    /// [`ExtrasError::Unreadable`].
+    /// latest schema. A wrong key, or a shared schema newer than this build, is reported as
+    /// [`ExtrasError::Unreadable`]. A newer schema of one mod is only logged.
     pub fn open(path: &Path, key: &str) -> Result<Self, ExtrasError> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
