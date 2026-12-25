@@ -638,8 +638,8 @@ impl App {
         self.dialogs.feedback.cancel();
         self.dialogs.rageshake.cancel();
         // The screens the sign-out of the auth flow closes too (see `App::auth_outcome`).
-        self.room.close();
-        self.thread.close();
+        self.room.reset_account();
+        self.thread.reset_account();
         self.thread_composer.set_room(None);
         self.dialogs.quick_switcher.close();
         self.dialogs.create_room.close();
@@ -650,7 +650,12 @@ impl App {
         self.room_settings.close();
         self.user_settings.close();
         self.room_list.reset_for_account();
-        self.right_panel.reset_for_account();
+        let note_commands = self.right_panel.reset_for_account();
+        if let Some(key) = self.accounts.active {
+            for cmd in note_commands {
+                self.send_to(key, cmd);
+            }
+        }
         self.spaces.reset();
         self.lightbox = None;
         self.close_video();
@@ -765,6 +770,9 @@ impl App {
     /// Signs out the shown account, which is not the last one: its slot goes, its core is stopped,
     /// and the next account is shown. Its incoming calls go with it.
     pub(super) fn sign_out_active(&mut self, key: AccountKey) -> Task<Message> {
+        for cmd in self.right_panel.flush_pending_note() {
+            self.send_to(key, cmd);
+        }
         let next = self.accounts.next_after(key);
         let dropped = self.drop_slot(key);
         let shown = match next {

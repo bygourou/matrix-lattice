@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 
 use core_api::extras::{
     AUTOCORRECT_DEFAULT_LANGUAGE, AUTOCORRECT_DEFAULT_SERVER, AutocorrectIgnored,
-    AutocorrectSettings, CommandText, ComposerText, CustomCommand, DeletedMessage, Gif, GifImage,
-    GifProvider, HiddenRoom, PinnedRoom, RoomListSection, RuleText, SavedMessage, ServerUrl,
-    SplitSettings, StoredTheme, Subscription, SubscriptionMatch, SubscriptionWord, THEME_BUNDLED,
-    TextRule, ThemeImage, ThemeImageFormat, ThemeText, Username,
+    AutocorrectSettings, CodeHost, CommandText, ComposerText, CustomCommand, DeletedMessage, Gif,
+    GifImage, GifProvider, HiddenRoom, PinnedRoom, RoomListSection, RuleText, SavedMessage,
+    ServerUrl, SplitSettings, StoredTheme, Subscription, SubscriptionMatch, SubscriptionWord,
+    THEME_BUNDLED, TextRule, ThemeImage, ThemeImageFormat, ThemeText, Username,
 };
 use core_api::{EventId, FeatureId, RoomId, UserId};
 
@@ -784,4 +784,51 @@ fn giphy_gif_sized(
             size_bytes,
         },
     }
+}
+
+/// The UserNotes feature on, and nothing else.
+pub fn user_notes_on() -> BTreeSet<FeatureId> {
+    [FeatureId::UserNotes].into_iter().collect()
+}
+
+/// The features on for the Code link previews settings page: the CodeLinkPreviews feature.
+pub fn code_previews_on() -> BTreeSet<FeatureId> {
+    [FeatureId::CodeLinkPreviews].into_iter().collect()
+}
+
+/// The settings hosts of a new account: the two built-in hosts, no token.
+pub fn code_preview_hosts_default() -> Vec<CodeHost> {
+    vec![
+        CodeHost {
+            host: "github.com".to_owned(),
+            built_in: true,
+            has_token: false,
+        },
+        CodeHost {
+            host: "gitlab.com".to_owned(),
+            built_in: true,
+            has_token: false,
+        },
+    ]
+}
+
+/// The hosts with a token on GitHub and a custom self-hosted GitLab.
+pub fn code_preview_hosts_custom() -> Vec<CodeHost> {
+    vec![
+        CodeHost {
+            host: "github.com".to_owned(),
+            built_in: true,
+            has_token: true,
+        },
+        CodeHost {
+            host: "gitlab.com".to_owned(),
+            built_in: true,
+            has_token: false,
+        },
+        CodeHost {
+            host: "gitlab.example.org".to_owned(),
+            built_in: false,
+            has_token: true,
+        },
+    ]
 }

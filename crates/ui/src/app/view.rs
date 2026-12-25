@@ -451,6 +451,7 @@ impl App {
         if self.screen == Screen::Shell {
             subs.push(self.shell.subscription().map(Message::from));
             subs.push(self.room_list.subscription().map(Message::from));
+            subs.push(self.right_panel.subscription().map(Message::RightPanel));
             subs.push(self.room.subscription().map(Message::Room));
             subs.push(self.thread.subscription().map(Message::Thread));
             subs.push(self.composer.subscription().map(Message::Composer));

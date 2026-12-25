@@ -2,6 +2,9 @@
 //! redacted rows, and the rows with links and their previews. Plain `core_api` rows, no
 //! network.
 
+use core_api::extras::{
+    CodePlatform, CodePreview, CodeState, CommitPreview, IssuePreview, RepoPreview,
+};
 use core_api::media::{MediaRef, UrlPreview};
 use core_api::timeline::{
     Emoticon, EventItem, EventKey, FileInfo, ImageInfo, ImagePack, LiveLocationInfo,
@@ -69,6 +72,8 @@ pub fn items(name: &str) -> Vec<TimelineItem> {
         "selection" => selection(),
         "link_previews" | "link_previews_disabled" => link_previews(),
         "link_previews_image" => link_previews_image(),
+        "code_previews" => code_previews(),
+        "code_previews_more" => code_previews_more(),
         "link_quotes" | "link_quotes_loading" => link_quotes(),
         "locations" | "locations_map" | "locations_map_loading" | "locations_map_failed" => {
             locations()
@@ -928,6 +933,130 @@ fn link_previews() -> Vec<TimelineItem> {
             "A pill, not a preview: https://matrix.to/#/@alice:example.org",
         ),
     ]
+}
+
+/// The rows of the code link previews (`code_previews`): a GitHub repository, an issue, a pull
+/// request, a commit, a GitLab merge request and a plain link.
+fn code_previews() -> Vec<TimelineItem> {
+    vec![
+        day("day-1"),
+        message(
+            "repo",
+            "@alice:example.org",
+            Some("Alice"),
+            "Look at https://github.com/rust-lang/rust",
+        ),
+        message(
+            "issue",
+            "@bob:example.org",
+            Some("Bob"),
+            "Bug report: https://github.com/rust-lang/rust/issues/42",
+        ),
+        message(
+            "pull",
+            "@alice:example.org",
+            Some("Alice"),
+            "The fix: https://github.com/rust-lang/rust/pull/7",
+        ),
+    ]
+}
+
+/// The rows of `code_previews_more`: a commit, a GitLab merge request and a plain link that is
+/// not a code link.
+fn code_previews_more() -> Vec<TimelineItem> {
+    vec![
+        day("day-1"),
+        message(
+            "commit",
+            "@bob:example.org",
+            Some("Bob"),
+            "Commit https://github.com/rust-lang/rust/commit/abc1234",
+        ),
+        message(
+            "mr",
+            "@carol:example.org",
+            Some("Carol"),
+            "Merge request https://gitlab.com/group/project/-/merge_requests/12",
+        ),
+        message(
+            "plain",
+            "@carol:example.org",
+            Some("Carol"),
+            "A normal page https://example.org/page",
+        ),
+    ]
+}
+
+/// The code preview the fixtures answer for `url`.
+pub fn code_preview_of(url: &str) -> Option<CodePreview> {
+    if !url.starts_with("https://github.com/") && !url.starts_with("https://gitlab.com/") {
+        return None;
+    }
+    if url.ends_with("/rust") || url.ends_with("/project") {
+        return Some(CodePreview::Repo(RepoPreview {
+            platform: if url.contains("gitlab.com") {
+                CodePlatform::GitLab
+            } else {
+                CodePlatform::GitHub
+            },
+            url: url.to_owned(),
+            name: if url.contains("gitlab.com") {
+                "group/project".to_owned()
+            } else {
+                "rust-lang/rust".to_owned()
+            },
+            description: Some("A systems programming language.".to_owned()),
+            stars: 98_765,
+            language: Some("Rust".to_owned()),
+        }));
+    }
+    if url.contains("/issues/") {
+        return Some(CodePreview::Issue(IssuePreview {
+            platform: CodePlatform::GitHub,
+            url: url.to_owned(),
+            repo: "rust-lang/rust".to_owned(),
+            number: 42,
+            title: "A compiler bug in type inference".to_owned(),
+            state: CodeState::Open,
+            author: "alice".to_owned(),
+            labels: vec!["bug".to_owned(), "C-bug".to_owned()],
+        }));
+    }
+    if url.contains("/pull/") {
+        return Some(CodePreview::PullRequest(IssuePreview {
+            platform: CodePlatform::GitHub,
+            url: url.to_owned(),
+            repo: "rust-lang/rust".to_owned(),
+            number: 7,
+            title: "Fix the inference regression".to_owned(),
+            state: CodeState::Merged,
+            author: "bob".to_owned(),
+            labels: vec!["merged".to_owned()],
+        }));
+    }
+    if url.contains("/commit/") {
+        return Some(CodePreview::Commit(CommitPreview {
+            platform: CodePlatform::GitHub,
+            url: url.to_owned(),
+            repo: "rust-lang/rust".to_owned(),
+            sha: "abc1234".to_owned(),
+            title: "Fix the borrow checker crash".to_owned(),
+            author: "Carol".to_owned(),
+        }));
+    }
+    if url.contains("/merge_requests/") {
+        return Some(CodePreview::PullRequest(IssuePreview {
+            platform: CodePlatform::GitLab,
+            url: url.to_owned(),
+            repo: "group/project".to_owned(),
+            number: 12,
+            title: "Add the new endpoint".to_owned(),
+            state: CodeState::Open,
+            author: "carol".to_owned(),
+            labels: vec!["backend".to_owned()],
+        }));
+    }
+    None
 }
 
 /// The rows of `link_previews_image`: a message whose page has a picture. The fixtures answer its

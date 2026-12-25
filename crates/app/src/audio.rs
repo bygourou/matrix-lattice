@@ -25,8 +25,8 @@ pub fn audio(
     Arc<PlaySoundFn>,
     Arc<ValidateAudioFn>,
 ) {
-    use lattice_core::api::settings::{AUDIO_INPUT_DEVICE, AUDIO_OUTPUT_DEVICE};
-    use platform::audio::{CpalPlayer, CpalRecorder, Player, Recorder};
+    use lattice_core::api::settings::AUDIO_INPUT_DEVICE;
+    use platform::audio::{CpalRecorder, Recorder};
 
     let input_dir = data_dir.clone();
     let start_recording: Arc<StartRecordingFn> = Arc::new(move || {

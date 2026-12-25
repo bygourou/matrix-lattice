@@ -2,6 +2,7 @@
 
 mod autocorrect;
 mod choices;
+mod code_previews;
 mod custom_commands;
 mod error;
 mod features;
@@ -19,6 +20,7 @@ mod store;
 mod subscriptions;
 mod text_replace;
 mod themes;
+mod user_notes;
 
 pub use error::ExtrasError;
 pub use store::ExtrasStore;
@@ -33,6 +35,8 @@ use crate::ctx::{AreaHandler, CoreCtx};
 pub struct ExtrasHandler {
     /// The open store of the logged-in account, and the lock that serialises opening it.
     state: Arc<features::StoreState>,
+    /// The in-memory cache of code link previews.
+    code_previews: code_previews::Cache,
 }
 
 impl AreaHandler for ExtrasHandler {
@@ -288,6 +292,29 @@ impl AreaHandler for ExtrasHandler {
             ExtrasCmd::MoveTextRule { request, id, up } => {
                 text_replace::move_rule(&self.state, request, id, up, ctx).await
             }
+            ExtrasCmd::GetUserNotes { request } => user_notes::get(&self.state, request, ctx).await,
+            ExtrasCmd::SetUserNote {
+                request,
+                user,
+                note,
+            } => user_notes::set(&self.state, request, user, note, ctx).await,
+            ExtrasCmd::GetCodePreview { request, url } => {
+                code_previews::get(&self.state, &self.code_previews, request, url, ctx).await
+            }
+            ExtrasCmd::GetCodePreviewSettings { request } => {
+                code_previews::get_settings(&self.state, request, ctx).await
+            }
+            ExtrasCmd::AddCodePreviewHost { request, host } => {
+                code_previews::add_host(&self.state, request, host, ctx).await
+            }
+            ExtrasCmd::RemoveCodePreviewHost { request, host } => {
+                code_previews::remove_host(&self.state, request, host, ctx).await
+            }
+            ExtrasCmd::SetCodePreviewToken {
+                request,
+                host,
+                token,
+            } => code_previews::set_token(&self.state, request, host, token, ctx).await,
             ExtrasCmd::GetSplitSettings { request } => split::get(&self.state, request, ctx).await,
             ExtrasCmd::SetSplitSettings { request, settings } => {
                 split::set(&self.state, request, settings, ctx).await
@@ -367,5 +394,6 @@ impl AreaHandler for ExtrasHandler {
         pinned::watch(&self.state, ctx);
         logger::watch(&self.state, ctx);
         subscriptions::watch(&self.state, ctx);
+        user_notes::watch(&self.state, ctx);
     }
 }

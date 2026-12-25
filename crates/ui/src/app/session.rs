@@ -13,8 +13,8 @@ impl App {
                 self.extras.overlay_closed();
                 self.shell.reset_session();
                 self.incoming_toasts.clear();
-                self.room.close();
-                self.thread.close();
+                self.room.reset_account();
+                self.thread.reset_account();
                 self.thread_composer.set_room(None);
                 self.dialogs.quick_switcher.close();
                 self.pending_summary = None;
@@ -33,7 +33,12 @@ impl App {
                 self.room_settings.close();
                 self.user_settings.close();
                 self.room_list.reset_for_account();
-                self.right_panel.reset_for_account();
+                let note_commands = self.right_panel.reset_for_account();
+                if let Some(key) = self.accounts.active {
+                    for cmd in note_commands {
+                        self.send_to(key, cmd);
+                    }
+                }
                 self.spaces.reset();
                 self.scheduled.clear();
                 self.clear_forced_presence();

@@ -8,8 +8,10 @@ impl State {
             Message::OpenPeople => self.set_page(Page::People),
             Message::OpenMember(user) => {
                 if self.is_listed(&user) {
+                    self.flush_note();
                     self.failed = false;
-                    self.set_page(Page::Member(user));
+                    self.set_page(Page::Member(user.clone()));
+                    self.load_note(&user);
                     self.refresh_ignored();
                 }
             }
@@ -47,6 +49,10 @@ impl State {
                 }
             }
             Message::Back => {
+                self.flush_note();
+                if matches!(self.page, Page::Member(_)) {
+                    self.clear_note();
+                }
                 match self.page {
                     Page::Pinned => self.pinned.clear(),
                     Page::Threads => self.threads.clear(),
@@ -69,7 +75,10 @@ impl State {
                 self.failed = false;
                 self.set_page(page);
             }
-            Message::Close => self.intents.push(Intent::Close),
+            Message::Close => {
+                self.flush_note();
+                self.intents.push(Intent::Close);
+            }
             Message::Filter(filter) => {
                 self.filter = filter;
                 // A fresh list: the filtered rows start at the top.
@@ -144,6 +153,26 @@ impl State {
             Message::OpenPinnedEvent(event) => {
                 if let Some(room) = self.room_id.clone() {
                     self.intents.push(Intent::OpenEvent { room, event });
+                }
+            }
+            Message::NoteEdit(action) => {
+                if !self.user_notes_on || !matches!(self.page, Page::Member(_)) {
+                    return Task::none();
+                }
+                let editing = action.is_edit();
+                self.note_draft.perform(action);
+                if !editing {
+                    return Task::none();
+                }
+                self.note_dirty = true;
+                self.note_due = Some(Instant::now() + NOTE_DEBOUNCE);
+                self.note_error = false;
+                self.note_error_too_large = false;
+                self.note_too_long = self.note_draft.text().chars().count() > USER_NOTE_MAX_CHARS;
+            }
+            Message::NoteTick => {
+                if self.note_dirty && self.note_due.is_some_and(|due| Instant::now() >= due) {
+                    self.queue_note();
                 }
             }
         }

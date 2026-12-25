@@ -68,6 +68,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         SettingsPage::NotificationSounds => {
             notification_sounds::view(state, &tokens).map(Message::NotificationSounds)
         }
+        SettingsPage::CodePreviews => state.code_previews.view(&tokens).map(Message::CodePreviews),
     };
     column![bar, body]
         .spacing(tokens.space.x4)
@@ -91,6 +92,7 @@ fn page_label(page: SettingsPage) -> String {
         SettingsPage::CustomCommands => t!("w11-settings-custom-commands"),
         SettingsPage::PlaybackSpeed => t!("w10-settings-playback-speed"),
         SettingsPage::NotificationSounds => t!("w10-settings-notification-sounds"),
+        SettingsPage::CodePreviews => t!("w10-settings-code-previews"),
     }
 }
 
@@ -153,6 +155,44 @@ fn feature_block<'a>(state: &State, tokens: &Tokens, feature: FeatureId) -> Elem
     let mut block = column![switch, description]
         .spacing(tokens.space.x1)
         .width(Length::Fill);
+    if feature == FeatureId::UserNotes {
+        block = block.push(
+            text(t!("w10-user-notes-hint"))
+                .size(tokens.font.size_body_xs)
+                .color(tokens.colors.text_secondary)
+                .width(Length::Fill),
+        );
+        let local = state.user_notes_local_only();
+        let disabled = !state.user_notes_on() || !state.user_notes_local_only_loaded();
+        let local_label = t!("w10-user-notes-local");
+        let synced_label = t!("w10-user-notes-synced");
+        let options = [(true, local_label.as_str()), (false, synced_label.as_str())];
+        block = block.push(radio_group_disabled(
+            &options,
+            Some(local),
+            Message::SetUserNotesLocalOnly,
+            disabled,
+        ));
+        if state.user_notes_on() && !state.user_notes_local_only_loaded() {
+            block = block.push(
+                text(t!("w10-features-loading"))
+                    .size(tokens.font.size_body_sm)
+                    .color(tokens.colors.text_secondary),
+            );
+        }
+        if state.user_notes_local_only_failed() {
+            let line = if state.user_notes_switch_too_large() {
+                t!("w10-user-notes-too-large")
+            } else {
+                t!("w10-user-notes-switch-failed")
+            };
+            block = block.push(
+                text(line)
+                    .size(tokens.font.size_body_sm)
+                    .color(tokens.colors.text_critical_primary),
+            );
+        }
+    }
     if feature == FeatureId::PreloadOnHover {
         let light = t!("w10-preload-level-light");
         let balanced = t!("w10-preload-level-balanced");
@@ -225,6 +265,8 @@ fn feature_name(feature: FeatureId) -> String {
         FeatureId::CustomCommands => t!("w11-feature-custom-commands"),
         FeatureId::PlaybackSpeed => t!("w10-feature-playback-speed"),
         FeatureId::CustomNotificationSounds => t!("w10-feature-notification-sounds"),
+        FeatureId::UserNotes => t!("w10-feature-user-notes"),
+        FeatureId::CodeLinkPreviews => t!("w10-feature-code-link-previews"),
     }
 }
 
@@ -257,6 +299,8 @@ fn feature_description(feature: FeatureId) -> String {
         FeatureId::CustomNotificationSounds => {
             t!("w10-feature-notification-sounds-description")
         }
+        FeatureId::UserNotes => t!("w10-feature-user-notes-description"),
+        FeatureId::CodeLinkPreviews => t!("w10-feature-code-link-previews-description"),
     }
 }
 
@@ -268,6 +312,14 @@ mod tests {
     fn user_status_is_not_listed_for_1_0() {
         assert!(listed_features().all(|feature| feature != FeatureId::UserStatus));
         assert!(listed_features().any(|feature| feature == FeatureId::StatusControl));
+    }
+
+    #[test]
+    fn user_notes_storage_labels_explain_sync_privacy() {
+        let local = t!("w10-user-notes-local");
+        let synced = t!("w10-user-notes-synced");
+        assert!(!local.is_empty());
+        assert!(synced.contains("not end-to-end encrypted"), "{synced}");
     }
 
     #[test]

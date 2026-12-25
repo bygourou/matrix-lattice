@@ -224,6 +224,12 @@ impl State {
         self.reset();
     }
 
+    /// Closes the thread and forgets the preview caches (account switch).
+    pub fn reset_account(&mut self) {
+        self.reset();
+        self.tiles.reset_account();
+    }
+
     /// The open thread, `None` when no thread is open. The app subscribes to its list.
     pub fn key(&self) -> Option<(&RoomId, &EventId)> {
         let room = self.room.as_ref()?;
@@ -263,6 +269,11 @@ impl State {
     /// Tells the thread's rows whether the quote cards are on (the MessageLinkPreviews mod).
     pub fn set_quote_links(&mut self, on: bool) {
         self.tiles.set_quote_links(on);
+    }
+
+    /// Tells the thread's rows whether code link previews are on (the CodeLinkPreviews mod).
+    pub fn set_code_previews(&mut self, on: bool) {
+        self.tiles.set_code_previews(on);
     }
 
     /// Tells the thread's rows the playback speed chip of voice and audio tiles (`None` hides

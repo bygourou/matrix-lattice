@@ -76,16 +76,19 @@ pub enum ModChoice {
     PlaybackSpeedRemember,
     /// The last speed chosen with PlaybackSpeed when remembering it: `0.5`, `1`, `1.5` or `2`.
     PlaybackSpeedLast,
+    /// Where the UserNotes feature keeps notes: `synced` (homeserver account data) or `local`.
+    UserNotesLocalOnly,
 }
 
 impl ModChoice {
     /// Every choice, in the order the UI lists them.
-    pub const ALL: [ModChoice; 5] = [
+    pub const ALL: [ModChoice; 6] = [
         ModChoice::BlurMediaScope,
         ModChoice::PreloadOnHoverAggressiveness,
         ModChoice::PlaybackSpeedDefault,
         ModChoice::PlaybackSpeedRemember,
         ModChoice::PlaybackSpeedLast,
+        ModChoice::UserNotesLocalOnly,
     ];
 
     /// The stable key of the choice, as stored on disk (under `choice.<key>`).
@@ -96,6 +99,7 @@ impl ModChoice {
             Self::PlaybackSpeedDefault => "playback-speed-default",
             Self::PlaybackSpeedRemember => "playback-speed-remember",
             Self::PlaybackSpeedLast => "playback-speed-last",
+            Self::UserNotesLocalOnly => "user-notes-local-only",
         }
     }
 
@@ -112,6 +116,7 @@ impl ModChoice {
             Self::PlaybackSpeedDefault => PLAYBACK_SPEED_NORMAL,
             Self::PlaybackSpeedRemember => PLAYBACK_SPEED_REMEMBER_OFF,
             Self::PlaybackSpeedLast => PLAYBACK_SPEED_NORMAL,
+            Self::UserNotesLocalOnly => USER_NOTES_LOCAL,
         }
     }
 
@@ -133,6 +138,7 @@ impl ModChoice {
             Self::PlaybackSpeedRemember => {
                 &[PLAYBACK_SPEED_REMEMBER_OFF, PLAYBACK_SPEED_REMEMBER_ON]
             }
+            Self::UserNotesLocalOnly => &[USER_NOTES_SYNCED, USER_NOTES_LOCAL],
         }
     }
 }

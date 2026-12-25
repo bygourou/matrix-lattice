@@ -31,6 +31,25 @@ pub(super) async fn set(
     value: String,
     ctx: &CoreCtx,
 ) {
+    if choice == ModChoice::UserNotesLocalOnly {
+        if !choice.values().contains(&value.as_str()) {
+            answer(
+                request,
+                Err(ExtrasError::InvalidChoice(
+                    "the value is not allowed for this choice",
+                )),
+                ctx,
+            );
+            return;
+        }
+        let local = value == crate::api::extras::USER_NOTES_LOCAL;
+        let result = match super::user_notes::set_local_only(state, ctx, local).await {
+            Ok(()) => for_account(state, ctx, read_all).await,
+            Err(err) => Err(err),
+        };
+        answer(request, result, ctx);
+        return;
+    }
     let result = for_account(state, ctx, move |store| {
         store.set_choice(choice, &value)?;
         read_all(store)
@@ -127,6 +146,7 @@ mod tests {
             (ModChoice::PlaybackSpeedDefault, "1".to_owned()),
             (ModChoice::PlaybackSpeedRemember, "off".to_owned()),
             (ModChoice::PlaybackSpeedLast, "1".to_owned()),
+            (ModChoice::UserNotesLocalOnly, "local".to_owned()),
         ]
     }
 
@@ -191,6 +211,7 @@ mod tests {
                     (ModChoice::PlaybackSpeedDefault, "1".to_owned()),
                     (ModChoice::PlaybackSpeedRemember, "off".to_owned()),
                     (ModChoice::PlaybackSpeedLast, "1".to_owned()),
+                    (ModChoice::UserNotesLocalOnly, "local".to_owned()),
                 ],
             }))
         );
@@ -217,6 +238,7 @@ mod tests {
                     (ModChoice::PlaybackSpeedDefault, "1".to_owned()),
                     (ModChoice::PlaybackSpeedRemember, "off".to_owned()),
                     (ModChoice::PlaybackSpeedLast, "1".to_owned()),
+                    (ModChoice::UserNotesLocalOnly, "local".to_owned()),
                 ],
             }))
         );

@@ -1,6 +1,7 @@
 //! Errors of the extras area, and how they map to what the UI can show.
 
 use crate::api::ErrorKind;
+use crate::api::extras::USER_NOTES_TOO_LARGE;
 
 /// A failure of an extras command.
 #[derive(Debug, thiserror::Error)]
@@ -135,6 +136,20 @@ pub enum ExtrasError {
     /// reason is a fixed text: it never contains the file name or its bytes.
     #[error("invalid notification sound: {0}")]
     InvalidSound(&'static str),
+    /// A user note is longer than the allowed length. The reason is a fixed text: it never
+    /// contains the note.
+    #[error("invalid user note: {0}")]
+    InvalidUserNote(&'static str),
+    /// A user note or the whole notes account data content exceeds its byte budget.
+    #[error("user notes too large")]
+    UserNotesTooLarge,
+    /// A code host name is not allowed, is built in, or is already in the list. The reason is a
+    /// fixed text: it never contains the host.
+    #[error("invalid code host: {0}")]
+    InvalidCodeHost(&'static str),
+    /// The code host is not one the settings hold (not built in and never added).
+    #[error("code host not found")]
+    CodeHostNotFound,
 }
 
 impl ExtrasError {
@@ -147,10 +162,12 @@ impl ExtrasError {
             | Self::SubscriptionNotFound
             | Self::ThemeNotFound
             | Self::TextRuleNotFound
+            | Self::CodeHostNotFound
             | Self::CustomCommandNotFound
             | Self::RoomNotFound => ErrorKind::NotFound,
             Self::Sdk(err) => sdk_kind(err),
             Self::Http(status) => status_kind(*status),
+            Self::UserNotesTooLarge => ErrorKind::Other(USER_NOTES_TOO_LARGE.to_owned()),
             Self::Network(_) => ErrorKind::Network,
             other => ErrorKind::Other(other.to_string()),
         }
@@ -182,6 +199,11 @@ fn sdk_kind(err: &matrix_sdk::Error) -> ErrorKind {
 /// Maps a request failure: Matrix errors by status code, transport errors to network.
 fn http_kind(err: &matrix_sdk::HttpError) -> ErrorKind {
     if let Some(api) = err.as_client_api_error() {
+        if let matrix_sdk::ruma::api::error::ErrorBody::Standard(body) = &api.body
+            && body.kind == matrix_sdk::ruma::api::error::ErrorKind::TooLarge
+        {
+            return ErrorKind::Other(USER_NOTES_TOO_LARGE.to_owned());
+        }
         return match api.status_code.as_u16() {
             401 => ErrorKind::Auth,
             403 => ErrorKind::Forbidden,
@@ -229,6 +251,30 @@ mod tests {
     fn other_failures_map_to_other() {
         let kind = ExtrasError::Task("panicked".into()).kind();
         assert!(matches!(kind, ErrorKind::Other(_)), "{kind:?}");
+    }
+
+    #[test]
+    fn too_large_server_error_maps_to_the_notes_too_large_text() {
+        use matrix_sdk::HttpError;
+        use matrix_sdk::ruma::api::client::uiaa::UiaaResponse;
+        use matrix_sdk::ruma::api::error::{
+            ErrorBody, ErrorKind as MatrixErrorKind, FromHttpResponseError, StandardErrorBody,
+        };
+        use reqwest::StatusCode;
+
+        let body = ErrorBody::Standard(StandardErrorBody::new(
+            MatrixErrorKind::TooLarge,
+            "Request body too large".to_owned(),
+        ));
+        let matrix = matrix_sdk::ruma::api::error::Error::new(StatusCode::PAYLOAD_TOO_LARGE, body);
+        let response = UiaaResponse::MatrixError(matrix);
+        let err = ExtrasError::Sdk(matrix_sdk::Error::Http(Box::new(HttpError::Api(Box::new(
+            FromHttpResponseError::Server(response),
+        )))));
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Other(USER_NOTES_TOO_LARGE.to_owned())
+        );
     }
 
     #[test]

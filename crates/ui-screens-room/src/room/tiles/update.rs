@@ -219,6 +219,12 @@ impl State {
                 self.quotes.on_quote(request, preview);
                 Task::none()
             }
+            Event::Extras(ExtrasEvt::CodePreview {
+                request, preview, ..
+            }) => {
+                self.previews.on_code_answer(request, preview.as_ref());
+                Task::none()
+            }
             Event::Error {
                 request: Some(request),
                 kind,
@@ -258,6 +264,8 @@ impl State {
     pub fn set_room_previews(&mut self, allowed: bool) {
         self.room_previews = Some(allowed);
         self.previews.set_enabled(self.previews_on());
+        self.previews
+            .set_code_enabled(self.previews_on() && self.code_previews);
     }
 
     /// Tells the tiles whether the room is encrypted: its previews follow the E2EE setting.
@@ -265,6 +273,20 @@ impl State {
         self.encrypted = encrypted;
         self.quotes.set_into_encrypted(encrypted);
         self.previews.set_enabled(self.previews_on());
+        self.previews
+            .set_code_enabled(self.previews_on() && self.code_previews);
+    }
+
+    /// Clears the preview caches and in-flight preview requests (account switch).
+    pub fn reset_account(&mut self) {
+        self.previews.clear_account();
+    }
+
+    /// Tells the tiles whether the CodeLinkPreviews feature is on.
+    pub fn set_code_previews(&mut self, on: bool) {
+        self.code_previews = on;
+        self.previews
+            .set_code_enabled(self.previews_on() && self.code_previews);
     }
 
     /// Tells the tiles the members of the open room: the names of who removed a message, and
@@ -325,6 +347,7 @@ impl State {
         let prefs = self.prefs;
         let blur = self.blur;
         let quote_links = self.quote_links;
+        let code_previews = self.code_previews;
         let playback_speed = self.playback_speed;
         // The inline players are stopped before the pictures are dropped with the rest.
         self.media.stop_inline();
@@ -340,6 +363,7 @@ impl State {
             prefs,
             blur,
             quote_links,
+            code_previews,
             playback_speed,
             previews,
             quotes,

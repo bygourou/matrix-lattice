@@ -6,6 +6,7 @@
 
 pub mod autocorrect;
 pub mod blur_media;
+pub mod code_previews;
 pub mod custom_commands;
 pub mod event_links;
 mod events;
@@ -223,6 +224,8 @@ pub struct State {
     choices_reverting: bool,
     /// Whether the last change of the choices failed.
     choices_error: bool,
+    /// Whether the last choices failure was the user notes byte budget.
+    choices_error_too_large: bool,
     /// The settings page shown.
     page: SettingsPage,
     /// Commands waiting for the app to send them.
@@ -244,6 +247,8 @@ pub struct State {
     playback_speed_session: Option<playback_speed::PlaybackSpeed>,
     /// The custom notification sounds of the account: sounds, volume, room overrides.
     sounds: notification_sounds::SoundsState,
+    /// The Code link previews mod: its settings page (hosts and tokens).
+    code_previews: code_previews::State,
 }
 
 /// The pages of the user settings' Extensions tab. Later mods add pages, shown only when
@@ -284,6 +289,9 @@ pub enum SettingsPage {
     /// The custom notification sounds: default and mention sounds, volume. Shown when the
     /// CustomNotificationSounds feature is on.
     NotificationSounds,
+    /// The code link previews settings: the hosts and their tokens. Shown when the
+    /// CodeLinkPreviews feature is on.
+    CodePreviews,
 }
 
 /// An add awaiting its answer: the room and the word it was sent for.
@@ -527,6 +535,10 @@ pub enum Message {
     SetPlaybackSpeedRemember(bool),
     /// A message of the custom notification sounds screen or room section.
     NotificationSounds(notification_sounds::Message),
+    /// The user switched the "Keep notes on this device only" sub-setting.
+    SetUserNotesLocalOnly(bool),
+    /// A message of the Code link previews mod (its settings page).
+    CodePreviews(code_previews::Message),
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
@@ -603,6 +615,7 @@ impl State {
         self.autocorrect.reset();
         self.themes.init();
         self.text_replace.reset();
+        self.code_previews.reset();
         self.split_long_messages.reset();
         self.custom_commands.reset();
         self.playback_speed_session = None;
@@ -646,6 +659,7 @@ impl State {
         self.choices_latest = None;
         self.choices_reverting = false;
         self.choices_error = false;
+        self.choices_error_too_large = false;
         // The reads are the latest requests: an answer to a change of the previous session can't
         // apply.
         let status_read = RequestId::next();
@@ -755,6 +769,38 @@ impl State {
         self.choices_error
     }
 
+    /// Whether the UserNotes feature is on: private notes are shown on profiles and in the
+    /// member list.
+    pub fn user_notes_on(&self) -> bool {
+        self.is_enabled(FeatureId::UserNotes)
+    }
+
+    /// Whether the user wants notes on this device only.
+    pub fn user_notes_local_only(&self) -> bool {
+        self.choice_value(ModChoice::UserNotesLocalOnly)
+            .is_none_or(|value| value == core_api::extras::USER_NOTES_LOCAL)
+    }
+
+    /// Whether the local-only choice was read (or changed) since the session started.
+    pub fn user_notes_local_only_loaded(&self) -> bool {
+        self.choice_value(ModChoice::UserNotesLocalOnly).is_some()
+    }
+
+    /// Whether the last change of the local-only choice failed.
+    pub fn user_notes_local_only_failed(&self) -> bool {
+        self.choices_error
+    }
+
+    /// Whether the failed choices change hit the notes byte budget.
+    pub fn user_notes_switch_too_large(&self) -> bool {
+        self.choices_error_too_large
+    }
+
+    /// Whether the CodeLinkPreviews feature is on: cards are shown for code links.
+    pub fn code_link_previews_on(&self) -> bool {
+        self.is_enabled(FeatureId::CodeLinkPreviews)
+    }
+
     /// Whether the MessageLinkPreviews feature is on: a message that links to an event of a
     /// joined room shows the quoted message under its body.
     pub fn message_link_previews_on(&self) -> bool {
@@ -823,14 +869,15 @@ impl State {
     }
 
     /// Whether the features of the mods that keep their own state are on: Autocorrect, Themes,
-    /// TextReplace, SplitLongMessages and CustomCommands.
-    pub(super) fn mod_features(&self) -> (bool, bool, bool, bool, bool) {
+    /// TextReplace, SplitLongMessages, CustomCommands and CodePreviews.
+    pub(super) fn mod_features(&self) -> (bool, bool, bool, bool, bool, bool) {
         (
             self.autocorrect_on(),
             self.is_enabled(FeatureId::Themes),
             self.is_enabled(FeatureId::TextReplace),
             self.is_enabled(FeatureId::SplitLongMessages),
             self.is_enabled(FeatureId::CustomCommands),
+            self.is_enabled(FeatureId::CodeLinkPreviews),
         )
     }
 
@@ -838,7 +885,7 @@ impl State {
     /// wherever the set of features changes, the optimistic toggle included: a mod that is
     /// told only by the core's answer never hears of a switch the toggle already applied, and
     /// stays off (the applied themes, for one, are then ignored until the next start).
-    pub(super) fn sync_mod_features(&mut self, before: (bool, bool, bool, bool, bool)) {
+    pub(super) fn sync_mod_features(&mut self, before: (bool, bool, bool, bool, bool, bool)) {
         let now = self.mod_features();
         if now.0 != before.0 {
             self.autocorrect.feature_changed(now.0);
@@ -854,6 +901,9 @@ impl State {
         }
         if now.4 != before.4 {
             self.custom_commands.feature_changed(now.4);
+        }
+        if now.5 != before.5 {
+            self.code_previews.feature_changed(now.5);
         }
     }
 
@@ -904,10 +954,25 @@ impl State {
         self.set_choice(ModChoice::PreloadOnHoverAggressiveness, level.key());
     }
 
+    /// Sets "Keep notes on this device only" at once and queues the choice for the core. Ignored
+    /// while the UserNotes feature is off or the choice is not loaded yet.
+    fn set_user_notes_local_only(&mut self, local: bool) {
+        if !self.user_notes_on() || !self.user_notes_local_only_loaded() {
+            return;
+        }
+        let value = if local {
+            core_api::extras::USER_NOTES_LOCAL
+        } else {
+            core_api::extras::USER_NOTES_SYNCED
+        };
+        self.set_choice(ModChoice::UserNotesLocalOnly, value);
+    }
+
     /// Stores a mod choice optimistically and queues the change for the core.
     fn set_choice(&mut self, choice: ModChoice, value: &str) {
         self.set_choice_value(choice, value);
         self.choices_error = false;
+        self.choices_error_too_large = false;
         self.choices_reverting = false;
         let request = RequestId::next();
         self.choices_pending = Some(request);
@@ -1011,6 +1076,9 @@ impl State {
         }
         if self.is_enabled(FeatureId::CustomNotificationSounds) {
             pages.push(SettingsPage::NotificationSounds);
+        }
+        if self.is_enabled(FeatureId::CodeLinkPreviews) {
+            pages.push(SettingsPage::CodePreviews);
         }
         pages
     }

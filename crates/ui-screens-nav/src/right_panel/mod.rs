@@ -26,18 +26,21 @@ pub use paged::Paged;
 use roster::{display_name, listed, people_of, power_label};
 use view::{divided, is_last, paged_footer};
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::theme::fonts::text;
+use core_api::extras::{NoteText, USER_NOTE_MAX_CHARS, USER_NOTES_TOO_LARGE};
 use core_api::media::MediaRef;
 use core_api::rooms::{Member, MemberState, NotificationEntry, RoomSummary, RoomsCmd, RoomsEvt};
 use core_api::timeline::{RoomFile, ThreadFilter, ThreadRoot};
 use core_api::{
-    Command, Event, EventId, ListDiff, RequestId, RoomId, TimelineCmd, TimelineEvt, UserId,
+    Command, ErrorKind, Event, EventId, ExtrasCmd, ExtrasEvt, ListDiff, RequestId, RoomId,
+    TimelineCmd, TimelineEvt, UserId,
 };
 use iced::alignment::Vertical;
-use iced::widget::{container, row, space};
-use iced::{Background, Element, Length, Padding, Task};
+use iced::widget::{container, row, space, text_editor};
+use iced::{Background, Element, Length, Padding, Subscription, Task};
+use std::time::{Duration, Instant};
 
 use crate::screens::extras::streamer;
 use crate::t;
@@ -63,6 +66,11 @@ const ADMIN_POWER: i64 = 100;
 
 /// Side of the chevrons and of the icons, in logical pixels.
 const ICON_SIZE: f32 = 16.0;
+
+/// The pause after the last note change before it is saved.
+const NOTE_DEBOUNCE: Duration = Duration::from_millis(800);
+/// How often the note debounce checks the clock while a change is pending.
+const NOTE_TICK: Duration = Duration::from_millis(100);
 
 /// Screen state.
 #[derive(Debug, Default)]
@@ -114,6 +122,26 @@ pub struct State {
     confirm: Option<Confirm>,
     /// The reason typed in the confirmation.
     reason: String,
+    /// The private notes of the account, by user ID, as the core last pushed or answered them.
+    user_notes: HashMap<UserId, String>,
+    /// Whether the UserNotes feature is on, set by the app.
+    user_notes_on: bool,
+    /// The member whose note draft is loaded, if any.
+    note_user: Option<UserId>,
+    /// The note draft of the member page.
+    note_draft: text_editor::Content,
+    /// Whether the draft has changes not sent yet.
+    note_dirty: bool,
+    /// When the pending note draft is due to be saved, if any.
+    note_due: Option<Instant>,
+    /// The note save awaiting its answer.
+    note_request: Option<RequestId>,
+    /// Whether the last note save failed.
+    note_error: bool,
+    /// Whether the last note save failed because the notes are too large.
+    note_error_too_large: bool,
+    /// Whether the draft is longer than the core accepts.
+    note_too_long: bool,
     /// Commands to send to the core, taken by the app after each update.
     outbox: Vec<Command>,
     /// Requests to the app, taken by the app after each update.
@@ -279,6 +307,10 @@ pub enum Message {
     CopyUserId(UserId),
     /// Copies the matrix.to link of a member to the clipboard.
     ShareLink(UserId),
+    /// A change in the note editor of the member page.
+    NoteEdit(text_editor::Action),
+    /// The note debounce clock ticked.
+    NoteTick,
 }
 
 /// What the panel asks the app to do.

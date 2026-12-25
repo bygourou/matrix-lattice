@@ -5,6 +5,9 @@ use crate::screens::extras::streamer;
 /// The unread reports a test host received, in order.
 pub(super) type UnreadReports = Arc<Mutex<Vec<(u32, bool)>>>;
 
+/// The custom sounds a test host played, with their volume.
+type PlayedSounds = Arc<Mutex<Vec<(Vec<u8>, u8)>>>;
+
 /// A host whose unread reports are collected in the returned list.
 pub(super) fn host_with_unread() -> (Host, UnreadReports) {
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -493,7 +496,7 @@ fn streamer_mode_masks_the_desktop_notification_only_while_on() {
 async fn custom_notification_sound_suppresses_the_system_sound_and_plays_its_file() {
     use core_api::extras::{NotificationSound, NotificationSoundSettings};
 
-    let played: Arc<Mutex<Vec<(Vec<u8>, u8)>>> = Arc::new(Mutex::new(Vec::new()));
+    let played: PlayedSounds = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&played);
     let (mut host, reports) = host_with_notifications();
     host.play_sound = Arc::new(move |bytes, volume| {
@@ -660,7 +663,7 @@ fn failed_custom_sound_playback_refreshes_the_account_settings() {
 async fn a_burst_of_notification_sounds_plays_only_the_newest() {
     use core_api::extras::{NotificationSound, NotificationSoundSettings};
 
-    let played: Arc<Mutex<Vec<(Vec<u8>, u8)>>> = Arc::new(Mutex::new(Vec::new()));
+    let played: PlayedSounds = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&played);
     let (mut host, _reports) = host_with_notifications();
     host.play_sound = Arc::new(move |bytes, volume| {

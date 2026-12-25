@@ -2,9 +2,18 @@ use super::*;
 
 impl State {
     /// Forgets everything of the previous account: the room, the notifications, the ignored
-    /// users and the pending requests.
-    pub fn reset_for_account(&mut self) {
+    /// users and the pending requests, after flushing a pending note save. Returns the commands
+    /// to send to the account being left.
+    pub fn reset_for_account(&mut self) -> Vec<Command> {
+        let outbox = self.flush_pending_note();
         *self = Self::default();
+        outbox
+    }
+
+    /// Saves a pending note draft now and returns the commands queued for the app to send.
+    pub fn flush_pending_note(&mut self) -> Vec<Command> {
+        self.flush_note();
+        std::mem::take(&mut self.outbox)
     }
 
     /// Sets the open room and its summary, when the app has it. A new room id clears the member
@@ -13,6 +22,8 @@ impl State {
     /// takes the summary as it comes.
     pub fn set_room(&mut self, room: Option<RoomId>, summary: Option<RoomSummary>) {
         if self.room_id != room {
+            self.flush_note();
+            self.clear_note();
             self.members.clear();
             self.people = people::Rows::default();
             self.members_loaded = false;
@@ -133,6 +144,43 @@ impl State {
                 self.notifications
                     .answer(*request, items.clone(), next.clone());
             }
+            Event::Extras(ExtrasEvt::UserNotes { request, notes }) => {
+                self.user_notes = notes
+                    .iter()
+                    .map(|note| (note.user.clone(), note.note.0.clone()))
+                    .collect();
+                if let Some(request) = request
+                    && self.note_request == Some(*request)
+                {
+                    self.note_request = None;
+                    self.note_error = false;
+                    self.note_error_too_large = false;
+                }
+                if let Some(user) = self.note_user.clone()
+                    && !self.note_dirty
+                    && self.note_request.is_none()
+                {
+                    let text = self.user_notes.get(&user).cloned().unwrap_or_default();
+                    if self.note_draft.text() != text {
+                        self.note_draft = text_editor::Content::with_text(&text);
+                        self.note_due = None;
+                        self.note_too_long = false;
+                    }
+                }
+            }
+            Event::Error {
+                request: Some(request),
+                kind,
+                ..
+            } if self.note_request == Some(*request) => {
+                self.note_request = None;
+                self.note_error = true;
+                self.note_error_too_large = matches!(
+                    kind,
+                    ErrorKind::Other(message) if message == USER_NOTES_TOO_LARGE
+                );
+                self.note_dirty = true;
+            }
             Event::Error {
                 request: Some(request),
                 ..
@@ -160,6 +208,89 @@ impl State {
             }
             _ => {}
         }
+    }
+
+    /// The note debounce clock: runs while a note edit is waiting to be saved.
+    pub fn subscription(&self) -> Subscription<Message> {
+        if self.note_dirty && self.note_due.is_some() {
+            iced::time::every(NOTE_TICK).map(|_| Message::NoteTick)
+        } else {
+            Subscription::none()
+        }
+    }
+
+    /// Sets whether the UserNotes feature is on. Turning it off saves a pending edit first.
+    pub fn set_user_notes_on(&mut self, on: bool) {
+        if self.user_notes_on && !on {
+            self.flush_note();
+        }
+        self.user_notes_on = on;
+    }
+
+    /// Loads the note draft of `user` from the notes map.
+    pub(super) fn load_note(&mut self, user: &UserId) {
+        let text = self.user_notes.get(user).cloned().unwrap_or_default();
+        self.note_user = Some(user.clone());
+        self.note_draft = text_editor::Content::with_text(&text);
+        self.note_dirty = false;
+        self.note_due = None;
+        self.note_request = None;
+        self.note_error = false;
+        self.note_error_too_large = false;
+        self.note_too_long = false;
+    }
+
+    /// Forgets the note draft.
+    pub(super) fn clear_note(&mut self) {
+        self.note_user = None;
+        self.note_draft = text_editor::Content::default();
+        self.note_dirty = false;
+        self.note_due = None;
+        self.note_request = None;
+        self.note_error = false;
+        self.note_error_too_large = false;
+        self.note_too_long = false;
+    }
+
+    /// Saves a pending note edit now.
+    pub(super) fn flush_note(&mut self) {
+        if self.note_dirty && self.note_user.is_some() {
+            self.queue_note();
+        }
+    }
+
+    /// Queues the save of the note draft, unless it is too long.
+    pub(super) fn queue_note(&mut self) {
+        let Some(user) = self.note_user.clone() else {
+            return;
+        };
+        let text = self.note_draft.text();
+        if text.chars().count() > USER_NOTE_MAX_CHARS {
+            self.note_too_long = true;
+            return;
+        }
+        self.note_too_long = false;
+        self.note_dirty = false;
+        self.note_due = None;
+        self.note_error = false;
+        self.note_error_too_large = false;
+        let request = RequestId::next();
+        self.note_request = Some(request);
+        self.outbox.push(Command::Extras(ExtrasCmd::SetUserNote {
+            request,
+            user,
+            note: NoteText(text),
+        }));
+    }
+
+    /// The note `user` has, if any.
+    pub fn note_of(&self, user: &UserId) -> Option<&str> {
+        self.user_notes.get(user).map(String::as_str)
+    }
+
+    /// Whether a note exists for `user` and the feature is on (for the member list icon).
+    pub fn shows_note_icon(&self, user: &UserId) -> bool {
+        self.user_notes_on && self.note_of(user).is_some()
     }
 
     /// The pinned messages of the open room, for the page and the tests.

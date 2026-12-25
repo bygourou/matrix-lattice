@@ -14,9 +14,12 @@ use crate::t;
 use crate::theme;
 use crate::widgets::avatar::Avatar;
 use crate::widgets::ellipsis::ellipsis;
+use crate::widgets::icon::Icon;
 use crate::widgets::text_field::text_field;
 use crate::widgets::virtual_list::{self, State as ListState};
-use crate::widgets::{button, separator};
+use crate::widgets::{accessible, button, icon, separator};
+use core_api::UserId;
+use std::collections::HashMap;
 
 /// Side of a row's avatar, in logical pixels.
 const AVATAR_SIZE: f32 = 32.0;
@@ -76,9 +79,15 @@ impl Rows {
     }
 }
 
-/// Renders the people list. `people` are the rows, in the order to show them, and `filter` is
-/// the text in the filter field.
-pub fn view<'a>(people: &'a Rows, filter: &'a str) -> Element<'a, Message> {
+/// Renders the people list. `people` are the rows, in the order to show them, `filter` is
+/// the text in the filter field, and `notes` are the user notes shown as an icon when the
+/// UserNotes feature is `notes_on`.
+pub fn view<'a>(
+    people: &'a Rows,
+    filter: &'a str,
+    notes_on: bool,
+    notes: &'a HashMap<UserId, String>,
+) -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
 
@@ -98,7 +107,7 @@ pub fn view<'a>(people: &'a Rows, filter: &'a str) -> Element<'a, Message> {
     } else {
         container(virtual_list::virtual_list(
             people.state(),
-            move |item| row_view(item, is_last(rows, item)),
+            move |item| row_view(item, is_last(rows, item), notes_on, notes),
             |message| Message::List(Kind::People, message),
         ))
         .height(Length::Fill)
@@ -119,7 +128,12 @@ pub fn view<'a>(people: &'a Rows, filter: &'a str) -> Element<'a, Message> {
 
 /// One row of the list: a section label or a member, with the gap under it unless it is the last
 /// row. The gap is padding: the virtual list stacks its rows without spacing.
-fn row_view<'a>(item: &'a Row, last: bool) -> Element<'a, Message> {
+fn row_view<'a>(
+    item: &'a Row,
+    last: bool,
+    notes_on: bool,
+    notes: &'a HashMap<UserId, String>,
+) -> Element<'a, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
 
@@ -137,7 +151,10 @@ fn row_view<'a>(item: &'a Row, last: bool) -> Element<'a, Message> {
             .padding([tokens.space.x2, tokens.space.x2])
             .into()
         }
-        Row::Member(member) => member_row(member),
+        Row::Member(member) => {
+            let has_note = notes_on && notes.contains_key(&member.id);
+            member_row(member, has_note)
+        }
     };
     if last {
         return content;
@@ -150,7 +167,7 @@ fn row_view<'a>(item: &'a Row, last: bool) -> Element<'a, Message> {
 
 /// One row: the avatar, the name, the user ID under it, and the power label on the right when
 /// the member has one.
-fn member_row(member: &Member) -> Element<'_, Message> {
+fn member_row(member: &Member, has_note: bool) -> Element<'_, Message> {
     let tokens = theme::active();
     let colors = &tokens.colors;
     let name = display_name(member);
@@ -159,12 +176,22 @@ fn member_row(member: &Member) -> Element<'_, Message> {
         .mxc(member.avatar.as_ref())
         .size(AVATAR_SIZE)
         .view();
-    let mut names = column![
+    let mut name_line = row![
         ellipsis(streamer::name(name).into_owned())
             .emoji()
             .size(tokens.font.size_body_md)
             .color(colors.text_primary),
-    ];
+    ]
+    .spacing(tokens.space.x1)
+    .align_y(Vertical::Center);
+    if has_note {
+        let note_label = t!("w6-panel-has-note");
+        name_line = name_line.push(accessible::labelled(
+            icon::icon(Icon::Edit, 14.0, colors.icon_secondary),
+            &note_label,
+        ));
+    }
+    let mut names = column![name_line];
     if name != member.id.as_str() {
         names = names.push(
             ellipsis(streamer::name(member.id.as_str()).into_owned())

@@ -77,6 +77,13 @@ impl State {
             Message::SetPlaybackSpeedDefault(speed) => self.set_playback_speed_default(speed),
             Message::SetPlaybackSpeedRemember(on) => self.set_playback_speed_remember(on),
             Message::NotificationSounds(message) => self.notification_sounds_message(message),
+            Message::SetUserNotesLocalOnly(local) => self.set_user_notes_local_only(local),
+            Message::CodePreviews(message) => {
+                return self
+                    .code_previews
+                    .update(message)
+                    .map(Message::CodePreviews);
+            }
         }
         Task::none()
     }

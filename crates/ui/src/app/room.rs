@@ -113,6 +113,8 @@ impl App {
             tasks.push(self.play_sound_file(path, volume, false, Some(account)));
         }
         self.sync_quote_links();
+        self.sync_user_notes();
+        self.sync_code_previews();
         self.sync_preload_on_hover();
         self.sync_streamer_mode();
         self.sync_ghost_mode();
@@ -303,6 +305,9 @@ impl App {
             self.send(cmd);
         }
         for cmd in self.thread_composer.take_outbox() {
+            self.send(cmd);
+        }
+        for cmd in self.right_panel.flush_pending_note() {
             self.send(cmd);
         }
     }

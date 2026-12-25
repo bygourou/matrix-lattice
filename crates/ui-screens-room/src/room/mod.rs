@@ -746,6 +746,12 @@ impl State {
         self.close_room();
     }
 
+    /// Closes the open room and forgets the preview caches (account switch).
+    pub fn reset_account(&mut self) {
+        self.close_room();
+        self.tiles.reset_account();
+    }
+
     /// The open room when it is an invite we have not answered yet (the invite screen is shown).
     pub fn open_invite(&self) -> Option<&RoomId> {
         self.open_invite_summary().map(|room| &room.id)
@@ -912,6 +918,11 @@ impl State {
     /// Tells the timeline whether its quote cards are on (the MessageLinkPreviews mod).
     pub fn set_quote_links(&mut self, on: bool) {
         self.tiles.set_quote_links(on);
+    }
+
+    /// Tells the timeline whether code link previews are on (the CodeLinkPreviews mod).
+    pub fn set_code_previews(&mut self, on: bool) {
+        self.tiles.set_code_previews(on);
     }
 
     /// Sets the live share bar of the open room, from the live shares the app runs (`None` when

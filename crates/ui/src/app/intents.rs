@@ -419,6 +419,19 @@ impl App {
         self.thread.set_quote_links(on);
     }
 
+    /// Tells the right panel whether user notes are shown.
+    pub(super) fn sync_user_notes(&mut self) {
+        self.right_panel
+            .set_user_notes_on(self.extras.user_notes_on());
+    }
+
+    /// Tells the timelines whether code link previews are on.
+    pub(super) fn sync_code_previews(&mut self) {
+        let code = self.extras.code_link_previews_on();
+        self.room.set_code_previews(code);
+        self.thread.set_code_previews(code);
+    }
+
     /// Tells the room list and the quick switcher whether resting on a room preloads it
     /// (the PreloadOnHover mod), and which room is open, so the open room is never preloaded.
     pub(super) fn sync_preload_on_hover(&mut self) {

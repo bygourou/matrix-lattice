@@ -74,6 +74,14 @@ pub(super) struct StoreState {
     /// Held across a notification sound change or read and its answer, and across the login push
     /// of the sounds, so the settings leave in the order the store changed.
     pub(super) sounds_order: tokio::sync::Mutex<()>,
+    /// Held across a user note change and its answer, and across the storage switch, so the notes
+    /// leave in the order they changed.
+    pub(super) user_notes_order: tokio::sync::Mutex<()>,
+    /// The synced user notes last read from the homeserver, so a write merges with them.
+    pub(super) user_notes_cache: super::user_notes::Cache,
+    /// Held across a code previews host or token change and its answer, so the read-modify-write
+    /// of the host list and the keyring is serialised.
+    pub(super) code_previews_order: tokio::sync::Mutex<()>,
 }
 
 /// Handles `ExtrasCmd::GetFeatures`: answers with the enabled features.
@@ -563,12 +571,14 @@ mod tests {
             FeatureId::CustomCommands => 21,
             FeatureId::PlaybackSpeed => 22,
             FeatureId::CustomNotificationSounds => 23,
+            FeatureId::UserNotes => 24,
+            FeatureId::CodeLinkPreviews => 25,
         }
     }
 
     #[test]
     fn all_lists_every_feature_once() {
-        let mut seen = [false; 24];
+        let mut seen = [false; 26];
         for feature in FeatureId::ALL {
             seen[ordinal(feature)] = true;
         }

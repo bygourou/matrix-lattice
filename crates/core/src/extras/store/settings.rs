@@ -1,6 +1,8 @@
 //! Settings, the message log, Autocorrect and the themes of the store: the account data behind the
 //! features that are not about rooms.
 
+use std::collections::BTreeMap;
+
 use super::*;
 
 impl ExtrasStore {
@@ -375,6 +377,72 @@ impl ExtrasStore {
         Ok(())
     }
 
+    /// The device-only user notes of the account, by user ID. A missing or unreadable value is
+    /// an empty map.
+    pub(in crate::extras) fn user_notes_local(
+        &self,
+    ) -> Result<BTreeMap<String, String>, ExtrasError> {
+        let value = self.with_conn(|conn| setting_on(conn, "mod.user_notes.local"))?;
+        let Some(value) = value else {
+            return Ok(BTreeMap::new());
+        };
+        Ok(serde_json::from_str(&value).unwrap_or_default())
+    }
+
+    /// Stores the device-only user notes of the account.
+    pub(in crate::extras) fn set_user_notes_local(
+        &self,
+        notes: &BTreeMap<String, String>,
+    ) -> Result<(), ExtrasError> {
+        let value = serde_json::to_string(notes)?;
+        self.set_setting("mod.user_notes.local", &value)
+    }
+
+    /// Stores the device-only notes and the local-only choice together, in one transaction, so a
+    /// storage switch never leaves a choice and a note copy disagreeing.
+    pub(in crate::extras) fn set_user_notes_local_and_choice(
+        &self,
+        notes: &BTreeMap<String, String>,
+        local: bool,
+    ) -> Result<(), ExtrasError> {
+        let value = serde_json::to_string(notes)?;
+        let choice = if local {
+            crate::api::extras::USER_NOTES_LOCAL
+        } else {
+            crate::api::extras::USER_NOTES_SYNCED
+        };
+        self.with_transaction(|tx| {
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params!["mod.user_notes.local", value],
+            )?;
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params!["choice.user-notes-local-only", choice],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The user-added GitLab hosts of the code link previews, in insertion order.
+    pub(in crate::extras) fn code_preview_hosts(&self) -> Result<Vec<String>, ExtrasError> {
+        let value = self.with_conn(|conn| setting_on(conn, "mod.code_previews.hosts"))?;
+        let Some(value) = value else {
+            return Ok(Vec::new());
+        };
+        Ok(serde_json::from_str(&value).unwrap_or_default())
+    }
+
+    /// Stores the user-added GitLab hosts of the code link previews.
+    pub(in crate::extras) fn set_code_preview_hosts(
+        &self,
+        hosts: &[String],
+    ) -> Result<(), ExtrasError> {
+        let value = serde_json::to_string(hosts)?;
+        self.set_setting("mod.code_previews.hosts", &value)
+    }
     /// The settings of the Split long messages feature, with the defaults for unset values.
     pub(in crate::extras) fn split_settings(&self) -> Result<SplitSettings, ExtrasError> {
         self.with_conn(|conn| {

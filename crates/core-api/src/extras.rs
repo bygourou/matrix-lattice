@@ -63,11 +63,15 @@ pub enum FeatureId {
     PlaybackSpeed,
     /// Use custom sound files for notifications, globally or per room.
     CustomNotificationSounds,
+    /// Keep private notes about people, shown on their profile and in the member list.
+    UserNotes,
+    /// Show cards for GitHub and GitLab repositories, issues, pull/merge requests and commits.
+    CodeLinkPreviews,
 }
 
 impl FeatureId {
     /// Every feature, in the order the UI lists them.
-    pub const ALL: [FeatureId; 24] = [
+    pub const ALL: [FeatureId; 26] = [
         FeatureId::HideRoom,
         FeatureId::PinRooms,
         FeatureId::RoomListSections,
@@ -92,6 +96,8 @@ impl FeatureId {
         FeatureId::CustomCommands,
         FeatureId::PlaybackSpeed,
         FeatureId::CustomNotificationSounds,
+        FeatureId::UserNotes,
+        FeatureId::CodeLinkPreviews,
     ];
 
     /// The stable key of the feature, as stored on disk.
@@ -121,6 +127,8 @@ impl FeatureId {
             Self::CustomCommands => "custom-commands",
             Self::PlaybackSpeed => "playback-speed",
             Self::CustomNotificationSounds => "custom-notification-sounds",
+            Self::UserNotes => "user-notes",
+            Self::CodeLinkPreviews => "code-link-previews",
         }
     }
 
@@ -144,21 +152,25 @@ impl FeatureId {
 
 mod autocorrect;
 mod cmd;
+mod code_previews;
 mod custom_commands;
 mod evt;
 mod lists;
 mod sounds;
 mod split;
 mod themes;
+mod user_notes;
 
 pub use autocorrect::*;
 pub use cmd::*;
+pub use code_previews::*;
 pub use custom_commands::*;
 pub use evt::*;
 pub use lists::*;
 pub use sounds::*;
 pub use split::*;
 pub use themes::*;
+pub use user_notes::*;
 
 #[cfg(test)]
 mod tests;

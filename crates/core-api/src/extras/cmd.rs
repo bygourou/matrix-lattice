@@ -535,6 +535,65 @@ pub enum ExtrasCmd {
         /// `true` to move it up (earlier, applied before), `false` to move it down.
         up: bool,
     },
+    /// Reads the private user notes of the account: answered with [`ExtrasEvt::UserNotes`].
+    GetUserNotes {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Saves a private note about `user`, or removes it when the note is blank: answered with
+    /// [`ExtrasEvt::UserNotes`] (the notes after the change). The note is at most
+    /// [`USER_NOTE_MAX_CHARS`] characters.
+    SetUserNote {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The user the note is about.
+        user: UserId,
+        /// The note text; blank removes the note.
+        note: NoteText,
+    },
+    /// Reads the preview of a code link (GitHub or GitLab repository, issue, pull/merge request or
+    /// commit): answered with [`ExtrasEvt::CodePreview`]. A link that is not a code link, a
+    /// refused or rate-limited request, and a link whose feature is off answer with no preview.
+    GetCodePreview {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The link from a message.
+        url: String,
+    },
+    /// Reads the settings of the code link previews (the hosts and whether a token is stored):
+    /// answered with [`ExtrasEvt::CodePreviewSettings`].
+    GetCodePreviewSettings {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Adds a self-hosted GitLab host to the code link previews: answered with
+    /// [`ExtrasEvt::CodePreviewSettings`]. A built-in host, a duplicate or an invalid host is
+    /// refused with an error.
+    AddCodePreviewHost {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The host name (a scheme or trailing slash is stripped).
+        host: String,
+    },
+    /// Removes a user-added GitLab host from the code link previews (and deletes its token):
+    /// answered with [`ExtrasEvt::CodePreviewSettings`]. A built-in host is refused.
+    RemoveCodePreviewHost {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The host name.
+        host: String,
+    },
+    /// Stores the personal token of a code host in the keyring, or deletes it when the token is
+    /// missing or blank: answered with [`ExtrasEvt::CodePreviewSettings`]. The token never leaves
+    /// the core.
+    SetCodePreviewToken {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The host the token belongs to.
+        host: String,
+        /// The token, or `None` to delete the stored one.
+        token: Option<Secret>,
+    },
     /// Reads the settings of the Split long messages feature: answered with
     /// [`ExtrasEvt::SplitSettings`].
     GetSplitSettings {

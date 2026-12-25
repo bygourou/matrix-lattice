@@ -123,6 +123,9 @@ pub struct RecordingView {
 }
 
 /// Screen state.
+/// Attachments waiting for the last split part: room, files, reply target and thread root.
+type DeferredAttachments = Option<(RoomId, Vec<Attachment>, Option<EventId>, Option<EventId>)>;
+
 pub struct State {
     /// The room the composer sends to; `None` while no joined room is open.
     room: Option<RoomId>,
@@ -239,7 +242,7 @@ pub struct State {
     /// The timeout tasks of the split parts in flight, for the app to run.
     part_tasks: Vec<Task<Message>>,
     /// Attachments held until the last split part is queued.
-    deferred_attachments: Option<(RoomId, Vec<Attachment>, Option<EventId>, Option<EventId>)>,
+    deferred_attachments: DeferredAttachments,
     /// The file name of each `SendAttachment` not answered yet, by its request. A refused one
     /// gets a notice naming the file (see [`State::on_event`]).
     attachment_requests: HashMap<RequestId, String>,

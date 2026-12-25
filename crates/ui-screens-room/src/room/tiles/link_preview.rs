@@ -5,14 +5,17 @@
 //! description, no image) is left out. At most [`VISIBLE_CARDS`] cards are drawn per message
 //! until the user shows the others. Permalinks are never previewed: they are pills.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use core_api::extras::{
+    CodePlatform, CodePreview, CodeState, CommitPreview, IssuePreview, RepoPreview,
+};
 use core_api::media::{MediaRef, ThumbnailSize, UrlPreview};
 use core_api::timeline::{
     MessageKind, TimelineContent, TimelineItem, TimelineItemId, TimelineItemKind,
 };
-use core_api::{Command, MediaCmd, MediaEvt, RequestId};
+use core_api::{Command, ExtrasCmd, MediaCmd, MediaEvt, RequestId};
 use iced::widget::{Column, container, row};
 use iced::{Background, Border, Element, Length, Task, Theme};
 
@@ -46,6 +49,8 @@ const ICON_SIZE: f32 = 16.0;
 enum Asked {
     /// The preview of this link.
     Preview(String),
+    /// The code preview of this link.
+    Code(String),
     /// The image of the preview of this link.
     Image(String),
 }
@@ -53,6 +58,8 @@ enum Asked {
 /// Most links kept in the cache. Past it, the answered links are forgotten and asked again when
 /// shown.
 const MAX_LINKS: usize = 200;
+/// Most code-preview requests in flight at once. The other links wait in a queue.
+const MAX_CODE_IN_FLIGHT: usize = 4;
 
 /// What is known about a link.
 #[derive(Debug)]
@@ -65,12 +72,31 @@ enum Entry {
     Failed,
 }
 
+/// What is known about a code link.
+#[derive(Debug)]
+enum CodeEntry {
+    /// Waiting for a free in-flight slot.
+    Queued,
+    /// Asked, not answered yet.
+    Pending,
+    /// Answered: the code preview, when the link is a code link with something to show.
+    Ready(Option<CodePreview>),
+    /// The fetch failed. Not asked again in the session.
+    Failed,
+}
+
 /// The link previews of the timeline: the links of each message, the answers by link, the
 /// images, and the cards the user closed or expanded.
 #[derive(Default)]
 pub struct Previews {
     /// Whether previews are on. Set by the tiles from the policy.
     enabled: bool,
+    /// Whether code link previews are on (the feature is on and the privacy policy allows them).
+    code_enabled: bool,
+    /// What is known about each code link asked.
+    code_entries: HashMap<String, CodeEntry>,
+    /// Code links waiting for an in-flight slot, in ask order.
+    code_queue: VecDeque<String>,
     /// The links of each message, in order, without duplicates.
     rows: HashMap<TimelineItemId, Vec<String>>,
     /// The fingerprint of the body each row with links was read from: the row is read again
@@ -95,6 +121,7 @@ impl std::fmt::Debug for Previews {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Previews")
             .field("enabled", &self.enabled)
+            .field("code_enabled", &self.code_enabled)
             .field("links", &self.entries.len())
             .field("requests", &self.requests.len())
             .finish()
@@ -166,7 +193,8 @@ impl Previews {
                 self.rows.insert(item.id.clone(), found);
             }
         }
-        self.track_links(links);
+        self.track_links(links.clone());
+        self.track_code_links(links);
     }
 
     /// Sets whether previews are on, and asks the links of the rows that are not asked yet.
@@ -175,24 +203,55 @@ impl Previews {
         self.track();
     }
 
+    /// Sets whether code link previews are on, and asks the links not asked yet.
+    pub fn set_code_enabled(&mut self, on: bool) {
+        self.code_enabled = on;
+        if !on {
+            self.drop_code_queue();
+        }
+        self.track();
+    }
+
     /// Forgets the rows and the cards of the previous room, and turns the previews off until the
     /// tiles say otherwise. The answers, the images and the requests in flight are kept.
     pub fn clear_room(&mut self) {
         self.enabled = false;
+        self.code_enabled = false;
+        self.drop_code_queue();
         self.rows.clear();
         self.prints.clear();
         self.expanded.clear();
         self.closed.clear();
     }
 
+    /// Forgets every cached preview and in-flight request (account switch).
+    pub fn clear_account(&mut self) {
+        self.enabled = false;
+        self.code_enabled = false;
+        self.rows.clear();
+        self.prints.clear();
+        self.entries.clear();
+        self.code_entries.clear();
+        self.code_queue.clear();
+        self.requests.clear();
+        self.images.clear();
+        self.expanded.clear();
+        self.closed.clear();
+    }
+
+    /// Drops code links not sent yet, keeping the in-flight requests and the answered links.
+    fn drop_code_queue(&mut self) {
+        self.code_queue.clear();
+        self.code_entries
+            .retain(|_, entry| !matches!(entry, CodeEntry::Queued));
+    }
+
     /// Asks each link of the rows once, and fetches the image of each answered preview once.
     /// Nothing is asked while previews are off.
     fn track(&mut self) {
-        if !self.enabled {
-            return;
-        }
-        let links: HashSet<String> = self.rows.values().flatten().cloned().collect();
-        self.track_links(links);
+        let links: Vec<String> = self.rows.values().flatten().cloned().collect();
+        self.track_links(links.clone());
+        self.track_code_links(links);
     }
 
     /// Asks the `links` not asked yet, and fetches the image of each answered preview once.
@@ -216,6 +275,67 @@ impl Previews {
             if let Some((source, declared)) = fetch {
                 self.fetch_image(url, source, declared);
             }
+        }
+    }
+
+    /// Queues the code preview of each link of the rows not asked yet, and starts as many as
+    /// the in-flight cap allows.
+    fn track_code_links(&mut self, links: impl IntoIterator<Item = String>) {
+        if !self.code_enabled {
+            return;
+        }
+        for url in links {
+            if self.code_entries.contains_key(&url) {
+                continue;
+            }
+            if self.code_entries.len() >= MAX_LINKS {
+                let shown: HashSet<String> = self.rows.values().flatten().cloned().collect();
+                let stale: Vec<String> = self
+                    .code_entries
+                    .iter()
+                    .filter(|(link, entry)| {
+                        !matches!(entry, CodeEntry::Pending | CodeEntry::Queued)
+                            && !shown.contains(*link)
+                    })
+                    .map(|(link, _)| link.clone())
+                    .collect();
+                for link in stale {
+                    self.code_entries.remove(&link);
+                }
+                if self.code_entries.len() >= MAX_LINKS {
+                    break;
+                }
+            }
+            self.code_entries.insert(url.clone(), CodeEntry::Queued);
+            self.code_queue.push_back(url);
+        }
+        self.pump_code_requests();
+    }
+
+    /// Sends queued code-preview requests while fewer than [`MAX_CODE_IN_FLIGHT`] are in flight.
+    fn pump_code_requests(&mut self) {
+        if !self.code_enabled {
+            return;
+        }
+        let in_flight = self
+            .requests
+            .values()
+            .filter(|asked| matches!(asked, Asked::Code(_)))
+            .count();
+        let mut budget = MAX_CODE_IN_FLIGHT.saturating_sub(in_flight);
+        while budget > 0 {
+            let Some(url) = self.code_queue.pop_front() else {
+                break;
+            };
+            if !matches!(self.code_entries.get(&url), Some(CodeEntry::Queued)) {
+                continue;
+            }
+            self.code_entries.insert(url.clone(), CodeEntry::Pending);
+            let request = RequestId::next();
+            self.requests.insert(request, Asked::Code(url.clone()));
+            self.outbox
+                .push(Command::Extras(ExtrasCmd::GetCodePreview { request, url }));
+            budget -= 1;
         }
     }
 
@@ -287,12 +407,29 @@ impl Previews {
         }
     }
 
+    /// Applies a code preview answer.
+    pub fn on_code_answer(&mut self, request: &RequestId, preview: Option<&CodePreview>) {
+        let url = match self.requests.get(request) {
+            Some(Asked::Code(url)) => url.clone(),
+            _ => return,
+        };
+        self.requests.remove(request);
+        self.code_entries
+            .insert(url, CodeEntry::Ready(preview.cloned()));
+        self.pump_code_requests();
+    }
+
     /// A fetch failed: a preview that failed is `Failed` (no card, not asked again), and an image
     /// shows the failed frame. A request this module does not know is ignored.
     pub fn on_error(&mut self, request: &RequestId) -> Task<Message> {
         match self.requests.remove(request) {
             Some(Asked::Preview(url)) => {
                 self.entries.insert(url, Entry::Failed);
+                Task::none()
+            }
+            Some(Asked::Code(url)) => {
+                self.code_entries.insert(url, CodeEntry::Failed);
+                self.pump_code_requests();
                 Task::none()
             }
             Some(Asked::Image(url)) => self.decode(url, Vec::new()),
@@ -367,11 +504,16 @@ impl Previews {
         };
         let mut shown: Vec<(&'a str, &'a UrlPreview)> = links
             .iter()
-            .filter_map(|url| match self.entries.get(url) {
-                Some(Entry::Ready(Some(preview))) if has_content(preview) => {
-                    Some((url.as_str(), preview))
+            .filter_map(|url| {
+                if matches!(self.code_entries.get(url), Some(CodeEntry::Ready(Some(_)))) {
+                    return None;
                 }
-                _ => None,
+                match self.entries.get(url) {
+                    Some(Entry::Ready(Some(preview))) if has_content(preview) => {
+                        Some((url.as_str(), preview))
+                    }
+                    _ => None,
+                }
             })
             .collect();
         let limit = if self.expanded.contains(id) {
@@ -394,13 +536,18 @@ impl Previews {
         blur: bool,
     ) -> Option<Element<'a, super::Message>> {
         let (shown, hidden) = self.cards(id);
-        if shown.is_empty() {
+        let (code_shown, code_hidden) = self.code_cards(id);
+        if shown.is_empty() && code_shown.is_empty() {
             return None;
         }
         let mut stack = Column::new().spacing(tokens.space.x2);
         for (url, preview) in shown {
             stack = stack.push(self.card(id, url, preview, tokens, blur));
         }
+        for preview in code_shown {
+            stack = stack.push(self.code_card(id, preview, tokens));
+        }
+        let hidden = hidden + code_hidden;
         if hidden > 0 {
             let show = super::Message::Preview(Message::ShowAll(id.clone()));
             stack = stack.push(button::link(
@@ -409,6 +556,133 @@ impl Previews {
             ));
         }
         Some(stack.into())
+    }
+
+    /// The code link cards of message `id` to draw, and how many more the user can show.
+    fn code_cards<'a>(&'a self, id: &TimelineItemId) -> (Vec<&'a CodePreview>, usize) {
+        if !self.code_enabled || self.closed.contains(id) {
+            return (Vec::new(), 0);
+        }
+        let Some(links) = self.rows.get(id) else {
+            return (Vec::new(), 0);
+        };
+        let mut shown: Vec<&'a CodePreview> = links
+            .iter()
+            .filter_map(|url| match self.code_entries.get(url) {
+                Some(CodeEntry::Ready(Some(preview))) => Some(preview),
+                _ => None,
+            })
+            .collect();
+        let limit = if self.expanded.contains(id) {
+            shown.len()
+        } else {
+            VISIBLE_CARDS
+        };
+        let hidden = shown.len().saturating_sub(limit);
+        shown.truncate(limit);
+        (shown, hidden)
+    }
+
+    /// One compact code link card: the platform, the state for issues and pull requests, the
+    /// title as a link, and the details under it.
+    fn code_card<'a>(
+        &'a self,
+        id: &TimelineItemId,
+        preview: &'a CodePreview,
+        tokens: &Tokens,
+    ) -> Element<'a, super::Message> {
+        let colours = &tokens.colors;
+        let (platform, url, badge, title, details) = match preview {
+            CodePreview::Repo(repo) => {
+                let details = repo_details(repo, tokens);
+                (
+                    repo.platform,
+                    repo.url.as_str(),
+                    None,
+                    repo.name.clone(),
+                    details,
+                )
+            }
+            CodePreview::Issue(issue) => {
+                let details = issue_details(issue, false);
+                (
+                    issue.platform,
+                    issue.url.as_str(),
+                    Some(issue.state),
+                    issue.title.clone(),
+                    details,
+                )
+            }
+            CodePreview::PullRequest(pr) => {
+                let details = issue_details(pr, true);
+                (
+                    pr.platform,
+                    pr.url.as_str(),
+                    Some(pr.state),
+                    pr.title.clone(),
+                    details,
+                )
+            }
+            CodePreview::Commit(commit) => {
+                let details = commit_details(commit);
+                (
+                    commit.platform,
+                    commit.url.as_str(),
+                    None,
+                    commit.title.clone(),
+                    details,
+                )
+            }
+        };
+        let mut header = row![
+            emoji::text(&platform_label(platform))
+                .size(tokens.font.size_body_xs)
+                .color(colours.text_secondary),
+        ]
+        .spacing(tokens.space.x2)
+        .align_y(iced::Alignment::Center);
+        if let Some(state) = badge {
+            header = header.push(
+                emoji::text(&state_label(state))
+                    .size(tokens.font.size_body_xs)
+                    .color(state_colour(state, colours)),
+            );
+        }
+        header = header.push(iced::widget::Space::new().width(Length::Fill));
+        let close = icon_button_labelled(
+            Icon::Close,
+            ICON_SIZE,
+            Some(super::Message::Preview(Message::Close(id.clone()))),
+            &t!("w10-code-close"),
+        );
+        header = header.push(close);
+        let mut content = Column::new().spacing(tokens.space.x1);
+        content = content.push(header);
+        content = content.push(button::user_link(
+            &title,
+            Some(super::Message::OpenLink(url.to_owned())),
+        ));
+        if let Some(details) = details {
+            content = content.push(
+                emoji::text(&details)
+                    .size(tokens.font.size_body_sm)
+                    .color(colours.text_secondary),
+            );
+        }
+        let surface = colours.bg_subtle_primary;
+        let radius = tokens.radius.md;
+        container(content)
+            .padding(tokens.space.x3)
+            .width(Length::Fill)
+            .style(move |_: &Theme| container::Style {
+                background: Some(Background::Color(surface)),
+                border: Border {
+                    radius: radius.into(),
+                    ..Border::default()
+                },
+                ..container::Style::default()
+            })
+            .into()
     }
 
     /// The picture of the card of `url`: none while the pictures are blurred.
@@ -475,6 +749,69 @@ impl Previews {
             })
             .into()
     }
+}
+
+fn platform_label(platform: CodePlatform) -> String {
+    match platform {
+        CodePlatform::GitHub => t!("w10-code-platform-github"),
+        CodePlatform::GitLab => t!("w10-code-platform-gitlab"),
+    }
+}
+
+fn state_label(state: CodeState) -> String {
+    match state {
+        CodeState::Open => t!("w10-code-status-open"),
+        CodeState::Closed => t!("w10-code-status-closed"),
+        CodeState::Merged => t!("w10-code-status-merged"),
+    }
+}
+
+fn state_colour(state: CodeState, colours: &crate::theme::tokens::Colors) -> iced::Color {
+    match state {
+        CodeState::Open => colours.text_success_primary,
+        CodeState::Closed => colours.text_critical_primary,
+        CodeState::Merged => colours.text_badge_accent,
+    }
+}
+
+fn repo_details(repo: &RepoPreview, _tokens: &Tokens) -> Option<String> {
+    let stars = t!("w10-code-stars", count = repo.stars);
+    let mut parts = vec![stars];
+    if let Some(language) = &repo.language {
+        parts.push(language.clone());
+    }
+    let mut details = parts.join(" · ");
+    if let Some(description) = &repo.description {
+        details = format!("{details}\n{description}");
+    }
+    Some(details)
+}
+
+fn issue_details(issue: &IssuePreview, pull: bool) -> Option<String> {
+    let number = if pull {
+        match issue.platform {
+            CodePlatform::GitHub => t!("w10-code-pull", number = issue.number),
+            CodePlatform::GitLab => t!("w10-code-merge-request", number = issue.number),
+        }
+    } else {
+        t!("w10-code-issue", number = issue.number)
+    };
+    let mut parts = vec![number];
+    if !issue.author.is_empty() {
+        parts.push(t!("w10-code-by", author = issue.author.as_str()));
+    }
+    if !issue.labels.is_empty() {
+        parts.push(issue.labels.join(", "));
+    }
+    Some(parts.join(" · "))
+}
+
+fn commit_details(commit: &CommitPreview) -> Option<String> {
+    let mut parts = vec![t!("w10-code-commit", sha = commit.sha.as_str())];
+    if !commit.author.is_empty() {
+        parts.push(t!("w10-code-by", author = commit.author.as_str()));
+    }
+    Some(parts.join(" · "))
 }
 
 /// Whether a preview has something to show: a title, a description or an image.
@@ -597,6 +934,123 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The code preview requests the previews sent, with their links.
+    fn asked_code(previews: &mut Previews) -> Vec<(RequestId, String)> {
+        previews
+            .take_outbox()
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Extras(ExtrasCmd::GetCodePreview { request, url }) => Some((request, url)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    type AskedLink = (RequestId, String);
+
+    /// Both preview requests and code requests, taking the outbox once.
+    fn asked_both(previews: &mut Previews) -> (Vec<AskedLink>, Vec<AskedLink>) {
+        let mut media = Vec::new();
+        let mut code = Vec::new();
+        for command in previews.take_outbox() {
+            match command {
+                Command::Media(MediaCmd::UrlPreview { request, url }) => {
+                    media.push((request, url));
+                }
+                Command::Extras(ExtrasCmd::GetCodePreview { request, url }) => {
+                    code.push((request, url));
+                }
+                _ => {}
+            }
+        }
+        (media, code)
+    }
+
+    /// A code link message linking several GitHub repositories.
+    fn many_code_links(count: usize) -> Vec<TimelineItem> {
+        let body = (0..count)
+            .map(|n| format!("https://github.com/owner/repo{n}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        vec![text_item("many", &body)]
+    }
+
+    #[test]
+    fn code_requests_are_capped_and_pumped_one_by_one() {
+        let mut previews = Previews::default();
+        previews.set_enabled(true);
+        previews.set_code_enabled(true);
+        previews.sync(&many_code_links(10), true);
+        let first = asked_code(&mut previews);
+        assert_eq!(first.len(), MAX_CODE_IN_FLIGHT);
+        assert_eq!(previews.code_queue.len(), 10 - MAX_CODE_IN_FLIGHT);
+        previews.on_code_answer(&first[0].0, None);
+        let next = asked_code(&mut previews);
+        assert_eq!(next.len(), 1);
+        assert_eq!(previews.code_queue.len(), 10 - MAX_CODE_IN_FLIGHT - 1);
+    }
+
+    #[test]
+    fn code_answer_none_falls_back_to_the_generic_preview() {
+        let mut previews = Previews::default();
+        previews.set_enabled(true);
+        previews.set_code_enabled(true);
+        let url = "https://github.com/rust-lang/rust/issues/42";
+        previews.sync(&[text_item("a", url)], true);
+        let (media, code) = asked_both(&mut previews);
+        assert_eq!(media.len(), 1, "the generic preview is still asked");
+        assert_eq!(code.len(), 1);
+        previews.on_code_answer(&code[0].0, None);
+        let _ = previews.on_evt(&MediaEvt::UrlPreview {
+            request: media[0].0,
+            url: url.to_owned(),
+            preview: Some(titled(url, "Issue page")),
+        });
+        assert_eq!(previews.cards(&id("a")).0.len(), 1);
+        assert_eq!(previews.code_cards(&id("a")).0.len(), 0);
+    }
+
+    #[test]
+    fn code_card_hides_the_generic_preview_when_present() {
+        let mut previews = Previews::default();
+        previews.set_enabled(true);
+        previews.set_code_enabled(true);
+        let url = "https://github.com/rust-lang/rust";
+        previews.sync(&[text_item("a", url)], true);
+        let (media, code) = asked_both(&mut previews);
+        let _ = previews.on_evt(&MediaEvt::UrlPreview {
+            request: media[0].0,
+            url: url.to_owned(),
+            preview: Some(titled(url, "GitHub page")),
+        });
+        let preview = CodePreview::Repo(RepoPreview {
+            platform: CodePlatform::GitHub,
+            url: url.to_owned(),
+            name: "rust-lang/rust".to_owned(),
+            description: None,
+            stars: 1,
+            language: None,
+        });
+        previews.on_code_answer(&code[0].0, Some(&preview));
+        assert_eq!(previews.cards(&id("a")).0.len(), 0);
+        assert_eq!(previews.code_cards(&id("a")).0.len(), 1);
+    }
+
+    #[test]
+    fn clear_account_drops_code_cache_and_in_flight_requests() {
+        let mut previews = Previews::default();
+        previews.set_enabled(true);
+        previews.set_code_enabled(true);
+        let url = "https://github.com/rust-lang/rust";
+        previews.sync(&[text_item("a", url)], true);
+        let (_media, code) = asked_both(&mut previews);
+        previews.clear_account();
+        assert!(previews.code_entries.is_empty());
+        assert!(previews.requests.is_empty());
+        previews.on_code_answer(&code[0].0, None);
+        assert!(previews.code_entries.is_empty());
     }
 
     /// Answers every preview request with `answer(link)`.

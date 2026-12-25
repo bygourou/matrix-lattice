@@ -48,7 +48,7 @@ use core_api::timeline::{
     MessageKind, SendState, StateChange, TimelineCmd, TimelineContent, TimelineEvt, TimelineItem,
     TimelineItemId, TimelineItemKind, VirtualItem,
 };
-use core_api::{Command, Event, EventId, MxcUri, RequestId, RoomId};
+use core_api::{Command, Event, EventId, ExtrasEvt, MxcUri, RequestId, RoomId};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{Column, container, image as picture, mouse_area, row, stack};
 use iced::{Background, Border, ContentFit, Element, Length, Subscription, Task};
@@ -106,6 +106,8 @@ pub struct State {
     /// Whether the quote cards are on (the MessageLinkPreviews mod), set by the room view or the
     /// thread. Kept by `clear`.
     quote_links: bool,
+    /// Whether the CodeLinkPreviews feature is on, set by the app. Kept by `clear`.
+    code_previews: bool,
     /// The room's answer on link previews: `None` until the room settings (or their error) are
     /// known, and no preview is asked before. Reset by `clear`.
     room_previews: Option<bool>,

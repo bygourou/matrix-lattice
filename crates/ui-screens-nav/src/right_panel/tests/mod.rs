@@ -1,6 +1,7 @@
 mod files;
 mod ignore;
 mod navigation;
+mod notes;
 mod notifications;
 mod paging;
 mod people;

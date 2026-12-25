@@ -208,12 +208,14 @@ impl State {
                 self.choices_latest = None;
                 self.choices_reverting = false;
                 self.choices_error = false;
+                self.choices_error_too_large = false;
                 self.gif.clear_download();
                 self.reset_subscriptions();
                 self.reset_logger();
                 self.autocorrect.reset();
                 self.themes.reset();
                 self.text_replace.reset();
+                self.code_previews.reset();
                 self.split_long_messages.reset();
                 self.custom_commands.reset();
                 self.playback_speed_session = None;
@@ -334,9 +336,15 @@ impl State {
             Event::Error {
                 area: Area::Extras,
                 request: Some(request),
+                kind,
                 ..
             } if self.choices_pending == Some(*request) => {
                 self.choices_error = true;
+                self.choices_error_too_large = matches!(
+                    kind,
+                    core_api::ErrorKind::Other(message)
+                        if message == core_api::extras::USER_NOTES_TOO_LARGE
+                );
                 if self.choices_reverting {
                     // The refetch failed too: the scope stays as it was last set.
                     self.choices_pending = None;
@@ -549,6 +557,17 @@ impl State {
                 kind,
                 ..
             } if self.themes.awaits(*request) => self.themes.on_error(*request, kind),
+            Event::Extras(ExtrasEvt::CodePreviewSettings { request, hosts }) => {
+                self.code_previews.on_settings(*request, hosts);
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                kind,
+                ..
+            } if self.code_previews.awaits(*request) => {
+                self.code_previews.on_error(*request, kind);
+            }
             Event::Extras(ExtrasEvt::GifFile {
                 request,
                 name,
@@ -578,6 +597,7 @@ impl State {
         outbox.append(&mut self.autocorrect.take_outbox());
         outbox.append(&mut self.themes.take_outbox());
         outbox.append(&mut self.text_replace.take_outbox());
+        outbox.append(&mut self.code_previews.take_outbox());
         outbox.append(&mut self.split_long_messages.take_outbox());
         outbox.append(&mut self.custom_commands.take_outbox());
         outbox

@@ -2,6 +2,7 @@
 
 pub mod autocorrect;
 pub mod blur_media;
+pub mod code_previews;
 pub mod custom_commands;
 pub mod features;
 pub mod gif_picker;
@@ -25,6 +26,7 @@ pub fn all() -> Vec<Page> {
     vec![
         autocorrect::page(),
         blur_media::page(),
+        code_previews::page(),
         custom_commands::page(),
         features::page(),
         gif_picker::page(),

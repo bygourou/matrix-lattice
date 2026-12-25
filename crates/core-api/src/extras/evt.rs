@@ -206,6 +206,32 @@ pub enum ExtrasEvt {
         /// The rules, in the order they apply.
         rules: Vec<TextRule>,
     },
+    /// The private user notes of the account, sorted by user ID. `request` is `Some` when it
+    /// answers a command, and `None` when it is pushed after login, after a sync change, or empty
+    /// at logout.
+    UserNotes {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The notes, sorted by user ID.
+        notes: Vec<UserNote>,
+    },
+    /// Answer to [`ExtrasCmd::GetCodePreview`]. `preview` is `None` when the link is not a code
+    /// link, has nothing to show, or its host is rate limited.
+    CodePreview {
+        /// The request being answered.
+        request: RequestId,
+        /// The link asked for.
+        url: String,
+        /// What the code host knows about the link, if anything.
+        preview: Option<CodePreview>,
+    },
+    /// The settings of the code link previews: the built-in hosts and the user-added GitLab hosts.
+    CodePreviewSettings {
+        /// The request being answered.
+        request: RequestId,
+        /// The hosts, built-in first, then the user-added ones in insertion order.
+        hosts: Vec<CodeHost>,
+    },
     /// The settings of the Split long messages feature, after a read or a change.
     SplitSettings {
         /// The request being answered.

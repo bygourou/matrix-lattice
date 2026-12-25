@@ -87,18 +87,26 @@ mod tests {
 
     #[test]
     fn out_of_range_lengths_are_refused() {
-        let mut settings = SplitSettings::default();
-        settings.max_chars = SPLIT_MAX_CHARS_MIN - 1;
+        let too_short = SplitSettings {
+            max_chars: SPLIT_MAX_CHARS_MIN - 1,
+            ..SplitSettings::default()
+        };
         assert!(matches!(
-            check(&settings),
+            check(&too_short),
             Err(ExtrasError::InvalidSplit(_))
         ));
-        settings.max_chars = SPLIT_MAX_CHARS_MAX + 1;
+        let too_long = SplitSettings {
+            max_chars: SPLIT_MAX_CHARS_MAX + 1,
+            ..SplitSettings::default()
+        };
         assert!(matches!(
-            check(&settings),
+            check(&too_long),
             Err(ExtrasError::InvalidSplit(_))
         ));
-        settings.max_chars = crate::api::extras::SPLIT_DISCORD_MAX_CHARS;
-        assert!(check(&settings).is_ok());
+        let discord_limit = SplitSettings {
+            max_chars: crate::api::extras::SPLIT_DISCORD_MAX_CHARS,
+            ..SplitSettings::default()
+        };
+        assert!(check(&discord_limit).is_ok());
     }
 }
