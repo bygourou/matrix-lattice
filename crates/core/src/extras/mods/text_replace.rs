@@ -610,9 +610,7 @@ mod tests {
         account.log_out();
         account.pushed(|event| pushes(event, 0)).await;
 
-        account
-            .ctx
-            .set_client(Some(account.server.client_builder().build().await));
+        account.log_in().await;
         account.pushed(|event| pushes(event, 1)).await;
     }
 
@@ -639,6 +637,7 @@ mod tests {
         // One empty push from the logout, then one from the login of the empty account.
         account.pushed(|event| pushes(event, 0)).await;
         account.pushed(|event| pushes(event, 0)).await;
+        assert!(listed(&*account.store().await).unwrap().is_empty());
     }
 
     #[tokio::test]

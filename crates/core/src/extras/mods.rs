@@ -50,7 +50,9 @@ pub(super) trait ModHooks {
 
 /// The logged-in account a hook works for.
 pub(super) struct Account {
-    /// The state of the extras handler.
+    /// The state of the extras handler, for a task that outlives the hook and reaches the mod's
+    /// own state (`state.mods.<mod>`).
+    #[allow(dead_code)] // No mod needs it yet; the hooks of the next ones do.
     pub(super) state: Arc<StoreState>,
     /// The context of the core.
     pub(super) ctx: CoreCtx,

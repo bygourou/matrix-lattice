@@ -678,6 +678,7 @@ def build(warn):
         if path.name != ELEMENT_EN:
             element[element_tag(path.stem)] = json.loads(path.read_text(encoding="utf-8"))
 
+    without_french = []  # "<ws>.ftl: <id>", also the TODO that tools/new-mod wrote
     manual = {}  # tag -> ws -> id -> source lines
     if MANUAL_DIR.is_dir():
         for tag_dir in sorted(path for path in MANUAL_DIR.iterdir() if path.is_dir()):
@@ -694,10 +695,15 @@ def build(warn):
                         message.ident
                     ] = message.raw
 
+    for folder in (EN_DIR, MANUAL_DIR / "fr"):
+        for path in sorted(folder.glob("mod-*.ftl")):
+            for message in read_ftl(path):
+                if "TODO" in message.value:
+                    without_french.append(f"{path.stem}.ftl: {message.ident} (TODO left)")
+
     outputs = {}
     generated = {}
     summary = []
-    without_french = []  # "<ws>.ftl: <id>"
     for tag in sorted(set(element) | set(manual)):
         if tag not in ENDONYMS:
             warn(f"no endonym for {tag}, its name is the tag")

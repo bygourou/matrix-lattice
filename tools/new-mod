@@ -1,0 +1,518 @@
+#!/usr/bin/env python3
+"""Creates the files of a new Settings > Features mod, and prints the lines to paste.
+
+Usage: tools/new-mod <key> [--entry] [--dry-run]
+  <key>      the stored key, in kebab-case: message-reminders. It gives every name: the module
+             message_reminders, the FeatureId variant MessageReminders, the strings
+             mod-message-reminders-… . It never changes once shipped.
+  --entry    also a file for the mod's entry in the message menu (any registry works the same).
+  --dry-run  print, write nothing.
+
+The files compile once the lines are pasted: a mod that is off by default, with one setting, its
+settings page, its gallery page and its tests. Replace the example setting by yours. No existing
+file is changed. Rules and checklist: docs/rules/mods.md.
+"""
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+CORE_API = '''//! @Title@: TODO one line.
+
+use super::*;
+
+/// The settings of the @Title@ mod. `serde(default)`: a store from before a field was added reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct @Variant@Settings {
+    /// TODO: the example setting.
+    pub example: bool,
+}
+
+/// Commands of the @Title@ mod. What the user typed goes in a type whose `Debug` hides it
+/// (`Secret`, or one of the mod): commands and events are logged.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum @Variant@Cmd {
+    /// Reads the settings: answered with [`@Variant@Evt::Settings`].
+    GetSettings {
+        /// Correlates the answer.
+        request: RequestId,
+    },
+    /// Stores the settings: answered with [`@Variant@Evt::Settings`].
+    SetSettings {
+        /// Correlates the answer.
+        request: RequestId,
+        /// The new settings.
+        settings: @Variant@Settings,
+    },
+}
+
+/// Events of the @Title@ mod.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum @Variant@Evt {
+    /// The settings of the account. `request` is `None` when they are pushed: after login, and at
+    /// logout with the defaults.
+    Settings {
+        /// The request being answered, if any.
+        request: Option<RequestId>,
+        /// The settings.
+        settings: @Variant@Settings,
+    },
+}
+'''
+
+CORE = '''//! The @Title@ mod: TODO what the core does for it.
+
+use std::sync::Arc;
+
+use crate::api::extras::{@Variant@Cmd, @Variant@Evt, @Variant@Settings};
+use crate::api::{Area, Event, RequestId};
+use crate::ctx::CoreCtx;
+
+use super::super::error::ExtrasError;
+use super::super::features::StoreState;
+use super::super::status;
+use super::super::store::ModSettings;
+use super::{Account, ModHooks};
+
+/// Where the settings are stored.
+const SETTINGS: ModSettings<@Variant@Settings> = ModSettings::new("mod.@module@.settings");
+
+/// The state of the mod.
+#[derive(Debug, Default)]
+pub(in crate::extras) struct Mod {
+    /// Held across a change or a read and its answer, and across the login push, so the settings
+    /// leave in the order the store changed. Never hold it across a network request.
+    order: tokio::sync::Mutex<()>,
+}
+
+impl ModHooks for Mod {
+    async fn login(&self, account: &Account) {
+        let _order = self.order.lock().await;
+        if let Some(settings) = account.read("@key@ settings", |s| SETTINGS.read(s)).await {
+            account.push(event(None, settings));
+        }
+    }
+
+    fn logout(&self, ctx: &CoreCtx) {
+        ctx.emit(event(None, @Variant@Settings::default()));
+    }
+}
+
+/// Handles a command of the mod.
+pub(super) async fn handle(state: &Arc<StoreState>, cmd: @Variant@Cmd, ctx: &CoreCtx) {
+    let _order = state.mods.@module@.order.lock().await;
+    match cmd {
+        @Variant@Cmd::GetSettings { request } => {
+            let result = status::for_account(state, ctx, |store| SETTINGS.read(store)).await;
+            answer(request, result, ctx);
+        }
+        @Variant@Cmd::SetSettings { request, settings } => {
+            let result = status::for_account(state, ctx, move |store| {
+                SETTINGS.write(store, &settings)?;
+                Ok(settings)
+            })
+            .await;
+            answer(request, result, ctx);
+        }
+    }
+}
+
+/// The `Settings` event, answering `request` or pushed when it is `None`.
+fn event(request: Option<RequestId>, settings: @Variant@Settings) -> Event {
+    @Variant@Evt::Settings { request, settings }.into()
+}
+
+/// Emits the answer to a request, or the error the UI can show.
+fn answer(request: RequestId, result: Result<@Variant@Settings, ExtrasError>, ctx: &CoreCtx) {
+    match result {
+        Ok(settings) => ctx.emit(event(Some(request), settings)),
+        Err(err) => ctx.error(Area::Extras, Some(request), err.kind()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extras::extras_test::logged_in;
+
+    fn changed() -> @Variant@Settings {
+        @Variant@Settings { example: true }
+    }
+
+    #[tokio::test]
+    async fn settings_are_pushed_at_login_and_reset_at_logout() {
+        let defaults = event(None, @Variant@Settings::default());
+        let mut account = logged_in().await;
+        account.pushed(|event| *event == defaults).await;
+        account
+            .send(|request| @Variant@Cmd::SetSettings {
+                request,
+                settings: changed(),
+            })
+            .await;
+
+        account.log_out();
+        account.pushed(|event| *event == defaults).await;
+
+        account.log_in().await;
+        let stored = event(None, changed());
+        account.pushed(|event| *event == stored).await;
+    }
+}
+'''
+
+UI = '''//! The @Title@ mod: its settings page. TODO what else it shows.
+
+use core_api::extras::{ModEvt, @Variant@Cmd, @Variant@Evt, @Variant@Settings};
+use core_api::{Area, Command, Event, ExtrasEvt, FeatureId, RequestId};
+use iced::widget::column;
+use iced::{Element, Length, Task};
+
+use super::UiMod;
+use crate::t;
+use crate::theme::Tokens;
+use crate::theme::fonts::text;
+use crate::widgets::toggle::toggle;
+
+/// State of the mod. What the user typed must not show in a `Debug`: write it by hand then.
+#[derive(Debug, Default)]
+pub struct State {
+    /// The settings, as the core last answered or as changed since. `None` until the first answer.
+    settings: Option<@Variant@Settings>,
+    /// The last request sent, while its answer is awaited: only that answer applies.
+    awaited: Option<RequestId>,
+    /// Whether the last request failed.
+    failed: bool,
+    /// Commands waiting for the app to send them.
+    outbox: Vec<Command>,
+}
+
+/// Messages of the mod.
+#[derive(Clone, Debug)]
+pub enum Message {
+    /// The user switched the example setting.
+    ToggleExample(bool),
+}
+
+impl UiMod for State {
+    type Message = Message;
+    const FEATURE: FeatureId = FeatureId::@Variant@;
+    const SETTINGS_PAGE: bool = true;
+
+    fn feature_changed(&mut self, on: bool) {
+        if on && self.settings.is_none() && self.awaited.is_none() {
+            self.send(|request| @Variant@Cmd::GetSettings { request });
+        }
+    }
+
+    fn on_event(&mut self, event: &Event) {
+        match event {
+            Event::Extras(ExtrasEvt::Mod(ModEvt::@Variant@(@Variant@Evt::Settings {
+                request,
+                settings,
+            }))) if *request == self.awaited => {
+                self.awaited = None;
+                self.settings = Some(settings.clone());
+            }
+            Event::Error {
+                area: Area::Extras,
+                request: Some(request),
+                ..
+            } if self.awaited == Some(*request) => {
+                self.awaited = None;
+                // A failed read is not tried again; a failed change shows the stored settings.
+                if self.settings.take().is_some() {
+                    self.send(|request| @Variant@Cmd::GetSettings { request });
+                }
+                self.failed = true;
+            }
+            _ => {}
+        }
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::ToggleExample(example) => {
+                let settings = @Variant@Settings { example };
+                self.settings = Some(settings.clone());
+                self.send(|request| @Variant@Cmd::SetSettings { request, settings });
+            }
+        }
+        Task::none()
+    }
+
+    fn take_outbox(&mut self) -> Vec<Command> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    fn settings_view(&self, tokens: &Tokens) -> Element<'_, Message> {
+        let colours = &tokens.colors;
+        let mut lines = column![
+            text(t!("mod-@key@-description"))
+                .size(tokens.font.size_body_sm)
+                .color(colours.text_secondary),
+            toggle(
+                t!("mod-@key@-example"),
+                self.settings.as_ref().is_some_and(|settings| settings.example),
+                self.settings.as_ref().map(|_| Message::ToggleExample),
+            ),
+        ]
+        .spacing(tokens.space.x4)
+        .width(Length::Fill);
+        if self.settings.is_none() && !self.failed {
+            lines = lines.push(
+                text(t!("mod-@key@-loading"))
+                    .size(tokens.font.size_body_sm)
+                    .color(colours.text_secondary),
+            );
+        }
+        if self.failed {
+            lines = lines.push(
+                text(t!("mod-@key@-failed"))
+                    .size(tokens.font.size_body_sm)
+                    .color(colours.text_critical_primary),
+            );
+        }
+        lines.into()
+    }
+}
+
+impl State {
+    /// Queues a command, whose answer becomes the awaited one.
+    fn send(&mut self, command: impl FnOnce(RequestId) -> @Variant@Cmd) {
+        let request = RequestId::next();
+        self.awaited = Some(request);
+        self.failed = false;
+        self.outbox.push(command(request).into());
+    }
+}
+'''
+
+ENTRY = '''//! The @Title@ mod: its entry in the message menu.
+
+use core_api::FeatureId;
+
+use super::super::{ExtCtx, Extension, Extensions, MenuItem, MessageTarget};
+use super::ext;
+use crate::screens::extras::mods::@module@::Message;
+use crate::screens::extras;
+use crate::t;
+use crate::widgets::menu::Item;
+
+/// Registers the entries of the mod.
+pub(super) fn register(extensions: &mut Extensions) {
+    extensions.message_menu.register(Box::new(MessageEntry));
+}
+
+/// The entry of the message menu, with the @Variant@ feature on.
+struct MessageEntry;
+
+impl Extension<MessageTarget> for MessageEntry {
+    fn key(&self) -> &'static str {
+        "mod.@key@"
+    }
+
+    fn menu_items(&self, ctx: &ExtCtx<'_>, _target: &MessageTarget) -> Vec<MenuItem> {
+        let on = ctx
+            .get::<extras::State>()
+            .is_some_and(|extras| extras.is_enabled(FeatureId::@Variant@));
+        if !on {
+            return Vec::new();
+        }
+        vec![Item::Action {
+            label: t!("mod-@key@-entry"),
+            icon: None,
+            // TODO: the message of the entry, with the room and the event of the target.
+            on_select: Some(ext(Message::ToggleExample(true))),
+            destructive: false,
+        }]
+    }
+}
+'''
+
+GALLERY = '''//! Gallery page of the @Title@ mod.
+
+use core_api::extras::{ModCmd, @Variant@Cmd, @Variant@Evt, @Variant@Settings};
+use core_api::{Event, ExtrasCmd, FeatureId};
+use ui::screens::extras::mods::{Page as ModPage, @module@};
+
+use super::fake_core::{FakeExtrasCore, refused};
+use crate::registry::{Page, PageView};
+
+/// The page, with fixtures `default`, `loading` (the core does not answer) and `error` (the core
+/// refuses a change). Add the states of the mod: empty, long content, its dialog.
+pub fn page() -> Page {
+    Page {
+        name: "extras_@module@",
+        fixtures: &["default", "loading", "error"],
+        build,
+    }
+}
+
+fn build(fixture: &str) -> Box<dyn PageView> {
+    let mut stored = @Variant@Settings::default();
+    let (answers, refuses) = (fixture != "loading", fixture == "error");
+    let mut page = FakeExtrasCore::new([FeatureId::@Variant@], move |command| {
+        let ExtrasCmd::Mod(ModCmd::@Variant@(command)) = command else {
+            return None;
+        };
+        answers.then(|| answer(command, &mut stored, refuses))
+    });
+    page.open(ModPage::@Variant@);
+    if fixture == "error" {
+        page.apply(@module@::Message::ToggleExample(true));
+    }
+    Box::new(page)
+}
+
+/// Answers one command the way the core would.
+fn answer(command: @Variant@Cmd, stored: &mut @Variant@Settings, refuses: bool) -> Event {
+    let request = match command {
+        @Variant@Cmd::GetSettings { request } => request,
+        @Variant@Cmd::SetSettings { request, .. } if refuses => return refused(request),
+        @Variant@Cmd::SetSettings { request, settings } => {
+            *stored = settings;
+            request
+        }
+    };
+    @Variant@Evt::Settings {
+        request: Some(request),
+        settings: stored.clone(),
+    }
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness;
+
+    fn dump(fixture: &str) -> String {
+        let mut page = build(fixture);
+        harness::transcript_capped(page.as_mut(), None, 0).expect("dump")
+    }
+
+    #[test]
+    fn each_fixture_shows_its_state() {
+        let (loading, failed) = ("Loading…", "Couldn't save the change");
+        let default = dump("default");
+        assert!(!default.contains(loading), "{default}");
+        assert!(!default.contains(failed), "{default}");
+        assert!(dump("loading").contains(loading));
+        assert!(dump("error").contains(failed));
+    }
+}
+'''
+
+EN = '''# @Title@
+mod-@key@ = @Title@
+mod-@key@-description = TODO: what the mod does, and what it sends to whom, in one or two sentences.
+mod-@key@-example = TODO: the example setting
+mod-@key@-loading = Loading…
+mod-@key@-failed = Couldn't save the change. Try again.
+'''
+EN_ENTRY = "mod-@key@-entry = TODO: the menu entry\n"
+FR = '''# @Title@
+mod-@key@ = TODO @Title@
+mod-@key@-description = TODO
+mod-@key@-example = TODO
+mod-@key@-loading = Chargement…
+mod-@key@-failed = Impossible d’enregistrer la modification. Réessayez.
+'''
+FR_ENTRY = "mod-@key@-entry = TODO\n"
+
+
+def main():
+    args = sys.argv[1:]
+    options = {arg for arg in args if arg.startswith("-")}
+    keys = [arg for arg in args if not arg.startswith("-")]
+    if "-h" in options or "--help" in options:
+        print(__doc__)
+        return 0
+    if len(keys) != 1 or options - {"--entry", "--dry-run"}:
+        print(__doc__, file=sys.stderr)
+        return 2
+    key = keys[0]
+    if not re.fullmatch(r"[a-z][a-z0-9]*(-[a-z][a-z0-9]*)*", key):
+        print(f"tools/new-mod: {key!r} is not kebab-case (message-reminders)", file=sys.stderr)
+        return 2
+    entry = "--entry" in options
+    module = key.replace("-", "_")
+    variant = "".join(word.capitalize() for word in key.split("-"))
+    title = key.replace("-", " ").capitalize()
+
+    def fill(text):
+        return (
+            text.replace("@key@", key).replace("@module@", module)
+            .replace("@Variant@", variant).replace("@Title@", title)
+        )
+
+    files = {
+        f"crates/core-api/src/extras/mods/{module}.rs": CORE_API,
+        f"crates/core/src/extras/mods/{module}.rs": CORE,
+        f"crates/ui-extras/src/extras/mods/{module}.rs": UI,
+        f"crates/gallery/src/pages/extras/{module}.rs": GALLERY,
+        f"i18n/en/mod-{key}.ftl": EN + (EN_ENTRY if entry else ""),
+        f"i18n/_manual/fr/mod-{key}.ftl": FR + (FR_ENTRY if entry else ""),
+    }
+    if entry:
+        files[f"crates/ui/src/extensions/mods/{module}.rs"] = ENTRY
+    taken = [path for path in files if (ROOT / path).exists()]
+    table = (ROOT / "crates/core-api/src/extras/features.rs").read_text(encoding="utf-8")
+    if taken or f'"{key}"' in table or re.search(rf"^    {variant} = ", table, re.M):
+        print(f"tools/new-mod: {key} exists: {', '.join(taken) or 'in features.rs'}", file=sys.stderr)
+        return 1
+    for path, text in files.items():
+        if "--dry-run" not in options:
+            (ROOT / path).parent.mkdir(parents=True, exist_ok=True)
+            (ROOT / path).write_text(fill(text), encoding="utf-8")
+        print(f"new  {path}")
+
+    # (file, where, lines)
+    paste = [
+        ("crates/core-api/src/extras/features.rs", "last row of feature_table!",
+         ["    /// TODO: what the mod does.", f'    {variant} = "{key}", off;']),
+        ("crates/core-api/src/extras/mods.rs", "with the other `mod` lines", [f"mod {module};"]),
+        ("crates/core-api/src/extras/mods.rs", "with the other `pub use` lines",
+         [f"pub use {module}::*;"]),
+        ("crates/core-api/src/extras/mods.rs", "last row of mod_table!",
+         [f"    {variant}({variant}Cmd, {variant}Evt);"]),
+        ("crates/core/src/extras/mods.rs", "with the other `mod` lines", [f"mod {module};"]),
+        ("crates/core/src/extras/mods.rs", "last row of mod_table!", [f"    {module}: {variant};"]),
+        ("crates/ui-extras/src/extras/mods.rs", "with the other `mod` lines", [f"pub mod {module};"]),
+        ("crates/ui-extras/src/extras/mods.rs", "last row of mod_table!",
+         [f"    {module}: {variant};"]),
+        ("crates/gallery/src/pages/extras/mod.rs", "with the other `mod` lines", [f"pub mod {module};"]),
+        ("crates/gallery/src/pages/extras/mod.rs", "end of the list of all()",
+         [f"        {module}::page(),"]),
+    ]
+    if entry:
+        paste += [
+            ("crates/ui/src/extensions/mods.rs", "with the other `mod` lines", [f"mod {module};"]),
+            ("crates/ui/src/extensions/mods.rs", "end of register()",
+             [f"    {module}::register(extensions);"]),
+        ]
+    print("\nPaste (one line each, so that branches merge by themselves):")
+    shown = None
+    for path, where, lines in paste:
+        if path != shown:
+            print(f"\n{path}")
+            shown = path
+        print(f"  {where}:")
+        for line in lines:
+            print("    " + line.strip())
+    print(f"""
+Then:
+  python3 tools/import_element_i18n.py     (again after each change of the strings)
+  tools/check -p core-api extras && tools/check -p core {module}
+  tools/check -p ui-extras && tools/check -p gallery {module}
+Commit the generated files too (i18n/<lang>/mod-{key}.ftl, langs.rs): the build needs them.
+The TODO left in i18n fail `import_element_i18n.py --check`. Checklist: docs/rules/mods.md""")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

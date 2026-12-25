@@ -111,6 +111,12 @@ impl LoggedIn {
     pub(super) fn log_out(&self) {
         self.ctx.set_client(None);
     }
+
+    /// Logs the account in again, after [`LoggedIn::log_out`].
+    pub(super) async fn log_in(&self) {
+        let client = self.server.client_builder().build().await;
+        self.ctx.set_client(Some(client));
+    }
 }
 
 /// The request an event carries, whatever its type: the first `request` field under its variants.
