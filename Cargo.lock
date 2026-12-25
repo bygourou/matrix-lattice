@@ -232,7 +232,7 @@ checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 
 [[package]]
 name = "app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "brand",
@@ -975,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "brand"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "bs58"
@@ -1495,7 +1495,7 @@ checksum = "9885fa71e26b8ab7855e2ec7cae6e9b380edff76cd052e07c683a0319d51b3a2"
 
 [[package]]
 name = "core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "ammonia",
  "blurhash",
@@ -1533,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "core-api"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "futures-util",
  "hack",
@@ -3238,7 +3238,7 @@ checksum = "312d2295c7302019c395cfb90dacd00a82a2eabd700429bba9c7a3f38dbbe11b"
 
 [[package]]
 name = "gallery"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "brand",
@@ -3753,7 +3753,7 @@ dependencies = [
 
 [[package]]
 name = "hack"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aes",
  "aho-corasick",
@@ -7844,7 +7844,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "platform"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "arboard",
  "auto-launch",
@@ -11225,7 +11225,7 @@ dependencies = [
 
 [[package]]
 name = "ui"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "blurhash",
  "brand",
@@ -11254,7 +11254,7 @@ dependencies = [
 
 [[package]]
 name = "ui-extras"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "core-api",
  "hack",
@@ -11269,7 +11269,7 @@ dependencies = [
 
 [[package]]
 name = "ui-kit"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "blurhash",
  "brand",
@@ -11300,7 +11300,7 @@ dependencies = [
 
 [[package]]
 name = "ui-screens-misc"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "brand",
  "chrono",
@@ -11315,7 +11315,7 @@ dependencies = [
 
 [[package]]
 name = "ui-screens-nav"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "chrono",
  "core-api",
@@ -11331,7 +11331,7 @@ dependencies = [
 
 [[package]]
 name = "ui-screens-room"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "brand",
  "chrono",
@@ -11350,7 +11350,7 @@ dependencies = [
 
 [[package]]
 name = "ui-screens-settings"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "brand",
  "core-api",
