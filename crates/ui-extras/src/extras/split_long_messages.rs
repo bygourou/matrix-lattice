@@ -102,8 +102,7 @@ impl State {
     /// The settings the composers use: the defaults until the answer, and only while the feature
     /// is on.
     pub fn current(&self) -> Option<SplitSettings> {
-        self.feature_on
-            .then(|| self.settings.unwrap_or_default())
+        self.feature_on.then(|| self.settings.unwrap_or_default())
     }
 
     /// Whether `request` is a request of this mod still awaiting its answer.

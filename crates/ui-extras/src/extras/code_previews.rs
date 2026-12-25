@@ -208,11 +208,11 @@ impl State {
             self.token_host = None;
             self.token_error = false;
         }
-        if let Some(host) = &self.token_host {
-            if !hosts.iter().any(|entry| &entry.host == host) {
-                self.token_host = None;
-                self.token = None;
-            }
+        if let Some(host) = &self.token_host
+            && !hosts.iter().any(|entry| &entry.host == host)
+        {
+            self.token_host = None;
+            self.token = None;
         }
     }
 
