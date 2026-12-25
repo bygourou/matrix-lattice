@@ -23,7 +23,7 @@ use crate::widgets::accessible;
 use crate::widgets::avatar;
 use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
-use crate::widgets::menu::{self, Item};
+use crate::widgets::menu::Item;
 use crate::widgets::tooltip::Position;
 
 /// Side of the Saved messages button's icon, in logical pixels.
