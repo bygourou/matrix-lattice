@@ -43,12 +43,11 @@ fn list_of(answer: Event) -> Vec<Reminder> {
     }
 }
 
-/// What the server answers for the message.
+/// What the server answers for the message, over a mock of priority 2.
 async fn serve(account: &LoggedIn, response: ResponseTemplate) {
     Mock::given(method("GET"))
         .and(path_regex(r"^/_matrix/client/v3/rooms/.*/event/.*$"))
         .respond_with(response)
-        .up_to_n_times(100)
         .with_priority(1)
         .mount(account.server.server())
         .await;
@@ -291,8 +290,7 @@ async fn deleted_message_is_shown_without_its_text() {
     Mock::given(method("GET"))
         .and(path_regex(r"^/_matrix/client/v3/rooms/.*/event/.*$"))
         .respond_with(message("secret"))
-        .up_to_n_times(1)
-        .with_priority(1)
+        .with_priority(2)
         .mount(account.server.server())
         .await;
     let due_ms = set_in_an_hour(&mut account).await;
@@ -316,8 +314,7 @@ async fn unreachable_message_is_shown_without_the_stored_text() {
     Mock::given(method("GET"))
         .and(path_regex(r"^/_matrix/client/v3/rooms/.*/event/.*$"))
         .respond_with(message("maybe deleted since"))
-        .up_to_n_times(1)
-        .with_priority(1)
+        .with_priority(2)
         .mount(account.server.server())
         .await;
     let due_ms = set_in_an_hour(&mut account).await;
@@ -365,6 +362,29 @@ async fn sync_deletion_and_edit_change_the_list() {
     let list = list_of(pushed);
     assert_eq!(list[0].preview, None);
     assert!(list[0].gone);
+}
+
+#[tokio::test]
+async fn deletion_that_comes_during_a_look_wins_over_it() {
+    let mut account = ready().await;
+    serve(&account, message("secret")).await;
+    set_in_an_hour(&mut account).await;
+    let store = account.store().await;
+    let old = Look::Found {
+        sender: ALICE.to_owned(),
+        sender_name: ALICE.to_owned(),
+        preview: Some("secret".to_owned()),
+    };
+    let stored = store
+        .with_conn(|conn| {
+            // The look starts, the sync brings the deletion, then the look ends.
+            let before = one_on(conn, &room(), &event())?.unwrap();
+            forget_text(conn, &room(), &event())?;
+            store_look(conn, &room(), &event(), &old, before.rev)?;
+            Ok(one_on(conn, &room(), &event())?.unwrap())
+        })
+        .unwrap();
+    assert!(stored.gone && stored.preview.is_none());
 }
 
 #[tokio::test]
@@ -447,6 +467,7 @@ fn waits_are_capped_so_a_resume_or_a_new_clock_is_seen_soon() {
         gone: false,
         due_ms,
         fired_ms: None,
+        rev: 0,
     };
     assert_eq!(next_wait(&[], 0), None);
     assert_eq!(

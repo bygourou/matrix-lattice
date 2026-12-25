@@ -155,6 +155,19 @@ fn click_on_a_room_not_listed_yet_opens_it_at_the_event_later() {
 }
 
 #[test]
+fn click_on_the_room_shown_but_not_listed_jumps_at_once() {
+    let mut app = shell_with_room(Host::default(), "!other:lattice.test");
+    app.room.open(room_summary(ROOM, Membership::Joined));
+    let _ = app.host_event(HostEvent::OpenRoom {
+        account: None,
+        room: ROOM.to_owned(),
+        event: Some(EVENT.to_owned()),
+    });
+    assert_eq!(visited(&app), [at_event(ROOM)]);
+    assert!(app.pending_open.is_none() && app.pending_event.is_none());
+}
+
+#[test]
 fn opening_another_room_forgets_the_event_that_waits() {
     let mut app = shell_with_room(Host::default(), ROOM);
     let _ = app.update(click("!late:lattice.test"));

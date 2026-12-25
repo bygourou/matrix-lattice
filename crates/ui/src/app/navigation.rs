@@ -286,6 +286,15 @@ impl App {
         if self.room_is_listed(&room) {
             return self.open_event(room, event);
         }
+        // Shown, and hidden from the list by a space or a filter: nothing to wait for.
+        if self.room.current() == Some(&room) {
+            self.close_explore();
+            self.pending_open = None;
+            self.pending_event = None;
+            self.nav_replay = None;
+            self.record_history(&room, Some(event.clone()));
+            return self.room.jump_to(room, event).map(Message::Room);
+        }
         let task = self.open_room(&room);
         if self.pending_open.as_ref() == Some(&room) {
             self.pending_event = Some((room, event));

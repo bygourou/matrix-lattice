@@ -77,7 +77,7 @@ const FURTHEST_MS: u64 = 10 * 366 * 24 * 3600 * 1000;
 
 /// The columns of a [`Stored`], in order.
 const COLUMNS: &str =
-    "room, event, room_name, sender, sender_name, preview, gone, due_ms, fired_ms";
+    "room, event, room_name, sender, sender_name, preview, gone, due_ms, fired_ms, rev";
 
 /// The state of the mod.
 #[derive(Debug, Default)]
@@ -94,7 +94,7 @@ impl ModHooks for Mod {
     const MIGRATIONS: &'static [&'static str] = &["CREATE TABLE mod_message_reminders_items (\
          room TEXT NOT NULL, event TEXT NOT NULL, room_name TEXT NOT NULL, sender TEXT NOT NULL, \
          sender_name TEXT NOT NULL, preview TEXT, gone INTEGER NOT NULL, due_ms INTEGER NOT NULL, \
-         created_ms INTEGER NOT NULL, fired_ms INTEGER, PRIMARY KEY (room, event))"];
+         created_ms INTEGER NOT NULL, fired_ms INTEGER, rev INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (room, event))"];
 
     async fn login(&self, account: &Account) {
         {
@@ -110,18 +110,7 @@ impl ModHooks for Mod {
                 account.push(list_event(None, reminders));
             }
         }
-        let taps = account.ctx.taps();
-        let follow = follow(
-            Arc::clone(&account.state),
-            account.ctx.clone(),
-            account.user.clone(),
-            taps,
-        );
-        account
-            .ctx
-            .replace_task(FOLLOW_TASK, tokio::spawn(follow).abort_handle());
-        start(&account.state, &account.ctx, &account.user);
-        start_check(&account.state, &account.ctx, &account.user);
+        start_all(&account.state, &account.ctx, &account.user);
     }
 
     fn logout(&self, ctx: &CoreCtx) {
@@ -133,10 +122,11 @@ impl ModHooks for Mod {
         ctx.emit(list_event(None, Vec::new()));
     }
 
-    /// The task ends by itself while the feature is off, so a switch either way starts it again.
+    /// The tasks end by themselves while the feature is off, so a switch either way starts them
+    /// again. What was missed while it was off is caught by the check.
     async fn feature_changed(&self, account: &Account, feature: FeatureId) {
         if feature == FeatureId::MessageReminders {
-            start(&account.state, &account.ctx, &account.user);
+            start_all(&account.state, &account.ctx, &account.user);
         }
     }
 }
@@ -171,7 +161,7 @@ pub(super) async fn handle(state: &Arc<StoreState>, cmd: MessageRemindersCmd, ct
         MessageRemindersCmd::List { request } => {
             change(state, request, ctx, |_| Ok(())).await;
             if let Some(owner) = features::logged_in_user(ctx) {
-                start_check(state, ctx, &owner);
+                start_check(state, ctx, &owner, None);
             }
         }
         MessageRemindersCmd::Set {
@@ -264,17 +254,23 @@ async fn set(
     let now = now_millis_u64();
     let account = owner.clone();
     let during = ctx.clone();
+    let (checked_room, checked_event) = (room.clone(), event.clone());
     change(state, request, ctx, move |store| {
         // The message was read for `account`: it must not land in the store of another one.
         features::still_owner(&during, &account)?;
         set_in(store, &room, &event, due_ms, now)?;
         store.with_conn(|conn| {
-            store_look(conn, &room, &event, &look)?;
+            // Nothing followed the message before it had a reminder: see the check below.
+            if let Some(row) = one_on(conn, &room, &event)? {
+                store_look(conn, &room, &event, &look, row.rev)?;
+            }
             store_room_name(conn, &room, room_name.as_deref())
         })
     })
     .await;
     start(state, ctx, &owner);
+    // An edit or a deletion that came while the message was read was not followed yet.
+    start_check(state, ctx, &owner, Some((checked_room, checked_event)));
 }
 
 /// Changes the store with `f`, then answers `request` with the reminders after the change.
@@ -298,6 +294,17 @@ async fn change(
         }
         Err(err) => ctx.error(Area::Extras, Some(request), err.kind()),
     }
+}
+
+/// Starts the tasks of `owner`, replacing the previous ones. Each ends at once if the feature is
+/// off.
+fn start_all(state: &Arc<StoreState>, ctx: &CoreCtx, owner: &str) {
+    // Subscribed first, so nothing is missed between the check and the first tap read.
+    let taps = ctx.taps();
+    let follow = follow(Arc::clone(state), ctx.clone(), owner.to_owned(), taps);
+    ctx.replace_task(FOLLOW_TASK, tokio::spawn(follow).abort_handle());
+    start(state, ctx, owner);
+    start_check(state, ctx, owner, None);
 }
 
 /// Starts the task that fires the reminders of `owner`, replacing the previous one.
@@ -405,7 +412,7 @@ async fn fire(
             if !is_on(tx)? || !claim_on(tx, &row, now_ms)? {
                 return Ok(None);
             }
-            store_look(tx, &row.room, &row.event, &look)?;
+            store_look(tx, &row.room, &row.event, &look, row.rev)?;
             store_room_name(tx, &row.room, name.as_deref())?;
             one_on(tx, &row.room, &row.event)
         })?;
@@ -454,19 +461,30 @@ async fn push_list(
     .await
 }
 
-/// Starts looking at the messages of the reminders again, replacing a look already running.
-fn start_check(state: &Arc<StoreState>, ctx: &CoreCtx, owner: &str) {
+/// Starts looking at the messages of the reminders again, or at the one of `only`, replacing a look
+/// already running.
+fn start_check(
+    state: &Arc<StoreState>,
+    ctx: &CoreCtx,
+    owner: &str,
+    only: Option<(RoomId, EventId)>,
+) {
     let (state, cx, owner) = (Arc::clone(state), ctx.clone(), owner.to_owned());
     let task = tokio::spawn(async move {
-        if let Err(err) = check(&state, &cx, &owner).await {
+        if let Err(err) = check(&state, &cx, &owner, only).await {
             tracing::warn!(error = %err, "the messages of the reminders could not be checked");
         }
     });
     ctx.replace_task(CHECK_TASK, task.abort_handle());
 }
 
-/// Looks at the message of every reminder, stores what changed and pushes the list then.
-async fn check(state: &Arc<StoreState>, ctx: &CoreCtx, owner: &str) -> Result<(), ExtrasError> {
+/// Looks at the message of every reminder, or of `only`, stores what changed and pushes the list then.
+async fn check(
+    state: &Arc<StoreState>,
+    ctx: &CoreCtx,
+    owner: &str,
+    only: Option<(RoomId, EventId)>,
+) -> Result<(), ExtrasError> {
     let Some(client) = ctx.client() else {
         return Ok(());
     };
@@ -476,11 +494,16 @@ async fn check(state: &Arc<StoreState>, ctx: &CoreCtx, owner: &str) -> Result<()
         let store = Arc::clone(&store);
         features::blocking(move || {
             store.with_conn(|conn| {
-                Ok(if is_on(conn)? {
+                let mut rows = if is_on(conn)? {
                     all_on(conn)?
                 } else {
                     Vec::new()
-                })
+                };
+                rows.retain(|row| {
+                    only.as_ref()
+                        .is_none_or(|(room, event)| &row.room == room && &row.event == event)
+                });
+                Ok(rows)
             })
         })
         .await?
@@ -506,7 +529,7 @@ async fn check(state: &Arc<StoreState>, ctx: &CoreCtx, owner: &str) -> Result<()
             store.with_transaction(|tx| {
                 let before = all_on(tx)?;
                 for (row, look, name) in &looks {
-                    store_look(tx, &row.room, &row.event, look)?;
+                    store_look(tx, &row.room, &row.event, look, row.rev)?;
                     store_room_name(tx, &row.room, name.as_deref())?;
                 }
                 Ok(all_on(tx)? != before)
@@ -528,6 +551,11 @@ async fn follow(
     owner: String,
     mut taps: broadcast::Receiver<Tap>,
 ) {
+    match feature_is_on(&state, &ctx, &owner).await {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(err) => tracing::warn!(error = %err, "the state of the reminders could not be read"),
+    }
     loop {
         let tap = match taps.recv().await {
             Ok(tap) => tap,
@@ -543,6 +571,15 @@ async fn follow(
     }
 }
 
+async fn feature_is_on(
+    state: &Arc<StoreState>,
+    ctx: &CoreCtx,
+    owner: &str,
+) -> Result<bool, ExtrasError> {
+    let store = features::open_for(state, owner.to_owned(), ctx).await?;
+    features::blocking(move || store.with_conn(is_on)).await
+}
+
 /// Stores the edit or the deletion of a message that has a reminder, and pushes the list.
 async fn apply_tap(
     state: &Arc<StoreState>,
@@ -553,7 +590,8 @@ async fn apply_tap(
     let store = features::open_for(state, owner.to_owned(), ctx).await?;
     let changed = {
         let store = Arc::clone(&store);
-        features::blocking(move || store.with_conn(|conn| tap_on(conn, &tap))).await?
+        features::blocking(move || store.with_conn(|conn| Ok(is_on(conn)? && tap_on(conn, &tap)?)))
+            .await?
     };
     if changed {
         push_list(state, ctx, owner, &store).await?;
@@ -722,6 +760,8 @@ struct Stored {
     gone: bool,
     due_ms: u64,
     fired_ms: Option<u64>,
+    /// Counts the edits and deletions the sync brought: a look started before one is out of date.
+    rev: i64,
 }
 
 impl Stored {
@@ -736,6 +776,7 @@ impl Stored {
             gone: row.get(6)?,
             due_ms: from_column(row.get(7)?),
             fired_ms: row.get::<_, Option<i64>>(8)?.map(from_column),
+            rev: row.get(9)?,
         })
     }
 
@@ -873,12 +914,14 @@ fn claim_on(conn: &Connection, row: &Stored, now_ms: u64) -> rusqlite::Result<bo
     Ok(claimed)
 }
 
-/// Stores what a message shows now, in its reminder if there is one.
+/// Stores what a message shows, in its reminder if there is one. `rev` is the one the reminder had
+/// before the look: an edit or a deletion that came since is newer, and stays.
 fn store_look(
     conn: &Connection,
     room: &RoomId,
     event: &EventId,
     look: &Look,
+    rev: i64,
 ) -> rusqlite::Result<()> {
     match look {
         Look::Found {
@@ -888,8 +931,15 @@ fn store_look(
         } => conn.execute(
             "UPDATE mod_message_reminders_items \
              SET sender = ?3, sender_name = ?4, preview = ?5, gone = 0 \
-             WHERE room = ?1 AND event = ?2",
-            params![room.as_str(), event.as_str(), sender, sender_name, preview],
+             WHERE room = ?1 AND event = ?2 AND rev = ?6",
+            params![
+                room.as_str(),
+                event.as_str(),
+                sender,
+                sender_name,
+                preview,
+                rev
+            ],
         ),
         Look::Gone => forget_text(conn, room, event),
         Look::Unknown => Ok(0),
@@ -911,7 +961,7 @@ fn store_room_name(conn: &Connection, room: &RoomId, name: Option<&str>) -> rusq
 /// Drops the text of a deleted message from its reminder.
 fn forget_text(conn: &Connection, room: &RoomId, event: &EventId) -> rusqlite::Result<usize> {
     conn.execute(
-        "UPDATE mod_message_reminders_items SET preview = NULL, gone = 1 \
+        "UPDATE mod_message_reminders_items SET preview = NULL, gone = 1, rev = rev + 1 \
          WHERE room = ?1 AND event = ?2 AND (gone = 0 OR preview IS NOT NULL)",
         params![room.as_str(), event.as_str()],
     )
@@ -929,7 +979,7 @@ fn tap_on(conn: &Connection, tap: &Tap) -> rusqlite::Result<bool> {
             body,
             ..
         } => conn.execute(
-            "UPDATE mod_message_reminders_items SET preview = ?4 \
+            "UPDATE mod_message_reminders_items SET preview = ?4, rev = rev + 1 \
              WHERE room = ?1 AND event = ?2 AND sender = ?3 AND gone = 0",
             params![
                 room.as_str(),
