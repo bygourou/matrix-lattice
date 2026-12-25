@@ -257,6 +257,19 @@ impl App {
                 }
                 Task::none()
             }
+            // The extras screen turns it into `OpenOverlay` when it gives its intents.
+            screens::extras::Intent::OpenModDialog(_) => Task::none(),
+            screens::extras::Intent::CloseOverlay => {
+                if self.overlay == Some(Overlay::Extras) {
+                    self.extras.overlay_closed();
+                    self.overlay = None;
+                }
+                Task::none()
+            }
+            screens::extras::Intent::Toast(text) => {
+                self.info_toast(text);
+                Task::none()
+            }
             // The "+N" button: the Subscriptions settings page, in the user settings. Another
             // dialog stays and the intent is dropped (open_intent does nothing then).
             screens::extras::Intent::OpenSubscriptionSettings => {

@@ -13,6 +13,7 @@ mod events;
 pub mod gif_picker;
 pub mod hidden_rooms;
 pub mod message_logger;
+pub mod mods;
 pub mod notification_sounds;
 pub mod pinned_rooms;
 pub mod playback_speed;
@@ -26,7 +27,6 @@ pub use crate::widgets::streamer;
 pub mod subscription_page;
 pub mod subscriptions;
 pub mod text_mods;
-pub mod text_replace;
 pub mod themes;
 mod update;
 pub mod upload_mods;
@@ -236,8 +236,6 @@ pub struct State {
     autocorrect: autocorrect::State,
     /// The Themes mod: the themes of the account, their token editor and the applied tokens.
     themes: themes::State,
-    /// The Text replace mod: the rules of the account, compiled for the composers.
-    text_replace: text_replace::State,
     /// The Split long messages mod: its settings for the composers.
     split_long_messages: split_long_messages::State,
     /// The Custom commands mod: the commands handed to the composers.
@@ -249,6 +247,8 @@ pub struct State {
     sounds: notification_sounds::SoundsState,
     /// The Code link previews mod: its settings page (hosts and tokens).
     code_previews: code_previews::State,
+    /// The mods of the table in `mods.rs`, each with its own state.
+    mods: mods::Mods,
 }
 
 /// The pages of the user settings' Extensions tab. Later mods add pages, shown only when
@@ -276,9 +276,8 @@ pub enum SettingsPage {
     /// The themes of the account: each with its switch and position, the user themes with
     /// their editor, and the import. Shown when the Themes feature is on.
     Themes,
-    /// The text replacement rules: each with its switch, its position and its delete, and the add
-    /// form. Shown when the TextReplace feature is on.
-    TextReplace,
+    /// The settings page of a mod of `mods.rs`. Shown when its feature is on.
+    Mod(mods::Page),
     /// The Split long messages settings. Shown when the SplitLongMessages feature is on.
     SplitLongMessages,
     /// The custom commands list editor. Shown when the CustomCommands feature is on.
@@ -413,6 +412,8 @@ pub enum OverlayPage {
     Subscription(u64),
     /// The form that subscribes to a word in the room, opened from the room's menu.
     AddSubscription(RoomId),
+    /// The dialog of a mod of `mods.rs`.
+    Mod(mods::Page),
 }
 
 /// Screen messages.
@@ -523,8 +524,6 @@ pub enum Message {
     Autocorrect(autocorrect::Message),
     /// A message of the Themes mod (its settings page).
     Themes(themes::Message),
-    /// A message of the Text replace mod (its settings page).
-    TextReplace(text_replace::Message),
     /// A message of the Split long messages mod (its settings page).
     SplitLongMessages(split_long_messages::Message),
     /// A message of the Custom commands mod (its settings page).
@@ -539,6 +538,8 @@ pub enum Message {
     SetUserNotesLocalOnly(bool),
     /// A message of the Code link previews mod (its settings page).
     CodePreviews(code_previews::Message),
+    /// A message of a mod of `mods.rs`.
+    Mod(mods::Message),
 }
 
 /// What the mods ask the app to do (drained by the app after each update).
@@ -558,6 +559,13 @@ pub enum Intent {
     },
     /// Opens the extras dialog (the saved messages button of the space bar).
     OpenOverlay,
+    /// A mod asks for its dialog. The extras screen shows it and gives the app
+    /// [`Intent::OpenOverlay`].
+    OpenModDialog(mods::Page),
+    /// Closes the extras dialog, if it is the dialog shown.
+    CloseOverlay,
+    /// Shows a short message at the bottom of the window.
+    Toast(String),
     /// Opens the user settings on the Extensions tab, where the Subscriptions page is, with the
     /// Subscriptions page selected (the "+N" button of the space bar).
     OpenSubscriptionSettings,
@@ -614,7 +622,7 @@ impl State {
         self.reset_ghost();
         self.autocorrect.reset();
         self.themes.init();
-        self.text_replace.reset();
+        self.mods.reset();
         self.code_previews.reset();
         self.split_long_messages.reset();
         self.custom_commands.reset();
@@ -869,12 +877,11 @@ impl State {
     }
 
     /// Whether the features of the mods that keep their own state are on: Autocorrect, Themes,
-    /// TextReplace, SplitLongMessages, CustomCommands and CodePreviews.
-    pub(super) fn mod_features(&self) -> (bool, bool, bool, bool, bool, bool) {
+    /// SplitLongMessages, CustomCommands and CodePreviews. The mods of `mods.rs` keep theirs.
+    pub(super) fn mod_features(&self) -> (bool, bool, bool, bool, bool) {
         (
             self.autocorrect_on(),
             self.is_enabled(FeatureId::Themes),
-            self.is_enabled(FeatureId::TextReplace),
             self.is_enabled(FeatureId::SplitLongMessages),
             self.is_enabled(FeatureId::CustomCommands),
             self.is_enabled(FeatureId::CodeLinkPreviews),
@@ -885,7 +892,8 @@ impl State {
     /// wherever the set of features changes, the optimistic toggle included: a mod that is
     /// told only by the core's answer never hears of a switch the toggle already applied, and
     /// stays off (the applied themes, for one, are then ignored until the next start).
-    pub(super) fn sync_mod_features(&mut self, before: (bool, bool, bool, bool, bool, bool)) {
+    pub(super) fn sync_mod_features(&mut self, before: (bool, bool, bool, bool, bool)) {
+        self.mods.sync_features(self.features.as_ref());
         let now = self.mod_features();
         if now.0 != before.0 {
             self.autocorrect.feature_changed(now.0);
@@ -894,16 +902,13 @@ impl State {
             self.themes.feature_changed(now.1);
         }
         if now.2 != before.2 {
-            self.text_replace.feature_changed(now.2);
+            self.split_long_messages.feature_changed(now.2);
         }
         if now.3 != before.3 {
-            self.split_long_messages.feature_changed(now.3);
+            self.custom_commands.feature_changed(now.3);
         }
         if now.4 != before.4 {
-            self.custom_commands.feature_changed(now.4);
-        }
-        if now.5 != before.5 {
-            self.code_previews.feature_changed(now.5);
+            self.code_previews.feature_changed(now.4);
         }
     }
 
@@ -1062,8 +1067,10 @@ impl State {
         if self.is_enabled(FeatureId::Themes) {
             pages.push(SettingsPage::Themes);
         }
-        if self.is_enabled(FeatureId::TextReplace) {
-            pages.push(SettingsPage::TextReplace);
+        for page in self.mods.settings_pages() {
+            if self.is_enabled(page.feature()) {
+                pages.push(SettingsPage::Mod(page));
+            }
         }
         if self.is_enabled(FeatureId::SplitLongMessages) {
             pages.push(SettingsPage::SplitLongMessages);
@@ -1103,7 +1110,12 @@ impl State {
     /// The text replacement rules the composers apply to the text they send, compiled. Empty while
     /// the TextReplace feature is off.
     pub fn text_rules(&self) -> &[text_mods::CompiledRule] {
-        self.text_replace.compiled()
+        self.mods.text_replace.compiled()
+    }
+
+    /// The mods of `mods.rs`, for the entries they add to the menus and the bars.
+    pub fn mods(&self) -> &mods::Mods {
+        &self.mods
     }
 
     /// The settings of the Split long messages mod, or `None` while the feature is off.
@@ -1124,7 +1136,7 @@ impl State {
     /// Changes each time the rules given by [`State::text_rules`] change: the app gives them to the
     /// composers again only then.
     pub fn text_rules_revision(&self) -> u64 {
-        self.text_replace.revision()
+        self.mods.text_replace.revision()
     }
 
     /// Whether the AnonymiseUploads feature is on: the files sent from the composer get a random

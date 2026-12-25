@@ -4,6 +4,7 @@ pub mod autocorrect;
 pub mod blur_media;
 pub mod code_previews;
 pub mod custom_commands;
+pub mod fake_core;
 pub mod features;
 pub mod gif_picker;
 pub mod hidden_rooms;
@@ -21,7 +22,7 @@ pub mod themes;
 
 use crate::registry::Page;
 
-/// Every extras page, in display order.
+/// Every extras page, in display order. A new page goes at the end.
 pub fn all() -> Vec<Page> {
     vec![
         autocorrect::page(),

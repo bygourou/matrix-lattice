@@ -4,10 +4,11 @@
 //! `ui_kit::model::extensions`, so the screens host the registries without naming the app; it is
 //! re-exported here. Each workstream adds its entries only in its own file,
 //! `extensions/<ws>.rs` (`w6`, `w7`, `w8`, `w10`), by registering them in that file's `register`
-//! function. [`new`] builds the registries with every workstream's entries.
+//! function; a new mod adds them in `extensions/mods/<mod>.rs`. [`new`] builds the registries with every workstream's entries.
 
 pub use ui_kit::model::extensions::*;
 
+mod mods;
 mod w10;
 mod w6;
 mod w7;
@@ -20,6 +21,7 @@ pub fn new() -> Extensions {
     w7::register(&mut extensions);
     w8::register(&mut extensions);
     w10::register(&mut extensions);
+    mods::register(&mut extensions);
     extensions
 }
 

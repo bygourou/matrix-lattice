@@ -3,6 +3,7 @@ use super::*;
 impl State {
     /// Reads every core event; the mods keep what they need (features, room names, …).
     pub fn on_event(&mut self, event: &Event) {
+        self.mods.on_event(event);
         match event {
             Event::Extras(ExtrasEvt::HiddenRooms { request, rooms }) => {
                 if let Some(request) = request {
@@ -214,7 +215,7 @@ impl State {
                 self.reset_logger();
                 self.autocorrect.reset();
                 self.themes.reset();
-                self.text_replace.reset();
+                self.mods.reset();
                 self.code_previews.reset();
                 self.split_long_messages.reset();
                 self.custom_commands.reset();
@@ -510,9 +511,6 @@ impl State {
             Event::Extras(ExtrasEvt::ThemeText { request, json }) => {
                 self.themes.on_text(*request, json);
             }
-            Event::Extras(ExtrasEvt::TextRules { request, rules }) => {
-                self.text_replace.on_list(*request, rules);
-            }
             Event::Extras(ExtrasEvt::SplitSettings { request, settings }) => {
                 self.split_long_messages.on_settings(*request, settings);
             }
@@ -545,12 +543,6 @@ impl State {
             } if self.notification_sounds_awaits(*request) => {
                 self.notification_sounds_error(*request);
             }
-            Event::Error {
-                area: Area::Extras,
-                request: Some(request),
-                kind,
-                ..
-            } if self.text_replace.awaits(*request) => self.text_replace.on_error(*request, kind),
             Event::Error {
                 area: Area::Extras,
                 request: Some(request),
@@ -596,7 +588,7 @@ impl State {
         let mut outbox = std::mem::take(&mut self.outbox);
         outbox.append(&mut self.autocorrect.take_outbox());
         outbox.append(&mut self.themes.take_outbox());
-        outbox.append(&mut self.text_replace.take_outbox());
+        outbox.append(&mut self.mods.take_outbox());
         outbox.append(&mut self.code_previews.take_outbox());
         outbox.append(&mut self.split_long_messages.take_outbox());
         outbox.append(&mut self.custom_commands.take_outbox());
@@ -606,6 +598,15 @@ impl State {
     /// Takes what the mods ask the app to do.
     pub fn take_intents(&mut self) -> Vec<Intent> {
         let mut intents = std::mem::take(&mut self.intents);
+        for intent in self.mods.take_intents() {
+            match intent {
+                Intent::OpenModDialog(page) => {
+                    self.overlay_page = OverlayPage::Mod(page);
+                    intents.push(Intent::OpenOverlay);
+                }
+                intent => intents.push(intent),
+            }
+        }
         intents.append(&mut self.themes.take_intents());
         intents.append(&mut self.custom_commands.take_intents());
         intents.extend(self.autocorrect.take_paints().into_iter().map(|paint| {

@@ -71,7 +71,7 @@ impl State {
                 return self.autocorrect.update(message).map(Message::Autocorrect);
             }
             Message::Themes(message) => self.themes.update(message),
-            Message::TextReplace(message) => self.text_replace.update(message),
+            Message::Mod(message) => return self.mods.update(message).map(Message::Mod),
             Message::SplitLongMessages(message) => self.split_long_messages.update(message),
             Message::CustomCommands(message) => self.custom_commands.update(message),
             Message::SetPlaybackSpeedDefault(speed) => self.set_playback_speed_default(speed),
@@ -151,6 +151,7 @@ impl State {
                 None => t!("w10-subs-dialog"),
             },
             OverlayPage::AddSubscription(_) => t!("w10-subs-add-title"),
+            OverlayPage::Mod(page) => self.mods.dialog_title(*page),
         }
     }
 
@@ -160,6 +161,10 @@ impl State {
             OverlayPage::SavedMessages => saved_messages::view(self),
             OverlayPage::Subscription(id) => subscription_page::matches_view(self, *id),
             OverlayPage::AddSubscription(_) => subscription_page::add_view(self),
+            OverlayPage::Mod(page) => self
+                .mods
+                .dialog_view(*page, &crate::theme::active())
+                .map(Message::Mod),
         }
     }
 

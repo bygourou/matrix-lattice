@@ -8,12 +8,13 @@ use iced::alignment::Horizontal;
 use iced::widget::{column, container, row, space};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
+use super::mods::ext;
 use super::{
-    ComposerTarget, ExtCtx, ExtMessage, Extension, MenuItem, MessageTarget, RoomListTarget,
-    RoomTarget, SettingsScope, SettingsTarget, SpaceBarTarget, TileTarget, UserMenuTarget,
+    ExtCtx, ExtMessage, Extension, MenuItem, MessageTarget, RoomListTarget, RoomTarget,
+    SettingsScope, SettingsTarget, SpaceBarTarget, TileTarget, UserMenuTarget,
 };
 use crate::screens::extras::{
-    self, Message, gif_picker, notification_sounds, pinned_rooms, settings, status, subscriptions,
+    self, Message, notification_sounds, pinned_rooms, settings, status, subscriptions,
 };
 use crate::screens::room_list;
 use crate::t;
@@ -43,11 +44,6 @@ const MENU_MODES: [StatusMode; 5] = [
     StatusMode::Automatic,
 ];
 
-/// Wraps a message of the extras screen as an extension message of the app.
-fn ext(message: Message) -> ExtMessage {
-    ExtMessage::new(crate::app::Message::Extras(message))
-}
-
 /// Registers the W10 entries in the extension registries.
 pub fn register(extensions: &mut super::Extensions) {
     extensions.settings_tabs.register(Box::new(FeaturesTab));
@@ -60,7 +56,6 @@ pub fn register(extensions: &mut super::Extensions) {
     extensions.space_bar.register(Box::new(SavedMessagesButton));
     extensions.space_bar.register(Box::new(SubscriptionButtons));
     extensions.room_list_sections.register(Box::new(LatestChip));
-    extensions.composer_buttons.register(Box::new(GifButton));
     extensions.user_menu.register(Box::new(StatusMenu));
     extensions.user_menu.register(Box::new(GhostMenu));
     extensions.user_menu.register(Box::new(StreamerMenu));
@@ -414,81 +409,6 @@ impl Extension<SpaceBarTarget> for SubscriptionButtons {
         let extras = ctx.get::<extras::State>()?;
         subscriptions::space_bar(extras).map(|element| element.map(ext))
     }
-}
-
-/// The GIF button of the composer bar, with the GifPicker feature on. It opens the GIF picker
-/// as a popover of the button, for the room (and thread) the composer writes to, and closes it
-/// again when clicked while open.
-struct GifButton;
-
-impl Extension<ComposerTarget> for GifButton {
-    fn key(&self) -> &'static str {
-        "w10.gif"
-    }
-
-    fn view<'a>(
-        &'a self,
-        ctx: &ExtCtx<'a>,
-        target: &ComposerTarget,
-    ) -> Option<Element<'a, ExtMessage>> {
-        let extras = ctx.get::<extras::State>()?;
-        if !extras.is_enabled(FeatureId::GifPicker) {
-            return None;
-        }
-        let open = extras.gif_picker_open_for(&target.room, target.thread.as_ref());
-        let button = button::labelled(
-            button::tertiary(
-                &t!("w10-gif-button"),
-                Some(gif_button_message(target, open)),
-            ),
-            &t!("w10-gif-picker"),
-        );
-        let content: Element<'a, ExtMessage> = if open {
-            gif_picker::view(extras).map(ext)
-        } else {
-            space().into()
-        };
-        Some(menu::popover_end(
-            button,
-            content,
-            open,
-            ext(Message::CloseGifPicker),
-        ))
-    }
-
-    fn menu_items(&self, ctx: &ExtCtx<'_>, target: &ComposerTarget) -> Vec<MenuItem> {
-        let Some(extras) = ctx.get::<extras::State>() else {
-            return Vec::new();
-        };
-        if !extras.is_enabled(FeatureId::GifPicker) {
-            return Vec::new();
-        }
-        let open = extras.gif_picker_open_for(&target.room, target.thread.as_ref());
-        vec![Item::Action {
-            label: t!("w10-gif-button").to_string(),
-            icon: None,
-            on_select: Some(gif_button_message(target, open)),
-            destructive: false,
-        }]
-    }
-}
-
-/// The message of the GIF button: it closes the GIF picker while `open`, else opens it for the
-/// composer `target`.
-fn gif_button_message(target: &ComposerTarget, open: bool) -> ExtMessage {
-    if open {
-        ext(Message::CloseGifPicker)
-    } else {
-        open_gif_picker_message(target)
-    }
-}
-
-/// The message that opens the GIF picker for the composer `target`.
-fn open_gif_picker_message(target: &ComposerTarget) -> ExtMessage {
-    ext(Message::OpenGifPicker(
-        target.room.clone(),
-        target.thread.clone(),
-    ))
 }
 
 /// The Latest chip at the end of the room list's chips, with the RoomListSections feature on and

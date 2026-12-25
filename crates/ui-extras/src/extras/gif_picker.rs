@@ -257,6 +257,7 @@ impl State {
         self.clear_confirming = false;
         self.gif.key_editor = None;
         self.close_gif_picker();
+        self.mods.dialog_closed();
     }
 
     /// Opens the GIF picker for the composer of `room` (and `thread`), as a popover of the GIF
