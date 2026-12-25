@@ -181,9 +181,7 @@ impl State {
                         } else {
                             (part, TextFormat::Plain)
                         }
-                    } else if keep_formatting {
-                        (part, format)
-                    } else if format == TextFormat::Plain {
+                    } else if keep_formatting || format == TextFormat::Plain {
                         (part, format)
                     } else {
                         (part, TextFormat::Plain)
@@ -590,6 +588,7 @@ impl State {
     }
 
     /// The command that sends `body` in `mode` and `thread` (see [`State::message`]).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn message_in_mode(
         &self,
         room: RoomId,

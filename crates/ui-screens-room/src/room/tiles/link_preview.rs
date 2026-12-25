@@ -948,8 +948,10 @@ mod tests {
             .collect()
     }
 
+    type AskedLink = (RequestId, String);
+
     /// Both preview requests and code requests, taking the outbox once.
-    fn asked_both(previews: &mut Previews) -> (Vec<(RequestId, String)>, Vec<(RequestId, String)>) {
+    fn asked_both(previews: &mut Previews) -> (Vec<AskedLink>, Vec<AskedLink>) {
         let mut media = Vec::new();
         let mut code = Vec::new();
         for command in previews.take_outbox() {
