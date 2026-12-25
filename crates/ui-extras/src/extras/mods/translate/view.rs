@@ -223,7 +223,10 @@ impl State {
                     .push(help)
                     .push(link(t!("mod-translate-dismiss"), hide))
                     .spacing(space.x3);
-                column![error_text(problem_text(*problem)), actions]
+                let words = text(problem_text(*problem))
+                    .size(tokens.font.size_body_sm)
+                    .color(tokens.colors.text_critical_primary);
+                column![words, actions]
             }
         };
         Some(lines.spacing(space.x1).width(Length::Fill).into())
@@ -419,17 +422,20 @@ fn options_view<'a>(options: &TranslateOptions, tokens: &Tokens) -> Element<'a, 
 /// The question: the host, what it will read, and that nothing was sent yet.
 fn consent_view<'a>(consent: &TranslateConsent, tokens: &Tokens) -> Element<'a, Message> {
     let host = consent.host.0.as_str();
-    let mut lines = column![].spacing(tokens.space.x4).width(Length::Fill);
-    if consent.encrypted {
-        lines = lines.push(body(
+    let (question, once) = if consent.encrypted {
+        (
             t!("mod-translate-consent-encrypted", host = host),
-            tokens,
-        ));
+            t!("mod-translate-consent-once"),
+        )
     } else {
-        lines = lines.push(body(t!("mod-translate-consent-plain", host = host), tokens));
-    }
-    lines
-        .push(secondary(t!("mod-translate-consent-once"), tokens))
+        (
+            t!("mod-translate-consent-plain", host = host),
+            t!("mod-translate-consent-once-plain"),
+        )
+    };
+    column![body(question, tokens), secondary(once, tokens)]
+        .spacing(tokens.space.x4)
+        .width(Length::Fill)
         .push(
             row![
                 button::primary(&t!("mod-translate-consent-agree"), Some(Message::Agree)),

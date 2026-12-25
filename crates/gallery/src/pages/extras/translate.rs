@@ -80,7 +80,12 @@ fn stored(fixture: &str) -> TranslateSettings {
         has_key: matches!(fixture, "settings" | "settings_deepl"),
         service,
         options: TranslateOptions {
-            draft_target: if fixture == "draft_language" { "" } else { "en" }.to_owned(),
+            draft_target: if fixture == "draft_language" {
+                ""
+            } else {
+                "en"
+            }
+            .to_owned(),
             ..TranslateOptions::default()
         },
     }
@@ -153,7 +158,8 @@ fn settings(request: core_api::RequestId, stored: &TranslateSettings) -> Transla
 }
 
 fn translation(fixture: &str) -> String {
-    let text = "Good morning! The meeting is moved to tomorrow, 10 a.m. **Not** markup: <b>plain</b>.";
+    let text =
+        "Good morning! The meeting is moved to tomorrow, 10 a.m. **Not** markup: <b>plain</b>.";
     match fixture {
         "message_long" => [text; 8].join("\n"),
         _ => text.to_owned(),
@@ -266,7 +272,10 @@ mod tests {
             ("settings_model", "gemma3:12b"),
             ("settings_refused", "must start with https://"),
             ("settings_loading", "Loading…"),
-            ("message", "Translated from Deutsch by translate.example.org"),
+            (
+                "message",
+                "Translated by translate.example.org (original: Deutsch)",
+            ),
             ("message_loading", "Translating…"),
             ("message_long", "Show original"),
             ("message_failed", "Try again"),
@@ -274,7 +283,7 @@ mod tests {
             ("message_waiting", "Review"),
             ("consent", "will be sent to translate.example.org"),
             ("consent_encrypted", "from an encrypted room"),
-            ("draft_language", "Choose a language"),
+            ("draft_language", "Translate drafts to"),
             ("draft", "Replace my draft"),
             ("draft_failed", "Couldn't reach"),
         ] {

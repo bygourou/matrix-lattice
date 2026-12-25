@@ -7,7 +7,7 @@ mod-translate-composer = Translate draft
 ## Under a message
 mod-translate-loading = Translating…
 mod-translate-credit = Translated by { $host }
-mod-translate-credit-from = Translated from { $language } by { $host }
+mod-translate-credit-from = Translated by { $host } (original: { $language })
 mod-translate-same = { $host } returned the same text: it may already be in your language.
 mod-translate-show-original = Show original
 mod-translate-cancel = Cancel
@@ -21,7 +21,8 @@ mod-translate-review = Review
 mod-translate-consent-title = Send text to { $host }?
 mod-translate-consent-plain = The text you translate will be sent to { $host }, which can read it. Nothing has been sent yet.
 mod-translate-consent-encrypted = This text is from an encrypted room. To translate it, the decrypted text will be sent to { $host }, which can read it. Nothing has been sent yet.
-mod-translate-consent-once = If you agree, you won't be asked again for this server in this kind of room. Text is still only sent when you click Translate.
+mod-translate-consent-once = If you agree, you won't be asked again for this server. Text is still only sent when you click Translate.
+mod-translate-consent-once-plain = If you agree, you will only be asked again for this server the first time in an encrypted room. Text is still only sent when you click Translate.
 mod-translate-consent-agree = Send and translate
 
 ## The dialog of the draft

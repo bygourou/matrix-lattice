@@ -377,24 +377,20 @@ impl App {
     /// Tells the Translate mod the text its messages have now, in the timelines that show them: an
     /// edited or removed message loses its translation before it is drawn again.
     pub(super) fn sync_translations(&mut self) {
-        for (room, event) in self.extras.mods().translate.messages() {
-            let key = EventKey::Remote(event);
-            let in_room = (self.room.timeline_room() == Some(&room))
-                .then(|| self.room.event(&key))
-                .flatten();
-            let in_thread = self
-                .thread
-                .key()
-                .filter(|(of, _)| *of == &room)
-                .and_then(|_| self.thread.event(&key));
-            let EventKey::Remote(event) = &key else {
-                continue;
-            };
-            if let Some(item) = in_room.or(in_thread) {
+        let open = self.room.timeline_room().cloned();
+        let thread = self.thread.key().map(|(room, _)| room.clone());
+        let thread = thread.filter(|room| open.as_ref() != Some(room));
+        for room in open.iter().chain(thread.iter()) {
+            for event in self.extras.mods().translate.messages_in(room) {
+                let key = EventKey::Remote(event.clone());
+                // Not loaded: it is told when the timeline that holds it is.
+                let Some(item) = self.room.event(&key).or_else(|| self.thread.event(&key)) else {
+                    continue;
+                };
                 let text = screens::extras::mods::translate::text_of(item).map(str::to_owned);
                 self.extras
                     .translate_mut()
-                    .message_changed(&room, event, text.as_deref());
+                    .message_changed(room, &event, text.as_deref());
             }
         }
     }

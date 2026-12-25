@@ -7,7 +7,7 @@ mod-translate-composer = Traduire le brouillon
 ## Under a message
 mod-translate-loading = Traduction en cours…
 mod-translate-credit = Traduit par { $host }
-mod-translate-credit-from = Traduit par { $host } (langue d’origine : { $language })
+mod-translate-credit-from = Traduit par { $host } (original : { $language })
 mod-translate-same = { $host } a renvoyé le même texte : il est peut-être déjà dans votre langue.
 mod-translate-show-original = Afficher l’original
 mod-translate-cancel = Annuler
@@ -21,7 +21,8 @@ mod-translate-review = Voir la demande
 mod-translate-consent-title = Envoyer du texte à { $host } ?
 mod-translate-consent-plain = Le texte que vous traduisez sera envoyé à { $host }, qui pourra le lire. Rien n’a encore été envoyé.
 mod-translate-consent-encrypted = Ce texte vient d’un salon chiffré. Pour le traduire, le texte déchiffré sera envoyé à { $host }, qui pourra le lire. Rien n’a encore été envoyé.
-mod-translate-consent-once = Si vous acceptez, la question ne sera plus posée pour ce serveur dans ce type de salon. Le texte n’est toujours envoyé que quand vous cliquez sur « Traduire ».
+mod-translate-consent-once = Si vous acceptez, la question ne sera plus posée pour ce serveur. Le texte n’est toujours envoyé que quand vous cliquez sur « Traduire ».
+mod-translate-consent-once-plain = Si vous acceptez, la question ne sera reposée pour ce serveur que la première fois dans un salon chiffré. Le texte n’est toujours envoyé que quand vous cliquez sur « Traduire ».
 mod-translate-consent-agree = Envoyer et traduire
 
 ## The dialog of the draft

@@ -394,12 +394,13 @@ impl State {
         self.entry(room, event).is_some_and(|entry| entry.shown)
     }
 
-    /// The messages with a translation, asked or done: the app tells their current text with
-    /// [`State::message_changed`].
-    pub fn messages(&self) -> Vec<(RoomId, EventId)> {
+    /// The messages of a room with a translation, asked or done: the app tells their current text
+    /// with [`State::message_changed`].
+    pub fn messages_in(&self, room: &RoomId) -> Vec<EventId> {
         self.messages
             .iter()
-            .map(|entry| (entry.room.clone(), entry.event.clone()))
+            .filter(|entry| entry.room == *room)
+            .map(|entry| entry.event.clone())
             .collect()
     }
 
