@@ -5,6 +5,7 @@ w5-server-info-continue = 繼續
 w5-composer-placeholder = 傳送加密訊息…
 w5-composer-attachments-cancel = 取消
 w5-media-file-download = 下載
+w5-time-day-at = { $day } 於 { $time }
 w5-autocomplete-header-users = 聯絡人
 w5-autocomplete-header-rooms = 聊天室
 w5-autocomplete-header-emoji = 表情符號

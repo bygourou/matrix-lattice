@@ -5,6 +5,7 @@ w5-server-info-continue = Jatka
 w5-composer-placeholder = Lähetä viesti…
 w5-composer-attachments-cancel = Peruuta
 w5-media-file-download = Lataa
+w5-time-day-at = { $day } klo { $time }
 w5-autocomplete-header-users = Ihmiset
 w5-autocomplete-header-rooms = Huoneet
 w5-autocomplete-header-emoji = Emoji

@@ -21,7 +21,8 @@
 //! `i18n/en/w5.ftl` (`w5-time-*`).
 
 use chrono::{
-    DateTime, Datelike, FixedOffset, Local, NaiveDate, Offset, TimeZone, Timelike, Utc, Weekday,
+    DateTime, Datelike, Days, FixedOffset, Local, NaiveDate, NaiveTime, Offset, TimeDelta,
+    TimeZone, Timelike, Utc, Weekday,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -127,6 +128,85 @@ pub fn full_timestamp<Tz: TimeZone>(ts_ms: u64, tz: &Tz, format: ClockFormat) ->
     );
     let time = clock_of(&dt, format, true);
     t!("w5-time-timestamp", date = date, time = time)
+}
+
+/// The moment `ts_ms`, past or to come, as a sentence names it at `now_ms`: `Today at 14:07`,
+/// `Tomorrow at 09:00`, `Yesterday at 14:07`, otherwise `Mon 12 Oct at 09:00`, with the year when it
+/// differs from now's. Empty when out of range.
+pub fn moment_label<Tz: TimeZone>(ts_ms: u64, now_ms: u64, tz: &Tz, format: ClockFormat) -> String {
+    let Some((dt, now)) = pair(ts_ms, now_ms, tz) else {
+        return String::new();
+    };
+    let day = match days_before(&now, &dt) {
+        0 => t!("w5-time-today"),
+        1 => t!("w5-time-yesterday"),
+        -1 => t!("w5-time-tomorrow"),
+        _ => t!(
+            "w5-time-weekday-date",
+            weekday = weekday_short(dt.weekday()),
+            date = short_date(&dt, &now)
+        ),
+    };
+    t!(
+        "w5-time-day-at",
+        day = day,
+        time = clock_of(&dt, format, false)
+    )
+}
+
+/// The moment, in milliseconds since the epoch, at which the clocks of `tz` show `hour`:00 on the
+/// calendar day `days` after the one of `now_ms`. Not `days` times 24 hours: a day can last 23 or 25.
+/// It can be before `now_ms` when `days` is 0.
+pub fn day_hour<Tz: TimeZone>(now_ms: u64, days: u64, hour: u32, tz: &Tz) -> Option<u64> {
+    let day = at(now_ms, tz)?
+        .date_naive()
+        .checked_add_days(Days::new(days))?;
+    wall_clock(day, NaiveTime::from_hms_opt(hour, 0, 0)?, tz)
+}
+
+/// The days from the day of `now_ms` to the next Monday: 7 on a Monday.
+pub fn days_to_monday<Tz: TimeZone>(now_ms: u64, tz: &Tz) -> Option<u64> {
+    let today = at(now_ms, tz)?.weekday();
+    Some(7 - u64::from(today.num_days_from_monday()))
+}
+
+/// The day of `ts_ms` as text the user can edit: `2026-03-31` ([`DAY_FORMAT`]).
+pub fn day_text<Tz: TimeZone>(ts_ms: u64, tz: &Tz) -> String {
+    at(ts_ms, tz)
+        .map(|dt| format_day(dt.date_naive()))
+        .unwrap_or_default()
+}
+
+/// The clock of `ts_ms` as text the user can edit: `09:30`.
+pub fn clock_text<Tz: TimeZone>(ts_ms: u64, tz: &Tz) -> String {
+    at(ts_ms, tz)
+        .map(|dt| format!("{:02}:{:02}", dt.hour(), dt.minute()))
+        .unwrap_or_default()
+}
+
+/// The moment typed as a day (`2026-03-31`) and a time (`9:30`, `21:30` or `9:30 PM`). `None` when
+/// either is not written that way.
+pub fn typed_moment<Tz: TimeZone>(day: &str, clock: &str, tz: &Tz) -> Option<u64> {
+    let day = NaiveDate::parse_from_str(day.trim(), DAY_FORMAT).ok()?;
+    let clock = clock.trim();
+    let clock = ["%H:%M", "%I:%M %p", "%I:%M%p"]
+        .iter()
+        .find_map(|format| NaiveTime::parse_from_str(clock, format).ok())?;
+    wall_clock(day, clock, tz)
+}
+
+/// The moment the clocks of `tz` show `clock` on `day`. A time shown twice (the clocks go back) is
+/// the first one; a time skipped (they go forward) is the first quarter of an hour after it that
+/// exists.
+fn wall_clock<Tz: TimeZone>(day: NaiveDate, clock: NaiveTime, tz: &Tz) -> Option<u64> {
+    /// A day has 96 quarters: the longest gap ever was one day.
+    const QUARTERS: i64 = 97;
+    let wanted = day.and_time(clock);
+    let found = (0..=QUARTERS).find_map(|quarters| {
+        let shown = wanted.checked_add_signed(TimeDelta::minutes(quarters * 15))?;
+        tz.from_local_datetime(&shown).earliest()
+    })?;
+    u64::try_from(found.timestamp_millis()).ok()
 }
 
 /// `ts_ms` in `tz`, or `None` when chrono cannot represent it.
@@ -329,6 +409,172 @@ mod tests {
     /// Milliseconds of a UTC wall-clock time.
     fn utc_ms(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> u64 {
         local_ms(&Utc, y, mo, d, h, mi, s)
+    }
+
+    /// A zone like Paris in 2026: +01:00, +02:00 from 29 March 02:00 to 25 October 03:00, local.
+    #[derive(Clone, Copy, Debug)]
+    struct Summer;
+
+    impl TimeZone for Summer {
+        type Offset = FixedOffset;
+
+        fn from_offset(_: &FixedOffset) -> Self {
+            Self
+        }
+
+        fn offset_from_local_date(&self, day: &NaiveDate) -> chrono::MappedLocalTime<FixedOffset> {
+            self.offset_from_local_datetime(&day.and_time(NaiveTime::MIN))
+        }
+
+        fn offset_from_local_datetime(
+            &self,
+            local: &chrono::NaiveDateTime,
+        ) -> chrono::MappedLocalTime<FixedOffset> {
+            let hour = |mo, d, h| {
+                NaiveDate::from_ymd_opt(2026, mo, d)
+                    .unwrap()
+                    .and_hms_opt(h, 0, 0)
+                    .unwrap()
+            };
+            let (winter, summer) = (fixed_zone(1), fixed_zone(2));
+            if *local < hour(3, 29, 2) || *local >= hour(10, 25, 3) {
+                chrono::MappedLocalTime::Single(winter)
+            } else if *local < hour(3, 29, 3) {
+                chrono::MappedLocalTime::None
+            } else if *local < hour(10, 25, 2) {
+                chrono::MappedLocalTime::Single(summer)
+            } else {
+                chrono::MappedLocalTime::Ambiguous(summer, winter)
+            }
+        }
+
+        fn offset_from_utc_date(&self, day: &NaiveDate) -> FixedOffset {
+            self.offset_from_utc_datetime(&day.and_time(NaiveTime::MIN))
+        }
+
+        fn offset_from_utc_datetime(&self, utc: &chrono::NaiveDateTime) -> FixedOffset {
+            let one = |mo, d| {
+                NaiveDate::from_ymd_opt(2026, mo, d)
+                    .unwrap()
+                    .and_hms_opt(1, 0, 0)
+                    .unwrap()
+            };
+            fixed_zone(if (one(3, 29)..one(10, 25)).contains(utc) {
+                2
+            } else {
+                1
+            })
+        }
+    }
+
+    #[test]
+    fn tomorrow_at_nine_is_nine_on_the_clock_across_a_clock_change() {
+        // 23 and 25 hour days: 07:00 UTC once in summer time, 08:00 UTC in winter time.
+        let spring = utc_ms(2026, 3, 28, 20, 0, 0);
+        assert_eq!(
+            day_hour(spring, 1, 9, &Summer),
+            Some(utc_ms(2026, 3, 29, 7, 0, 0))
+        );
+        let autumn = utc_ms(2026, 10, 24, 20, 0, 0);
+        assert_eq!(
+            day_hour(autumn, 1, 9, &Summer),
+            Some(utc_ms(2026, 10, 25, 8, 0, 0))
+        );
+        // Just before midnight, local: tomorrow is still the next calendar day.
+        let late = utc_ms(2026, 6, 10, 21, 59, 0);
+        assert_eq!(
+            day_hour(late, 1, 9, &Summer),
+            Some(utc_ms(2026, 6, 11, 7, 0, 0))
+        );
+    }
+
+    #[test]
+    fn typed_time_in_a_clock_change_is_a_moment_that_exists() {
+        // 02:30 does not exist on 29 March: 03:00 summer time is 01:00 UTC.
+        assert_eq!(
+            typed_moment("2026-03-29", "02:30", &Summer),
+            Some(utc_ms(2026, 3, 29, 1, 0, 0))
+        );
+        // 02:30 happens twice on 25 October: the first one, in summer time.
+        assert_eq!(
+            typed_moment("2026-10-25", "02:30", &Summer),
+            Some(utc_ms(2026, 10, 25, 0, 30, 0))
+        );
+    }
+
+    #[test]
+    fn typed_time_reads_both_clocks_and_refuses_the_rest() {
+        let half_past_nine = |h| Some(local_ms(&plus_two(), 2026, 12, 1, h, 30, 0));
+        for (typed, hour) in [
+            ("9:30", 9),
+            (" 09:30 ", 9),
+            ("21:30", 21),
+            ("9:30 PM", 21),
+            ("9:30pm", 21),
+        ] {
+            assert_eq!(
+                typed_moment("2026-12-01", typed, &plus_two()),
+                half_past_nine(hour),
+                "{typed}"
+            );
+        }
+        for (day, clock) in [
+            ("01/12/2026", "09:30"),
+            ("2026-12-01", "9h30"),
+            ("2026-02-30", "09:30"),
+            ("", ""),
+        ] {
+            assert_eq!(typed_moment(day, clock, &plus_two()), None);
+        }
+    }
+
+    #[test]
+    fn edited_texts_read_back_as_the_same_moment() {
+        let at = local_ms(&plus_two(), 2026, 12, 1, 9, 5, 0);
+        let (day, clock) = (day_text(at, &plus_two()), clock_text(at, &plus_two()));
+        assert_eq!((day.as_str(), clock.as_str()), ("2026-12-01", "09:05"));
+        assert_eq!(typed_moment(&day, &clock, &plus_two()), Some(at));
+    }
+
+    #[test]
+    fn next_monday_is_never_today() {
+        // 26 October 2026 is a Monday.
+        let day = |d| local_ms(&plus_two(), 2026, 10, d, 12, 0, 0);
+        assert_eq!(days_to_monday(day(26), &plus_two()), Some(7));
+        assert_eq!(days_to_monday(day(27), &plus_two()), Some(6));
+        assert_eq!(days_to_monday(day(25), &plus_two()), Some(1));
+    }
+
+    #[test]
+    fn moment_label_names_the_day_then_the_clock() {
+        let tz = plus_two();
+        let now = local_ms(&tz, 2026, 12, 25, 20, 0, 0);
+        let label = |at| moment_label(at, now, &tz, ClockFormat::H24);
+        assert_eq!(
+            label(local_ms(&tz, 2026, 12, 25, 21, 0, 0)),
+            "Today at 21:00"
+        );
+        assert_eq!(
+            label(local_ms(&tz, 2026, 12, 26, 9, 0, 0)),
+            "Tomorrow at 09:00"
+        );
+        assert_eq!(
+            label(local_ms(&tz, 2026, 12, 24, 14, 7, 0)),
+            "Yesterday at 14:07"
+        );
+        assert_eq!(
+            label(local_ms(&tz, 2026, 12, 28, 9, 0, 0)),
+            "Mon 28 Dec at 09:00"
+        );
+        assert_eq!(
+            moment_label(
+                local_ms(&tz, 2027, 1, 4, 9, 0, 0),
+                now,
+                &tz,
+                ClockFormat::H12
+            ),
+            "Mon 4 Jan 2027 at 9:00 AM"
+        );
     }
 
     #[test]

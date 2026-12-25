@@ -557,6 +557,14 @@ pub enum Intent {
         /// Event to show.
         event: EventId,
     },
+    /// Opens the message of a reminder, from the list of the reminders: like
+    /// [`Intent::JumpToEvent`], and the reminder goes if it fired.
+    OpenReminder {
+        /// Room holding the message.
+        room: RoomId,
+        /// The message.
+        event: EventId,
+    },
     /// Opens the extras dialog (the saved messages button of the space bar).
     OpenOverlay,
     /// A mod asks for its dialog. The extras screen shows it and gives the app
@@ -1111,6 +1119,11 @@ impl State {
     /// the TextReplace feature is off.
     pub fn text_rules(&self) -> &[text_mods::CompiledRule] {
         self.mods.text_replace.compiled()
+    }
+
+    /// Sets how the mods write the times: on a 12-hour clock or a 24-hour one.
+    pub fn set_twelve_hour(&mut self, on: bool) {
+        self.mods.message_reminders.set_twelve_hour(on);
     }
 
     /// The mods of `mods.rs`, for the entries they add to the menus and the bars.

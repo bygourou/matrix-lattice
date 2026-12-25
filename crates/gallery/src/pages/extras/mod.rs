@@ -9,6 +9,7 @@ pub mod features;
 pub mod gif_picker;
 pub mod hidden_rooms;
 pub mod message_logger;
+pub mod message_reminders;
 pub mod notification_sounds;
 pub mod pinned_rooms;
 pub mod playback_speed;
@@ -43,5 +44,6 @@ pub fn all() -> Vec<Page> {
         themes::page(),
         playback_speed::page(),
         notification_sounds::page(),
+        message_reminders::page(),
     ]
 }

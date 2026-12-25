@@ -44,7 +44,7 @@ impl Notifier for DesktopNotifier {
         if let Some(subtitle) = account_subtitle(n) {
             note.subtitle(&subtitle);
         }
-        let payload = click_payload(n.account_id.as_deref(), &n.room_id);
+        let payload = click_payload(n);
         let handle = note
             .show()
             .map_err(|err| PortError::Failed(format!("cannot show notification: {err}")))?;

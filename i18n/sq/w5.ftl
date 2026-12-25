@@ -5,6 +5,7 @@ w5-server-info-continue = Vazhdo
 w5-composer-placeholder = Dërgoni një mesazh të fshehtëzuar…
 w5-composer-attachments-cancel = Anuloje
 w5-media-file-download = Shkarkoje
+w5-time-day-at = { $day } më { $time }
 w5-autocomplete-header-users = Persona
 w5-autocomplete-header-rooms = Dhoma
 w5-autocomplete-header-commands = Urdhra

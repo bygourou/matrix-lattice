@@ -29,6 +29,7 @@ mod host;
 mod links;
 mod media;
 mod prefs;
+mod reminders;
 mod rooms;
 mod session;
 mod shortcuts;

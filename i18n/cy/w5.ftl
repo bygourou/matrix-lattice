@@ -5,6 +5,7 @@ w5-server-info-continue = Parhau
 w5-composer-placeholder = Anfon neges…
 w5-composer-attachments-cancel = Canslo
 w5-media-file-download = Llwytho i lawr
+w5-time-day-at = { $day } am { $time }
 w5-autocomplete-header-users = Pobl
 w5-autocomplete-header-rooms = Ystafelloedd
 w5-autocomplete-header-emoji = Emoji

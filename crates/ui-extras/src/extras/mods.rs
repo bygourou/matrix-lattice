@@ -15,6 +15,7 @@ use super::Intent;
 use crate::i18n::tr;
 use crate::theme::Tokens;
 
+pub mod message_reminders;
 pub mod text_replace;
 
 /// The state of a mod: `State` in its file.
@@ -219,4 +220,5 @@ macro_rules! mod_table {
 // One row per mod, in one line: `module: Variant;`, with the variant of its `FeatureId`.
 mod_table! {
     text_replace: TextReplace;
+    message_reminders: MessageReminders;
 }

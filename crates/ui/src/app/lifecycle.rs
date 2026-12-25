@@ -74,6 +74,7 @@ impl App {
             shell: Default::default(),
             room_list: Default::default(),
             pending_open: None,
+            pending_event: None,
             pending_summary: None,
             histories: HashMap::new(),
             nav_event: None,

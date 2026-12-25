@@ -27,6 +27,7 @@ impl App {
                 if let Event::Rooms(RoomsEvt::Notification(item)) = &event {
                     self.show_notification(item);
                 }
+                self.show_due_reminder(self.shown_key(), &event);
                 self.save_answer(&event);
                 self.upgrade_invites_answer(&event);
                 self.answer_room_summary(&event);
@@ -641,6 +642,7 @@ impl App {
                 if matches!(m, screens::room_list::Message::Open(_)) {
                     self.close_explore();
                     self.pending_open = None;
+                    self.pending_event = None;
                     // A click is a new navigation: no mark of an earlier open applies to it.
                     self.nav_event = None;
                     self.nav_replay = None;
