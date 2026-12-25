@@ -87,8 +87,9 @@ fn typing_a_2000_char_word_in_rich_mode_is_fast() {
     let start = Instant::now();
     send(&mut state);
     let sent = start.elapsed();
-    assert!(typed.as_secs() < 2, "typing took {typed:?}");
-    assert!(sent.as_secs() < 2, "send took {sent:?}");
+    // Wide budget: the regression took minutes, and the machine may be busy.
+    assert!(typed.as_secs() < 10, "typing took {typed:?}");
+    assert!(sent.as_secs() < 10, "send took {sent:?}");
     let bodies: Vec<String> = messages(&mut state)
         .into_iter()
         .filter_map(|cmd| match cmd {

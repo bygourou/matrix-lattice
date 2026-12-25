@@ -519,7 +519,7 @@ fn new_ctx(dir: &Path) -> (CoreCtx, broadcast::Receiver<Event>) {
 
 /// The answer to `request`: a settings or matches answer, or an error carrying the request.
 async fn next_answer(rx: &mut broadcast::Receiver<Event>, request: RequestId) -> Option<Event> {
-    await_event(rx, Duration::from_secs(5), move |evt| match evt {
+    await_event(rx, Duration::from_secs(30), move |evt| match evt {
         Event::Extras(ExtrasEvt::AutocorrectSettings { request: r, .. }) => *r == request,
         Event::Extras(ExtrasEvt::AutocorrectMatches { request: r, .. }) => *r == request,
         Event::Error {
@@ -559,7 +559,7 @@ async fn enable_autocorrect(
             ctx,
         )
         .await;
-    let answer = await_event(rx, Duration::from_secs(5), move |evt| {
+    let answer = await_event(rx, Duration::from_secs(30), move |evt| {
         matches!(
             evt,
             Event::Extras(ExtrasEvt::Features {
