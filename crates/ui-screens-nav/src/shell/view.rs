@@ -472,7 +472,7 @@ fn banner_card<'a>(tokens: &Tokens, banner: Banner) -> Element<'a, Message> {
             ..container::Style::default()
         });
     let card = shadowed(card, shadow, radius);
-    opaque(card).into()
+    opaque(card)
 }
 
 /// The icon, title, description and button label of a banner. The offline bar is not a card:
