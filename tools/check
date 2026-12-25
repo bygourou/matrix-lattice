@@ -136,7 +136,16 @@ if [ "$full" = 0 ] && [ "$ship" = 0 ]; then
   if [ -f "crates/$crate/src/lib.rs" ]; then kflag=(--lib); else kflag=(--bins); fi
 fi
 t0=$SECONDS
-if ! tools/cargo test --locked -p "$crate" "${kflag[@]}" "${fflag[@]}" -q ${filter:+"$filter"} >>"$log" 2>&1; then
+run_tests() { tools/cargo test --locked -p "$crate" "${kflag[@]}" "${fflag[@]}" -q ${filter:+"$filter"} >>"$log" 2>&1; }
+ok=1; run_tests || ok=0
+# Killed at the build memory cap (two big test programs of core side by side): the log ends on
+# "Terminated"/"Killed" with no compiler or test error. Once more with one compiler at a time.
+if [ "$ok" = 0 ] && tail -n 3 "$log" | grep -qE '^(Terminated|Killed)|killed at a memory cap|signal: 9'; then
+  echo "tests of $crate were killed (memory cap): retrying with one compiler at a time" | tee -a "$log"
+  ok=1; CARGO_BUILD_JOBS=1 run_tests || ok=0
+  [ "$ok" = 0 ] && tail -n 3 "$log" | grep -E 'Terminated|Killed|memory cap|signal: 9'
+fi
+if [ "$ok" = 0 ]; then
   echo "FAIL test ($crate):"
   grep -E "^test .* FAILED$|panicked at|^error(\[|:)" "$log" | head -15
   awk '/^---- .* stdout ----$/{n=12} n-->0' "$log" | head -40
