@@ -149,21 +149,22 @@ impl State {
                     .iter()
                     .map(|note| (note.user.clone(), note.note.0.clone()))
                     .collect();
-                if let Some(request) = request {
-                    if self.note_request == Some(*request) {
-                        self.note_request = None;
-                        self.note_error = false;
-                        self.note_error_too_large = false;
-                    }
+                if let Some(request) = request
+                    && self.note_request == Some(*request)
+                {
+                    self.note_request = None;
+                    self.note_error = false;
+                    self.note_error_too_large = false;
                 }
-                if let Some(user) = self.note_user.clone() {
-                    if !self.note_dirty && self.note_request.is_none() {
-                        let text = self.user_notes.get(&user).cloned().unwrap_or_default();
-                        if self.note_draft.text() != text {
-                            self.note_draft = text_editor::Content::with_text(&text);
-                            self.note_due = None;
-                            self.note_too_long = false;
-                        }
+                if let Some(user) = self.note_user.clone()
+                    && !self.note_dirty
+                    && self.note_request.is_none()
+                {
+                    let text = self.user_notes.get(&user).cloned().unwrap_or_default();
+                    if self.note_draft.text() != text {
+                        self.note_draft = text_editor::Content::with_text(&text);
+                        self.note_due = None;
+                        self.note_too_long = false;
                     }
                 }
             }
