@@ -105,11 +105,13 @@ pub fn shown_filters(
         .collect()
 }
 
-/// What the Room folders & labels mod adds to the header. Nothing while it is off.
+/// What the mods add to the header.
 #[derive(Default)]
-pub struct Folders<'a> {
+pub struct Added<'a> {
+    /// The chips after the filter chips.
+    pub(super) chips: Vec<Element<'a, Message>>,
     /// The row of the folders, above the chips.
-    pub(super) row: Option<Element<'a, Message>>,
+    pub(super) folders: Option<Element<'a, Message>>,
     /// The last entry of the options menu.
     pub(super) edit: Option<MenuItem>,
     /// The last entry of the compose menu.
@@ -119,16 +121,15 @@ pub struct Folders<'a> {
 /// Renders the header for `query`. `sort_open` and `compose_open` say which menus are shown.
 /// `hidden` filters are not drawn (see [`visible_filters`]); `expanded` says whether all the
 /// chips are drawn (see [`shown_filters`]), and when the row can collapse a chevron button
-/// toggles it. `folders` is what [`Folders`] says. `extra_chips` join the chip row after the filter chips. `title` is the name of the
-/// selected space, "Home" when none is.
+/// toggles it. `added` is what the mods add. `title` is the name of the selected space, "Home"
+/// when none is, or the folder shown.
 pub fn view<'a>(
     query: &RoomListQuery,
     sort_open: bool,
     compose_open: bool,
     hidden: &[RoomListFilter],
     expanded: bool,
-    folders: Folders<'a>,
-    extra_chips: Vec<Element<'a, room_list::Message>>,
+    added: Added<'a>,
     title: String,
 ) -> Element<'a, room_list::Message> {
     let tokens = theme::active();
@@ -144,7 +145,7 @@ pub fn view<'a>(
             )
         })
         .collect();
-    chips.extend(extra_chips);
+    chips.extend(added.chips);
     if collapsible(query, hidden) {
         let (icon, label) = if expanded {
             (Icon::ChevronUp, t!("w11-room-list-filters-hide"))
@@ -192,7 +193,7 @@ pub fn view<'a>(
                 IconButtonSize::Medium,
                 Some(Message::SortMenu(!sort_open)),
             ),
-            sort_menu(query.sort, folders.edit),
+            sort_menu(query.sort, added.edit),
             sort_open,
             true,
             Message::SortMenu,
@@ -213,7 +214,7 @@ pub fn view<'a>(
                 IconButtonSize::Medium,
                 Some(Message::ComposeMenu(!compose_open)),
             ),
-            compose_menu(folders.new),
+            compose_menu(added.new),
             compose_open,
             true,
             Message::ComposeMenu,
@@ -250,7 +251,10 @@ pub fn view<'a>(
         })
         .width(Length::Fill);
 
-    column![search, title_row].push(folders.row).push(chips).into()
+    column![search, title_row]
+        .push(added.folders)
+        .push(chips)
+        .into()
 }
 
 /// The search row's button: a field-looking button with the shortcut of the quick switcher

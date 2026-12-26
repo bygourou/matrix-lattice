@@ -932,17 +932,19 @@ impl State {
             .zip(open)
             .filter(|_| nothing)
             .and_then(|(folders, open)| folders::empty(folders, open, &self.query));
-        let header_folders = folders
-            .map(|folders| header::Folders {
-                row: Some(folders::view(
+        let mut added = folders
+            .map(|folders| header::Added {
+                folders: Some(folders::view(
                     folders,
                     self.query.folder,
                     self.folders_expanded,
                 )),
                 edit: folders::edit_entry(open.map(|open| open.id)),
                 new: folders::new_entry(folders),
+                chips: Vec::new(),
             })
             .unwrap_or_default();
+        added.chips = extra_chips;
         let base: Element<'a, room_list::Message> = column![
             header::view(
                 &self.query,
@@ -950,8 +952,7 @@ impl State {
                 self.compose_menu_open,
                 &hidden,
                 self.filters_expanded,
-                header_folders,
-                extra_chips,
+                added,
                 title,
             ),
             container(if self.syncing && nothing {
