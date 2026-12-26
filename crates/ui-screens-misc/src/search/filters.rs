@@ -150,8 +150,8 @@ impl Filters {
         self.stop();
     }
 
-    /// Forgets the suggestions, the lookup and the problem: the text changed.
-    fn stop(&mut self) {
+    /// Forgets the suggestions, the lookup and the problem: the text changed, or the search closed.
+    pub fn stop(&mut self) {
         self.menu = None;
         self.problem = None;
         self.lookup = None;

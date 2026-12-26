@@ -34,7 +34,7 @@ mod-search-filters-which-person = Several people have this name. Choose one:
 mod-search-filters-which-room = Several rooms have this name. Choose one:
 mod-search-filters-more = There are more: keep typing to narrow the list.
 mod-search-filters-no-match = No match on this device.
-mod-search-filters-date-help = Or type a date: 2026-03-31. “Before” leaves that day out, “after” includes it.
+mod-search-filters-date-help = Or type a date: 2026-03-31. before: leaves that day out, after: includes it.
 
 ## What is wrong
 mod-search-filters-no-value = Write a value right after “{ $filter }”, without a space.
@@ -44,7 +44,7 @@ mod-search-filters-unknown-person-here = This device knows nobody called “{ $n
 mod-search-filters-unknown-person = This device knows nobody called “{ $name }”. You can type a full user ID such as @name:example.org.
 mod-search-filters-unknown-room = You are in no room called “{ $name }”.
 mod-search-filters-no-open-room = “in:this” needs an open room. Open one first, or type the name of a room.
-mod-search-filters-empty-range = These dates leave nothing between them: “after” must be earlier than “before”.
+mod-search-filters-empty-range = These dates leave nothing between them: the after: date must be earlier than the before: date.
 mod-search-filters-lookup-failed = The name could not be looked up. Press Enter to try again.
 
 ## Results

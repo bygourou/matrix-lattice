@@ -34,7 +34,7 @@ mod-search-filters-which-person = Plusieurs personnes portent ce nom. Choisissez
 mod-search-filters-which-room = Plusieurs salons portent ce nom. Choisissez :
 mod-search-filters-more = Il y en a d’autres : continuez à écrire pour réduire la liste.
 mod-search-filters-no-match = Aucune correspondance sur cet appareil.
-mod-search-filters-date-help = Ou saisissez une date : 2026-03-31. « before » exclut ce jour, « after » l’inclut.
+mod-search-filters-date-help = Ou saisissez une date : 2026-03-31. before: exclut ce jour, after: l’inclut.
 
 ## What is wrong
 mod-search-filters-no-value = Écrivez une valeur juste après « { $filter } », sans espace.
@@ -44,7 +44,7 @@ mod-search-filters-unknown-person-here = Cet appareil ne connaît personne du no
 mod-search-filters-unknown-person = Cet appareil ne connaît personne du nom de « { $name } ». Vous pouvez saisir un identifiant complet comme @nom:example.org.
 mod-search-filters-unknown-room = Vous n’êtes dans aucun salon du nom de « { $name } ».
 mod-search-filters-no-open-room = « in:this » demande un salon ouvert. Ouvrez-en un, ou saisissez le nom d’un salon.
-mod-search-filters-empty-range = Ces dates ne laissent rien entre elles : « after » doit être plus ancien que « before ».
+mod-search-filters-empty-range = Ces dates ne laissent rien entre elles : la date de after: doit précéder celle de before:.
 mod-search-filters-lookup-failed = Le nom n’a pas pu être recherché. Appuyez sur Entrée pour réessayer.
 
 ## Results

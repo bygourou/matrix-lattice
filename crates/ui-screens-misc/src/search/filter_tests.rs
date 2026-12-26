@@ -251,6 +251,16 @@ fn an_answer_that_comes_after_more_typing_is_dropped() {
 }
 
 #[test]
+fn a_closed_search_does_not_run_when_the_name_comes() {
+    let mut state = open();
+    search(&mut state, "from:ann");
+    let (request, ..) = asked(&mut state);
+    state.close();
+    answer(&mut state, request, vec![person("@ann:x", "Ann", true)]);
+    assert!(commands(&mut state).is_empty());
+}
+
+#[test]
 fn suggestions_follow_the_typing_and_enter_picks_one() {
     let mut state = open();
     input(&mut state, "lunch from:an");

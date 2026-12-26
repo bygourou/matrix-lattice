@@ -246,6 +246,7 @@ impl State {
     pub fn close(&mut self) {
         self.open = false;
         self.pending = None;
+        self.filters.stop();
     }
 
     /// Turns the search filters on or off (the "Search filters" feature). `me` is the account.
