@@ -32,7 +32,7 @@ editor, app lock before tabs. Wave-1 lanes may each append "migration 16": the l
 - [x] 17.14 Back/forward history (navigation funnel) — lane J. S/M
 
 ## Wave 3 — structural
-- [ ] 17.15 Theme editor for everyone (Em, 2026-12-26; before 17.10) — next free lane. L
+- [x] 17.15 Theme editor for everyone (Em, 2026-12-26; before 17.10) — next free lane. L
 - [ ] 17.10 Room folders & labels (local) — lane H. L
 - [ ] 17.11 Image editor before send — lane I. L
 - [ ] 17.12 App lock (all accounts, Settings › Security) — lane J, after 17.14. L
