@@ -27,7 +27,10 @@ pub(in crate::extras) struct Mod {
 impl ModHooks for Mod {
     async fn login(&self, account: &Account) {
         let _order = self.order.lock().await;
-        if let Some(settings) = account.read("image-editor settings", |s| SETTINGS.read(s)).await {
+        if let Some(settings) = account
+            .read("image-editor settings", |s| SETTINGS.read(s))
+            .await
+        {
             account.push(event(None, settings));
         }
     }

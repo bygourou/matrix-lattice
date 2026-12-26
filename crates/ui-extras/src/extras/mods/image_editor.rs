@@ -27,8 +27,8 @@ mod editor;
 mod tests;
 mod view;
 
-pub use editor::{Ratio, Thickness, ToolKind};
 use editor::{Editor, Made};
+pub use editor::{Ratio, Thickness, ToolKind};
 pub use view::PANEL;
 
 /// State of the mod.

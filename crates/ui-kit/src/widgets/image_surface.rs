@@ -589,6 +589,13 @@ impl<M> Surface<'_, M> {
 
     /// Darkens what the crop leaves out, and draws its sides and its grips.
     fn draw_crop(&self, renderer: &mut Renderer, view: &View, area: Rectangle) {
+        // On whole pixels: the four dark parts meet without a seam.
+        let start = Point::new(area.x.round(), area.y.round());
+        let end = Point::new(
+            (area.x + area.width).round(),
+            (area.y + area.height).round(),
+        );
+        let area = between(start, end);
         let mut fill = |bounds: Rectangle, colour: Color| {
             if bounds.width > 0.0 && bounds.height > 0.0 {
                 renderer.fill_quad(

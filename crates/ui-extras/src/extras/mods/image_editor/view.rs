@@ -40,7 +40,11 @@ fn act<'a>(kind: Kind, label: &str, message: Option<Message>) -> Line<'a> {
 
 /// One of several choices: filled when it is the one in use.
 fn choice<'a>(label: &str, chosen: bool, message: Message) -> Line<'a> {
-    let kind = if chosen { Kind::Primary } else { Kind::Tertiary };
+    let kind = if chosen {
+        Kind::Primary
+    } else {
+        Kind::Tertiary
+    };
     act(kind, label, Some(message))
 }
 
@@ -417,16 +421,17 @@ fn ink_button<'a>(
     } else {
         iced::Color::TRANSPARENT
     };
-    let disc = container(swatch(colour, SWATCH))
-        .padding(RING + 1.0)
-        .style(move |_: &iced::Theme| container::Style {
-            border: Border {
-                color: ring,
-                width: RING,
-                radius: SWATCH.into(),
-            },
-            ..container::Style::default()
-        });
+    let disc =
+        container(swatch(colour, SWATCH))
+            .padding(RING + 1.0)
+            .style(move |_: &iced::Theme| container::Style {
+                border: Border {
+                    color: ring,
+                    width: RING,
+                    radius: SWATCH.into(),
+                },
+                ..container::Style::default()
+            });
     let message = Message::Ink(at);
     crate::widgets::tooltip::tooltip(
         focusable(

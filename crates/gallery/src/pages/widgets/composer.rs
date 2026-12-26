@@ -184,7 +184,10 @@ impl ComposerPage {
                 Out::EditLast => self.edit_last += 1,
                 Out::PasteRequested => self.paste_requested += 1,
                 Out::AttachmentRejected(err) => self.log.push(format!("Rejected: {err}")),
-                Out::TextChanged => {}
+                Out::TextChanged
+                | Out::EditAttachment(_)
+                | Out::EditDone(..)
+                | Out::AttachmentsChanged => {}
                 Out::DecorationClicked { source, id, anchor } => {
                     self.log.push(format!(
                         "Decoration clicked: {source}/{id} at ({:.0},{:.0})",

@@ -256,7 +256,10 @@ impl Editor {
         self.asking = false;
         match message {
             Message::Surface(event) => self.on_surface(event),
-            Message::Tool(tool) => self.tool = tool,
+            Message::Tool(tool) => {
+                self.tool = tool;
+                self.nudging = false;
+            }
             Message::Ink(ink) if ink < INKS.len() => match self.tool {
                 ToolKind::Cover => self.cover_ink = ink,
                 _ => self.line_ink = ink,
@@ -481,7 +484,8 @@ impl Editor {
         let (edit, whole) = (self.edit.clone(), self.wants_whole());
         Task::perform(
             async move {
-                let job = tokio::task::spawn_blocking(move || make(&opened, &original, edit, whole));
+                let job =
+                    tokio::task::spawn_blocking(move || make(&opened, &original, edit, whole));
                 job.await.unwrap_or(Err(Refusal::Damaged))
             },
             move |result| Message::Previewed(number, result.map(Box::new)),
@@ -497,7 +501,12 @@ impl Editor {
     /// Makes and shows the preview at once.
     pub(super) fn settle(&mut self, original: &Attachment) {
         if !self.is_shown()
-            && let Ok(made) = make(&self.opened, original, self.edit.clone(), self.wants_whole())
+            && let Ok(made) = make(
+                &self.opened,
+                original,
+                self.edit.clone(),
+                self.wants_whole(),
+            )
         {
             self.shown = made;
             self.busy = false;
@@ -505,12 +514,7 @@ impl Editor {
     }
 }
 
-fn make(
-    opened: &Opened,
-    original: &Attachment,
-    edit: Edit,
-    whole: bool,
-) -> Result<Made, Refusal> {
+fn make(opened: &Opened, original: &Attachment, edit: Edit, whole: bool) -> Result<Made, Refusal> {
     let preview = codec::preview(opened, &original.data, &edit, whole)?;
     Ok(Made {
         preview,
