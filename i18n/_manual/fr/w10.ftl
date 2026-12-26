@@ -190,14 +190,14 @@ w10-autocorrect-clear-ignored = Effacer les corrections ignorées ({ $count })
 
 ## Thèmes (10.13b)
 w10-settings-themes = Thèmes
-w10-themes-intro = Les thèmes activés s’appliquent dans cet ordre, l’un par-dessus l’autre. Un thème intégré peut être activé, désactivé et déplacé, mais pas modifié.
+w10-themes-intro = Les thèmes activés s’appliquent dans cet ordre, l’un par-dessus l’autre. Personnaliser permet de changer les couleurs de n’importe lequel.
 w10-themes-empty = Aucun thème pour le moment. Importez-en un ci-dessous.
 w10-themes-loading = Chargement des thèmes…
 w10-themes-failed = Impossible de charger les thèmes. Réessayez plus tard.
 w10-themes-action-failed = La modification n’a pas pu être effectuée. Réessayez.
 w10-themes-up = Monter
 w10-themes-down = Descendre
-w10-themes-bundled = Thème intégré : il peut être activé, désactivé et déplacé, mais pas modifié.
+w10-themes-bundled = Thème intégré : Personnaliser en fait une copie, l’original reste.
 w10-themes-delete-yes = Supprimer le thème
 w10-themes-delete-confirm = Supprimer ce thème ? Cette action est irréversible.
 w10-themes-unreadable = Ce thème n’a pas pu être lu : il n’est donc pas appliqué.

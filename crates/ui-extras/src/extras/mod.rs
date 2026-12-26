@@ -234,7 +234,7 @@ pub struct State {
     intents: Vec<Intent>,
     /// The Autocorrect mod: the checks of the composers, and its settings.
     autocorrect: autocorrect::State,
-    /// The Themes mod: the themes of the account, their token editor and the applied tokens.
+    /// The Themes mod: the themes of the account, their editor and the applied tokens.
     themes: themes::State,
     /// The Split long messages mod: its settings for the composers.
     split_long_messages: split_long_messages::State,

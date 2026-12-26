@@ -215,14 +215,14 @@ w10-autocorrect-clear-ignored = Clear ignored matches ({ $count })
 
 ## Themes (10.13b)
 w10-settings-themes = Themes
-w10-themes-intro = Enabled themes apply in this order, one over the other. A bundled theme can be switched on or off and moved, not edited.
+w10-themes-intro = Enabled themes apply in this order, one over the other. Customise changes the colours of any of them.
 w10-themes-empty = No theme yet. Import one below.
 w10-themes-loading = Loading the themes…
 w10-themes-failed = The themes could not be loaded. Try again later.
 w10-themes-action-failed = The change could not be made. Try again.
 w10-themes-up = Up
 w10-themes-down = Down
-w10-themes-bundled = Bundled theme: it can be switched on or off and moved, not edited.
+w10-themes-bundled = Bundled theme: Customise makes a copy of it, and the original stays.
 w10-themes-rename = Rename
 w10-themes-delete = Delete
 w10-themes-delete-yes = Delete theme
