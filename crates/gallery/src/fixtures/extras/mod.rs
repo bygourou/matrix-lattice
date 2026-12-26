@@ -704,6 +704,11 @@ pub fn themes_enabled() -> Vec<StoredTheme> {
     themes
 }
 
+/// A picture as the theme editor reads it: a sunset, drawn for the gallery.
+pub fn picture() -> Option<ui::theme::custom::image::EditorPicture> {
+    ui::theme::custom::image::picture_of(include_bytes!("sunset.png")).ok()
+}
+
 /// The theme made from a picture, as the image import hands it to the Themes mod: a palette named
 /// `Dusk`, and a background that is only a JPEG signature (the page never decodes it).
 pub fn image_prepared() -> ui::theme::custom::image::Prepared {

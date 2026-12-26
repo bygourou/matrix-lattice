@@ -1,9 +1,25 @@
 use super::*;
 
+/// The colours of `themes` over the base tokens, in list order. What the editor chose is applied over
+/// the look under it (see [`custom::recipe::resolved`]).
+pub(super) fn layered(base: &Tokens, themes: &[&CustomTheme]) -> Tokens {
+    let mut tokens = base.clone();
+    for theme in themes {
+        let shown = custom::recipe::resolved(theme, &tokens);
+        tokens = custom::apply(&tokens, &[&shown]);
+    }
+    tokens
+}
+
 /// The stacking of the enabled themes over the base tokens (see [`State::themed`]).
 pub(super) fn stack(base: &Tokens, themes: &[&CustomTheme]) -> Tokens {
-    let mut tokens = custom::apply(base, themes);
-    if themes.iter().any(|theme| theme.glass) {
+    let mut tokens = layered(base, themes);
+    // A theme with a plain background hides what the ones under it put behind the app.
+    let from = themes
+        .iter()
+        .rposition(|theme| is_plain(theme))
+        .unwrap_or(0);
+    if themes.iter().skip(from).any(|theme| theme.glass) {
         let colours = &mut tokens.colors;
         for colour in [
             &mut colours.bg_canvas_default,
@@ -15,6 +31,11 @@ pub(super) fn stack(base: &Tokens, themes: &[&CustomTheme]) -> Tokens {
         }
     }
     tokens
+}
+
+/// Whether the theme asks for a plain background, whatever is under it.
+fn is_plain(theme: &CustomTheme) -> bool {
+    theme.recipe.as_ref().is_some_and(|recipe| recipe.plain)
 }
 
 /// A name, trimmed, when it is usable: 1 to [`THEME_NAME_MAX_CHARS`] characters.
@@ -50,19 +71,6 @@ pub(super) fn is_known(token: &str) -> bool {
     custom::unknown_tokens(&theme).is_empty()
 }
 
-/// The rows of the editor of a theme.
-pub(super) fn rows_of(theme: &CustomTheme) -> Vec<Row> {
-    theme
-        .overrides
-        .iter()
-        .map(|part| Row {
-            token: part.token.clone(),
-            value: part.value.clone(),
-            ignored: !is_known(&part.token),
-        })
-        .collect()
-}
-
 impl State {
     /// Called when the shell is entered (after login): forgets the previous session. The list is
     /// read when the Themes feature is on (see [`State::feature_changed`]).
@@ -84,7 +92,12 @@ impl State {
         self.confirm_delete = None;
         self.renaming = None;
         self.rename_invalid = false;
-        self.editing = None;
+        if self.editing.take().is_some() {
+            self.intents.push(Intent::CloseThemeEditor);
+        }
+        self.customise_when_read = false;
+        self.wants_feature = false;
+        self.shared = None;
         self.import = Import::default();
         self.staged = None;
         self.background = None;
@@ -112,18 +125,51 @@ impl State {
         self.feature_on = on;
         if on {
             self.read();
+        } else if let Some(editor) = &mut self.editing {
+            // The save switched it on and the core refused, or it went off elsewhere.
+            editor.solo = true;
+            self.save_failed();
         }
+        self.refresh_editor_only();
         self.changed();
     }
 
-    /// Whether any theme is applied: the feature is on and an enabled theme reads.
+    /// The enabled themes, in list order. None while the feature is off.
+    pub(super) fn enabled(&self) -> impl DoubleEndedIterator<Item = &Slot> {
+        self.themes
+            .iter()
+            .flatten()
+            .filter(|slot| self.feature_on && slot.stored.enabled)
+    }
+
+    /// The names of the themes in use, in list order.
+    pub fn in_use(&self) -> Vec<&str> {
+        self.enabled()
+            .filter(|slot| slot.parsed.is_some())
+            .map(|slot| slot.stored.name.as_str())
+            .collect()
+    }
+
+    /// Whether the Themes feature must be switched on, asked once.
+    pub(crate) fn take_feature_wish(&mut self) -> bool {
+        std::mem::take(&mut self.wants_feature)
+    }
+
+    /// Shows the draft over the themes as they are now, without telling the app.
+    fn refresh_editor_only(&mut self) {
+        self.with_editor(Editor::refresh);
+    }
+
+    /// Whether any theme is applied: the editor shows its draft, or the feature is on and an enabled
+    /// theme reads.
     pub(super) fn is_applying(&self) -> bool {
-        self.feature_on
-            && self
-                .themes
-                .iter()
-                .flatten()
-                .any(|slot| slot.stored.enabled && slot.parsed.is_some())
+        self.editing.is_some()
+            || self.feature_on
+                && self
+                    .themes
+                    .iter()
+                    .flatten()
+                    .any(|slot| slot.stored.enabled && slot.parsed.is_some())
     }
 
     /// The applied themes changed: the stacked result is stale, and the app is told.
@@ -135,6 +181,10 @@ impl State {
     /// Gives the base tokens the app uses, and keeps their stacked result. Called by the app
     /// whenever its appearance changes, and at start.
     pub fn set_base_tokens(&mut self, base: &Tokens) {
+        if self.base.as_ref() != Some(base) {
+            self.base = Some(base.clone());
+            self.refresh_editor_only();
+        }
         self.applied = self
             .is_applying()
             .then(|| (base.clone(), self.stack_over(base)));
@@ -152,13 +202,13 @@ impl State {
         }
     }
 
-    /// The enabled themes stacked over `base`.
+    /// The enabled themes stacked over `base`, with the draft of the open editor on top.
     pub(super) fn stack_over(&self, base: &Tokens) -> Tokens {
+        if let Some(editor) = &self.editing {
+            return editor.preview.clone();
+        }
         let enabled: Vec<&CustomTheme> = self
-            .themes
-            .iter()
-            .flatten()
-            .filter(|slot| slot.stored.enabled)
+            .enabled()
             .filter_map(|slot| slot.parsed.as_ref())
             .collect();
         stack(base, &enabled)
@@ -177,20 +227,13 @@ impl State {
             return None;
         }
         match self.backdrop()? {
-            Backdrop::Image(path) => {
-                let handle = self
-                    .images
-                    .iter()
-                    .find(|(known, _)| known == path)
-                    .map(|(_, handle)| handle.clone())?;
-                Some(
-                    iced::widget::image(handle)
-                        .content_fit(ContentFit::Cover)
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .into(),
-                )
-            }
+            Backdrop::Image(handle) => Some(
+                iced::widget::image(handle)
+                    .content_fit(ContentFit::Cover)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into(),
+            ),
             Backdrop::Gradient(from, to) => {
                 let from = custom::parse_color(from)?;
                 let to = custom::parse_color(to)?;
@@ -211,25 +254,53 @@ impl State {
         }
     }
 
-    /// The backdrop of the last enabled theme that has an image file or a gradient, `None` when
-    /// no enabled theme has one.
+    /// The backdrop of the last enabled theme that has an image file or a gradient, the draft of the
+    /// open editor first. `None` when no enabled theme has one, or when one over it is plain.
     pub(super) fn backdrop(&self) -> Option<Backdrop<'_>> {
-        self.themes
+        if let Some(editor) = &self.editing {
+            if let Some(handle) = editor.picked_handle() {
+                return Some(Backdrop::Image(handle));
+            }
+            if let Some(editor::Picture::Stored(path)) = &editor.draft.picture {
+                return self.image_of(path).map(Backdrop::Image);
+            }
+            if let Some(gradient) = gradient_of(editor.draft.background.as_ref()) {
+                return Some(gradient);
+            }
+            if editor.draft.recipe.plain || editor.solo {
+                return None;
+            }
+        }
+        for slot in self.enabled().rev() {
+            if self
+                .editing
+                .as_ref()
+                .is_some_and(|editor| editor.stands_for(&slot.stored.id))
+            {
+                continue;
+            }
+            if let Some(path) = &slot.stored.background {
+                return self.image_of(path).map(Backdrop::Image);
+            }
+            let Some(theme) = &slot.parsed else {
+                continue;
+            };
+            if let Some(gradient) = gradient_of(theme.background.as_ref()) {
+                return Some(gradient);
+            }
+            if is_plain(theme) {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// The image kept for the background file `path`.
+    fn image_of(&self, path: &PathBuf) -> Option<Handle> {
+        self.images
             .iter()
-            .flatten()
-            .filter(|slot| slot.stored.enabled)
-            .rev()
-            .find_map(|slot| {
-                if let Some(path) = &slot.stored.background {
-                    return Some(Backdrop::Image(path));
-                }
-                match slot.parsed.as_ref()?.background.as_ref()? {
-                    custom::ThemeBackground::Gradient { from, to } => {
-                        Some(Backdrop::Gradient(from, to))
-                    }
-                    _ => None,
-                }
-            })
+            .find(|(known, _)| known == path)
+            .map(|(_, handle)| handle.clone())
     }
 
     /// Keeps one image handle per background file of the list: the handles of the files still
@@ -305,7 +376,11 @@ impl State {
         self.failed = false;
         self.refresh_images();
         if self.applied_key() != before {
+            self.refresh_editor_only();
             self.changed();
+        }
+        if std::mem::take(&mut self.customise_when_read) {
+            self.customise();
         }
     }
 
@@ -416,6 +491,7 @@ impl State {
             }
         }
         self.set_list(list);
+        self.save_answered(request, list);
     }
 
     /// Answer to a fetch of a theme URL: the text is imported.
@@ -432,6 +508,10 @@ impl State {
     pub fn on_error(&mut self, request: RequestId, _kind: &ErrorKind) {
         self.release_orphans();
         self.pending.retain(|pending| *pending != request);
+        self.save_failed();
+        if std::mem::take(&mut self.customise_when_read) {
+            self.intents.push(Intent::Toast(t!("w10-themes-failed")));
+        }
         if self.import.fetch == Some(request) {
             self.import.fetch = None;
             self.import.note = Some(ImportNote::Fetch);
@@ -487,5 +567,13 @@ impl State {
             .iter()
             .flatten()
             .any(|slot| slot.stored.id == id && !slot.stored.bundled)
+    }
+}
+
+/// The gradient of a theme, when it has one.
+fn gradient_of(background: Option<&custom::ThemeBackground>) -> Option<Backdrop<'_>> {
+    match background? {
+        custom::ThemeBackground::Gradient { from, to } => Some(Backdrop::Gradient(from, to)),
+        _ => None,
     }
 }

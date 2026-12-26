@@ -14,7 +14,7 @@ use super::{
     SettingsScope, SettingsTarget, SpaceBarTarget, TileTarget, UserMenuTarget,
 };
 use crate::screens::extras::{
-    self, Message, notification_sounds, pinned_rooms, settings, status, subscriptions,
+    self, Message, notification_sounds, pinned_rooms, settings, status, subscriptions, themes,
 };
 use crate::screens::room_list;
 use crate::t;
@@ -22,6 +22,7 @@ use crate::theme::{self, Tokens};
 use crate::widgets::accessible;
 use crate::widgets::avatar;
 use crate::widgets::button;
+use crate::widgets::focusable::focusable;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::menu::Item;
 use crate::widgets::tooltip::Position;
@@ -47,6 +48,7 @@ const MENU_MODES: [StatusMode; 5] = [
 /// Registers the W10 entries in the extension registries.
 pub fn register(extensions: &mut super::Extensions) {
     extensions.settings_tabs.register(Box::new(FeaturesTab));
+    extensions.settings_tabs.register(Box::new(ColoursEntry));
     extensions.room_menu.register(Box::new(HideRoomEntry));
     extensions.room_menu.register(Box::new(PinRoomEntry));
     extensions.room_menu.register(Box::new(SubscribeEntry));
@@ -82,9 +84,71 @@ impl Extension<SettingsTarget> for FeaturesTab {
         let extras = ctx.get::<extras::State>()?;
         match target.scope {
             SettingsScope::User => Some(settings::view(extras).map(ext)),
-            SettingsScope::Room(_) => None,
+            SettingsScope::Appearance | SettingsScope::Room(_) => None,
         }
     }
+}
+
+/// The Colours part of the Appearance tab: the themes in use, and the way to the theme editor.
+struct ColoursEntry;
+
+impl Extension<SettingsTarget> for ColoursEntry {
+    fn key(&self) -> &'static str {
+        "w10.colours"
+    }
+
+    fn view<'a>(
+        &'a self,
+        ctx: &ExtCtx<'a>,
+        target: &SettingsTarget,
+    ) -> Option<Element<'a, ExtMessage>> {
+        if target.scope != SettingsScope::Appearance {
+            return None;
+        }
+        let extras = ctx.get::<extras::State>()?;
+        Some(colours_view(&extras.themes_in_use()).map(ext))
+    }
+}
+
+/// The view of [`ColoursEntry`], with the names of the themes in use.
+pub fn colours_view<'a>(in_use: &[&str]) -> Element<'a, Message> {
+    let tokens = theme::active();
+    let shown = if in_use.is_empty() {
+        t!("appearance-colours-standard")
+    } else {
+        t!("appearance-colours-custom", names = in_use.join(", "))
+    };
+    let act = |label: String, message: themes::Message| {
+        let message = Message::Themes(message);
+        focusable(
+            button::secondary(&label, Some(message.clone())),
+            &label,
+            Some(message),
+        )
+    };
+    let mut actions = row![act(
+        t!("appearance-colours-customise"),
+        themes::Message::Customise
+    )]
+    .spacing(tokens.space.x2);
+    if !in_use.is_empty() {
+        actions = actions.push(act(
+            t!("appearance-colours-use-standard"),
+            themes::Message::UseStandard,
+        ));
+    }
+    column![
+        text(t!("appearance-colours-title"))
+            .size(tokens.font.size_heading_sm)
+            .font(theme::fonts::weight(tokens.font.weight_semibold))
+            .color(tokens.colors.text_primary),
+        text(shown)
+            .size(tokens.font.size_body_md)
+            .color(tokens.colors.text_secondary),
+        actions.wrap().vertical_spacing(tokens.space.x2),
+    ]
+    .spacing(tokens.space.x3)
+    .into()
 }
 
 /// The room's notification sound section in the room settings Notifications tab, with the
@@ -108,7 +172,7 @@ impl Extension<SettingsTarget> for RoomNotificationSoundEntry {
                 notification_sounds::room_view(extras, room, &tokens)
                     .map(|view| view.map(|message| ext(Message::NotificationSounds(message))))
             }
-            SettingsScope::User => None,
+            SettingsScope::Appearance | SettingsScope::User => None,
         }
     }
 }

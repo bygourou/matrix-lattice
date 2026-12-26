@@ -122,3 +122,8 @@ w5-test-count =
         [one] { $count } élément
        *[other] { $count } éléments
     }
+w5-colour-picker-square = { $name } : intensité { $strength } %, luminosité { $brightness } %
+w5-colour-picker-hue = { $name } : teinte { $hue }°
+w5-colour-picker-code = Code couleur
+w5-colour-picker-code-example = Code couleur, par exemple 1e6edc
+w5-colour-picker-code-wrong = Ce n’est pas un code couleur. Il contient six chiffres ou lettres de a à f, par exemple 1e6edc.

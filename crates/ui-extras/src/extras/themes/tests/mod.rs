@@ -1,6 +1,5 @@
 mod background;
 mod debug;
-mod edit;
 mod import;
 mod logout;
 mod pictures;

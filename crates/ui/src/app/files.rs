@@ -178,6 +178,68 @@ pub(super) fn prepare_theme_image(paths: Vec<PathBuf>, blurred: bool) -> Task<Me
     })
 }
 
+/// Reads the first picked file for the theme editor on the blocking pool: the picture and its
+/// colours, or the colours only. The answer carries `serial`; it is empty when nothing was picked.
+pub(super) fn read_editor_image(
+    paths: Vec<PathBuf>,
+    serial: u64,
+    image: screens::extras::themes::editor::ImageUse,
+) -> Task<Message> {
+    use crate::theme::custom::image::{PrepareError, colours_of_file, picture_of_file};
+    use screens::extras::themes::editor::{self, ImageRead, ImageUse};
+    let done = move |result| {
+        Message::Extras(screens::extras::Message::Themes(
+            screens::extras::themes::Message::Editor(editor::Message::Image(serial, result)),
+        ))
+    };
+    let Some(path) = paths.into_iter().next() else {
+        return Task::done(done(None));
+    };
+    let job = tokio::task::spawn_blocking(move || match image {
+        ImageUse::Background => picture_of_file(&path).map(ImageRead::Background),
+        ImageUse::Colours => colours_of_file(&path).map(ImageRead::Colours),
+    });
+    Task::perform(
+        async move { job.await.unwrap_or(Err(PrepareError::Read)) },
+        move |result| done(Some(result)),
+    )
+}
+
+/// The name of the file a theme is exported to: the letters and digits of its name.
+pub(super) fn theme_file_name(name: &str) -> String {
+    let words: Vec<String> = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() {
+        return "theme.json".to_owned();
+    }
+    format!("{}.json", words.join("-"))
+}
+
+impl App {
+    /// Asks where to write a theme and writes it. The Themes mod is told how it went; nothing comes
+    /// back when the dialog is cancelled.
+    pub(super) fn export_theme(&self, id: String, name: &str, text: ThemeText) -> Task<Message> {
+        let ask = (self.host.save_file)(t!("theme-editor-export-title"), theme_file_name(name));
+        Task::perform(
+            async move {
+                let path = ask.await?;
+                let job = tokio::task::spawn_blocking(move || std::fs::write(path, text.0));
+                Some(matches!(job.await, Ok(Ok(()))))
+            },
+            |written| written,
+        )
+        .then(move |written| match written {
+            Some(written) => Task::done(Message::Extras(screens::extras::Message::Themes(
+                screens::extras::themes::Message::Exported(id.clone(), written),
+            ))),
+            None => Task::none(),
+        })
+    }
+}
+
 /// Reads the first picked file as a picture on the blocking pool; `done` wraps the result as the
 /// MIME type and bytes, or `None` when the file is not an image, is above the attachment limit or
 /// cannot be read. Nothing comes back when nothing was picked.

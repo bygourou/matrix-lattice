@@ -623,6 +623,31 @@ pub enum Intent {
         /// Whether the background is blurred.
         blurred: bool,
     },
+    /// The Themes mod opened its editor: the app shows it beside the shell, in place of the dialog
+    /// it was opened from.
+    OpenThemeEditor,
+    /// The theme editor closed.
+    CloseThemeEditor,
+    /// The theme editor asks for an image: the app opens the file dialog, reads the image on the
+    /// blocking pool and answers with `editor::Message::Image` carrying the same `serial`.
+    PickThemeEditorImage {
+        /// The number of the request.
+        serial: u64,
+        /// What the image is for.
+        image: themes::editor::ImageUse,
+    },
+    /// The Themes mod asks the app to copy the text of a theme to the clipboard.
+    CopyTheme(core_api::extras::ThemeText),
+    /// The Themes mod asks the app where to write a theme, and to write it. The answer is
+    /// `themes::Message::Exported`, or nothing when the dialog is cancelled.
+    ExportTheme {
+        /// The ID of the theme.
+        id: String,
+        /// Its name, the start of the file name.
+        name: String,
+        /// The text of the file.
+        text: core_api::extras::ThemeText,
+    },
     /// The Custom commands mod asks the app to copy `text` to the clipboard.
     CopyText(String),
     /// The Custom notification sounds mod asks for a sound file: the app opens the file dialog,
@@ -1194,6 +1219,26 @@ impl State {
     /// The tokens to show for `base`: the base with the enabled themes stacked over it.
     pub fn themed(&self, base: crate::theme::Tokens) -> crate::theme::Tokens {
         self.themes.themed(base)
+    }
+
+    /// The names of the themes in use, in list order.
+    pub fn themes_in_use(&self) -> Vec<&str> {
+        self.themes.in_use()
+    }
+
+    /// Whether the theme editor is open.
+    pub fn is_theme_editing(&self) -> bool {
+        self.themes.is_editing()
+    }
+
+    /// The panel of the open theme editor.
+    pub fn theme_editor_view<'a>(&self) -> Option<Element<'a, Message>> {
+        Some(self.themes.editor_view()?.map(Message::Themes))
+    }
+
+    /// Closes the theme editor without saving, if it is open.
+    pub fn cancel_theme_editor(&mut self) {
+        self.themes.cancel_editor();
     }
 
     /// The background of the enabled themes, when one is a gradient.

@@ -593,7 +593,21 @@ impl State {
             Section::Security => session.security.view().map(Message::Security),
             Section::Encryption => session.encryption.view().map(Message::Encryption),
             Section::Sessions => session.sessions.view().map(Message::Sessions),
-            Section::Appearance => session.appearance.view().map(Message::Appearance),
+            Section::Appearance => {
+                let target = SettingsTarget {
+                    scope: SettingsScope::Appearance,
+                };
+                let mut parts = vec![session.appearance.view_theme().map(Message::Appearance)];
+                parts.extend(
+                    extensions
+                        .settings_tabs
+                        .views(ctx, &target)
+                        .into_iter()
+                        .map(|view| view.map(Message::Ext)),
+                );
+                parts.push(session.appearance.view().map(Message::Appearance));
+                column(parts).spacing(tokens.space.x4).into()
+            }
             Section::Desktop => session.desktop.view().map(Message::Desktop),
             Section::Voice => session.voice.view().map(Message::Voice),
             Section::Keyboard => keyboard::view::<Message>(),

@@ -1,4 +1,6 @@
+use super::super::editor::Message as Edit;
 use super::*;
+use crate::widgets::colour_picker::Event as Picked;
 
 #[test]
 fn the_debug_output_shows_no_theme_text() {
@@ -15,8 +17,10 @@ fn the_message_debug_shows_no_typed_text() {
         Message::PasteInput(ThemeText(secret.to_owned())),
         Message::UrlInput(ThemeUrl(secret.to_owned())),
         Message::RenameInput(secret.to_owned()),
-        Message::TokenName(0, secret.to_owned()),
-        Message::TokenValue(0, secret.to_owned()),
+        Message::Editor(Edit::Name(ThemeText(secret.to_owned()))),
+        Message::Editor(Edit::TokenName(0, ThemeText(secret.to_owned()))),
+        Message::Editor(Edit::TokenValue(0, ThemeText(secret.to_owned()))),
+        Message::Editor(Edit::Picker(Picked::Typed(ThemeText(secret.to_owned())))),
         Message::File(Some(ThemeText(secret.to_owned()))),
     ];
     for message in messages {

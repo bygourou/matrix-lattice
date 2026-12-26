@@ -699,3 +699,77 @@ fn restart_now_tells_the_host_and_quits() {
 
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+/// An app in the shell with the theme editor open on a changed draft.
+fn customising(app: &mut App) {
+    use crate::screens::extras::themes::{Message as Themes, editor};
+    let _ = app.update(core_event(Event::Extras(ExtrasEvt::Features {
+        request: None,
+        enabled: Vec::new(),
+    })));
+    app.overlay = Some(Overlay::UserSettings);
+    let send = |app: &mut App, message| {
+        let _ = app.update(Message::Extras(screens::extras::Message::Themes(message)));
+    };
+    send(app, Themes::Customise);
+    assert_eq!(app.overlay, Some(Overlay::ThemeEditor));
+    let accent = crate::theme::custom::recipe::ACCENT_PRESETS[1].1;
+    send(app, Themes::Editor(editor::Message::Preset(accent)));
+    assert_ne!(
+        app.theme_tokens(),
+        app.appearance.tokens(app.system_variant)
+    );
+}
+
+#[test]
+fn escape_asks_before_the_theme_draft_is_lost() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    customising(&mut app);
+    let _ = app.update(Message::Escape { captured: false });
+    assert_eq!(app.overlay, Some(Overlay::ThemeEditor));
+    let _ = app.update(Message::Escape { captured: false });
+    assert_eq!(app.overlay, None);
+    assert_eq!(
+        app.theme_tokens(),
+        app.appearance.tokens(app.system_variant)
+    );
+}
+
+#[test]
+fn a_theme_draft_does_not_outlive_its_panel() {
+    let mut app = App::new(None);
+    app.screen = Screen::Shell;
+    customising(&mut app);
+    // Another dialog took its place.
+    app.overlay = Some(Overlay::Verification);
+    let _ = app.update(Message::PresenceTick);
+    assert!(!app.extras.is_theme_editing());
+    assert_eq!(app.overlay, Some(Overlay::Verification));
+    assert_eq!(
+        app.theme_tokens(),
+        app.appearance.tokens(app.system_variant)
+    );
+}
+
+#[test]
+fn switching_account_closes_the_theme_editor() {
+    let (mut app, _a, _b, _, bob) = super::accounts::two_accounts(Host::default());
+    customising(&mut app);
+    let _ = app.switch_account(bob);
+    let _ = app.update(Message::PresenceTick);
+    assert!(!app.extras.is_theme_editing());
+    assert_eq!(app.overlay, None);
+    assert_eq!(
+        app.theme_tokens(),
+        app.appearance.tokens(app.system_variant)
+    );
+}
+
+#[test]
+fn a_theme_file_is_named_after_the_theme() {
+    use crate::app::files::theme_file_name;
+    assert_eq!(theme_file_name("My ../Tokyo Night!"), "my-tokyo-night.json");
+    assert_eq!(theme_file_name("Été"), "été.json");
+    assert_eq!(theme_file_name("///"), "theme.json");
+}

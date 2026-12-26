@@ -70,7 +70,17 @@ impl State {
             Message::Autocorrect(message) => {
                 return self.autocorrect.update(message).map(Message::Autocorrect);
             }
-            Message::Themes(message) => self.themes.update(message),
+            // Until the features are known, whether the themes are on is not either.
+            Message::Themes(themes::Message::Customise) if self.features.is_none() => {
+                self.intents
+                    .push(Intent::Toast(t!("appearance-colours-loading")));
+            }
+            Message::Themes(message) => {
+                self.themes.update(message);
+                if self.themes.take_feature_wish() {
+                    self.toggle(FeatureId::Themes, true);
+                }
+            }
             Message::Mod(message) => return self.mods.update(message).map(Message::Mod),
             Message::SplitLongMessages(message) => self.split_long_messages.update(message),
             Message::CustomCommands(message) => self.custom_commands.update(message),
