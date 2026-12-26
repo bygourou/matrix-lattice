@@ -26,7 +26,7 @@ impl App {
         let text = due_text(
             reminder,
             *missed,
-            self.extras.streamer_hides(),
+            self.hides_names_of(key),
             self.display_prefs.twelve_hour_timestamps,
         );
         let in_window = !self.user_settings.desktop_notifications()

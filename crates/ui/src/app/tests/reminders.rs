@@ -1,8 +1,9 @@
 //! The reminders that are due, and the notification click that opens a room at an event.
 
 use core_api::extras::{MessageRemindersCmd, MessageRemindersEvt, ModCmd, Reminder, ReminderText};
+use core_api::rooms::{NotificationItem, RoomsEvt};
 
-use super::accounts::{host_with_notifications, two_accounts};
+use super::accounts::{host_with_notifications, notification, two_accounts};
 use super::host::shell_with_room;
 use super::*;
 use crate::app::history::NavEntry;
@@ -108,6 +109,41 @@ fn due_reminder_hides_names_and_text_in_streamer_mode() {
     let shown = format!("{:?}", seen.lock().unwrap()[0]);
     for secret in ["Design", "Alice", "plan\""] {
         assert!(!shown.contains(secret), "{shown}");
+    }
+}
+
+/// The names and the texts of a background account are hidden by its own streamer mode, by the one
+/// of the shown account, and while its mode is not known; in reminders and in notifications alike.
+#[test]
+fn background_account_hides_its_names_in_its_own_streamer_mode() {
+    let streaming = || vec![FeatureId::StreamerMode];
+    for (shown, background, hidden) in [
+        (vec![], Some(streaming()), true),
+        (streaming(), Some(vec![]), true),
+        (vec![], None, true),
+        (vec![], Some(vec![]), false),
+    ] {
+        let (host, seen) = host_with_notifications();
+        let (mut app, _a, _b, key_a, key_b) = two_accounts(host);
+        let _ = app.update(Message::Core(key_a, features(shown.clone())));
+        if let Some(enabled) = background.clone() {
+            let _ = app.update(Message::Core(key_b, features(enabled)));
+        }
+        let _ = app.update(Message::Core(key_b, due("!b:x", true, false)));
+        let message = Event::Rooms(RoomsEvt::Notification(NotificationItem {
+            room_name: "Design".to_owned(),
+            ..notification("!b:x")
+        }));
+        let _ = app.update(Message::Core(key_b, message));
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        for shown_one in seen.iter() {
+            assert_eq!(
+                !shown_one.room_name.contains("Design"),
+                hidden,
+                "{shown:?} {background:?}: {shown_one:?}"
+            );
+        }
     }
 }
 

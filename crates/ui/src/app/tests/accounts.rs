@@ -72,7 +72,7 @@ fn listed(app: &App) -> Vec<String> {
 }
 
 /// A notification of `room`, from `sender`.
-fn notification(room: &str) -> NotificationItem {
+pub(super) fn notification(room: &str) -> NotificationItem {
     NotificationItem {
         room: RoomId::from(room),
         room_name: "Design".to_owned(),

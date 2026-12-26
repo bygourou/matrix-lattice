@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use core_api::calls::CallsEvt;
+use core_api::extras::FeatureId;
 use core_api::rooms::{NotificationItem, RoomSummary, RoomsEvt};
 use core_api::{
     Command, CoreHandle, DeviceId, Event, EventId, ExtrasEvt, ListDiff, MxcUri, RequestId, RoomId,
@@ -71,6 +72,9 @@ pub struct Slot {
     /// The custom notification sounds of the account, as its core last pushed or answered them.
     /// Kept per slot so notifications of a background account play its own sounds.
     pub notification_sounds: core_api::extras::NotificationSoundSettings,
+    /// Whether the StreamerMode feature of the account is on, as its core last said. `None` until
+    /// then. Kept per slot so a background account hides its own names: see [`App::hides_names_of`].
+    pub streamer_mode: Option<bool>,
 }
 
 impl Slot {
@@ -92,6 +96,7 @@ impl Slot {
             restore: None,
             session_generation: 0,
             notification_sounds: core_api::extras::NotificationSoundSettings::default(),
+            streamer_mode: None,
         }
     }
 }
@@ -297,6 +302,19 @@ impl App {
             .map_or_else(|| room.as_str().to_owned(), |summary| summary.name.clone())
     }
 
+    /// Whether the names and the texts of account `key` are hidden from what the desktop shows. The
+    /// screen is the same for all the accounts, so the streamer mode of the shown one hides them
+    /// all; a background account also hides its own, and hides while its mode is not known.
+    pub(super) fn hides_names_of(&self, key: AccountKey) -> bool {
+        self.extras.streamer_hides()
+            || (key != self.shown_key()
+                && self
+                    .accounts
+                    .slots
+                    .get(&key)
+                    .is_none_or(|slot| slot.streamer_mode.unwrap_or(true)))
+    }
+
     /// The label and the user id of account `key`, for the notifications. The label is the display
     /// name, or the user id; in streamer mode the user id is not shown, and the label is then the
     /// display name (empty when unknown).
@@ -310,7 +328,7 @@ impl App {
             .map(ToString::to_string)
             .unwrap_or_default();
         let name = slot.name.clone().filter(|name| !name.is_empty());
-        let label = if self.extras.streamer_hides() {
+        let label = if self.hides_names_of(key) {
             name.unwrap_or_default()
         } else {
             name.unwrap_or_else(|| id.clone())
@@ -327,7 +345,7 @@ impl App {
             &item.room_name,
             &item.sender_name,
             &item.body,
-            self.extras.streamer_hides(),
+            self.hides_names_of(key),
         );
         self.post_notification(
             key,
@@ -412,6 +430,9 @@ impl App {
             if let Event::Extras(ExtrasEvt::NotificationSounds { settings, .. }) = event {
                 slot.notification_sounds = settings.clone();
             }
+            if let Event::Extras(ExtrasEvt::Features { enabled, .. }) = event {
+                slot.streamer_mode = Some(enabled.contains(&FeatureId::StreamerMode));
+            }
             if matches!(
                 event,
                 Event::Session(
@@ -456,6 +477,7 @@ impl App {
                     slot.rooms.clear();
                     slot.unread = (0, false);
                     slot.notification_sounds = Default::default();
+                    slot.streamer_mode = None;
                     unbound = true;
                 }
                 Event::Session(SessionEvt::OwnProfile {
