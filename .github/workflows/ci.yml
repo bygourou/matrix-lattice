@@ -35,6 +35,9 @@ jobs:
       - run: cargo fmt --all --check
       - name: Layering (ui never depends on core, D5)
         run: tools/check-layering
+      # The import reads element-web's strings; reference/ is not in the repo.
+      - name: Fetch the element-web strings
+        run: tools/fetch-reference
       - name: Translations are up to date (docs/rules/ui.md)
         run: python3 tools/import_element_i18n.py --check
 

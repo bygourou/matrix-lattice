@@ -34,6 +34,7 @@ pub struct Language {
 const ENGLISH: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/en/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/en/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/en/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/en/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/en/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/en/w6.ftl")),
@@ -48,6 +49,7 @@ const ENGLISH: &[(&str, &str)] = &[
 const CS: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/cs/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/cs/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/cs/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/cs/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/cs/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/cs/w6.ftl")),
@@ -62,6 +64,7 @@ const CS: &[(&str, &str)] = &[
 const CY: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/cy/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/cy/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/cy/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/cy/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/cy/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/cy/w6.ftl")),
@@ -75,6 +78,7 @@ const CY: &[(&str, &str)] = &[
 const DA: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/da/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/da/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/da/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/da/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/da/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/da/w6.ftl")),
@@ -89,6 +93,7 @@ const DA: &[(&str, &str)] = &[
 const DE: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/de/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/de/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/de/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/de/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/de/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/de/w6.ftl")),
@@ -103,6 +108,7 @@ const DE: &[(&str, &str)] = &[
 const EL: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/el/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/el/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/el/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/el/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/el/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/el/w6.ftl")),
@@ -116,6 +122,7 @@ const EL: &[(&str, &str)] = &[
 const EO: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/eo/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/eo/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/eo/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/eo/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/eo/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/eo/w6.ftl")),
@@ -129,6 +136,7 @@ const EO: &[(&str, &str)] = &[
 const ES: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/es/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/es/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/es/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/es/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/es/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/es/w6.ftl")),
@@ -142,6 +150,7 @@ const ES: &[(&str, &str)] = &[
 const ET: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/et/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/et/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/et/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/et/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/et/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/et/w6.ftl")),
@@ -156,6 +165,7 @@ const ET: &[(&str, &str)] = &[
 const FA: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/fa/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/fa/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/fa/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/fa/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/fa/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/fa/w6.ftl")),
@@ -169,6 +179,7 @@ const FA: &[(&str, &str)] = &[
 const FI: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/fi/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/fi/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/fi/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/fi/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/fi/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/fi/w6.ftl")),
@@ -183,6 +194,7 @@ const FI: &[(&str, &str)] = &[
 const FR: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/fr/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/fr/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/fr/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/fr/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/fr/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/fr/w6.ftl")),
@@ -197,6 +209,7 @@ const FR: &[(&str, &str)] = &[
 const GL: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/gl/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/gl/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/gl/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/gl/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/gl/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/gl/w6.ftl")),
@@ -210,6 +223,7 @@ const GL: &[(&str, &str)] = &[
 const HE: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/he/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/he/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/he/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/he/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/he/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/he/w6.ftl")),
@@ -224,6 +238,7 @@ const HE: &[(&str, &str)] = &[
 const HR: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/hr/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/hr/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/hr/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/hr/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/hr/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/hr/w6.ftl")),
@@ -238,6 +253,7 @@ const HR: &[(&str, &str)] = &[
 const HU: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/hu/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/hu/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/hu/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/hu/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/hu/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/hu/w6.ftl")),
@@ -252,6 +268,7 @@ const HU: &[(&str, &str)] = &[
 const HY: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/hy/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/hy/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/hy/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/hy/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/hy/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/hy/w6.ftl")),
@@ -266,6 +283,7 @@ const HY: &[(&str, &str)] = &[
 const ID: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/id/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/id/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/id/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/id/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/id/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/id/w6.ftl")),
@@ -280,6 +298,7 @@ const ID: &[(&str, &str)] = &[
 const IS: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/is/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/is/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/is/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/is/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/is/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/is/w6.ftl")),
@@ -293,6 +312,7 @@ const IS: &[(&str, &str)] = &[
 const IT: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/it/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/it/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/it/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/it/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/it/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/it/w6.ftl")),
@@ -307,6 +327,7 @@ const IT: &[(&str, &str)] = &[
 const JA: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/ja/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/ja/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/ja/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/ja/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/ja/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/ja/w6.ftl")),
@@ -321,6 +342,7 @@ const JA: &[(&str, &str)] = &[
 const KA: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/ka/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/ka/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/ka/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/ka/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/ka/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/ka/w6.ftl")),
@@ -335,6 +357,7 @@ const KA: &[(&str, &str)] = &[
 const KO: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/ko/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/ko/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/ko/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/ko/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/ko/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/ko/w6.ftl")),
@@ -349,6 +372,7 @@ const KO: &[(&str, &str)] = &[
 const LO: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/lo/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/lo/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/lo/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/lo/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/lo/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/lo/w6.ftl")),
@@ -363,6 +387,7 @@ const LO: &[(&str, &str)] = &[
 const LT: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/lt/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/lt/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/lt/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/lt/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/lt/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/lt/w6.ftl")),
@@ -376,6 +401,7 @@ const LT: &[(&str, &str)] = &[
 const LV: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/lv/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/lv/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/lv/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/lv/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/lv/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/lv/w6.ftl")),
@@ -390,6 +416,7 @@ const LV: &[(&str, &str)] = &[
 const MG: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/mg/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/mg/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/mg/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/mg/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/mg/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/mg/w6.ftl")),
@@ -404,6 +431,7 @@ const MG: &[(&str, &str)] = &[
 const NB: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/nb/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/nb/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/nb/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/nb/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/nb/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/nb/w6.ftl")),
@@ -418,6 +446,7 @@ const NB: &[(&str, &str)] = &[
 const NL: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/nl/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/nl/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/nl/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/nl/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/nl/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/nl/w6.ftl")),
@@ -431,6 +460,7 @@ const NL: &[(&str, &str)] = &[
 const PL: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/pl/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/pl/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/pl/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/pl/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/pl/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/pl/w6.ftl")),
@@ -445,6 +475,7 @@ const PL: &[(&str, &str)] = &[
 const PT: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/pt/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/pt/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/pt/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/pt/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/pt/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/pt/w6.ftl")),
@@ -459,6 +490,7 @@ const PT: &[(&str, &str)] = &[
 const PT_BR: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/pt-BR/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/pt-BR/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/pt-BR/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/pt-BR/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/pt-BR/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/pt-BR/w6.ftl")),
@@ -473,6 +505,7 @@ const PT_BR: &[(&str, &str)] = &[
 const RU: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/ru/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/ru/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/ru/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/ru/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/ru/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/ru/w6.ftl")),
@@ -487,6 +520,7 @@ const RU: &[(&str, &str)] = &[
 const SK: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/sk/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/sk/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/sk/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/sk/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/sk/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/sk/w6.ftl")),
@@ -501,6 +535,7 @@ const SK: &[(&str, &str)] = &[
 const SQ: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/sq/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/sq/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/sq/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/sq/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/sq/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/sq/w6.ftl")),
@@ -514,6 +549,7 @@ const SQ: &[(&str, &str)] = &[
 const SV: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/sv/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/sv/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/sv/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/sv/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/sv/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/sv/w6.ftl")),
@@ -528,6 +564,7 @@ const SV: &[(&str, &str)] = &[
 const TR: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/tr/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/tr/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/tr/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/tr/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/tr/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/tr/w6.ftl")),
@@ -542,6 +579,7 @@ const TR: &[(&str, &str)] = &[
 const UK: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/uk/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/uk/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/uk/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/uk/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/uk/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/uk/w6.ftl")),
@@ -556,6 +594,7 @@ const UK: &[(&str, &str)] = &[
 const VI: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/vi/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/vi/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/vi/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/vi/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/vi/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/vi/w6.ftl")),
@@ -569,6 +608,7 @@ const VI: &[(&str, &str)] = &[
 const ZH_HANS: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/zh-Hans/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/zh-Hans/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/zh-Hans/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/zh-Hans/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/zh-Hans/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/zh-Hans/w6.ftl")),
@@ -583,6 +623,7 @@ const ZH_HANS: &[(&str, &str)] = &[
 const ZH_HANT: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/zh-Hant/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/zh-Hant/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/zh-Hant/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/zh-Hant/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/zh-Hant/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/zh-Hant/w6.ftl")),

@@ -5,9 +5,11 @@ use super::*;
 
 mod message_reminders;
 mod text_replace;
+mod translate;
 
 pub use message_reminders::*;
 pub use text_replace::*;
+pub use translate::*;
 
 /// Generates [`ModCmd`] and [`ModEvt`] from the rows, and the conversions up to [`Command`] and
 /// [`Event`], so a mod writes `Command::from(TextReplaceCmd::List { request })`.
@@ -51,4 +53,5 @@ macro_rules! mod_table {
 mod_table! {
     TextReplace(TextReplaceCmd, TextReplaceEvt);
     MessageReminders(MessageRemindersCmd, MessageRemindersEvt);
+    Translate(TranslateCmd, TranslateEvt);
 }

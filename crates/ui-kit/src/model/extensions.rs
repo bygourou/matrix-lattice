@@ -11,8 +11,8 @@
 //! [`Registry::views`], or [`Registry::menu_items`] for the room and message menus. A registry
 //! that is never queried silently hides every entry contributed to it.
 //!
-//! Targets carry IDs only; an entry looks up whatever else it needs in its own state through
-//! [`ExtCtx`].
+//! Targets carry IDs only, but for the text of a message menu (built for the open menu only); an
+//! entry looks up whatever else it needs in its own state through [`ExtCtx`].
 
 use std::any::Any;
 use std::fmt;
@@ -146,6 +146,19 @@ pub struct MessageTarget {
     pub room: RoomId,
     /// The message the menu is opened on.
     pub event: EventId,
+    /// The text of the message as it shows now, for a text message only (not a file's name).
+    pub text: Option<MessageText>,
+}
+
+/// The text of a message, for an entry that works on it. Its `Debug` prints `<redacted>`: targets
+/// and messages can be logged.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MessageText(pub String);
+
+impl fmt::Debug for MessageText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<redacted>")
+    }
 }
 
 /// Target of the space bar slots. Hosted by the space bar; it has no per-item data.

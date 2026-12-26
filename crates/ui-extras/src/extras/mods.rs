@@ -17,6 +17,7 @@ use crate::theme::Tokens;
 
 pub mod message_reminders;
 pub mod text_replace;
+pub mod translate;
 
 /// The state of a mod: `State` in its file.
 pub trait UiMod: Default + Debug {
@@ -221,4 +222,5 @@ macro_rules! mod_table {
 mod_table! {
     text_replace: TextReplace;
     message_reminders: MessageReminders;
+    translate: Translate;
 }

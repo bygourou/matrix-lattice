@@ -18,6 +18,7 @@ use super::{choices, gif};
 
 mod message_reminders;
 mod text_replace;
+mod translate;
 
 /// What a mod does when the account changes. Implemented by the `Mod` struct of its file, which
 /// also holds its in-memory state (`state.mods.<mod>`).
@@ -137,6 +138,7 @@ mod_table! {
     text_replace: TextReplace;
     choices;
     message_reminders: MessageReminders;
+    translate: Translate;
 }
 
 #[cfg(test)]

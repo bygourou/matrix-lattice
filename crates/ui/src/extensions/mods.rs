@@ -7,11 +7,13 @@ use crate::screens::extras;
 
 mod gif;
 mod message_reminders;
+mod translate;
 
 /// Registers the entries of every mod, in this order.
 pub fn register(extensions: &mut Extensions) {
     gif::register(extensions);
     message_reminders::register(extensions);
+    translate::register(extensions);
 }
 
 /// Wraps a message of the extras screen, or of one of its mods, as a message of an entry.

@@ -43,6 +43,11 @@ impl FakeExtrasCore {
         page
     }
 
+    /// The state of the screen, for a page that draws the entries of its mod.
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
     /// Opens the settings page of a mod.
     pub fn open(&mut self, page: mods::Page) {
         self.apply(Message::SelectPage(SettingsPage::Mod(page)));

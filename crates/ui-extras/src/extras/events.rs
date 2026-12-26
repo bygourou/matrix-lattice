@@ -604,6 +604,10 @@ impl State {
                     self.overlay_page = OverlayPage::Mod(page);
                     intents.push(Intent::OpenOverlay);
                 }
+                Intent::OpenModSettings(page) => {
+                    self.page = SettingsPage::Mod(page);
+                    intents.push(Intent::OpenExtensionsSettings);
+                }
                 intent => intents.push(intent),
             }
         }

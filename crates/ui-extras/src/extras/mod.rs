@@ -39,7 +39,7 @@ use core_api::extras::{
     LOGGER_DEFAULT_ENTRIES, LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN, ModChoice, MuteDuration,
     PinnedRoom, PreloadAggressiveness, RoomListSection, SUBSCRIPTION_DEFAULT_DAYS,
     SUBSCRIPTION_WORD_MAX_CHARS, SavedMessage, Secret, StatusMode, Subscription, SubscriptionMatch,
-    SubscriptionWord, TimedMute,
+    SubscriptionWord, TimedMute, TranslateText,
 };
 use core_api::rooms::RoomListFilter;
 use core_api::session::PresenceState;
@@ -572,6 +572,22 @@ pub enum Intent {
     OpenModDialog(mods::Page),
     /// Closes the extras dialog, if it is the dialog shown.
     CloseOverlay,
+    /// A mod asks for its settings page. The extras screen selects it and gives the app
+    /// [`Intent::OpenExtensionsSettings`].
+    OpenModSettings(mods::Page),
+    /// Opens the user settings on the Extensions tab, on the page selected.
+    OpenExtensionsSettings,
+    /// Puts a translation in place of a draft, if the composer still holds that draft.
+    ReplaceDraft {
+        /// The room of the composer.
+        room: RoomId,
+        /// The thread of the composer, `None` for the main timeline.
+        thread: Option<EventId>,
+        /// The draft translated.
+        old: TranslateText,
+        /// Its translation.
+        new: TranslateText,
+    },
     /// Shows a short message at the bottom of the window.
     Toast(String),
     /// Opens the user settings on the Extensions tab, where the Subscriptions page is, with the
@@ -1129,6 +1145,11 @@ impl State {
     /// The mods of `mods.rs`, for the entries they add to the menus and the bars.
     pub fn mods(&self) -> &mods::Mods {
         &self.mods
+    }
+
+    /// The Translate mod, for the app to tell it what its messages say now.
+    pub fn translate_mut(&mut self) -> &mut mods::translate::State {
+        &mut self.mods.translate
     }
 
     /// The settings of the Split long messages mod, or `None` while the feature is off.

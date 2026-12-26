@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use core_api::calls::{CallIntent, VideoFrames};
 use core_api::crypto::{BackupStatus, VerificationFlow};
-use core_api::extras::{THEME_MAX_BYTES, ThemeText};
+use core_api::extras::{ComposerText, THEME_MAX_BYTES, ThemeText};
 use core_api::media::{MediaCmd, MediaEvt, MediaRef};
 use core_api::rooms::{
     Member, Membership, NotificationItem, RoomSummary, SpaceChild, SpaceScope, SpaceSummary,

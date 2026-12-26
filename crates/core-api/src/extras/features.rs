@@ -111,6 +111,8 @@ feature_table! {
     CodeLinkPreviews = "code-link-previews", off, "w10-feature-code-link-previews";
     /// Remind the user of a message at a time they choose.
     MessageReminders = "message-reminders", off;
+    /// Translate a message or the draft with the service the account set up, on a click only.
+    Translate = "translate", off;
 }
 
 impl FeatureId {

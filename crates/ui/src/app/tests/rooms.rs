@@ -1020,3 +1020,92 @@ fn quick_switcher_choice_of_an_invited_space_opens_its_invite() {
         Some("!club:lattice.test")
     );
 }
+
+/// The Translate mod on, a room open with one message, and its translation shown.
+fn app_with_translation() -> (App, core_api::CoreEndpoint) {
+    use core_api::extras::{TranslateAddress, TranslateEvt, TranslateText};
+    use screens::extras::mods::translate::Message as Translate;
+
+    let (handle, mut endpoint) = CoreHandle::channel();
+    let mut app = App::new(Some(handle));
+    app.screen = Screen::Shell;
+    app.room
+        .open(room_summary("!design:lattice.test", Membership::Joined));
+    let _ = app.update(core_event(Event::Extras(ExtrasEvt::Features {
+        request: None,
+        enabled: vec![FeatureId::Translate],
+    })));
+    let room = RoomId::from("!design:lattice.test");
+    let _ = app.update(Message::TimelineDiff(
+        room.clone(),
+        ListDiff::Reset(vec![message_item("$one")]),
+    ));
+    let _ = sent(&mut endpoint);
+    let text = TranslateText("Hello".to_owned());
+    let click = Translate::Translate(room, EventId::from("$one"), text);
+    let _ = app.update(Message::Extras(click.into()));
+    let request = translations(&mut endpoint);
+    let answer = TranslateEvt::Translation {
+        request: request[0],
+        text: TranslateText("Bonjour".to_owned()),
+        source: None,
+        host: TranslateAddress("translate.example.org".to_owned()),
+    };
+    let _ = app.update(core_event(answer.into()));
+    (app, endpoint)
+}
+
+/// The requests of the translations sent.
+fn translations(endpoint: &mut core_api::CoreEndpoint) -> Vec<RequestId> {
+    use core_api::extras::{ModCmd, TranslateCmd};
+    sent(endpoint)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::Extras(ExtrasCmd::Mod(ModCmd::Translate(TranslateCmd::Translate {
+                request,
+                ..
+            }))) => Some(request),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_edited_message_loses_its_translation() {
+    let (mut app, _endpoint) = app_with_translation();
+    let (room, event) = (RoomId::from("!design:lattice.test"), EventId::from("$one"));
+    assert!(app.extras.mods().translate.is_shown(&room, &event));
+    let mut edited = message_item("$one");
+    if let core_api::timeline::TimelineItemKind::Event(event) = &mut edited.kind
+        && let TimelineContent::Message(message) = &mut event.content
+    {
+        message.body = "Goodbye".to_owned();
+    }
+    let _ = app.update(Message::TimelineDiff(
+        room.clone(),
+        ListDiff::Set {
+            index: 0,
+            value: edited,
+        },
+    ));
+    assert!(!app.extras.mods().translate.is_shown(&room, &event));
+}
+
+#[test]
+fn a_translated_draft_replaces_the_one_it_is_of_only() {
+    use core_api::extras::TranslateText;
+    let (mut app, _endpoint) = app_with_translation();
+    super::composer::type_into_room(&mut app, "Bonjour");
+    let replace = |room: &str, old: &str, new: &str| screens::extras::Intent::ReplaceDraft {
+        room: RoomId::from(room),
+        thread: None,
+        old: TranslateText(old.to_owned()),
+        new: TranslateText(new.to_owned()),
+    };
+    let _ = app.extras_intent(replace("!other:lattice.test", "Bonjour", "No"));
+    let _ = app.extras_intent(replace("!design:lattice.test", "Bonsoir", "No"));
+    assert_eq!(app.composer.text().trim_end(), "Bonjour");
+    let old = app.composer.text();
+    let _ = app.extras_intent(replace("!design:lattice.test", &old, "Hello"));
+    assert_eq!(app.composer.text().trim_end(), "Hello");
+}
