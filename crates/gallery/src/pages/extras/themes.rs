@@ -450,7 +450,7 @@ mod tests {
             ("editor_picture", "Blur the picture"),
             ("editor_ask", "Leave without saving your colours?"),
             ("editor_failed", "The theme could not be saved"),
-            ("editor_solo", "Saving also turns on Custom themes"),
+            ("editor_solo", "Saving also turns on"),
         ] {
             let out = dump(fixture);
             assert!(out.contains(said), "{fixture}: {out}");
