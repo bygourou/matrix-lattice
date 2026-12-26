@@ -129,6 +129,28 @@ fn escape_closes_search() {
     assert!(!app.search.is_open());
 }
 
+/// The search reads its filters once the account turned them on, and Escape then closes their
+/// suggestions before the search.
+#[test]
+fn escape_closes_the_filter_suggestions_then_the_search() {
+    for on in [false, true] {
+        let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+        let enabled = [FeatureId::SearchFilters];
+        app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+            request: None,
+            enabled: enabled.into_iter().filter(|_| on).collect(),
+        }));
+        let _ = app.update(Message::Room(screens::room::Message::OpenSearch));
+        let _ = app.update(Message::Search(screens::search::Message::Input(
+            "has:".to_owned(),
+        )));
+        let _ = app.update(Message::Escape { captured: true });
+        assert_eq!(app.search.is_open(), on);
+        let _ = app.update(Message::Escape { captured: false });
+        assert!(!app.search.is_open());
+    }
+}
+
 #[test]
 fn escape_closes_create_space_form() {
     let mut app = shell_with_room(Host::default(), "!design:lattice.test");

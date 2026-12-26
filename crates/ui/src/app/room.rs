@@ -119,6 +119,7 @@ impl App {
         self.sync_preload_on_hover();
         self.sync_streamer_mode();
         self.sync_ghost_mode();
+        self.sync_search_filters();
         for intent in self.extras.take_intents() {
             tasks.push(self.extras_intent(intent));
         }
@@ -406,8 +407,18 @@ impl App {
 
     /// Opens the message search: in the open room, or in all the rooms without one.
     pub(super) fn open_search(&mut self) {
+        self.sync_search_filters();
         self.search.set_rooms(self.room_list.rooms());
         self.search.open(self.room.current().cloned());
+    }
+
+    /// Tells the message search whether its filters are on.
+    pub(super) fn sync_search_filters(&mut self) {
+        let enabled = self
+            .extras
+            .is_enabled(core_api::extras::FeatureId::SearchFilters);
+        let me = self.own_user().cloned();
+        self.search.set_filters(enabled, me.as_ref());
     }
 
     /// Handles what the message search asks for: closes the explore view, then jumps to the

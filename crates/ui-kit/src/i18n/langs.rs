@@ -32,6 +32,7 @@ pub struct Language {
 /// The English sources. The pseudo-locale is a transform of these, not a copy of files.
 #[rustfmt::skip]
 const ENGLISH: &[(&str, &str)] = &[
+    ("mod-search-filters.ftl", include_str!("../../../../i18n/en/mod-search-filters.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/en/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/en/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/en/rel.ftl")),
@@ -181,6 +182,7 @@ const FI: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const FR: &[(&str, &str)] = &[
+    ("mod-search-filters.ftl", include_str!("../../../../i18n/fr/mod-search-filters.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/fr/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/fr/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/fr/rel.ftl")),

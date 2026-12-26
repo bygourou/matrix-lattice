@@ -1,23 +1,33 @@
 //! Message search (F16): the messages of the open room, or of all the joined rooms, from the
 //! local index and the server (core search, W4). While it is open the search replaces the room
 //! pane: the query and the scope on top, then the results, paged by "Load more", and the state
-//! of the index. A click on a hit closes the search and opens its room at the event.
+//! of the index. With the search filters on ([`filters`]), `from:`, `in:`, `has:`, `before:` and
+//! `after:` narrow the search, which then runs on the local index only. A click on a hit closes the search and opens its room at the event.
 
+mod filters;
+mod filters_view;
 mod results;
+mod syntax;
 
 use crate::theme::fonts::text;
 use core_api::rooms::RoomSummary;
-use core_api::search::{IndexState, SearchCmd, SearchEvt, SearchHit, SearchScope};
-use core_api::{Area, Command, Event, EventId, ListDiff, RequestId, RoomId};
-use iced::widget::{Column, container, row};
-use iced::{Element, Length, Task};
+use core_api::search::{
+    FilteredPage, IndexState, SearchCmd, SearchEvt, SearchFilters, SearchHit, SearchScope,
+};
+use core_api::{Area, Command, Event, EventId, ListDiff, RequestId, RoomId, UserId};
+use iced::keyboard::{self, Key, key::Named};
+use iced::widget::{self, Column, container, operation, row};
+use iced::{Element, Length, Subscription, Task};
 
+use self::filters::{Filters, Next, Place};
+pub use self::syntax::Kind as FilterKind;
 use crate::display_prefs::DisplayPrefs;
 use crate::t;
 use crate::theme::{self, fonts};
 use crate::widgets::button;
 use crate::widgets::icon::{self, Icon};
 use crate::widgets::text_field::text_field;
+use crate::widgets::time::{format_day, local_zone};
 use crate::widgets::virtual_list;
 
 /// Messages before and after each hit that the search asks for.
@@ -52,6 +62,15 @@ pub enum Status {
     NoResults,
     /// Hits are shown.
     Results,
+    /// A typed filter needs a change or a choice before the search runs.
+    Blocked,
+    /// The filtered search looked at many messages without a hit, and can look further back.
+    NothingYet,
+    /// There is no local index for a filtered search. `available`: it is only switched off.
+    NoIndex {
+        /// Whether it can be switched on.
+        available: bool,
+    },
 }
 
 /// The query last run, with its scope: the "Load more" pages continue it.
@@ -59,6 +78,18 @@ pub enum Status {
 struct Run {
     query: String,
     scope: Scope,
+    /// Empty: an ordinary search.
+    filters: SearchFilters,
+}
+
+impl Run {
+    /// The hits can come from several rooms: they are grouped.
+    fn many_rooms(&self) -> bool {
+        match self.filters.rooms.len() {
+            0 => self.scope == Scope::AllRooms,
+            count => count > 1,
+        }
+    }
 }
 
 /// The request in flight. `append` marks a page after the first one.
@@ -99,6 +130,14 @@ pub struct State {
     next_page: Option<String>,
     /// The rows of the results (room groups and hits).
     rows: virtual_list::State<results::Row>,
+    /// The filters of the query (off unless the account turned the feature on).
+    filters: Filters,
+    /// What the last filtered page says about itself.
+    page: Option<FilteredPage>,
+    /// The day the index goes back to in the room searched, from the first filtered page.
+    oldest_ms: Option<u64>,
+    /// The filtered search has no index to run on.
+    no_index: Option<bool>,
     /// Commands to send to the core, taken by the app after each update.
     outbox: Vec<Command>,
     /// Requests to the app, taken by the app after each update.
@@ -122,6 +161,10 @@ impl Default for State {
             hits: Vec::new(),
             next_page: None,
             rows: virtual_list::State::new(Vec::new()),
+            filters: Filters::default(),
+            page: None,
+            oldest_ms: None,
+            no_index: None,
             outbox: Vec::new(),
             intents: Vec::new(),
         }
@@ -145,6 +188,17 @@ pub enum Message {
     Close,
     /// The link under the index line: open the settings where the local index is switched on.
     OpenIndexSettings,
+    /// Pick the filter suggestion at this index.
+    PickFilter(usize),
+    /// Move the choice of the suggestions down, or up.
+    StepFilter {
+        /// Down.
+        down: bool,
+    },
+    /// Take away the filter chip at this index.
+    RemoveFilter(usize),
+    /// Start typing this filter (its button).
+    StartFilter(FilterKind),
     /// A message of the results list (scrolling, measures).
     List(virtual_list::Message),
 }
@@ -177,6 +231,7 @@ impl State {
         };
         self.room = anchor;
         self.query.clear();
+        self.filters.clear();
         self.clear_results();
         self.outbox.push(Command::Search(SearchCmd::WatchIndex));
     }
@@ -191,6 +246,29 @@ impl State {
     pub fn close(&mut self) {
         self.open = false;
         self.pending = None;
+    }
+
+    /// Turns the search filters on or off (the "Search filters" feature). `me` is the account.
+    pub fn set_filters(&mut self, enabled: bool, me: Option<&UserId>) {
+        if self.filters.set(enabled, me) {
+            self.clear_results();
+        }
+    }
+
+    /// Closes the filter suggestions (Escape), and gives the field its focus back: Escape took it.
+    /// `None` when they were not open.
+    pub fn close_suggestions(&mut self) -> Option<Task<Message>> {
+        self.filters.close_menu().then(focus_field)
+    }
+
+    /// The Up and Down keys, while filter suggestions are open. They are taken even when the field
+    /// has the focus.
+    pub fn subscription(&self) -> Subscription<Message> {
+        if self.open && self.filters.menu().is_some() {
+            iced::event::listen_with(step_key)
+        } else {
+            Subscription::none()
+        }
     }
 
     /// Whether the search is shown.
@@ -219,10 +297,16 @@ impl State {
     pub fn status(&self) -> Status {
         if !self.hits.is_empty() {
             Status::Results
-        } else if self.pending.is_some() {
+        } else if self.pending.is_some() || self.filters.is_waiting() {
             Status::Loading
+        } else if let Some(available) = self.no_index {
+            Status::NoIndex { available }
+        } else if self.is_blocked() {
+            Status::Blocked
         } else if self.failed {
             Status::Failed
+        } else if self.is_filtered() && self.next_page.is_some() {
+            Status::NothingYet
         } else if self.answered {
             Status::NoResults
         } else {
@@ -230,26 +314,71 @@ impl State {
         }
     }
 
+    /// Whether a filter must be changed or chosen before the search runs.
+    fn is_blocked(&self) -> bool {
+        self.filters.problem().is_some() || self.filters.menu().is_some_and(|menu| menu.asked)
+    }
+
+    /// Whether the last run had filters.
+    fn is_filtered(&self) -> bool {
+        self.run.as_ref().is_some_and(|run| !run.filters.is_empty())
+    }
+
+    /// Keeps the index state. A filtered search that had no index runs once it is on, and one that
+    /// found nothing runs again once the old messages are in.
+    fn on_index(&mut self, index: IndexState) {
+        let before = self.index.replace(index);
+        let turned_on = self.no_index == Some(true) && index != IndexState::Disabled;
+        let filled = self.status() == Status::NoResults
+            && self.is_filtered()
+            && index == IndexState::Idle
+            && before != self.index;
+        if self.open && (turned_on || filled) {
+            self.run();
+        }
+    }
+
     /// Applies one event of the search area: the index state, and the answers to the request
     /// in flight. Other events are ignored.
     pub fn on_event(&mut self, event: &Event) -> Task<Message> {
         match event {
-            Event::Search(SearchEvt::IndexStatus(state)) => self.index = Some(*state),
+            Event::Search(SearchEvt::IndexStatus(state)) => self.on_index(*state),
             Event::Search(SearchEvt::Results {
                 request,
                 hits,
                 next_page,
-            }) => self.on_results(*request, hits.clone(), next_page.clone()),
+                filtered,
+            }) => self.on_results(*request, hits.clone(), next_page.clone(), *filtered),
+            Event::Search(SearchEvt::NoIndex { request, available })
+                if self.is_pending(*request) =>
+            {
+                self.pending = None;
+                self.no_index = Some(*available);
+            }
+            Event::Search(SearchEvt::FilterMatches {
+                request,
+                matches,
+                more,
+            }) => {
+                let place = place(&self.room, self.scope);
+                if self
+                    .filters
+                    .on_matches(*request, matches, *more, &mut self.query, place)
+                {
+                    self.run();
+                }
+            }
             Event::Error {
                 area: Area::Search,
                 request: Some(request),
                 ..
-            } if self
-                .pending
-                .is_some_and(|pending| pending.request == *request) =>
-            {
-                self.pending = None;
-                self.failed = true;
+            } => {
+                if self.is_pending(*request) {
+                    self.pending = None;
+                    self.failed = true;
+                } else {
+                    self.filters.on_error(*request);
+                }
             }
             _ => {}
         }
@@ -261,16 +390,49 @@ impl State {
         match message {
             Message::Input(query) => {
                 self.query = query;
+                let chips = self.filters.chips().len();
+                let lookup = self
+                    .filters
+                    .typed(&mut self.query, place(&self.room, self.scope));
+                self.look_up(lookup);
                 // Hits of another query are stale: they go until Enter runs the new one.
                 let same = self
                     .run
                     .as_ref()
                     .is_some_and(|run| run.query == self.query.trim());
-                if !same {
+                if !same || chips != self.filters.chips().len() {
                     self.clear_results();
                 }
             }
-            Message::Submit => self.run(),
+            Message::Submit => match self
+                .filters
+                .row_for_enter(&self.query, place(&self.room, self.scope))
+            {
+                Some(index) => self.pick_filter(index),
+                None => self.run(),
+            },
+            Message::PickFilter(index) => {
+                self.pick_filter(index);
+                return focus_field();
+            }
+            Message::StepFilter { down } => self.filters.step(down),
+            Message::RemoveFilter(index) => {
+                let ran = self.run.is_some() || self.no_index.is_some();
+                if self.filters.remove(index) {
+                    self.clear_results();
+                    if ran {
+                        self.run();
+                    }
+                }
+            }
+            Message::StartFilter(kind) => {
+                let lookup =
+                    self.filters
+                        .start(kind, &mut self.query, place(&self.room, self.scope));
+                self.look_up(lookup);
+                self.clear_results();
+                return focus_field();
+            }
             Message::SetScope(scope) => self.set_scope(scope),
             Message::LoadMore => self.load_more(),
             Message::Open(index) => self.open_hit(index),
@@ -315,6 +477,7 @@ impl State {
             &t!("w11-search-placeholder"),
             Message::Input,
         )
+        .id(field_id())
         .on_submit(Message::Submit)
         .into();
         let close = icon::icon_button_labelled(
@@ -348,17 +511,42 @@ impl State {
             .spacing(tokens.space.x3)
             .width(Length::Fill)
             .height(Length::Fill)
-            .push(top)
-            .push(scopes);
-        if let Some(line) = index_line(self.index) {
+            .push(top);
+        if self.filters.enabled() {
+            page = page.push(filters_view::view(&self.filters, self.prefs));
+        }
+        // A chip that names rooms decides where the search looks.
+        if !self.filters.has_rooms() {
+            page = page.push(scopes);
+        }
+        if !self.filters.chips().is_empty() {
+            let oldest = self.oldest_ms.map(day_label);
+            page = page.push(hint_sm(filters_view::coverage(oldest, self.index)));
+        } else if let Some(line) = index_line(self.index) {
             page = page.push(index_notice(line, index_needs_settings(self.index)));
         }
         let body = match self.status() {
+            Status::Idle if self.filters.enabled() => hint(t!("mod-search-filters-idle")),
             Status::Idle => hint(t!("w11-search-idle")),
             Status::Loading => hint(t!("w11-search-loading")),
             Status::Failed => hint(t!("w11-search-failed")),
+            Status::NoResults if self.is_filtered() => hint(t!("mod-search-filters-no-results")),
             Status::NoResults => hint(t!("w11-search-no-results")),
             Status::Results => self.results_view(),
+            Status::Blocked => match self.filters.problem() {
+                Some(problem) => hint(filters_view::problem_text(problem)),
+                None => widget::space().into(),
+            },
+            Status::NothingYet => self.nothing_yet(),
+            Status::NoIndex { available: false } => hint(t!("mod-search-filters-no-index")),
+            Status::NoIndex { available: true } => Column::new()
+                .spacing(tokens.space.x2)
+                .push(hint(t!("mod-search-filters-index-off")))
+                .push(button::secondary(
+                    &t!("w11-search-index-turn-on"),
+                    Some(Message::OpenIndexSettings),
+                ))
+                .into(),
         };
         page = page.push(container(body).height(Length::Fill));
 
@@ -389,6 +577,26 @@ impl State {
         page.into()
     }
 
+    /// A filtered page without a hit, that stopped before the end: how far it went, and the button
+    /// to go on.
+    fn nothing_yet(&self) -> Element<'_, Message> {
+        let tokens = theme::active();
+        let back = self.page.and_then(|page| page.searched_back_to_ms);
+        let mut lines = Column::new().spacing(tokens.space.x2);
+        if let Some(back) = back {
+            lines = lines.push(hint(t!(
+                "mod-search-filters-nothing-yet",
+                date = day_label(back)
+            )));
+        }
+        lines
+            .push(button::secondary(
+                &t!("mod-search-filters-further"),
+                Some(Message::LoadMore),
+            ))
+            .into()
+    }
+
     /// The line under the results: the next page, or what is happening to it.
     fn footer(&self) -> Option<Element<'_, Message>> {
         let tokens = theme::active();
@@ -401,6 +609,24 @@ impl State {
                     .push(hint(t!("w11-search-failed")))
                     .push(button::secondary(
                         &t!("w11-search-retry"),
+                        Some(Message::LoadMore),
+                    ))
+                    .into(),
+            )
+        } else if let Some(back) = self
+            .page
+            .filter(|_| self.next_page.is_some())
+            .and_then(|page| page.searched_back_to_ms)
+        {
+            Some(
+                Column::new()
+                    .spacing(tokens.space.x2)
+                    .push(hint(t!(
+                        "mod-search-filters-looked-back",
+                        date = day_label(back)
+                    )))
+                    .push(button::secondary(
+                        &t!("mod-search-filters-further"),
                         Some(Message::LoadMore),
                     ))
                     .into(),
@@ -428,14 +654,48 @@ impl State {
         self.failed = false;
         self.hits.clear();
         self.next_page = None;
+        self.page = None;
+        self.oldest_ms = None;
+        self.no_index = None;
         self.rows.apply_diff(ListDiff::Reset(Vec::new()));
     }
 
-    /// Runs the query from its first page. A blank query only clears the results.
+    /// Sends a lookup of names for the filters.
+    fn look_up(&mut self, lookup: Option<SearchCmd>) {
+        self.outbox.extend(lookup.map(Command::Search));
+    }
+
+    /// Adds the suggested filter and searches with it.
+    fn pick_filter(&mut self, index: usize) {
+        if self.filters.pick(index, &mut self.query) {
+            self.run();
+        }
+    }
+
+    /// Whether `request` is the search in flight.
+    fn is_pending(&self, request: RequestId) -> bool {
+        self.pending
+            .is_some_and(|pending| pending.request == request)
+    }
+
+    /// Runs the query from its first page, once the filters typed in it are read. A blank query
+    /// without a filter only clears the results.
     fn run(&mut self) {
-        let query = self.query.trim().to_owned();
         self.clear_results();
-        if query.is_empty() {
+        match self
+            .filters
+            .resolve(&mut self.query, place(&self.room, self.scope))
+        {
+            Next::Run => {}
+            Next::Wait(lookup) => {
+                self.look_up(Some(lookup));
+                return;
+            }
+            Next::Stop => return,
+        }
+        let filters = self.filters.to_api();
+        let query = self.query.trim().to_owned();
+        if query.is_empty() && filters.is_empty() {
             return;
         }
         let Some(scope) = self.scope_of(self.scope) else {
@@ -452,10 +712,12 @@ impl State {
             scope,
             page: None,
             context: CONTEXT,
+            filters: filters.clone(),
         }));
         self.run = Some(Run {
             query,
             scope: self.scope,
+            filters,
         });
     }
 
@@ -492,6 +754,7 @@ impl State {
             scope,
             page: Some(token),
             context: CONTEXT,
+            filters: run.filters,
         }));
     }
 
@@ -509,7 +772,13 @@ impl State {
     }
 
     /// Takes the answer to the request in flight. An answer to another request is stale.
-    fn on_results(&mut self, request: RequestId, hits: Vec<SearchHit>, next_page: Option<String>) {
+    fn on_results(
+        &mut self,
+        request: RequestId,
+        mut hits: Vec<SearchHit>,
+        next_page: Option<String>,
+        filtered: Option<FilteredPage>,
+    ) {
         let Some(pending) = self.pending else {
             return;
         };
@@ -520,15 +789,18 @@ impl State {
         self.answered = true;
         self.failed = false;
         self.next_page = next_page;
+        self.page = filtered;
         if pending.append {
+            // A message received since the page before moves the ones of a filtered search along.
+            if filtered.is_some() {
+                hits.retain(|hit| !self.hits.iter().any(|known| known.event == hit.event));
+            }
             self.hits.extend(hits);
         } else {
             self.hits = hits;
+            self.oldest_ms = filtered.and_then(|page| page.oldest_ms);
         }
-        let grouped = self
-            .run
-            .as_ref()
-            .is_some_and(|run| run.scope == Scope::AllRooms);
+        let grouped = self.run.as_ref().is_some_and(Run::many_rooms);
         let rows = results::group_rows(&self.hits, &self.rooms, grouped);
         self.rows.apply_diff(ListDiff::Reset(rows));
     }
@@ -544,6 +816,48 @@ impl State {
             event: hit.event,
         });
     }
+}
+
+/// Where the filters are read from: the open room, and whether the search stays in it.
+fn place(room: &Option<RoomId>, scope: Scope) -> Place<'_> {
+    Place {
+        room: room.as_ref(),
+        only: scope == Scope::ThisRoom,
+    }
+}
+
+/// The id of the search field.
+fn field_id() -> widget::Id {
+    widget::Id::new("message-search.field")
+}
+
+/// Gives the field the focus, the caret at its end: a filter was added or started there.
+fn focus_field() -> Task<Message> {
+    Task::batch([
+        operation::focus(field_id()),
+        operation::move_cursor_to_end(field_id()),
+    ])
+}
+
+/// The Up and Down keys of the filter suggestions.
+fn step_key(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) = event else {
+        return None;
+    };
+    match key {
+        Key::Named(Named::ArrowUp) => Some(Message::StepFilter { down: false }),
+        Key::Named(Named::ArrowDown) => Some(Message::StepFilter { down: true }),
+        _ => None,
+    }
+}
+
+/// The local day of a time, as the filters write dates.
+fn day_label(ms: u64) -> String {
+    format_day(syntax::today(ms, &local_zone()))
 }
 
 /// A button of the scope toggle: the primary look when it is the current scope.
@@ -566,6 +880,15 @@ fn hint<'a>(line: String) -> Element<'a, Message> {
     let tokens = theme::active();
     text(line)
         .size(tokens.font.size_body_md)
+        .color(tokens.colors.text_secondary)
+        .into()
+}
+
+/// A smaller [`hint`], above the results.
+fn hint_sm<'a>(line: String) -> Element<'a, Message> {
+    let tokens = theme::active();
+    text(line)
+        .size(tokens.font.size_body_sm)
         .color(tokens.colors.text_secondary)
         .into()
 }
@@ -615,6 +938,9 @@ fn index_line(index: Option<IndexState>) -> Option<String> {
 }
 
 #[cfg(test)]
+mod filter_tests;
+
+#[cfg(test)]
 mod tests {
     use core_api::search::HitSource;
     use core_api::{EventId, UserId};
@@ -645,6 +971,7 @@ mod tests {
             request,
             hits,
             next_page: next_page.map(str::to_owned),
+            filtered: None,
         })
     }
 

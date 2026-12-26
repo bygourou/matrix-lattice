@@ -458,6 +458,7 @@ impl App {
             // The GIF picker is a popover of the composer, not an overlay: its frame clock runs
             // whatever the overlay.
             subs.push(self.extras.subscription().map(Message::Extras));
+            subs.push(self.search.subscription().map(Message::Search));
             // The base shortcuts and focus moves stop while an overlay, the help dialog or a
             // modal leave confirmation owns the keys.
             if self.base_shortcuts_active() {
