@@ -127,3 +127,37 @@ Risk: the funnel touches every open path and the "open room is read" / pending_o
 cache + token bucket, generic preview on 403/429), 17.9 Custom notification sounds (OS notification sent silent, file
 played in-app; respect notify mode, mute, app lock; 2 s debounce; may bypass OS Do Not Disturb — check or document).
 SDK points to verify, not guess: send-queue ordering of consecutive sends (17.1); room tag API (later labels sync).
+
+## 17.15 Theme editor for everyone (L)
+Asked by Em for 1.1.0: "a user friendly way to tweak the themes". Today only user themes can be edited, as rows of
+token names and hex codes; bundled themes cannot. No one should need to know what a token is.
+
+**Finding it.** Settings › Appearance, next to the theme choice: "Customise colours". It turns the Custom themes feature on
+if it is off (say so) and opens the editor on the look in use. Themes page: every theme has "Customise"; on a bundled
+theme it makes an editable copy ("My Tokyo Night"), the original stays.
+
+**The editor.** Whole app follows live while editing; Cancel puts back what was there; undo and "Reset" per control.
+- Colours, in plain words, each a swatch opening a picker: Background, Text, Accent (buttons, selected items), Links.
+  Everything else (borders, hover, secondary text, panels) is derived from them.
+- Sliders: contrast between panels; panel transparency (only with a background picture or gradient).
+- Background: none, gradient (two colours), picture (existing image import, blur).
+- Presets: a row of ready-made accent colours, and "Colours from a picture".
+- Readability: when text on its background is under 4.5:1, a warning with "Fix it" (moves the text colour the least
+  needed). Saving stays allowed.
+- Way out of an unreadable look: the editor's own controls keep readable colours whatever the draft is; closing the
+  editor or the app without saving never keeps the draft.
+- "Advanced": today's token rows, for the few who want them.
+- Share: "Export" (file) and "Copy", next to the existing imports. A picture is not in the file: say so.
+
+**Model.** `CustomTheme` gains `recipe: Option<Recipe>` (serde default): the choices above. Saving writes the recipe AND
+the token overrides generated from it, so `apply`, the stack (D11), import and older versions are unchanged. The
+derivation extends the palette code of `theme/custom/image.rs` (one function for both), pure and tested. A theme without
+a recipe (bundled, imported) gets its starting values read from its resolved tokens; its other explicit overrides are
+kept until the user changes the control that owns them. A manual token (Advanced) always wins over the derived one.
+Picker: `ui-kit/src/widgets/colour_picker.rs` (saturation/brightness square, hue bar, hex field, arrow keys), no new
+dependency. Colour literals stay out of the UI code: presets are theme data.
+
+**Tests.** Recipe -> tokens gives readable text (light, dark, extreme seeds); cancel/close/account switch restore the look;
+copy of a bundled theme looks identical before any change; old theme JSON still loads; export then import is the same.
+Gallery fixtures for editor, picker, warning, narrow window, light and dark. No jank when dragging (coalesce per frame,
+save only on Save).
