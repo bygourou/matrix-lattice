@@ -7,12 +7,14 @@ use crate::screens::extras;
 
 mod gif;
 mod message_reminders;
+mod room_folders;
 mod translate;
 
 /// Registers the entries of every mod, in this order.
 pub fn register(extensions: &mut Extensions) {
     gif::register(extensions);
     message_reminders::register(extensions);
+    room_folders::register(extensions);
     translate::register(extensions);
 }
 

@@ -341,7 +341,8 @@ pub(super) fn quit_shortcut(
     }
 }
 
-/// The unread room shortcut: Alt+Shift+Down opens the next room with unread messages, Alt+Shift+Up
+/// The unread room and folder shortcuts. Alt+PageDown and Alt+PageUp go through the folders of the
+/// room list. Alt+Shift+Down opens the next room with unread messages, Alt+Shift+Up
 /// the previous one. The open dialog is checked by the app. It fires even when a widget captured
 /// the key: the composer has the focus most of the time, and Element's shortcut works from it.
 pub(super) fn unread_shortcut(
@@ -354,6 +355,8 @@ pub(super) fn unread_shortcut(
             match keymap::action_for(&key, modifiers)? {
                 Action::SelectNextUnreadRoom => Some(Message::UnreadRoom(true)),
                 Action::SelectPrevUnreadRoom => Some(Message::UnreadRoom(false)),
+                Action::NextFolder => Some(Message::StepFolder(true)),
+                Action::PrevFolder => Some(Message::StepFolder(false)),
                 _ => None,
             }
         }

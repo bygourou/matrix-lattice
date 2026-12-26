@@ -23,8 +23,8 @@ mod-room-folders-empty-help = Add rooms here, or right-click a room in the list 
 mod-room-folders-add-rooms = Add rooms
 mod-room-folders-all-read = Nothing unread in this folder
 mod-room-folders-filtered = No room of this folder matches the filter
-mod-room-folders-next = Next folder
-mod-room-folders-previous = Previous folder
+mod-room-folders-next = Next room folder
+mod-room-folders-previous = Previous room folder
 
 ## The folders and labels of a room
 mod-room-folders-room-title = Folders and labels of { $room }
@@ -80,4 +80,4 @@ mod-room-folders-label-delete = Delete label
 mod-room-folders-label-delete-question = Delete the label “{ $name }”? It comes off { $count ->
     [one] 1 room
    *[other] { $count } rooms
-}. You stay in them.
+}. You don't leave any room.

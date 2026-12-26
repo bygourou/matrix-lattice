@@ -24,6 +24,7 @@ mod account;
 mod accounts;
 mod composer;
 mod dialogs;
+mod folders;
 mod history;
 mod host;
 mod links;

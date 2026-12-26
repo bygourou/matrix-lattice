@@ -117,6 +117,7 @@ impl App {
         self.sync_code_previews();
         self.sync_translations();
         self.sync_preload_on_hover();
+        self.sync_folders();
         self.sync_streamer_mode();
         self.sync_ghost_mode();
         self.sync_search_filters();

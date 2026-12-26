@@ -21,8 +21,8 @@ mod-room-folders-empty-help = Ajoutez des salons ici, ou faites un clic droit su
 mod-room-folders-add-rooms = Ajouter des salons
 mod-room-folders-all-read = Rien de non lu dans ce dossier
 mod-room-folders-filtered = Aucun salon de ce dossier ne correspond au filtre
-mod-room-folders-next = Dossier suivant
-mod-room-folders-previous = Dossier précédent
+mod-room-folders-next = Dossier de salons suivant
+mod-room-folders-previous = Dossier de salons précédent
 mod-room-folders-room-title = Dossiers et étiquettes de { $room }
 mod-room-folders-room-title-plain = Dossiers et étiquettes
 mod-room-folders-first = Aucun dossier pour l’instant. Nommez le premier ci-dessous : ce salon y sera rangé.
@@ -72,4 +72,4 @@ mod-room-folders-label-delete = Supprimer l’étiquette
 mod-room-folders-label-delete-question = Supprimer l’étiquette « { $name } » ? Elle sera retirée de { $count ->
     [one] { $count } salon
    *[other] { $count } salons
-}. Vous restez dans ces salons.
+}. Vous ne quittez aucun salon.

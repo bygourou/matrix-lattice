@@ -157,6 +157,7 @@ fn a_refused_tick_is_read_again() {
         })
     };
     state.on_event(&room_in(request));
+    assert_eq!(state.dialog_title(), "Folders and labels of Team");
     say(&mut state, [Message::Put(WORK, true)]);
     let inside = |state: &State| match &state.dialog {
         Some(Dialog::Room(panel)) => panel.inside.clone(),

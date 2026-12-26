@@ -3,8 +3,10 @@
 //! menu) are applied to it, and the commands the screen queues are logged. Fixtures are plain
 //! `core_api` data; no network.
 
+use core_api::extras::{Folder, FolderCount, FolderId, RoomFoldersEvt};
 use core_api::rooms::{RoomListFilter, RoomsCmd, SyncStatus};
-use core_api::{Area, Command, ErrorKind, Event, ListDiff, RoomId, RoomsEvt};
+use core_api::{Area, Command, ErrorKind, Event, ExtrasEvt, FeatureId, ListDiff, RoomId, RoomsEvt};
+use iced::widget::container;
 use iced::{Element, Point};
 use ui::extensions::{ExtCtx, Extensions};
 use ui::screens::extras;
@@ -12,6 +14,7 @@ use ui::screens::room_list::{Message, RoomAction, State};
 use ui::widgets::avatar::set_streamer_mode;
 
 use crate::fixtures::screens::room_list as fixtures;
+use crate::pages::extras::room_folders::{count, folder};
 use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `default`, `selected` (the second row selected), `filtered` (the
@@ -23,7 +26,10 @@ use crate::registry::{Page, PageMsg, PageView};
 /// the Streamer mode on: no names, no avatars, no previews), and the "Add to space" dialog of the
 /// first row: `space_picker` (loaded), `space_picker_move` ("Move to space", the list's space
 /// left out), `space_picker_loading`, `space_picker_empty` (no space to add to) and
-/// `space_picker_error` (the move refused).
+/// `space_picker_error` (the move refused). With the Room folders & labels mod: `folders` (one
+/// shown, with the badges), `folders_menu` (the options menu open), `folders_none`, `folders_many` (collapsed, long names), `folders_all`
+/// (the same, expanded), `folders_empty`, `folders_read` (all read) and `folders_narrow`, at the
+/// width of the real room list.
 pub fn page() -> Page {
     Page {
         name: "room_list",
@@ -43,6 +49,14 @@ pub fn page() -> Page {
             "space_picker_loading",
             "space_picker_empty",
             "space_picker_error",
+            "folders",
+            "folders_menu",
+            "folders_none",
+            "folders_many",
+            "folders_all",
+            "folders_empty",
+            "folders_read",
+            "folders_narrow",
         ],
         build,
     }
@@ -83,13 +97,79 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             _ => {}
         }
     }
+    let mut extras = extras::State::default();
+    if fixture.starts_with("folders") {
+        show_folders(&mut state, &mut extras, fixture);
+    }
+    let width = match fixture {
+        "folders_narrow" => Some(NARROW),
+        _ => fixture.starts_with("folders").then_some(USUAL),
+    };
     Box::new(RoomListPage {
         state,
         extensions: ui::extensions::new(),
-        extras: extras::State::default(),
+        extras,
+        width,
         log: Vec::new(),
         streamer: fixture == "streamer",
     })
+}
+
+/// The usual width of the room list, and its narrowest, in logical pixels.
+const USUAL: f32 = 320.0;
+const NARROW: f32 = 224.0;
+
+/// Switches the Room folders & labels mod on with the folders of the fixture.
+fn show_folders(state: &mut State, extras: &mut extras::State, fixture: &str) {
+    let long = "Customers and partners in Europe";
+    let names: &[&str] = match fixture {
+        "folders_none" => &[],
+        "folders_many" | "folders_all" | "folders_narrow" => {
+            &["Work", long, "Family", "Games 🎮", "Reading", "Travel"]
+        }
+        _ => &["Work", "Family", "Games 🎮"],
+    };
+    let mut folders: Vec<Folder> = (1..)
+        .zip(names)
+        .map(|(id, name)| folder(id, name))
+        .collect();
+    let mut counts: Vec<FolderCount> = (1..)
+        .zip(names)
+        .map(|(id, _)| count(id, if fixture == "folders_empty" { 0 } else { 4 }))
+        .collect();
+    if let [_, family, games, ..] = counts.as_mut_slice() {
+        (family.unread, family.highlights) = (12, 2);
+        games.unread = 5;
+    }
+    if let Some(reading) = counts.get_mut(4) {
+        reading.dot = true;
+    }
+    if fixture == "folders_read" {
+        folders[0].fill.unread_only = true;
+    }
+    if matches!(fixture, "folders_empty" | "folders_read") {
+        let _ = state.on_diff(ListDiff::Reset(Vec::new()));
+    }
+    extras.on_event(&Event::Extras(ExtrasEvt::Features {
+        request: None,
+        enabled: vec![FeatureId::RoomFolders],
+    }));
+    extras.on_event(
+        &RoomFoldersEvt::Folders {
+            request: None,
+            folders,
+            labels: Vec::new(),
+            rooms: Vec::new(),
+        }
+        .into(),
+    );
+    extras.on_event(&RoomFoldersEvt::Counts { counts }.into());
+    if fixture != "folders_none" {
+        let _ = state.update(Message::Folder(Some(FolderId(1))));
+    }
+    let _ = state.update(Message::SortMenu(fixture == "folders_menu"));
+    let _ = state.update(Message::FoldersExpanded(fixture == "folders_all"));
+    let _ = state.take_outbox();
 }
 
 /// Opens the "Add to space" (or "Move to space") dialog of `room`, and answers its request the
@@ -153,6 +233,8 @@ struct RoomListPage {
     log: Vec<String>,
     /// Whether the streamer mode is on for this page (the `streamer` fixture).
     streamer: bool,
+    /// The width of the list, the whole page by default.
+    width: Option<f32>,
 }
 
 impl PageView for RoomListPage {
@@ -160,9 +242,14 @@ impl PageView for RoomListPage {
         // The harness holds its render lock around the view: the flag is set for this render.
         set_streamer_mode(self.streamer);
         let ctx = ExtCtx::new(&self.extras);
-        self.state
+        let view = self
+            .state
             .view(&self.extensions, &ctx, ui::t!("w6-spaces-home"))
-            .map(map_message)
+            .map(map_message);
+        match self.width {
+            Some(width) => container(view).width(width).into(),
+            None => view,
+        }
     }
 
     /// Applies a screen message. The commands it queued are logged; nothing answers them.
@@ -187,7 +274,7 @@ impl PageView for RoomListPage {
 fn map_message(message: ui::screens::room_list::Message) -> PageMsg {
     use ui::screens::room_list::Message;
     match message {
-        Message::App(_) | Message::Ext(_) => PageMsg::new(Other),
+        Message::App(_) | Message::Ext(_) | Message::ToExtras(_) => PageMsg::new(Other),
         message => PageMsg::new(message),
     }
 }
@@ -284,6 +371,24 @@ mod tests {
         let out = dump("default");
         assert!(out.contains("Invited"), "{out}");
         assert!(!out.contains("Invitation to the design review"), "{out}");
+    }
+
+    #[test]
+    fn folders_show_their_badge_and_why_the_list_is_empty() {
+        for (fixture, shown) in [
+            ("folders", "Family, 12 unread messages"),
+            ("folders_menu", "Edit folder…"),
+            ("folders_none", "New folder"),
+            ("folders_many", "Show all folders"),
+            ("folders_all", "Reading, unread"),
+            ("folders_empty", "Add rooms"),
+            ("folders_read", "Nothing unread in this folder"),
+        ] {
+            let out = dump(fixture);
+            assert!(out.contains(shown), "{fixture}: {out}");
+        }
+        assert!(!dump("folders_many").contains("Reading"));
+        assert!(!dump("default").contains("New folder"), "the mod is off");
     }
 
     #[test]

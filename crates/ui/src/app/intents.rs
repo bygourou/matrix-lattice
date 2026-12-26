@@ -244,6 +244,10 @@ impl App {
                 Task::none()
             }
             screens::extras::Intent::OpenRoom(room) => self.open_room(&room),
+            screens::extras::Intent::ShowFolder(folder) => self
+                .room_list
+                .update(screens::room_list::Message::Folder(Some(folder)))
+                .map(Message::from),
             screens::extras::Intent::OpenOverlay => {
                 match self.overlay {
                     None => self.overlay = Some(Overlay::Extras),
@@ -527,6 +531,12 @@ impl App {
             .quick_switcher
             .set_preload_aggressiveness(aggressiveness);
         self.dialogs.quick_switcher.set_open_room(open);
+    }
+
+    /// Leaves the folder the room list shows when it is gone, or the feature is off.
+    pub(super) fn sync_folders(&mut self) {
+        self.room_list
+            .sync_folders(&self.extras.mods().room_folders);
     }
 
     /// Tells the avatars and the screens whether the streamer mode hides the names, the avatars

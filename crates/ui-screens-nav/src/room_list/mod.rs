@@ -13,6 +13,7 @@
 //! chips. A right click on a row opens its [`context_menu`]; Leave asks for a confirmation first.
 
 mod context_menu;
+mod folders;
 mod header;
 mod row;
 mod space_picker;
@@ -20,7 +21,7 @@ mod space_picker;
 use std::time::{Duration, Instant};
 
 use crate::theme::fonts::text;
-use core_api::extras::PreloadAggressiveness;
+use core_api::extras::{FolderId, PreloadAggressiveness};
 use core_api::rooms::{
     Membership, NotifyMode, RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd,
     SyncStatus, UnreadThreadRoom,
@@ -39,6 +40,7 @@ use crate::screens::room_list;
 
 /// An item of a menu of this screen.
 pub(crate) type MenuItem = crate::widgets::menu::Item<room_list::Message>;
+use crate::screens::extras::mods::room_folders;
 use crate::screens::extras::{self, streamer};
 use crate::t;
 use crate::theme;
@@ -100,6 +102,8 @@ pub struct State {
     compose_menu_open: bool,
     /// Whether the filter chips show all of them (the chevron of the chip row toggles it).
     filters_expanded: bool,
+    /// Whether every folder is drawn (the chevron of the folder row toggles it).
+    folders_expanded: bool,
     /// The room whose context menu is open (its row shows the menu).
     context_room: Option<RoomId>,
     /// The open state of the context menu, at the pointer position it opened at.
@@ -143,6 +147,7 @@ impl Default for State {
             sort_menu_open: false,
             compose_menu_open: false,
             filters_expanded: false,
+            folders_expanded: false,
             context_room: None,
             context_menu: ContextMenuState::default(),
             menu_notify: None,
@@ -170,6 +175,8 @@ pub enum Message {
     App(AppRequest),
     /// A message of an extension entry (a filter chip, a context menu item), for the app.
     Ext(ExtMessage),
+    /// A message for a mod whose entry this screen draws itself (the folder row), for the app.
+    ToExtras(extras::Message),
     /// A message of the list (scroll, row measures).
     List(virtual_list::Message),
     /// A row was clicked: selects its room.
@@ -189,6 +196,10 @@ pub enum Message {
     /// The chevron of the chip row was clicked: all the chips are drawn (`true`) or the first
     /// ones only (`false`).
     FiltersExpanded(bool),
+    /// A folder is shown, `None` for the whole list again.
+    Folder(Option<FolderId>),
+    /// The chevron of the folder row was clicked: as [`Message::FiltersExpanded`].
+    FoldersExpanded(bool),
     /// The Latest chip of W10 room list sections was clicked: every room, newest first (filter
     /// All, sort Activity, no text).
     ShowLatest,
@@ -285,7 +296,7 @@ impl State {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             // The app takes these before the screen (see `app::lift`).
-            Message::App(_) | Message::Ext(_) => Task::none(),
+            Message::App(_) | Message::Ext(_) | Message::ToExtras(_) => Task::none(),
             Message::List(message) => {
                 let task = self.list.update(message).map(Message::List);
                 self.request_more_if_near_end();
@@ -323,6 +334,14 @@ impl State {
             }
             Message::FiltersExpanded(expanded) => {
                 self.filters_expanded = expanded;
+                Task::none()
+            }
+            Message::Folder(folder) => {
+                self.show_folder(folder);
+                Task::none()
+            }
+            Message::FoldersExpanded(expanded) => {
+                self.folders_expanded = expanded;
                 Task::none()
             }
             Message::ShowLatest => {
@@ -437,6 +456,40 @@ impl State {
     /// the load-more mark. The app calls it when the shell is entered, again for each session.
     pub fn init(&mut self) {
         self.query_changed();
+    }
+
+    /// Shows a folder, or the whole list again with `None`. The filter and the sort stay.
+    fn show_folder(&mut self, folder: Option<FolderId>) {
+        if self.query.folder != folder {
+            self.query.folder = folder;
+            self.query_changed();
+        }
+    }
+
+    /// Leaves the folder shown, if any: the user chose Home or a space, and a folder takes the
+    /// place of both.
+    pub fn leave_folder(&mut self) {
+        self.show_folder(None);
+    }
+
+    /// Shows the next (`forward`) or the previous folder of the row, then the whole list again.
+    pub fn step_folder(&mut self, folders: &room_folders::State, forward: bool) {
+        self.show_folder(folders::neighbour(
+            folders.folders(),
+            self.query.folder,
+            forward,
+        ));
+    }
+
+    /// Leaves the folder shown when it is gone: deleted, or the feature is off.
+    pub fn sync_folders(&mut self, folders: &room_folders::State) {
+        if self
+            .query
+            .folder
+            .is_some_and(|id| folders.folder(id).is_none())
+        {
+            self.show_folder(None);
+        }
     }
 
     /// Clears the selection, the load-more mark and the context menu, and queues the query.
@@ -869,6 +922,27 @@ impl State {
             .into_iter()
             .map(|chip| chip.map(room_list::Message::Ext))
             .collect();
+        let mods = ctx.get::<extras::State>().map(extras::State::mods);
+        let folders = mods.map(|mods| &mods.room_folders);
+        let folders = folders.filter(|folders| folders.ready());
+        let open = folders.and_then(|folders| folders.folder(self.query.folder?));
+        let title = open.map_or(title, |folder| folder.name.0.clone());
+        let nothing = self.list.items().is_empty();
+        let empty_folder = folders
+            .zip(open)
+            .filter(|_| nothing)
+            .and_then(|(folders, open)| folders::empty(folders, open, &self.query));
+        let header_folders = folders
+            .map(|folders| header::Folders {
+                row: Some(folders::view(
+                    folders,
+                    self.query.folder,
+                    self.folders_expanded,
+                )),
+                edit: folders::edit_entry(open.map(|open| open.id)),
+                new: folders::new_entry(folders),
+            })
+            .unwrap_or_default();
         let base: Element<'a, room_list::Message> = column![
             header::view(
                 &self.query,
@@ -876,11 +950,14 @@ impl State {
                 self.compose_menu_open,
                 &hidden,
                 self.filters_expanded,
+                header_folders,
                 extra_chips,
                 title,
             ),
-            container(if self.syncing && self.list.items().is_empty() {
+            container(if self.syncing && nothing {
                 syncing_placeholder()
+            } else if let Some(empty) = empty_folder {
+                empty
             } else {
                 rows
             })
