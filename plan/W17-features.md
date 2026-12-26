@@ -27,7 +27,7 @@ editor, app lock before tabs. Wave-1 lanes may each append "migration 16": the l
 
 ## Wave 2 — after the foundation, parallel lanes
 - [ ] 17.5 Message reminders (+ notification click carries an event id) — lane D. M
-- [ ] 17.6 Translate messages (explicit click only; LibreTranslate, DeepL, OpenAI-compatible) — lane E. M/L
+- [x] 17.6 Translate messages (explicit click only; LibreTranslate, DeepL, OpenAI-compatible) — lane E. M/L
 - [ ] 17.8 Search filters, local index only (spike first) — lane F. M
 - [x] 17.14 Back/forward history (navigation funnel) — lane J. S/M
 

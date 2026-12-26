@@ -609,6 +609,11 @@ mod tests {
                 rooms: Vec::new(),
             }))
         );
-        assert!(handler.state.pinned.borrow().is_empty());
+        // The push above may come from the pinned rooms watcher, just before the features watcher
+        // clears the published list.
+        let mut published = handler.state.pinned.subscribe();
+        let cleared = published.wait_for(Vec::is_empty);
+        let cleared = tokio::time::timeout(Duration::from_secs(5), cleared).await;
+        assert!(matches!(cleared, Ok(Ok(_))), "still published");
     }
 }
