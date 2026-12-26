@@ -443,14 +443,14 @@ impl Editor {
                 | Mark::Outline { area, .. } => *area = changed(*area),
                 Mark::Pen { points, .. } if !grow => {
                     for point in points {
-                        *point = *point + step;
+                        *point += step;
                     }
                 }
                 Mark::Pen { .. } => return,
                 Mark::Arrow { from, to, .. } => {
-                    *to = *to + step;
+                    *to += step;
                     if !grow {
-                        *from = *from + step;
+                        *from += step;
                     }
                 }
             }

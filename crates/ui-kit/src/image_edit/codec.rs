@@ -348,12 +348,12 @@ fn moved(mark: &Mark, dx: f32, dy: f32) -> Mark {
         }
         Mark::Pen { points, .. } => {
             for point in points {
-                *point = *point + by;
+                *point += by;
             }
         }
         Mark::Arrow { from, to, .. } => {
-            *from = *from + by;
-            *to = *to + by;
+            *from += by;
+            *to += by;
         }
     }
     mark
