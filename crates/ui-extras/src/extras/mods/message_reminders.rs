@@ -347,12 +347,13 @@ impl State {
             .push(Intent::OpenModDialog(Page::MessageReminders));
     }
 
-    /// Shows the choice of a time. A reminder that waits starts on its own time.
+    /// Shows the choice of a time. A reminder that waits starts on its own time, a new
+    /// one in an hour: with the day on tomorrow, a time typed for today would be a day late.
     fn open_picker(&mut self, room: RoomId, event: EventId, from_list: bool, now_ms: u64) {
         let zone = local_zone();
         let waiting = self.waiting(&room, &event).map(|reminder| reminder.due_ms);
         let typed = waiting
-            .or_else(|| Preset::Tomorrow.moment(now_ms))
+            .or_else(|| Preset::InOneHour.moment(now_ms))
             .unwrap_or(now_ms);
         self.picker = Some(Picker {
             room,
@@ -944,6 +945,17 @@ mod tests {
     }
 
     #[test]
+    fn time_typed_for_a_new_reminder_is_today() {
+        let now = at(23, "12:00");
+        let mut state = loaded(Vec::new());
+        state.apply(Message::Pick(room(), event()), now);
+        state.apply(Message::Preset(Preset::Custom), now);
+        state.apply(Message::Clock("16:30".to_owned()), now);
+        let picker = state.picker.as_ref().unwrap();
+        assert_eq!(picker.moment(), Some(at(23, "16:30")));
+    }
+
+    #[test]
     fn past_or_unreadable_time_is_not_sent() {
         let now = at(23, "12:00");
         let mut state = loaded(Vec::new());
@@ -967,7 +979,7 @@ mod tests {
         state.apply(Message::Pick(room(), event()), now);
         state.take_intents();
         state.apply(Message::Preset(Preset::Custom), now);
-        state.apply(Message::Clock("10:15".to_owned()), now);
+        state.apply(Message::Clock("15:15".to_owned()), now);
         state.apply(Message::Save, now);
         let (request, _) = saved(&mut state).unwrap();
         state.on_event(&Event::Error {
@@ -977,7 +989,7 @@ mod tests {
         });
         let picker = state.picker.as_ref().unwrap();
         assert_eq!(picker.refused, Some(Refused::Failed));
-        assert_eq!(picker.clock, "10:15");
+        assert_eq!(picker.clock, "15:15");
         assert!(!picker.busy());
         assert!(state.take_intents().is_empty());
     }
