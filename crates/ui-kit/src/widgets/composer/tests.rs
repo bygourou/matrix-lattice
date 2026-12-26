@@ -457,6 +457,7 @@ fn the_total_of_the_attachments_is_capped() {
         name: name.to_owned(),
         mime: "application/octet-stream".to_owned(),
         data: Arc::clone(&shared),
+        waiting: None,
     };
     let mut state = State::new();
     let _ = state.add_attachment(big("a")).expect("added");

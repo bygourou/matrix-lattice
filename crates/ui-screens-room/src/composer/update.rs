@@ -317,6 +317,10 @@ impl State {
                 Task::none()
             }
             Event::Media(evt) => self.emoji.on_evt(evt).map(Message::Emoji),
+            Event::Session(SessionEvt::LoggedOut { .. }) => {
+                self.drop_waiting_files();
+                Task::none()
+            }
             Event::Error {
                 request: Some(request),
                 kind,

@@ -32,6 +32,7 @@ pub struct Language {
 /// The English sources. The pseudo-locale is a transform of these, not a copy of files.
 #[rustfmt::skip]
 const ENGLISH: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/en/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/en/mod-message-reminders.ftl")),
     ("mod-search-filters.ftl", include_str!("../../../../i18n/en/mod-search-filters.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/en/mod-text-replace.ftl")),
@@ -48,6 +49,7 @@ const ENGLISH: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const CS: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/cs/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/cs/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/cs/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/cs/mod-translate.ftl")),
@@ -63,6 +65,7 @@ const CS: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const CY: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/cy/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/cy/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/cy/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/cy/mod-translate.ftl")),
@@ -77,6 +80,7 @@ const CY: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const DA: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/da/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/da/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/da/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/da/mod-translate.ftl")),
@@ -92,6 +96,7 @@ const DA: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const DE: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/de/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/de/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/de/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/de/mod-translate.ftl")),
@@ -107,6 +112,7 @@ const DE: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const EL: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/el/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/el/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/el/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/el/mod-translate.ftl")),
@@ -121,6 +127,7 @@ const EL: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const EO: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/eo/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/eo/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/eo/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/eo/mod-translate.ftl")),
@@ -135,6 +142,7 @@ const EO: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const ES: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/es/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/es/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/es/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/es/mod-translate.ftl")),
@@ -149,6 +157,7 @@ const ES: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const ET: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/et/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/et/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/et/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/et/mod-translate.ftl")),
@@ -164,6 +173,7 @@ const ET: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const FA: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/fa/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/fa/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/fa/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/fa/mod-translate.ftl")),
@@ -178,6 +188,7 @@ const FA: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const FI: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/fi/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/fi/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/fi/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/fi/mod-translate.ftl")),
@@ -193,6 +204,7 @@ const FI: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const FR: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/fr/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/fr/mod-message-reminders.ftl")),
     ("mod-search-filters.ftl", include_str!("../../../../i18n/fr/mod-search-filters.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/fr/mod-text-replace.ftl")),
@@ -209,6 +221,7 @@ const FR: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const GL: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/gl/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/gl/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/gl/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/gl/mod-translate.ftl")),
@@ -223,6 +236,7 @@ const GL: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const HE: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/he/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/he/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/he/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/he/mod-translate.ftl")),
@@ -238,6 +252,7 @@ const HE: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const HR: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/hr/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/hr/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/hr/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/hr/mod-translate.ftl")),
@@ -253,6 +268,7 @@ const HR: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const HU: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/hu/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/hu/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/hu/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/hu/mod-translate.ftl")),
@@ -268,6 +284,7 @@ const HU: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const HY: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/hy/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/hy/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/hy/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/hy/mod-translate.ftl")),
@@ -283,6 +300,7 @@ const HY: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const ID: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/id/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/id/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/id/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/id/mod-translate.ftl")),
@@ -298,6 +316,7 @@ const ID: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const IS: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/is/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/is/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/is/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/is/mod-translate.ftl")),
@@ -312,6 +331,7 @@ const IS: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const IT: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/it/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/it/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/it/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/it/mod-translate.ftl")),
@@ -327,6 +347,7 @@ const IT: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const JA: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/ja/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/ja/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/ja/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/ja/mod-translate.ftl")),
@@ -342,6 +363,7 @@ const JA: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const KA: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/ka/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/ka/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/ka/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/ka/mod-translate.ftl")),
@@ -357,6 +379,7 @@ const KA: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const KO: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/ko/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/ko/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/ko/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/ko/mod-translate.ftl")),
@@ -372,6 +395,7 @@ const KO: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const LO: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/lo/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/lo/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/lo/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/lo/mod-translate.ftl")),
@@ -387,6 +411,7 @@ const LO: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const LT: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/lt/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/lt/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/lt/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/lt/mod-translate.ftl")),
@@ -401,6 +426,7 @@ const LT: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const LV: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/lv/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/lv/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/lv/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/lv/mod-translate.ftl")),
@@ -416,6 +442,7 @@ const LV: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const MG: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/mg/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/mg/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/mg/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/mg/mod-translate.ftl")),
@@ -431,6 +458,7 @@ const MG: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const NB: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/nb/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/nb/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/nb/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/nb/mod-translate.ftl")),
@@ -446,6 +474,7 @@ const NB: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const NL: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/nl/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/nl/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/nl/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/nl/mod-translate.ftl")),
@@ -460,6 +489,7 @@ const NL: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const PL: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/pl/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/pl/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/pl/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/pl/mod-translate.ftl")),
@@ -475,6 +505,7 @@ const PL: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const PT: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/pt/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/pt/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/pt/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/pt/mod-translate.ftl")),
@@ -490,6 +521,7 @@ const PT: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const PT_BR: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/pt-BR/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/pt-BR/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/pt-BR/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/pt-BR/mod-translate.ftl")),
@@ -505,6 +537,7 @@ const PT_BR: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const RU: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/ru/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/ru/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/ru/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/ru/mod-translate.ftl")),
@@ -520,6 +553,7 @@ const RU: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const SK: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/sk/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/sk/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/sk/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/sk/mod-translate.ftl")),
@@ -535,6 +569,7 @@ const SK: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const SQ: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/sq/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/sq/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/sq/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/sq/mod-translate.ftl")),
@@ -549,6 +584,7 @@ const SQ: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const SV: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/sv/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/sv/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/sv/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/sv/mod-translate.ftl")),
@@ -564,6 +600,7 @@ const SV: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const TR: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/tr/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/tr/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/tr/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/tr/mod-translate.ftl")),
@@ -579,6 +616,7 @@ const TR: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const UK: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/uk/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/uk/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/uk/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/uk/mod-translate.ftl")),
@@ -594,6 +632,7 @@ const UK: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const VI: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/vi/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/vi/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/vi/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/vi/mod-translate.ftl")),
@@ -608,6 +647,7 @@ const VI: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const ZH_HANS: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/zh-Hans/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/zh-Hans/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/zh-Hans/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/zh-Hans/mod-translate.ftl")),
@@ -623,6 +663,7 @@ const ZH_HANS: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 const ZH_HANT: &[(&str, &str)] = &[
+    ("mod-image-editor.ftl", include_str!("../../../../i18n/zh-Hant/mod-image-editor.ftl")),
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/zh-Hant/mod-message-reminders.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/zh-Hant/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/zh-Hant/mod-translate.ftl")),

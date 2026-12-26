@@ -15,5 +15,5 @@ pub mod screens {
 }
 
 pub(crate) use ui_kit::{
-    display_prefs, host, i18n, message_ref, model, permalink, t, theme, widgets,
+    display_prefs, host, i18n, image_edit, message_ref, model, permalink, t, theme, widgets,
 };

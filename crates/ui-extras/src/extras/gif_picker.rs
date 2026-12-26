@@ -460,6 +460,7 @@ impl State {
             name: name.to_owned(),
             mime: mime.to_owned(),
             data: Arc::clone(bytes),
+            waiting: None,
         };
         Some((download.target, attachment))
     }

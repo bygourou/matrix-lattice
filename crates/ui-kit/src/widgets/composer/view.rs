@@ -25,11 +25,14 @@ use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length, Pa
 use super::attachments::{AttachmentKind, Chip, MAX_ATTACHMENTS, THUMBNAIL_PX};
 use super::decorations::Severity;
 use super::editor::{self, Mark, MarkShape, StyleColors};
+use super::edits::Edited;
 use super::{Message, State, Stroke, keys};
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
 use crate::widgets::accessible;
 use crate::widgets::badge;
+use crate::widgets::button;
+use crate::widgets::focusable::focusable;
 use crate::widgets::icon::{
     Icon, IconButtonSize, icon, icon_button_labelled_at, round_icon_button_labelled,
 };
@@ -133,7 +136,7 @@ pub fn view(state: &State, tokens: Arc<Tokens>) -> Element<'_, Message> {
             .attachments
             .iter()
             .enumerate()
-            .map(|(index, chip)| chip_view(index, chip, enabled, &tokens));
+            .map(|(index, chip)| chip_view(index, chip, enabled, state.image_editing, &tokens));
         let cancel = crate::widgets::button::secondary(
             &t!("w5-composer-attachments-cancel"),
             enabled.then_some(Message::ClearAttachments),
@@ -231,6 +234,7 @@ fn chip_view<'a>(
     index: usize,
     chip: &'a Chip,
     enabled: bool,
+    image_editing: bool,
     tokens: &Tokens,
 ) -> Element<'a, Message> {
     let colours = &tokens.colors;
@@ -251,11 +255,7 @@ fn chip_view<'a>(
                 .size(tokens.font.size_body_sm)
                 .color(colours.text_primary),
         )
-        .push(
-            text(chip.size_label.clone())
-                .size(tokens.font.size_body_sm)
-                .color(colours.text_secondary),
-        );
+        .push(status(chip, tokens));
     let remove = container(icon_button_labelled_at(
         Icon::Close,
         CHIP_ICON_PX,
@@ -265,11 +265,32 @@ fn chip_view<'a>(
     ))
     .id(attachment_remove_id(index));
 
+    // Off, the chip is as it was; a file the editor does not open has no button.
+    let edit: Option<Element<'a, Message>> = (image_editing && chip.editable).then(|| {
+        let label = t!("mod-image-editor-edit");
+        let press = (enabled && chip.can_edit()).then_some(Message::EditAttachment(chip.id));
+        focusable(
+            button::sized(
+                button::Kind::Secondary,
+                &label,
+                press.clone(),
+                button::Size::Small,
+            ),
+            &t!(
+                "mod-image-editor-edit-name",
+                name = chip.name_label.as_str()
+            ),
+            press,
+        )
+    });
+
     let border = colours.border_interactive_secondary;
     let background = colours.bg_canvas_default;
     let radius = tokens.radius.md;
     container(
-        row![preview, details, remove]
+        row![preview, details]
+            .push(edit)
+            .push(remove)
             .spacing(tokens.space.x2)
             .align_y(Alignment::Center),
     )
@@ -284,6 +305,32 @@ fn chip_view<'a>(
         ..container::Style::default()
     })
     .into()
+}
+
+/// The line under the name: the size, and what the image editor did.
+fn status<'a>(chip: &Chip, tokens: &Tokens) -> Element<'a, Message> {
+    let colours = &tokens.colors;
+    let (line, colour) = match &chip.edited {
+        Edited::No => (chip.size_label.clone(), colours.text_secondary),
+        Edited::Yes { failed: true, .. } => (
+            t!("mod-image-editor-chip-failed"),
+            colours.text_critical_primary,
+        ),
+        Edited::Yes { .. } if chip.attachment.waiting.is_some() => {
+            (t!("mod-image-editor-chip-working"), colours.text_secondary)
+        }
+        Edited::Yes { .. } => (
+            t!(
+                "mod-image-editor-chip-edited",
+                size = chip.size_label.as_str()
+            ),
+            colours.text_secondary,
+        ),
+    };
+    text(line)
+        .size(tokens.font.size_body_sm)
+        .color(colour)
+        .into()
 }
 
 /// The decorations of every source as editor marks. The colour comes from the tokens: an error

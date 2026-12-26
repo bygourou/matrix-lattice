@@ -8,6 +8,7 @@ pub mod fake_core;
 pub mod features;
 pub mod gif_picker;
 pub mod hidden_rooms;
+pub mod image_editor;
 pub mod message_logger;
 pub mod message_reminders;
 pub mod notification_sounds;
@@ -47,5 +48,6 @@ pub fn all() -> Vec<Page> {
         notification_sounds::page(),
         message_reminders::page(),
         translate::page(),
+        image_editor::page(),
     ]
 }

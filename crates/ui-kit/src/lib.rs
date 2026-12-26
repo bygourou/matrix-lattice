@@ -5,6 +5,7 @@
 pub mod display_prefs;
 pub mod host;
 pub mod i18n;
+pub mod image_edit;
 pub mod keymap;
 pub mod message_ref;
 pub mod model;

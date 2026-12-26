@@ -7,6 +7,7 @@
 pub mod colour;
 pub mod custom;
 pub mod fonts;
+pub mod ink;
 pub mod tokens;
 
 use std::cell::RefCell;
