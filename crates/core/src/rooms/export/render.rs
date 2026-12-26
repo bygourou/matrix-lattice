@@ -240,7 +240,7 @@ pub(super) fn stamp(ts_ms: Option<u64>) -> String {
 
 /// Year, month, day, hour and minute in UTC of `ms` milliseconds since the epoch (proleptic
 /// Gregorian calendar, the day-count algorithm of H. Hinnant's `civil_from_days`).
-fn utc_parts(ms: i64) -> (i64, i64, i64, i64, i64) {
+pub(crate) fn utc_parts(ms: i64) -> (i64, i64, i64, i64, i64) {
     let days = ms.div_euclid(86_400_000);
     let minute_of_day = ms.rem_euclid(86_400_000) / 60_000;
     let z = days + 719_468;

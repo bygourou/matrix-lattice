@@ -111,6 +111,8 @@ feature_table! {
     CodeLinkPreviews = "code-link-previews", off, "w10-feature-code-link-previews";
     /// Translate a message or the draft with the service the account set up, on a click only.
     Translate = "translate", off;
+    /// Narrow a message search with from:, in:, has:, before: and after: (local index only).
+    SearchFilters = "search-filters", off;
 }
 
 impl FeatureId {

@@ -255,6 +255,7 @@ pub(super) async fn search(
             request,
             hits: Vec::new(),
             next_page: None,
+            filtered: None,
         }));
         return;
     }
@@ -275,6 +276,7 @@ pub(super) async fn search(
                 request,
                 hits,
                 next_page: encode_token(&cursor),
+                filtered: None,
             }));
         }
         Err(kind) => ctx.error(Area::Search, Some(request), kind),
@@ -571,6 +573,7 @@ mod tests {
                 request,
                 hits: Vec::new(),
                 next_page: None,
+                filtered: None,
             })]
         );
     }
@@ -697,6 +700,7 @@ mod tests {
                     ..hit(ROOM, "$second", 50, HitSource::Server)
                 }],
                 next_page: None,
+                filtered: None,
             }))
         );
     }

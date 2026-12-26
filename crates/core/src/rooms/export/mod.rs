@@ -5,6 +5,9 @@
 mod archive;
 mod render;
 
+#[cfg(feature = "search-index")]
+pub(crate) use render::utc_parts;
+
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

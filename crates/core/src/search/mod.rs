@@ -3,6 +3,7 @@
 //! search runs and the index commands answer "disabled".
 
 mod error;
+mod lookup;
 mod merge;
 mod names;
 mod resolve;
@@ -10,6 +11,8 @@ mod server;
 
 #[cfg(feature = "search-index")]
 mod crawler;
+#[cfg(feature = "search-index")]
+mod filtered;
 #[cfg(feature = "search-index")]
 mod local;
 #[cfg(feature = "search-index")]
@@ -47,6 +50,7 @@ pub(crate) struct ServerPage {
 /// Handles [`SearchCmd`].
 #[derive(Debug, Default)]
 pub struct SearchHandler {
+    people: lookup::People,
     #[cfg(feature = "search-index")]
     crawler: crawler::State,
 }
@@ -63,7 +67,39 @@ impl AreaHandler for SearchHandler {
                 scope,
                 page,
                 context,
-            } => merge::search(request, query, scope, page, context, ctx).await,
+                filters,
+            } if filters.is_empty() => {
+                merge::search(request, query, scope, page, context, ctx).await;
+            }
+            #[cfg(feature = "search-index")]
+            SearchCmd::Search {
+                request,
+                query,
+                scope,
+                page,
+                filters,
+                ..
+            } => {
+                if self.crawler.is_on() {
+                    filtered::answer(request, &query, &scope, &filters, page.as_deref(), ctx).await;
+                } else {
+                    ctx.emit(Event::Search(SearchEvt::NoIndex {
+                        request,
+                        available: true,
+                    }));
+                }
+            }
+            #[cfg(not(feature = "search-index"))]
+            SearchCmd::Search { request, .. } => ctx.emit(Event::Search(SearchEvt::NoIndex {
+                request,
+                available: false,
+            })),
+            SearchCmd::FindFilter {
+                request,
+                lookup,
+                text,
+                scope,
+            } => lookup::find(&self.people, request, lookup, text, scope, ctx).await,
             #[cfg(feature = "search-index")]
             SearchCmd::SetIndexing { enabled } => {
                 crawler::set_indexing(&self.crawler, enabled, ctx).await;
@@ -110,3 +146,39 @@ const _: fn() = || {
         },
     );
 };
+
+#[cfg(all(test, not(feature = "search-index")))]
+mod tests {
+    use super::*;
+    use crate::api::RequestId;
+    use crate::api::search::{HasKind, SearchFilters, SearchScope};
+
+    #[tokio::test]
+    async fn filters_say_that_this_build_has_no_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let (events, mut rx) = tokio::sync::broadcast::channel(16);
+        let ctx = CoreCtx::new(crate::test_util::test_config(dir.path()), events);
+        let request = RequestId::next();
+        let cmd = SearchCmd::Search {
+            request,
+            query: "lunch".to_owned(),
+            scope: SearchScope::AllRooms,
+            page: None,
+            context: 1,
+            filters: SearchFilters {
+                has: vec![HasKind::Image],
+                ..SearchFilters::default()
+            },
+        };
+
+        SearchHandler::default().handle(cmd, &ctx).await;
+
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(Event::Search(SearchEvt::NoIndex {
+                request,
+                available: false,
+            }))
+        );
+    }
+}
