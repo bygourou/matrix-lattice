@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use chrono::{DateTime, Days, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Days, LocalResult, NaiveDate, TimeZone, Utc};
 use core_api::search::HasKind;
 
 use crate::t;
@@ -205,7 +205,18 @@ pub fn day_start_ms<Tz: TimeZone>(day: NaiveDate, tz: &Tz) -> Option<u64> {
     // Clocks move by quarters of an hour at the finest.
     let start = (0..24 * 4).find_map(|quarter| {
         let time = day.and_hms_opt(quarter / 4, quarter % 4 * 15, 0)?;
-        tz.from_local_datetime(&time).earliest()
+        let (one, other) = match tz.from_local_datetime(&time) {
+            LocalResult::Single(start) => (Some(start), None),
+            LocalResult::Ambiguous(one, other) => (Some(one), Some(other)),
+            LocalResult::None => (None, None),
+        };
+        // Where the clocks go back around midnight, the zone of the machine gives the two in no
+        // sure order, and midnight for a moment that is still 23:00 of the day before.
+        [one, other]
+            .into_iter()
+            .flatten()
+            .filter(|start| tz.from_utc_datetime(&start.naive_utc()).date_naive() == day)
+            .min()
     })?;
     u64::try_from(start.timestamp_millis()).ok()
 }
@@ -255,7 +266,7 @@ pub fn parse_when(value: &str, today: NaiveDate) -> Option<When> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{FixedOffset, Local, LocalResult, NaiveDateTime, Timelike};
+    use chrono::{FixedOffset, Local, NaiveDateTime, Timelike};
 
     use super::*;
 

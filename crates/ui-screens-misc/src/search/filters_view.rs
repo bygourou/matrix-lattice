@@ -35,29 +35,31 @@ pub fn view<'a>(filters: &'a Filters, prefs: DisplayPrefs) -> Element<'a, Messag
     if let Some(menu) = filters.menu().filter(|menu| is_shown(menu)) {
         lines = lines.push(menu_view(menu, &tokens));
     }
-    let chips = filters
-        .chips()
-        .iter()
-        .enumerate()
-        .map(|(index, chip)| chip_view(index, chip, prefs, &tokens));
+    let wrapped = |line: Line<'a, Message>| {
+        line.spacing(tokens.space.x2)
+            .align_y(Alignment::Center)
+            .wrap()
+            .vertical_spacing(tokens.space.x2)
+    };
+    if !filters.chips().is_empty() {
+        let chips = filters
+            .chips()
+            .iter()
+            .enumerate()
+            .map(|(index, chip)| chip_view(index, chip, prefs, &tokens));
+        lines = lines.push(wrapped(Line::with_children(chips)));
+    }
     let add = text(t!("mod-search-filters-add"))
         .size(tokens.font.size_body_sm)
         .color(tokens.colors.text_secondary);
-    let mut line = Line::with_children(chips).push(add);
+    let mut add = Line::new().push(add);
     for kind in Kind::ALL {
-        line = line.push(crate::widgets::button::sized(
-            Look::Tertiary,
-            &kind_label(kind),
-            Some(Message::StartFilter(kind)),
-            Size::Small,
-        ));
+        let start = Some(Message::StartFilter(kind));
+        let start =
+            crate::widgets::button::sized(Look::Tertiary, &kind_label(kind), start, Size::Small);
+        add = add.push(start.padding([0.0, tokens.space.x2]));
     }
-    let line = line
-        .spacing(tokens.space.x2)
-        .align_y(Alignment::Center)
-        .wrap()
-        .vertical_spacing(tokens.space.x2);
-    lines.push(line).into()
+    lines.push(wrapped(add)).into()
 }
 
 /// Suggestions without a row say something only when they are an answer.

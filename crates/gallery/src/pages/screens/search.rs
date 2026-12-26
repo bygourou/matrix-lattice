@@ -269,10 +269,15 @@ fn answer_ok(command: &Command) -> Option<Event> {
         return None;
     };
     let sent_by = |hit: &SearchHit| filters.from.is_empty() || filters.from.contains(&hit.sender);
-    let hits: Vec<SearchHit> = fixtures::messages()
+    let mut hits: Vec<SearchHit> = fixtures::messages()
         .into_iter()
         .filter(|hit| in_scope(hit, scope) && matches_query(hit, query) && sent_by(hit))
         .collect();
+    // The core gives no message around the hits of a filtered search.
+    for hit in hits.iter_mut().filter(|_| !filters.is_empty()) {
+        hit.before.clear();
+        hit.after.clear();
+    }
     Some(Event::Search(SearchEvt::Results {
         request: *request,
         hits,
