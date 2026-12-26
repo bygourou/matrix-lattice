@@ -156,6 +156,22 @@ impl Recipe {
             .unwrap_or_else(|| Self::over(theme.overrides.clone()))
     }
 
+    /// What is left of the choices under a theme with a background of its own: the accent and the
+    /// links, kept readable there.
+    pub(super) fn covered(&self) -> Self {
+        Self {
+            dark: self
+                .background
+                .map_or(self.dark, |background| !is_light(background.colour())),
+            background: None,
+            text: None,
+            contrast: None,
+            transparency: None,
+            plain: false,
+            ..self.clone()
+        }
+    }
+
     /// Whether this version of the app can apply it. What a theme from outside says is not trusted.
     fn is_usable(&self) -> bool {
         self.version == VERSION

@@ -49,7 +49,7 @@ mod update;
 mod view;
 
 use self::editor::Editor;
-use self::state::{is_known, layered, stack, usable_name};
+use self::state::{is_known, stack, usable_name};
 
 /// The alpha of the panels of a glass theme: the background shows through them.
 const GLASS_ALPHA: f32 = 0.85;

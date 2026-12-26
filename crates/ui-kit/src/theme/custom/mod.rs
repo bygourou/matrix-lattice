@@ -4,12 +4,13 @@
 //! A theme is plain data, stored and shared as JSON ([`from_json`], [`to_json`]); a theme
 //! written as CSS is read best-effort by [`css::from_css`]. A theme that comes from outside
 //! the app is read with [`import_json`], which also checks its file background. Themes stack:
-//! [`apply`] takes them in order and a later theme wins. The three themes of the
+//! [`apply`] takes them in order and a later theme wins; [`layers`] chooses the palette under them. The three themes of the
 //! elements-modding mod are bundled ([`bundled`]).
 
 pub mod css;
 pub mod element;
 pub mod image;
+pub mod layers;
 mod paint;
 pub mod recipe;
 

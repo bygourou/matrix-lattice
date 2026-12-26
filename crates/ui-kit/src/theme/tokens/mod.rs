@@ -48,7 +48,7 @@ impl Radius {
 /// Shadows of the surfaces that float above the content (Element's `0 4px 24px` shadows).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shadows {
-    /// Menus and dialogs: `0 4px 24px rgb(0 0 0 / 10%)`, from `gray_1400`.
+    /// Menus and dialogs: `0 4px 24px rgb(0 0 0 / 10%)`, from the darkest grey.
     pub raised: Shadow,
     /// Toasts and the auth card: the same shadow, twice as dark.
     pub floating: Shadow,
@@ -57,20 +57,21 @@ pub struct Shadows {
 impl Shadows {
     /// The shadows of the palette `colors`, drawn in its darkest grey.
     pub const fn from_colors(colors: &Colors) -> Self {
+        // The scale goes from the background to the text: its dark end depends on the palette.
+        let (first, last) = (colors.gray_100, colors.gray_1400);
+        let darkest = if first.r + first.g + first.b < last.r + last.g + last.b {
+            first
+        } else {
+            last
+        };
         Self {
             raised: Shadow {
-                color: Color {
-                    a: 0.1,
-                    ..colors.gray_1400
-                },
+                color: Color { a: 0.1, ..darkest },
                 offset: Vector { x: 0.0, y: 4.0 },
                 blur_radius: 24.0,
             },
             floating: Shadow {
-                color: Color {
-                    a: 0.2,
-                    ..colors.gray_1400
-                },
+                color: Color { a: 0.2, ..darkest },
                 offset: Vector { x: 0.0, y: 4.0 },
                 blur_radius: 24.0,
             },
@@ -671,6 +672,8 @@ mod tests {
             assert_eq!(shadow.floating.color.a, 0.2);
             assert_eq!(shadow.raised.offset, Vector { x: 0.0, y: 4.0 });
             assert_eq!(shadow.floating.blur_radius, 24.0);
+            // A shadow is dark in the dark palette too.
+            assert!(shadow.floating.color.r < 0.2);
         }
     }
 

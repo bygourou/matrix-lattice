@@ -1,19 +1,8 @@
 use super::*;
 
-/// The colours of `themes` over the base tokens, in list order. What the editor chose is applied over
-/// the look under it (see [`custom::recipe::resolved`]).
-pub(super) fn layered(base: &Tokens, themes: &[&CustomTheme]) -> Tokens {
-    let mut tokens = base.clone();
-    for theme in themes {
-        let shown = custom::recipe::resolved(theme, &tokens);
-        tokens = custom::apply(&tokens, &[&shown]);
-    }
-    tokens
-}
-
 /// The stacking of the enabled themes over the base tokens (see [`State::themed`]).
 pub(super) fn stack(base: &Tokens, themes: &[&CustomTheme]) -> Tokens {
-    let mut tokens = layered(base, themes);
+    let mut tokens = custom::layers::settle(base, themes).tokens();
     // A theme with a plain background hides what the ones under it put behind the app.
     let from = themes
         .iter()
