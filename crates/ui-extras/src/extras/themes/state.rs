@@ -128,7 +128,9 @@ impl State {
         } else if let Some(editor) = &mut self.editing {
             // The save switched it on and the core refused, or it went off elsewhere.
             editor.solo = true;
-            self.save_failed();
+            if editor.saving.is_some() {
+                self.save_failed();
+            }
         }
         self.refresh_editor_only();
         self.changed();
@@ -478,6 +480,11 @@ impl State {
                 }
                 self.stage_background(request, list);
                 if self.latest != Some(request) {
+                    // A newer change will answer with the whole list; a save goes on all the same.
+                    if self.save_adds(request) {
+                        self.set_list(list);
+                    }
+                    self.save_answered(Some(request), list);
                     return;
                 }
                 if self.refetch == Some(request) {
@@ -506,9 +513,12 @@ impl State {
     /// queues one read, to show the stored list again; a failed read of that kind shows the list
     /// as not loaded.
     pub fn on_error(&mut self, request: RequestId, _kind: &ErrorKind) {
+        let awaited = self.save_awaits(request);
         self.release_orphans();
         self.pending.retain(|pending| *pending != request);
-        self.save_failed();
+        if awaited {
+            self.save_failed();
+        }
         if std::mem::take(&mut self.customise_when_read) {
             self.intents.push(Intent::Toast(t!("w10-themes-failed")));
         }

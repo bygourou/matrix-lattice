@@ -4,7 +4,7 @@ use super::*;
 fn a_lost_add_is_released_by_the_next_answer() {
     let mut state = loaded(&[]);
     started(&mut state);
-    state.update(Message::ImagePrepared(Ok(prepared())));
+    state.update(Message::ImagePrepared(Ok(Box::new(prepared()))));
     let _add = request_of(&last_command(&mut state));
     // The answer never comes: the request is no longer awaited.
     state.pending.clear();
@@ -18,7 +18,7 @@ fn a_lost_add_is_released_by_the_next_answer() {
 fn a_lost_background_is_released_by_the_next_error() {
     let mut state = loaded(&[]);
     started(&mut state);
-    state.update(Message::ImagePrepared(Ok(prepared())));
+    state.update(Message::ImagePrepared(Ok(Box::new(prepared()))));
     let add = request_of(&last_command(&mut state));
     let added = stored("user-new", "Red", false, false, "{}");
     state.on_list(Some(add), std::slice::from_ref(&added));
@@ -34,7 +34,7 @@ fn a_lost_background_is_released_by_the_next_error() {
 fn a_background_that_is_not_saved_says_so() {
     let mut state = loaded(&[]);
     started(&mut state);
-    state.update(Message::ImagePrepared(Ok(prepared())));
+    state.update(Message::ImagePrepared(Ok(Box::new(prepared()))));
     let add = request_of(&last_command(&mut state));
     let added = stored("user-new", "Red", false, false, "{}");
     state.on_list(Some(add), std::slice::from_ref(&added));
@@ -53,7 +53,7 @@ fn a_background_that_is_not_saved_says_so() {
 fn a_saved_background_says_nothing() {
     let mut state = loaded(&[]);
     started(&mut state);
-    state.update(Message::ImagePrepared(Ok(prepared())));
+    state.update(Message::ImagePrepared(Ok(Box::new(prepared()))));
     let add = request_of(&last_command(&mut state));
     let added = stored("user-new", "Red", false, false, "{}");
     state.on_list(Some(add), std::slice::from_ref(&added));

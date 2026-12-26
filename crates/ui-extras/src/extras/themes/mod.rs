@@ -308,7 +308,7 @@ pub enum Message {
     /// The user switched the blurred background on or off for the next image.
     BlurToggle(bool),
     /// The image chosen was prepared (or could not be): its theme is added.
-    ImagePrepared(Result<Prepared, PrepareError>),
+    ImagePrepared(Result<Box<Prepared>, PrepareError>),
     /// The file dialog returned an image, which is being prepared.
     ImageStarted,
     /// The file dialog returned nothing: no image is taken.

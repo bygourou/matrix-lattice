@@ -155,7 +155,6 @@ fn a_saved_copy_takes_the_place_of_the_bundled_theme() {
         ExtrasCmd::SetThemeEnabled { id, enabled: false, .. } if *id == bundled.id)));
     assert!(sent.iter().any(|cmd| matches!(cmd,
         ExtrasCmd::SetThemeEnabled { id, enabled: true, .. } if id == "user-new")));
-    let last = request_of(sent.last().expect("a command"));
     let off = StoredTheme {
         enabled: false,
         ..bundled
@@ -164,7 +163,12 @@ fn a_saved_copy_takes_the_place_of_the_bundled_theme() {
         enabled: true,
         ..copy
     };
-    state.on_list(Some(last), &[off, user(false), on]);
+    for cmd in &sent {
+        state.on_list(
+            Some(request_of(cmd)),
+            &[off.clone(), user(false), on.clone()],
+        );
+    }
     assert!(!state.is_editing());
     assert_eq!(state.themed(light()), look);
 }
@@ -395,4 +399,47 @@ fn use_the_standard_colours_switches_every_theme_off() {
     assert_eq!(state.in_use().len(), 2);
     state.update(Message::UseStandard);
     assert_eq!(commands(&mut state).len(), 2);
+}
+
+#[test]
+fn a_save_goes_on_through_the_answers_of_other_requests() {
+    let mut state = shown(&[user(false)]);
+    state.update(Message::EditStart("user-a".to_owned()));
+    paint(&mut state, Part::Text, "ffeedd");
+    edit(&mut state, Edit::Save);
+    let sent = commands(&mut state);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    // Another change of the list, and another failure, are not the ones of the save.
+    let other = state.queue_change(|request| ExtrasCmd::GetThemes { request });
+    let failed = RequestId::next();
+    state.on_error(failed, &ErrorKind::Network);
+    assert!(draft(&state).saving.is_some());
+    for cmd in &sent {
+        assert!(state.is_editing());
+        state.on_list(Some(request_of(cmd)), &[user(true)]);
+    }
+    assert!(!state.is_editing());
+    state.on_list(Some(other), &[user(true)]);
+}
+
+#[test]
+fn a_save_of_a_theme_deleted_elsewhere_says_it_failed() {
+    let mut state = shown(&[user(true)]);
+    state.update(Message::Customise);
+    paint(&mut state, Part::Text, "ffeedd");
+    state.on_list(None, &[tokyo(false)]);
+    edit(&mut state, Edit::Save);
+    assert_eq!(draft(&state).note, Some(EditNote::Failed));
+}
+
+#[test]
+fn undo_of_a_blank_token_row_keeps_the_colours() {
+    let mut state = shown(&[]);
+    state.update(Message::Customise);
+    paint(&mut state, Part::Accent, "0088ff");
+    let look = state.themed(light());
+    edit(&mut state, Edit::AddToken);
+    edit(&mut state, Edit::Undo);
+    assert!(draft(&state).rows.is_empty());
+    assert_eq!(state.themed(light()), look);
 }

@@ -1231,6 +1231,11 @@ impl State {
         self.themes.is_editing()
     }
 
+    /// Whether the theme editor is open and saves nothing now.
+    pub fn is_theme_editor_idle(&self) -> bool {
+        self.themes.is_editor_idle()
+    }
+
     /// The panel of the open theme editor.
     pub fn theme_editor_view<'a>(&self) -> Option<Element<'a, Message>> {
         Some(self.themes.editor_view()?.map(Message::Themes))

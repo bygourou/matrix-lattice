@@ -106,9 +106,9 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "error" => Some(themes::Message::ToggleEnabled("user-mono".to_owned(), true)),
         "image_blur" => Some(themes::Message::BlurToggle(true)),
         "image_error" => Some(themes::Message::ImagePrepared(Err(PrepareError::Decode))),
-        "image_palette" => Some(themes::Message::ImagePrepared(Ok(
+        "image_palette" => Some(themes::Message::ImagePrepared(Ok(Box::new(
             fixtures::image_prepared(),
-        ))),
+        )))),
         _ => None,
     };
     if let Some(step) = step {
@@ -387,11 +387,11 @@ mod tests {
         let out = dump("defaults");
         assert!(out.contains("Enabled themes apply in this order"), "{out}");
         assert!(
-            out.contains("Bundled theme: it can be switched on"),
+            out.contains("Bundled theme: Customise makes a copy"),
             "{out}"
         );
-        // Only the user themes have an Edit button; the bundled ones have none.
-        assert_eq!(out.matches("text \"Edit\"").count(), 0, "{out}");
+        // Only the user themes can be renamed; the bundled ones are copied.
+        assert_eq!(out.matches("text \"Rename\"").count(), 0, "{out}");
         assert_eq!(
             out.matches("Bundled theme:").count(),
             THEME_BUNDLED.len(),

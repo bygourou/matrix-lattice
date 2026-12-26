@@ -13,8 +13,8 @@ pub(in super::super) enum Saving {
         /// The IDs of the themes there were before.
         before: Vec<String>,
     },
-    /// The last request of the save.
-    Finishing(RequestId),
+    /// The last requests of the save, not answered yet.
+    Finishing(Vec<RequestId>),
 }
 
 impl State {
@@ -24,6 +24,10 @@ impl State {
         let Some(editor) = self.editing.as_mut() else {
             return;
         };
+        // Its picture is still being read: the button waits for it too.
+        if editor.image.is_some() {
+            return;
+        }
         editor.asking = false;
         if !editor.rows_are_whole() {
             editor.advanced = true;
@@ -102,22 +106,31 @@ impl State {
                     self.save_failed();
                     return;
                 };
+                let mut requests = Vec::new();
                 if old_json != json {
                     let id = id.clone();
-                    self.queue_change(|request| ExtrasCmd::UpdateThemeJson { request, id, json });
+                    requests.push(self.queue_change(|request| ExtrasCmd::UpdateThemeJson {
+                        request,
+                        id,
+                        json,
+                    }));
                 }
                 if old_name != name {
                     let id = id.clone();
-                    self.queue_change(|request| ExtrasCmd::RenameTheme { request, id, name });
+                    requests.push(self.queue_change(|request| ExtrasCmd::RenameTheme {
+                        request,
+                        id,
+                        name,
+                    }));
                 }
-                self.finish_editor(id);
+                self.finish_editor(id, requests);
             }
         }
     }
 
     /// Sets the picture of the theme `id`, switches it on, puts it on top, and switches off what it
-    /// replaces.
-    fn finish_editor(&mut self, id: String) {
+    /// replaces. `requests` are the ones of this save already sent.
+    fn finish_editor(&mut self, id: String, mut requests: Vec<RequestId>) {
         let Some(editor) = self.editing.as_ref() else {
             return;
         };
@@ -126,7 +139,11 @@ impl State {
         let picture = editor.picture_changed().then(|| editor.picked_image());
         if let Some(image) = picture {
             let id = id.clone();
-            self.queue_change(|request| ExtrasCmd::SetThemeBackground { request, id, image });
+            requests.push(self.queue_change(|request| ExtrasCmd::SetThemeBackground {
+                request,
+                id,
+                image,
+            }));
         }
         let listed: Vec<(String, bool)> = self
             .themes
@@ -142,32 +159,51 @@ impl State {
             };
             if wanted != *enabled {
                 let id = other.clone();
-                self.queue_change(|request| ExtrasCmd::SetThemeEnabled {
+                requests.push(self.queue_change(|request| ExtrasCmd::SetThemeEnabled {
                     request,
                     id,
                     enabled: wanted,
-                });
+                }));
             }
         }
         let last = listed.len().saturating_sub(1);
         if listed.last().is_none_or(|(top, _)| *top != id) {
             let id = id.clone();
             let position = u32::try_from(last).unwrap_or(u32::MAX);
-            self.queue_change(|request| ExtrasCmd::MoveTheme {
+            requests.push(self.queue_change(|request| ExtrasCmd::MoveTheme {
                 request,
                 id,
                 position,
-            });
+            }));
         }
-        // The last request queued, if any was: its answer holds all the changes.
-        match self.latest.filter(|latest| self.pending.contains(latest)) {
-            Some(request) => {
-                if let Some(editor) = &mut self.editing {
-                    editor.saving = Some(Saving::Finishing(request));
-                }
-            }
-            None => self.saved(),
+        if requests.is_empty() {
+            self.saved();
+        } else if let Some(editor) = &mut self.editing {
+            editor.saving = Some(Saving::Finishing(requests));
         }
+    }
+
+    /// Whether the running save awaits the answer of `request`.
+    pub(in super::super) fn save_awaits(&self, request: RequestId) -> bool {
+        match self
+            .editing
+            .as_ref()
+            .and_then(|editor| editor.saving.as_ref())
+        {
+            // The read that follows the switch is the latest request.
+            Some(Saving::Enabling) => self.latest == Some(request),
+            Some(Saving::Adding { request: add, .. }) => *add == request,
+            Some(Saving::Finishing(requests)) => requests.contains(&request),
+            None => false,
+        }
+    }
+
+    /// Whether the answer of `request` lists the theme the running save added.
+    pub(in super::super) fn save_adds(&self, request: RequestId) -> bool {
+        matches!(
+            self.editing.as_ref().and_then(|editor| editor.saving.as_ref()),
+            Some(Saving::Adding { request: add, .. }) if *add == request
+        )
     }
 
     /// Goes on with the save after a list of the themes, the answer of `request` or a push.
@@ -195,9 +231,16 @@ impl State {
                 };
                 editor.id = Some(added.clone());
                 editor.added = true;
-                self.finish_editor(added);
+                self.finish_editor(added, Vec::new());
             }
-            Some(Saving::Finishing(last)) if request == Some(last) => self.saved(),
+            Some(Saving::Finishing(mut requests)) => {
+                requests.retain(|sent| request != Some(*sent));
+                if requests.is_empty() {
+                    self.saved();
+                } else {
+                    editor.saving = Some(Saving::Finishing(requests));
+                }
+            }
             _ => {}
         }
     }
@@ -212,9 +255,8 @@ impl State {
 
     /// A step of the save failed: the draft stays, to try again or to cancel.
     pub(in super::super) fn save_failed(&mut self) {
-        if let Some(editor) = &mut self.editing
-            && editor.saving.take().is_some()
-        {
+        if let Some(editor) = &mut self.editing {
+            editor.saving = None;
             editor.note = Some(EditNote::Failed);
         }
     }

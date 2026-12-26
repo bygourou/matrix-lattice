@@ -8,7 +8,6 @@ mod sync;
 
 use super::*;
 use crate::theme::{Mode, Variant};
-use core_api::extras::is_bundled_theme;
 
 pub(super) fn light() -> Tokens {
     Tokens::for_mode(Mode::Light, Variant::Light, false)

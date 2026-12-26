@@ -588,7 +588,9 @@ impl Editor {
                 act(
                     Kind::Secondary,
                     &t!("theme-editor-undo"),
-                    free(Message::Undo).filter(|_| self.can_undo())
+                    free(Message::Undo).filter(
+                        |_| self.can_undo() || self.rows.last().is_some_and(|row| row.manual)
+                    )
                 ),
                 Space::new().width(Length::Fill),
                 act(
@@ -609,13 +611,9 @@ impl Editor {
         column(lines).spacing(space.x2).into()
     }
 
-    /// Whether there is something to save: a new theme that is like the one it copies is not.
+    /// Whether there is something to save, and nothing it waits for.
     fn can_save(&self) -> bool {
-        if self.id.is_some() && !self.added {
-            self.is_changed()
-        } else {
-            self.is_restyled()
-        }
+        self.image.is_none() && (self.is_changed() || self.added)
     }
 }
 

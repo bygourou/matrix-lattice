@@ -171,7 +171,7 @@ pub(super) fn prepare_theme_image(paths: Vec<PathBuf>, blurred: bool) -> Task<Me
             },
             |result| {
                 Message::Extras(screens::extras::Message::Themes(
-                    screens::extras::themes::Message::ImagePrepared(result),
+                    screens::extras::themes::Message::ImagePrepared(result.map(Box::new)),
                 ))
             },
         )

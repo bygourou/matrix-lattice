@@ -137,7 +137,7 @@ impl State {
                 }
                 self.image = ImageState::Idle;
                 match result {
-                    Ok(prepared) => self.add_image_theme(prepared),
+                    Ok(prepared) => self.add_image_theme(*prepared),
                     Err(err) => {
                         self.import.note = Some(match err {
                             PrepareError::Read => ImportNote::Read,

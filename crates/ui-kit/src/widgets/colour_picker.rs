@@ -88,9 +88,10 @@ impl State {
             Event::Released => Change::Done,
             Event::Typed(code) => {
                 self.code = code.0.chars().take(MAX_CODE).collect();
-                // Three digits are a colour, but most often the first half of one: they wait for
-                // Enter.
-                if self.code.trim().trim_start_matches('#').chars().count() == 3 {
+                // Three and four digits are a colour, but most often the start of a longer one: they
+                // wait for Enter.
+                let digits = self.code.trim().trim_start_matches('#').chars().count();
+                if matches!(digits, 3 | 4) {
                     return Change::None;
                 }
                 self.take_code()

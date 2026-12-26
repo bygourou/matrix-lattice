@@ -505,6 +505,13 @@ impl State {
         self.editing.is_some()
     }
 
+    /// Whether the editor is open and saves nothing now.
+    pub fn is_editor_idle(&self) -> bool {
+        self.editing
+            .as_ref()
+            .is_some_and(|editor| editor.saving.is_none())
+    }
+
     /// Closes the editor without saving, if it is open: the saved look is shown again.
     pub fn cancel_editor(&mut self) {
         let Some(editor) = self.editing.take() else {
@@ -655,6 +662,14 @@ impl State {
                 editor.take_colours(colours);
             }
             Message::Undo => {
+                // A row just added, still blank, is the last step.
+                let blank = |row: &Row| {
+                    row.manual && row.token.trim().is_empty() && row.value.trim().is_empty()
+                };
+                if editor.rows.last().is_some_and(blank) {
+                    editor.rows.pop();
+                    return;
+                }
                 let Some(before) = editor.undo.pop() else {
                     return;
                 };
