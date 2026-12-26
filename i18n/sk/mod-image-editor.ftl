@@ -5,3 +5,4 @@ mod-image-editor-close = Zavrieť
 mod-image-editor-reset = Obnoviť predvolené
 mod-image-editor-cancel = Zrušiť
 mod-image-editor-done = Hotovo
+mod-image-editor-with-key = { $name } ({ $key })

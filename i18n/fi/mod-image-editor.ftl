@@ -5,3 +5,4 @@ mod-image-editor-close = Sulje
 mod-image-editor-reset = Palauta alkutilaan
 mod-image-editor-cancel = Peruuta
 mod-image-editor-done = Valmis
+mod-image-editor-with-key = { $name } ({ $key })

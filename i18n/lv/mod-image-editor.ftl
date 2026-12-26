@@ -5,3 +5,4 @@ mod-image-editor-close = Aizvērt
 mod-image-editor-reset = Atiestatīt
 mod-image-editor-cancel = Atcelt
 mod-image-editor-done = Gatavs
+mod-image-editor-with-key = { $name } ({ $key })

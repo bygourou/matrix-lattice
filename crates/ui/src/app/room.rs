@@ -131,6 +131,10 @@ impl App {
         for intent in self.extras.take_intents() {
             tasks.push(self.extras_intent(intent));
         }
+        self.sync_image_editor();
+        for intent in self.extras.take_intents() {
+            tasks.push(self.extras_intent(intent));
+        }
 
         for cmd in self.server_info.take_outbox() {
             self.send(cmd);

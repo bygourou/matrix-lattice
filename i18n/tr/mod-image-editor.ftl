@@ -5,3 +5,4 @@ mod-image-editor-close = Kapat
 mod-image-editor-reset = Sıfırla
 mod-image-editor-cancel = İptal
 mod-image-editor-done = Bitti
+mod-image-editor-with-key = { $name } ({ $key })

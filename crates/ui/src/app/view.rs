@@ -126,6 +126,13 @@ impl App {
                     .into(),
                 None => unfilled(),
             },
+            // Full-window, on its own background.
+            Some(Overlay::ImageEditor) => match self.extras.mods().image_editor.view() {
+                Some(editor) => crate::widgets::input_shield::shield(
+                    editor.map(|message| Message::Extras(message.into())),
+                ),
+                None => unfilled(),
+            },
             // Full-window: the lightbox covers the shell (it draws its own background).
             Some(Overlay::Lightbox) => match &self.lightbox {
                 Some(lightbox) => {
@@ -286,6 +293,7 @@ impl App {
                     Overlay::Lightbox => (String::new(), iced::widget::Space::new().into()),
                     Overlay::Video => (String::new(), iced::widget::Space::new().into()),
                     Overlay::ThemeEditor => (String::new(), iced::widget::Space::new().into()),
+                    Overlay::ImageEditor => (String::new(), iced::widget::Space::new().into()),
                     Overlay::RoomSettings => {
                         let is_space = self.room_settings.is_space();
                         let title = self
@@ -475,8 +483,17 @@ impl App {
                 subs.push(iced::event::listen_with(global_shortcut));
                 subs.push(iced::event::listen_with(focus_shortcut));
             }
-            if self.overlay == Some(Overlay::ThemeEditor) {
+            if matches!(
+                self.overlay,
+                Some(Overlay::ThemeEditor | Overlay::ImageEditor)
+            ) {
                 subs.push(iced::event::listen_with(focus_shortcut));
+            }
+            if self.overlay == Some(Overlay::ImageEditor) {
+                subs.push(
+                    iced::event::listen_with(screens::extras::mods::image_editor::key_shortcut)
+                        .map(|message| Message::Extras(message.into())),
+                );
             }
             subs.push(iced::event::listen_with(user_activity));
             subs.push(iced::time::every(PRESENCE_TICK).map(|_| Message::PresenceTick));

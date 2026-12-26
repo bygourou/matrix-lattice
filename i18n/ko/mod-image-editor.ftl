@@ -5,3 +5,4 @@ mod-image-editor-close = 닫기
 mod-image-editor-reset = 되돌리기
 mod-image-editor-cancel = 취소
 mod-image-editor-done = 완료
+mod-image-editor-with-key = { $name } ({ $key })

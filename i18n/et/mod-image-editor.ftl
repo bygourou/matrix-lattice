@@ -5,3 +5,4 @@ mod-image-editor-close = Sulge
 mod-image-editor-reset = Taasta algolek
 mod-image-editor-cancel = Loobu
 mod-image-editor-done = Valmis
+mod-image-editor-with-key = { $name } ({ $key })

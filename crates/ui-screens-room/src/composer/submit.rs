@@ -493,9 +493,10 @@ impl State {
             }
             return;
         }
-        let place = self.attachment_waiting.iter().position(
-            |file| matches!(file, WaitingFile::Rendering(file) if file.ticket == ticket),
-        );
+        let place = self
+            .attachment_waiting
+            .iter()
+            .position(|file| matches!(file, WaitingFile::Rendering(file) if file.ticket == ticket));
         let Some(at) = place else {
             return;
         };
@@ -583,7 +584,7 @@ impl State {
         } else {
             Task::none()
         };
-        Some(Task::batch([task, draft, self.focus_editor()]))
+        Some(Task::batch([task, draft]))
     }
 
     /// The core answered `request`: when it is the file in flight, the next file goes out.
@@ -602,10 +603,7 @@ impl State {
             return;
         }
         // An edited picture that is not ready holds the ones after it.
-        if !matches!(
-            self.attachment_waiting.front(),
-            Some(WaitingFile::Ready(_))
-        ) {
+        if !matches!(self.attachment_waiting.front(), Some(WaitingFile::Ready(_))) {
             return;
         }
         let Some(WaitingFile::Ready(command)) = self.attachment_waiting.pop_front() else {
@@ -796,7 +794,7 @@ impl State {
     }
 
     /// The request and text of a timeline command a split part can be, `None` for the others.
-    fn timeline_part(cmd: &TimelineCmd) -> Option<(RequestId, &str)> {
+    pub(super) fn timeline_part(cmd: &TimelineCmd) -> Option<(RequestId, &str)> {
         match cmd {
             TimelineCmd::SendText { request, body, .. }
             | TimelineCmd::Reply { request, body, .. }

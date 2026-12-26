@@ -5,3 +5,4 @@ mod-image-editor-close = Закрити
 mod-image-editor-reset = Скинути
 mod-image-editor-cancel = Скасувати
 mod-image-editor-done = Готово
+mod-image-editor-with-key = { $name }({ $key })

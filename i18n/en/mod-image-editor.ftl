@@ -4,7 +4,7 @@ mod-image-editor-description = Crop, rotate and draw on your pictures before you
 mod-image-editor-loading = Loading…
 mod-image-editor-failed = Couldn't save the change. Try again.
 mod-image-editor-open-on-paste = Open the editor when I paste a picture
-mod-image-editor-hide-with = Start with
+mod-image-editor-hide-with = What the editor hides things with at first
 mod-image-editor-hide-solid = Solid box: what is under it is gone
 mod-image-editor-hide-pixelate = Pixelate: large squares
 mod-image-editor-pixelate-warning = Pixelated text can sometimes be worked out. For anything private, use a solid box.
@@ -20,7 +20,7 @@ mod-image-editor-failed-send = A picture couldn't be edited. Edit it again or re
 mod-image-editor-not-sent = { $name } was not sent: your changes couldn't be applied to it.
 mod-image-editor-left-room = You left the room before your picture was ready, so it was removed from the message.
 mod-image-editor-signed-out = The files still waiting were not sent.
-mod-image-editor-picture-gone = The picture is no longer in the message, so your changes were dropped.
+mod-image-editor-closed = The editor was closed, so your changes to the picture were dropped.
 
 ## The editor
 
@@ -34,7 +34,7 @@ mod-image-editor-picture = Picture, { $width } × { $height }. { $tool }.
 mod-image-editor-tool-solid = Hide
 mod-image-editor-tool-solid-hint = Drag over what you want to hide. It is removed from the picture that is sent.
 mod-image-editor-tool-pixelate = Pixelate
-mod-image-editor-tool-crop = Crop
+mod-image-editor-tool-crop = Crop and rotate
 mod-image-editor-tool-crop-hint = Drag the edges to choose what to keep. The rest is not sent.
 mod-image-editor-tool-pen = Draw
 mod-image-editor-tool-pen-hint = Drag to draw.
@@ -70,3 +70,5 @@ mod-image-editor-done = Done
 mod-image-editor-discard-question = Drop your changes to this picture?
 mod-image-editor-discard = Drop changes
 mod-image-editor-keep = Keep editing
+mod-image-editor-with-key = { $name } ({ $key })
+mod-image-editor-ratio = { $across }:{ $down }

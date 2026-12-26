@@ -236,6 +236,12 @@ impl Opened {
         self.snapped(area, f32::ceil, f32::floor)
     }
 
+    /// The size of a pixel of the preview, in pixels of the picture.
+    pub fn pixel(&self) -> Size {
+        let scale = scale_of(&self.base, self.size);
+        Size::new(1.0 / scale.0, 1.0 / scale.1)
+    }
+
     fn snapped(&self, area: Rectangle, start: fn(f32) -> f32, end: fn(f32) -> f32) -> Rectangle {
         /// The scales are not exact: a place on an edge stays there.
         const NEAR: f32 = 0.01;

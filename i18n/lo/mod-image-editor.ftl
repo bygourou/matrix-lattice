@@ -4,3 +4,4 @@ mod-image-editor-close = ປິດ
 mod-image-editor-reset = ຕັ້ງຄ່າຄືນ
 mod-image-editor-cancel = ຍົກເລີກ
 mod-image-editor-done = ສຳເລັດແລ້ວ
+mod-image-editor-with-key = { $name }({ $key })

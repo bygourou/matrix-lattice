@@ -156,6 +156,7 @@ impl App {
     ) -> Task<Message> {
         use screens::composer::Intent;
         match intent {
+            Intent::EditImage(id) => self.edit_image(ComposerSlot::Thread, id),
             Intent::Notify(text) => {
                 self.error_toast(text);
                 Task::none()
@@ -328,6 +329,36 @@ impl App {
                 Task::perform(pick, |paths| paths)
                     .then(move |paths| prepare_theme_image(paths, blurred))
             }
+            screens::extras::Intent::OpenImageEditor => {
+                if self.overlay.is_none() {
+                    self.overlay = Some(Overlay::ImageEditor);
+                }
+                Task::none()
+            }
+            screens::extras::Intent::CloseImageEditor(slot) => {
+                if self.overlay != Some(Overlay::ImageEditor) {
+                    return Task::none();
+                }
+                self.overlay = None;
+                let focus = screens::composer::Message::FocusEditor;
+                match slot {
+                    ComposerSlot::Room => self.composer.update(focus).map(Message::Composer),
+                    ComposerSlot::Thread => self
+                        .thread_composer
+                        .update(focus)
+                        .map(Message::ThreadComposer),
+                }
+            }
+            screens::extras::Intent::ApplyImageEdit { slot, id, edit } => match slot {
+                ComposerSlot::Room => self
+                    .composer
+                    .apply_image_edit(id, edit)
+                    .map_or_else(Task::none, |task| task.map(Message::Composer)),
+                ComposerSlot::Thread => self
+                    .thread_composer
+                    .apply_image_edit(id, edit)
+                    .map_or_else(Task::none, |task| task.map(Message::ThreadComposer)),
+            },
             screens::extras::Intent::OpenThemeEditor => {
                 match self.overlay {
                     Some(Overlay::UserSettings) => self.user_settings.close(),
@@ -376,6 +407,55 @@ impl App {
                 let account = self.shown_key();
                 self.play_sound_file(path, volume, true, Some(account))
             }
+        }
+    }
+
+    /// Opens the image editor on the attachment `id` of a composer.
+    pub(super) fn edit_image(&mut self, slot: ComposerSlot, id: u64) -> Task<Message> {
+        use screens::extras::mods::image_editor;
+        let composer = match slot {
+            ComposerSlot::Room => &self.composer,
+            ComposerSlot::Thread => &self.thread_composer,
+        };
+        if self.overlay.is_some() {
+            return Task::none();
+        }
+        let Some(source) = composer.image_to_edit(id) else {
+            return Task::none();
+        };
+        let open = self
+            .extras
+            .update(image_editor::Message::Open(slot, id, source).into())
+            .map(Message::Extras);
+        // The keys are for the editor now: the field under it lets the focus go.
+        let panel = iced::widget::Id::new(image_editor::PANEL);
+        Task::batch([iced::widget::operation::focus(panel), open])
+    }
+
+    /// Shows the Edit buttons while the Image editor mod is on, and closes its editor when the
+    /// picture is no longer in its composer (the room changed) or something else took the window.
+    pub(super) fn sync_image_editor(&mut self) {
+        let on = self.extras.mods().image_editor.is_on();
+        self.composer.set_image_editing(on);
+        self.thread_composer.set_image_editing(on);
+        let Some((slot, id)) = self.extras.mods().image_editor.target() else {
+            return;
+        };
+        let composer = match slot {
+            ComposerSlot::Room => &self.composer,
+            ComposerSlot::Thread => &self.thread_composer,
+        };
+        let here = composer.image_to_edit(id).is_some();
+        if here && self.overlay == Some(Overlay::ImageEditor) {
+            return;
+        }
+        let lost = self.extras.mods().image_editor.has_changes();
+        self.extras.image_editor_mut().close();
+        if lost {
+            self.info_toast(t!("mod-image-editor-closed"));
+        }
+        if !here && self.overlay == Some(Overlay::ImageEditor) {
+            self.overlay = None;
         }
     }
 
@@ -604,6 +684,7 @@ impl App {
                 None => Task::none(),
             },
             Intent::ReadClipboard => self.read_clipboard_image(),
+            Intent::EditImage(id) => self.edit_image(ComposerSlot::Room, id),
             Intent::PickFiles => self.pick_files(),
             Intent::Notify(text) => {
                 self.error_toast(text);

@@ -4,3 +4,4 @@ mod-image-editor-close = סגור
 mod-image-editor-reset = אתחל
 mod-image-editor-cancel = ביטול
 mod-image-editor-done = סיום
+mod-image-editor-with-key = { $key } { $name }

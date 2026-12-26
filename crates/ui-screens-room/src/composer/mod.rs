@@ -29,9 +29,7 @@ use core_api::timeline::{
     Draft, DraftFile, DraftKind, Emoticon, EventItem, EventKey, ImagePack, MessageKind, TextFormat,
     TextKind, TextMessage, TimelineCmd, TimelineContent, TimelineEvt,
 };
-use core_api::{
-    Command, ErrorKind, Event, EventId, MxcUri, RequestId, RoomId, SessionEvt, UserId,
-};
+use core_api::{Command, ErrorKind, Event, EventId, MxcUri, RequestId, RoomId, SessionEvt, UserId};
 use iced::widget::{Column, Id, Row, Space, button as iced_button, container, operation};
 use iced::{
     Alignment, Background, Border, Element, Length, Padding, Point, Rectangle, Subscription, Task,
@@ -51,8 +49,8 @@ use crate::widgets::autocomplete;
 use crate::widgets::button;
 use crate::widgets::composer::rich::{ActionState, ActionStates};
 use crate::widgets::composer::{
-    self as editor, Attachment, Decoration, EditSource, EditTicket, FormatAction, MAX_DECORATIONS, Out, RichAction,
-    Severity, Stroke,
+    self as editor, Attachment, Decoration, EditSource, EditTicket, FormatAction, MAX_DECORATIONS,
+    Out, RichAction, Severity, Stroke,
 };
 use crate::widgets::emoji_picker;
 use crate::widgets::icon::{self, Icon, IconButtonSize};

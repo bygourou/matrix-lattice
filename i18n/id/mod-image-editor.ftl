@@ -5,3 +5,4 @@ mod-image-editor-close = Tutup
 mod-image-editor-reset = Atur Ulang
 mod-image-editor-cancel = Batalkan
 mod-image-editor-done = Selesai
+mod-image-editor-with-key = { $name } ({ $key })

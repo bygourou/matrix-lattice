@@ -4,7 +4,7 @@ mod-image-editor-description = Recadrez, tournez et annotez vos images avant de 
 mod-image-editor-loading = Chargement…
 mod-image-editor-failed = Impossible d’enregistrer la modification. Réessayez.
 mod-image-editor-open-on-paste = Ouvrir l’éditeur quand je colle une image
-mod-image-editor-hide-with = Commencer avec
+mod-image-editor-hide-with = Au départ, l’éditeur masque avec
 mod-image-editor-hide-solid = Rectangle plein : ce qui est dessous disparaît
 mod-image-editor-hide-pixelate = Pixelliser : de grands carrés
 mod-image-editor-pixelate-warning = Un texte pixellisé peut parfois être retrouvé. Pour tout ce qui est privé, utilisez un rectangle plein.
@@ -20,7 +20,7 @@ mod-image-editor-failed-send = Une image n’a pas pu être modifiée. Modifiez-
 mod-image-editor-not-sent = { $name } n’a pas été envoyée : vos modifications n’ont pas pu être appliquées.
 mod-image-editor-left-room = Vous avez quitté le salon avant que votre image soit prête : elle a été retirée du message.
 mod-image-editor-signed-out = Les fichiers encore en attente n’ont pas été envoyés.
-mod-image-editor-picture-gone = L’image n’est plus dans le message : vos modifications ont été abandonnées.
+mod-image-editor-closed = L’éditeur a été fermé : vos modifications de l’image ont été abandonnées.
 
 ## L’éditeur
 
@@ -34,7 +34,7 @@ mod-image-editor-picture = Image, { $width } × { $height }. { $tool }.
 mod-image-editor-tool-solid = Masquer
 mod-image-editor-tool-solid-hint = Faites glisser sur ce que vous voulez masquer. C’est supprimé de l’image envoyée.
 mod-image-editor-tool-pixelate = Pixelliser
-mod-image-editor-tool-crop = Recadrer
+mod-image-editor-tool-crop = Recadrer et tourner
 mod-image-editor-tool-crop-hint = Faites glisser les bords pour choisir ce qui est gardé. Le reste n’est pas envoyé.
 mod-image-editor-tool-pen = Dessiner
 mod-image-editor-tool-pen-hint = Faites glisser pour dessiner.
@@ -70,3 +70,5 @@ mod-image-editor-done = Terminé
 mod-image-editor-discard-question = Abandonner vos modifications de cette image ?
 mod-image-editor-discard = Abandonner
 mod-image-editor-keep = Continuer
+mod-image-editor-with-key = { $name } ({ $key })
+mod-image-editor-ratio = { $across }:{ $down }

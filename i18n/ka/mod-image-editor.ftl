@@ -5,3 +5,4 @@ mod-image-editor-close = დახურვა
 mod-image-editor-reset = აღდგენა
 mod-image-editor-cancel = გაუქმება
 mod-image-editor-done = მზადაა
+mod-image-editor-with-key = { $name }({ $key } )

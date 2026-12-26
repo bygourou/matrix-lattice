@@ -5,3 +5,4 @@ mod-image-editor-close = Akatona
 mod-image-editor-reset = Amerina aminy laoniny
 mod-image-editor-cancel = Hanafoana
 mod-image-editor-done = Vita
+mod-image-editor-with-key = { $name }({ $key } )

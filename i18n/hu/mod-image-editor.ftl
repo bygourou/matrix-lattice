@@ -5,3 +5,4 @@ mod-image-editor-close = Bezárás
 mod-image-editor-reset = Visszaállítás
 mod-image-editor-cancel = Mégse
 mod-image-editor-done = Kész
+mod-image-editor-with-key = { $name } ({ $key })
