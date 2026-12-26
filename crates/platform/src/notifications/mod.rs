@@ -217,6 +217,9 @@ pub struct Notification {
     pub account_label: Option<String>,
     /// Matrix user id of that account. Only travels in the click payload, never shown.
     pub account_id: Option<String>,
+    /// Matrix event id the click opens the room at. Only travels in the click payload. `None`
+    /// opens the room alone.
+    pub event_id: Option<String>,
 }
 
 /// Shows notifications and handles do-not-disturb. Implemented by [`DesktopNotifier`]
@@ -245,8 +248,8 @@ pub fn format(n: &Notification) -> (String, String) {
     (n.room_name.clone(), body)
 }
 
-/// Separates the account id from the room id in a click payload. It cannot occur in a
-/// Matrix id.
+/// Separates the account id, the room id and the event id in a click payload. It cannot occur
+/// in a Matrix id.
 const PAYLOAD_SEP: char = '\u{1f}';
 
 /// The account label without surrounding blanks; `None` when absent or blank.
@@ -284,22 +287,50 @@ pub fn account_subtitle(n: &Notification) -> Option<String> {
     label(n).map(str::to_owned)
 }
 
-/// The text an OS notifier hands back when the user clicks: the room id alone without an
-/// account (the single-account format), else the account id, a unit separator and the room
-/// id. Decode with [`parse_click_payload`].
-pub fn click_payload(account_id: Option<&str>, room_id: &str) -> String {
-    match account_id.filter(|id| !id.is_empty()) {
-        Some(id) => format!("{id}{PAYLOAD_SEP}{room_id}"),
-        None => room_id.to_owned(),
+/// What a click on a notification opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClickTarget {
+    /// Matrix user id of the account it was for, when known.
+    pub account_id: Option<String>,
+    /// The room to open.
+    pub room_id: String,
+    /// The event to open the room at, if any.
+    pub event_id: Option<String>,
+}
+
+/// The text an OS notifier hands back when the user clicks `n`: the room id alone (the oldest
+/// format), after the account id when there is one, and before the event id when there is one
+/// (the account id is then written even when empty). The parts are split by a unit separator.
+/// Decode with [`parse_click_payload`].
+pub fn click_payload(n: &Notification) -> String {
+    let given = |id: &Option<String>| id.clone().filter(|id| !id.is_empty());
+    let room = &n.room_id;
+    match (given(&n.account_id), given(&n.event_id)) {
+        (account, Some(event)) => {
+            let account = account.unwrap_or_default();
+            format!("{account}{PAYLOAD_SEP}{room}{PAYLOAD_SEP}{event}")
+        }
+        (Some(account), None) => format!("{account}{PAYLOAD_SEP}{room}"),
+        (None, None) => room.clone(),
     }
 }
 
-/// Reads a click payload into `(account_id, room_id)`. A payload without the separator is
-/// the older room-only format: its account is `None`.
-pub fn parse_click_payload(payload: &str) -> (Option<String>, String) {
-    match payload.split_once(PAYLOAD_SEP) {
-        Some((id, room)) => ((!id.is_empty()).then(|| id.to_owned()), room.to_owned()),
-        None => (None, payload.to_owned()),
+/// Reads a click payload. The older formats, without an event or without an account, read too.
+pub fn parse_click_payload(payload: &str) -> ClickTarget {
+    let given = |id: &str| (!id.is_empty()).then(|| id.to_owned());
+    let mut parts = payload.splitn(3, PAYLOAD_SEP);
+    let first = parts.next().unwrap_or_default();
+    match parts.next() {
+        Some(room) => ClickTarget {
+            account_id: given(first),
+            room_id: room.to_owned(),
+            event_id: parts.next().and_then(given),
+        },
+        None => ClickTarget {
+            account_id: None,
+            room_id: first.to_owned(),
+            event_id: None,
+        },
     }
 }
 
@@ -392,6 +423,7 @@ mod tests {
             silent: false,
             account_label: None,
             account_id: None,
+            event_id: None,
         }
     }
 
@@ -429,40 +461,49 @@ mod tests {
         assert_eq!(account_subtitle(&n), None);
     }
 
+    /// A notification for a click on `account`, the test room and `event`.
+    fn click(account: Option<&str>, event: Option<&str>) -> Notification {
+        Notification {
+            account_id: account.map(str::to_owned),
+            event_id: event.map(str::to_owned),
+            ..note("Team", "Alice", "hi")
+        }
+    }
+
     #[test]
-    fn click_payload_round_trips_with_account() {
-        let payload = click_payload(Some("@alice:example.org"), "!room:example.org");
+    fn click_payload_round_trips_every_mix_of_parts() {
+        for account in [None, Some("@alice:example.org")] {
+            for event in [None, Some("$event:example.org")] {
+                assert_eq!(
+                    parse_click_payload(&click_payload(&click(account, event))),
+                    ClickTarget {
+                        account_id: account.map(str::to_owned),
+                        room_id: "!room:example.org".to_owned(),
+                        event_id: event.map(str::to_owned),
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn click_payload_without_account_nor_event_is_room_only() {
+        assert_eq!(click_payload(&click(None, None)), "!room:example.org");
         assert_eq!(
-            parse_click_payload(&payload),
-            (
-                Some("@alice:example.org".to_owned()),
-                "!room:example.org".to_owned()
-            )
+            click_payload(&click(Some(""), Some(""))),
+            "!room:example.org"
         );
     }
 
     #[test]
-    fn click_payload_without_account_is_room_only() {
-        assert_eq!(
-            click_payload(None, "!room:example.org"),
-            "!room:example.org"
-        );
-        assert_eq!(
-            click_payload(Some(""), "!room:example.org"),
-            "!room:example.org"
-        );
-    }
-
-    #[test]
-    fn click_payload_old_format_decodes_without_account() {
-        assert_eq!(
-            parse_click_payload("!room:example.org"),
-            (None, "!room:example.org".to_owned())
-        );
-        assert_eq!(
-            parse_click_payload("\u{1f}!room:example.org"),
-            (None, "!room:example.org".to_owned())
-        );
+    fn click_payload_old_formats_decode() {
+        let room_only = ClickTarget {
+            account_id: None,
+            room_id: "!room:example.org".to_owned(),
+            event_id: None,
+        };
+        assert_eq!(parse_click_payload("!room:example.org"), room_only);
+        assert_eq!(parse_click_payload("\u{1f}!room:example.org"), room_only);
     }
 
     #[test]

@@ -5,6 +5,7 @@ w5-server-info-continue = Tęsti
 w5-composer-placeholder = Siųsti šifruotą žinutę…
 w5-composer-attachments-cancel = Atšaukti
 w5-media-file-download = Atsisiųsti
+w5-time-day-at = { $day } { $time }
 w5-autocomplete-header-users = Žmonės
 w5-autocomplete-header-rooms = Kambariai
 w5-autocomplete-header-emoji = Jaustukai

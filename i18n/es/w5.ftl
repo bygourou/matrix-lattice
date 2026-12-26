@@ -5,6 +5,7 @@ w5-server-info-continue = Continuar
 w5-composer-placeholder = Enviar un mensaje cifrado…
 w5-composer-attachments-cancel = Cancelar
 w5-media-file-download = Descargar
+w5-time-day-at = { $day } a la(s) { $time }
 w5-autocomplete-header-users = Gente
 w5-autocomplete-header-rooms = Salas
 w5-autocomplete-header-emoji = Emoticono

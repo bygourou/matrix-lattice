@@ -164,7 +164,7 @@ pub fn unread_reporter(
 
 /// The desktop notification callback: each notification is handed to one blocking worker, which
 /// shows it, so the UI thread never waits for the desktop. A click on a notification sends its
-/// account and room to the UI as [`HostEvent::OpenRoom`].
+/// account, room and event to the UI as [`HostEvent::OpenRoom`].
 pub fn notification_reporter(
     runtime: &Handle,
     events: mpsc::UnboundedSender<HostEvent>,
@@ -200,15 +200,19 @@ pub fn platform_notification(host: HostNotification) -> Notification {
         silent: host.silent,
         account_label: non_empty(host.account),
         account_id: non_empty(host.account_id),
+        event_id: host.event_id,
     }
 }
 
-/// The host event of a notification click: its payload names the account and the room (see
-/// `platform::notifications::click_payload`). A payload without an account is the old room-only
-/// format.
+/// The host event of a notification click: its payload names the account, the room and the event
+/// (see `platform::notifications::click_payload`).
 pub fn open_room_event(payload: &str) -> HostEvent {
-    let (account, room) = parse_click_payload(payload);
-    HostEvent::OpenRoom { account, room }
+    let target = parse_click_payload(payload);
+    HostEvent::OpenRoom {
+        account: target.account_id,
+        room: target.room_id,
+        event: target.event_id,
+    }
 }
 
 /// The cores the app runs, one per account. Each entry keeps its handle, which holds the core's
@@ -1344,35 +1348,24 @@ mod tests {
     }
 
     #[test]
-    fn click_payload_opens_the_room_of_its_account() {
-        let payload =
-            platform::notifications::click_payload(Some("@alice:example.org"), "!room:example.org");
-        assert_eq!(
-            open_room_event(&payload),
-            HostEvent::OpenRoom {
-                account: Some("@alice:example.org".to_owned()),
-                room: "!room:example.org".to_owned(),
-            }
-        );
-    }
-
-    #[test]
     fn click_payload_without_account_opens_the_room_alone() {
         assert_eq!(
             open_room_event("!room:example.org"),
             HostEvent::OpenRoom {
                 account: None,
                 room: "!room:example.org".to_owned(),
+                event: None,
             }
         );
     }
 
     #[test]
-    fn notification_click_round_trips_the_account() {
+    fn notification_click_round_trips_the_account_and_the_event() {
         let host = HostNotification {
             account: "Work".to_owned(),
             account_id: "@alice:example.org".to_owned(),
             room_id: "!room:example.org".to_owned(),
+            event_id: Some("$event:example.org".to_owned()),
             room_name: "Team".to_owned(),
             sender_name: "Bob".to_owned(),
             body: "hi".to_owned(),
@@ -1381,13 +1374,13 @@ mod tests {
         let note = platform_notification(host);
         assert_eq!(note.account_label.as_deref(), Some("Work"));
         assert_eq!(note.account_id.as_deref(), Some("@alice:example.org"));
-        let payload =
-            platform::notifications::click_payload(note.account_id.as_deref(), &note.room_id);
+        let payload = platform::notifications::click_payload(&note);
         assert_eq!(
             open_room_event(&payload),
             HostEvent::OpenRoom {
                 account: Some("@alice:example.org".to_owned()),
                 room: "!room:example.org".to_owned(),
+                event: Some("$event:example.org".to_owned()),
             }
         );
     }
@@ -1398,6 +1391,7 @@ mod tests {
             account: String::new(),
             account_id: String::new(),
             room_id: "!room:example.org".to_owned(),
+            event_id: None,
             room_name: "Team".to_owned(),
             sender_name: "Bob".to_owned(),
             body: "hi".to_owned(),

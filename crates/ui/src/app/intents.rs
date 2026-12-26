@@ -303,6 +303,13 @@ impl App {
                 }
                 self.open_event(room, event)
             }
+            screens::extras::Intent::OpenReminder { room, event } => {
+                if self.overlay == Some(Overlay::Extras) {
+                    self.extras.overlay_closed();
+                    self.overlay = None;
+                }
+                self.open_reminder(room, event)
+            }
             screens::extras::Intent::ApplyPresence(forced) => {
                 self.apply_forced_presence(forced);
                 Task::none()
@@ -412,6 +419,8 @@ impl App {
         let native_off = self.extras.native_spellcheck_off();
         self.composer.set_native_spelling(!native_off);
         self.thread_composer.set_native_spelling(!native_off);
+        self.extras
+            .set_twelve_hour(self.display_prefs.twelve_hour_timestamps);
         let clean_urls = self.extras.clean_urls_on();
         self.composer.set_clean_urls(clean_urls);
         self.thread_composer.set_clean_urls(clean_urls);

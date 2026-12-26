@@ -156,6 +156,7 @@ impl App {
             OpenHow::History => self.nav_replay = Some(target.clone()),
         }
         self.nav_event = None;
+        self.pending_event = None;
         let task = match target.event.clone() {
             // An unlisted room (a space or the filter hides it) cannot take a jump: a history
             // step still opens the room through the waiting path, so it lands somewhere.

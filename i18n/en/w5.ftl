@@ -59,6 +59,9 @@ w5-media-file-unknown-size = Unknown size
 # so a language can reorder them; the zero padding of the minutes is done in code.
 w5-time-today = Today
 w5-time-yesterday = Yesterday
+w5-time-tomorrow = Tomorrow
+w5-time-day-at = { $day } at { $time }
+w5-time-weekday-date = { $weekday } { $date }
 w5-time-am = AM
 w5-time-pm = PM
 w5-time-clock-24 = { $hour }:{ $minute }

@@ -11,6 +11,7 @@ use iced::Length;
 use iced::widget::container;
 
 use crate::screens::call::{IncomingCall, incoming};
+use crate::screens::extras::streamer;
 
 /// An incoming call the app shows: its toast, and the ringtone while it plays.
 pub(super) struct IncomingRing {
@@ -481,6 +482,11 @@ impl App {
         if self.shows_rooms(key) {
             return name;
         }
+        let name = if self.hides_names_of(key) {
+            streamer::MASK.to_owned()
+        } else {
+            name
+        };
         let (label, _) = self.account_label(key);
         if label.is_empty() {
             name

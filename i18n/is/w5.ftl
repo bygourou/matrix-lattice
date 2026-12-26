@@ -5,6 +5,7 @@ w5-server-info-continue = Halda áfram
 w5-composer-placeholder = Senda dulrituð skilaboð…
 w5-composer-attachments-cancel = Hætta við
 w5-media-file-download = Niðurhal
+w5-time-day-at = { $day } kl. { $time }
 w5-autocomplete-header-users = Fólk
 w5-autocomplete-header-rooms = Spjallrásir
 w5-autocomplete-header-emoji = Tjáningartáknmynd

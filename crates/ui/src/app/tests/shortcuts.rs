@@ -69,6 +69,7 @@ fn header_search_opens_search() {
     let _ = app.update(Message::Host(HostEvent::OpenRoom {
         account: None,
         room: "!design:lattice.test".to_owned(),
+        event: None,
     }));
     let _ = app.update(Message::Room(screens::room::Message::OpenSearch));
     assert!(app.search.is_open());
@@ -105,6 +106,7 @@ fn room_switch_closes_search() {
     let _ = app.update(Message::Host(HostEvent::OpenRoom {
         account: None,
         room: "!first:lattice.test".to_owned(),
+        event: None,
     }));
     let _ = app.update(Message::Room(screens::room::Message::OpenSearch));
     assert!(app.search.is_open());
@@ -112,6 +114,7 @@ fn room_switch_closes_search() {
     let _ = app.update(Message::Host(HostEvent::OpenRoom {
         account: None,
         room: "!second:lattice.test".to_owned(),
+        event: None,
     }));
     assert_eq!(
         app.room.current().map(RoomId::as_str),

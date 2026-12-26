@@ -12,7 +12,7 @@ use crate::api::UserId;
 
 /// What a hit shows of its event.
 #[derive(Debug, PartialEq)]
-pub(super) struct Text {
+pub(crate) struct Text {
     /// Who sent it.
     pub sender: UserId,
     /// `origin_server_ts`, 0 when missing.
@@ -23,7 +23,7 @@ pub(super) struct Text {
 
 /// Whether the raw event is redacted (`unsigned.redacted_because`, or the top-level field in
 /// some server responses).
-pub(super) fn is_redacted(event: &Value) -> bool {
+pub(crate) fn is_redacted(event: &Value) -> bool {
     let redacted_because = event
         .get("redacted_because")
         .or_else(|| event.get("unsigned")?.get("redacted_because"));
@@ -122,7 +122,7 @@ async fn load_with_relations(
 /// The message to show for `original_id`: `None` when the original (or the event itself, if it
 /// is already an original) is redacted. Edits are applied in timestamp order; a redacted edit
 /// is skipped, so the previous edit or the original text comes back.
-pub(super) async fn latest_message(
+pub(crate) async fn latest_message(
     room: &Room,
     original_id: &OwnedEventId,
 ) -> Result<Option<Text>, matrix_sdk::Error> {
@@ -233,7 +233,7 @@ pub(super) fn text_of(event: &Value) -> Option<Text> {
 /// The text of a message event (`m.room.message`, `m.sticker`), from its raw JSON. An edit shows
 /// its new text (`m.new_content`). Media shows its caption, or its file name. `None` when there
 /// is no text (redacted, encrypted, empty).
-pub(super) fn message_body(event: &Value) -> Option<String> {
+pub(crate) fn message_body(event: &Value) -> Option<String> {
     let event_type = event.get("type")?.as_str()?;
     if !matches!(event_type, "m.room.message" | "m.sticker") {
         return None;

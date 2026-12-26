@@ -101,6 +101,7 @@ mod lifecycle;
 mod lift;
 mod media;
 mod navigation;
+mod reminders;
 mod room;
 mod route;
 mod session;
@@ -235,6 +236,8 @@ pub struct App {
     /// current scope or filter. It opens as soon as the room list brings it in or the core
     /// answers its live summary. A new explicit open of another room forgets it.
     pending_open: Option<RoomId>,
+    /// The event `pending_open` opens at, with its room: it counts only for that room.
+    pending_event: Option<(RoomId, EventId)>,
     /// The live summary asked for `pending_open` when the room is not in the room list, with the
     /// room it is for. Its answer opens the room even when the list filter hides it.
     pending_summary: Option<(RequestId, RoomId)>,

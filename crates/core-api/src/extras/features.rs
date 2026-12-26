@@ -109,6 +109,8 @@ feature_table! {
     UserNotes = "user-notes", off, "w10-feature-user-notes";
     /// Show cards for GitHub and GitLab repositories, issues, pull/merge requests and commits.
     CodeLinkPreviews = "code-link-previews", off, "w10-feature-code-link-previews";
+    /// Remind the user of a message at a time they choose.
+    MessageReminders = "message-reminders", off;
     /// Translate a message or the draft with the service the account set up, on a click only.
     Translate = "translate", off;
 }

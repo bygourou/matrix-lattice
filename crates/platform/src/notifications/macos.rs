@@ -48,7 +48,7 @@ impl Notifier for DesktopNotifier {
             note.subtitle(&subtitle);
         }
         note.action("default", "Open");
-        let payload = click_payload(n.account_id.as_deref(), &n.room_id);
+        let payload = click_payload(n);
 
         let handle = note
             .show()

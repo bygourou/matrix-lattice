@@ -152,9 +152,12 @@ pub enum HostEvent {
     DeepLinks(Vec<String>),
     /// Show the window and open this room: the user clicked its desktop notification. `account` is
     /// the account the notification was for (its [`HostNotification::account_id`]), when known.
+    /// `event` is the event the room opens at, when the notification was about one in particular
+    /// (its [`HostNotification::event_id`]).
     OpenRoom {
         account: Option<String>,
         room: String,
+        event: Option<String>,
     },
     /// The spell check dictionaries changed: the composers check their text again.
     SpellCheckReady,
@@ -171,6 +174,8 @@ pub struct HostNotification {
     pub account_id: String,
     /// The room the message is in, so a click can open it.
     pub room_id: String,
+    /// The event a click opens the room at; `None` opens the room as a click on its row does.
+    pub event_id: Option<String>,
     /// The room's display name, shown as the title.
     pub room_name: String,
     /// The sender's display name.

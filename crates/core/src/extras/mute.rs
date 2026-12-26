@@ -381,7 +381,10 @@ fn find_room(room: &RoomId, client: &Client) -> Result<Room, ExtrasError> {
 }
 
 /// The mode in effect: the user-defined one, or `Default` when the room has none.
-async fn current_mode(room: &RoomId, client: &Client) -> Result<NotifyMode, ExtrasError> {
+pub(super) async fn current_mode(
+    room: &RoomId,
+    client: &Client,
+) -> Result<NotifyMode, ExtrasError> {
     let room = find_room(room, client)?;
     let settings = room.client().notification_settings().await;
     let mode = settings

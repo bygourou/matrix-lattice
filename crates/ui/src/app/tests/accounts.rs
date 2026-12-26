@@ -72,7 +72,7 @@ fn listed(app: &App) -> Vec<String> {
 }
 
 /// A notification of `room`, from `sender`.
-fn notification(room: &str) -> NotificationItem {
+pub(super) fn notification(room: &str) -> NotificationItem {
     NotificationItem {
         room: RoomId::from(room),
         room_name: "Design".to_owned(),
@@ -86,7 +86,7 @@ fn notification(room: &str) -> NotificationItem {
 }
 
 /// A host whose desktop notifications are collected in the returned list.
-fn host_with_notifications() -> (Host, Arc<Mutex<Vec<HostNotification>>>) {
+pub(super) fn host_with_notifications() -> (Host, Arc<Mutex<Vec<HostNotification>>>) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = seen.clone();
     let host = Host {
@@ -518,6 +518,7 @@ fn notification_click_switches_then_opens() {
     let _ = app.update(Message::Host(HostEvent::OpenRoom {
         account: Some("@bob:example.org".to_owned()),
         room: "!b:x".to_owned(),
+        event: None,
     }));
 
     assert_eq!(

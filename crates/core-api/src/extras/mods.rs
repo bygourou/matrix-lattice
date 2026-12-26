@@ -3,9 +3,11 @@
 
 use super::*;
 
+mod message_reminders;
 mod text_replace;
 mod translate;
 
+pub use message_reminders::*;
 pub use text_replace::*;
 pub use translate::*;
 
@@ -50,5 +52,6 @@ macro_rules! mod_table {
 // One row per mod, in one line: `Variant(Commands, Events);`, with the variant of its `FeatureId`.
 mod_table! {
     TextReplace(TextReplaceCmd, TextReplaceEvt);
+    MessageReminders(MessageRemindersCmd, MessageRemindersEvt);
     Translate(TranslateCmd, TranslateEvt);
 }

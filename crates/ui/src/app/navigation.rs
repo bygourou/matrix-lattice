@@ -152,8 +152,13 @@ impl App {
             HostEvent::DeepLinks(links) => self.deep_links(&links),
             // A click opens the room in the account it was for: that account is shown first. An
             // account no longer signed in opens nothing.
-            HostEvent::OpenRoom { account, room } => {
+            HostEvent::OpenRoom {
+                account,
+                room,
+                event,
+            } => {
                 let room = RoomId::from(room);
+                let event = event.map(EventId::from);
                 let target = match account.as_deref().map(|user| self.key_of_user(user)) {
                     Some(Some(key)) => Some(key),
                     Some(None) => {
@@ -162,11 +167,21 @@ impl App {
                     }
                     None => None,
                 };
+                if let Some(event) = &event {
+                    let key = target.unwrap_or_else(|| self.shown_key());
+                    self.reminder_opened(key, &room, event);
+                }
                 match target {
                     Some(key) if self.accounts.active != Some(key) => {
-                        Task::batch([self.show_window(), self.open_room_of(key, &room)])
+                        Task::batch([self.show_window(), self.open_room_of(key, &room, event)])
                     }
-                    _ => Task::batch([self.show_window(), self.open_room(&room)]),
+                    _ => {
+                        let open = match event {
+                            Some(event) => self.open_event_when_listed(room, event),
+                            None => self.open_room(&room),
+                        };
+                        Task::batch([self.show_window(), open])
+                    }
                 }
             }
             // The dictionaries are loaded: the composers mark their misspelled words again.
@@ -261,7 +276,40 @@ impl App {
         if !self.room_is_listed(&room) {
             return Task::none();
         }
-        self.open_room_now(&room)
+        let jump = self.take_pending_jump(&room);
+        Task::batch([jump, self.open_room_now(&room)])
+    }
+
+    /// Opens `room` at `event`. A room that is not listed waits like in [`Self::open_room`], and
+    /// opens at the event then.
+    pub(super) fn open_event_when_listed(&mut self, room: RoomId, event: EventId) -> Task<Message> {
+        if self.room_is_listed(&room) {
+            return self.open_event(room, event);
+        }
+        // Shown, and hidden from the list by a space or a filter: nothing to wait for.
+        if self.room.current() == Some(&room) {
+            self.close_explore();
+            self.pending_open = None;
+            self.pending_event = None;
+            self.nav_replay = None;
+            self.record_history(&room, Some(event.clone()));
+            return self.room.jump_to(room, event).map(Message::Room);
+        }
+        let task = self.open_room(&room);
+        if self.pending_open.as_ref() == Some(&room) {
+            self.pending_event = Some((room, event));
+        }
+        task
+    }
+
+    /// Sets the jump to the event the waiting open of `room` was asked for, if any. Called just
+    /// before the room opens, which takes it.
+    fn take_pending_jump(&mut self, room: &RoomId) -> Task<Message> {
+        let Some((_, event)) = self.pending_event.take().filter(|(of, _)| of == room) else {
+            return Task::none();
+        };
+        self.nav_event = Some((room.clone(), event.clone()));
+        self.room.jump_to(room.clone(), event).map(Message::Room)
     }
 
     /// Applies the core's answer to the live summary of a waiting open. A summary opens the room
@@ -289,6 +337,8 @@ impl App {
             return;
         }
         self.pending_open = None;
+        // The room is not shown yet: the jump is only noted, there is nothing to run.
+        let _ = self.take_pending_jump(room);
         let id = summary.id.clone();
         let _ = self.room_list.update(screens::room_list::Message::Open(id));
         self.close_explore();

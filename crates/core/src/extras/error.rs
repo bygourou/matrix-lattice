@@ -136,6 +136,10 @@ pub enum ExtrasError {
     /// reason is a fixed text: it never contains the file name or its bytes.
     #[error("invalid notification sound: {0}")]
     InvalidSound(&'static str),
+    /// A reminder is not allowed (its time has passed, or the account keeps too many). The reason
+    /// is a fixed text.
+    #[error("invalid reminder: {0}")]
+    InvalidReminder(&'static str),
     /// A user note is longer than the allowed length. The reason is a fixed text: it never
     /// contains the note.
     #[error("invalid user note: {0}")]

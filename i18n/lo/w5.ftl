@@ -5,6 +5,7 @@ w5-server-info-continue = ສືບຕໍ່
 w5-composer-placeholder = ສົ່ງຂໍ້ຄວາມທີ່ເຂົ້າລະຫັດ…
 w5-composer-attachments-cancel = ຍົກເລີກ
 w5-media-file-download = ດາວໂຫຼດ
+w5-time-weekday-date = { $weekday }{ $date }
 w5-time-date-short = { $day }{ $month }
 w5-autocomplete-header-users = ຄົນ
 w5-autocomplete-header-rooms = ຫ້ອງ

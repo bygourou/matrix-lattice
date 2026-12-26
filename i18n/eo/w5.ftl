@@ -4,6 +4,7 @@ w5-server-info-continue = Daŭrigi
 w5-composer-placeholder = Sendi ĉifritan mesaĝon…
 w5-composer-attachments-cancel = Nuligi
 w5-media-file-download = Elŝuti
+w5-time-day-at = { $day } je { $time }
 w5-autocomplete-header-users = Personoj
 w5-autocomplete-header-rooms = Ĉambroj
 w5-autocomplete-header-emoji = Mienetoj

@@ -7,9 +7,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use core_api::calls::CallsEvt;
+use core_api::extras::FeatureId;
 use core_api::rooms::{NotificationItem, RoomSummary, RoomsEvt};
 use core_api::{
-    Command, CoreHandle, DeviceId, Event, ExtrasEvt, ListDiff, MxcUri, RequestId, RoomId,
+    Command, CoreHandle, DeviceId, Event, EventId, ExtrasEvt, ListDiff, MxcUri, RequestId, RoomId,
     SessionCmd, SessionEvt, UserId,
 };
 use iced::Task;
@@ -71,6 +72,9 @@ pub struct Slot {
     /// The custom notification sounds of the account, as its core last pushed or answered them.
     /// Kept per slot so notifications of a background account play its own sounds.
     pub notification_sounds: core_api::extras::NotificationSoundSettings,
+    /// Whether the StreamerMode feature of the account is on, as its core last said. `None` until
+    /// then. Kept per slot so a background account hides its own names: see [`App::hides_names_of`].
+    pub streamer_mode: Option<bool>,
 }
 
 impl Slot {
@@ -92,6 +96,7 @@ impl Slot {
             restore: None,
             session_generation: 0,
             notification_sounds: core_api::extras::NotificationSoundSettings::default(),
+            streamer_mode: None,
         }
     }
 }
@@ -204,6 +209,20 @@ fn restore_answer(event: &Event) -> Option<RequestId> {
     }
 }
 
+/// What a desktop notification says, with the names and the body as they are shown.
+pub(super) struct NotificationParts<'a> {
+    pub room: &'a RoomId,
+    /// The event a click opens the room at, if any.
+    pub event: Option<&'a EventId>,
+    pub room_name: String,
+    pub sender_name: String,
+    pub body: String,
+    /// Whether it plays a sound.
+    pub noisy: bool,
+    /// Whether that sound is the one of the mentions.
+    pub highlight: bool,
+}
+
 impl App {
     /// Our user id, once the active account's session is known.
     pub(super) fn own_user(&self) -> Option<&UserId> {
@@ -283,6 +302,19 @@ impl App {
             .map_or_else(|| room.as_str().to_owned(), |summary| summary.name.clone())
     }
 
+    /// Whether the names and the texts of account `key` are hidden from what the desktop shows. The
+    /// screen is the same for all the accounts, so the streamer mode of the shown one hides them
+    /// all; a background account also hides its own, and hides while its mode is not known.
+    pub(super) fn hides_names_of(&self, key: AccountKey) -> bool {
+        self.extras.streamer_hides()
+            || (key != self.shown_key()
+                && self
+                    .accounts
+                    .slots
+                    .get(&key)
+                    .is_none_or(|slot| slot.streamer_mode.unwrap_or(true)))
+    }
+
     /// The label and the user id of account `key`, for the notifications. The label is the display
     /// name, or the user id; in streamer mode the user id is not shown, and the label is then the
     /// display name (empty when unknown).
@@ -296,7 +328,7 @@ impl App {
             .map(ToString::to_string)
             .unwrap_or_default();
         let name = slot.name.clone().filter(|name| !name.is_empty());
-        let label = if self.extras.streamer_hides() {
+        let label = if self.hides_names_of(key) {
             name.unwrap_or_default()
         } else {
             name.unwrap_or_else(|| id.clone())
@@ -308,17 +340,41 @@ impl App {
     /// has a custom sound for the notification (and the push rules ask for a sound), that sound
     /// plays instead of the system one, at the stored volume, exactly when the system one would.
     pub(super) fn send_notification(&mut self, key: AccountKey, item: &NotificationItem) {
+        // The StreamerMode feature hides the names and the body from the desktop, too.
+        let (room_name, sender_name, body) = streamer::notification(
+            &item.room_name,
+            &item.sender_name,
+            &item.body,
+            self.hides_names_of(key),
+        );
+        self.post_notification(
+            key,
+            NotificationParts {
+                room: &item.room,
+                event: None,
+                room_name,
+                sender_name,
+                body,
+                noisy: item.is_noisy,
+                highlight: item.is_highlight,
+            },
+        );
+    }
+
+    /// Asks the host for a desktop notification of account `key`, with its texts as they are, and
+    /// plays its sound: see [`Self::send_notification`].
+    pub(super) fn post_notification(&mut self, key: AccountKey, parts: NotificationParts<'_>) {
         // The Notifications tab's "for this session" switch turns desktop notifications off.
         if !self.user_settings.desktop_notifications() {
             return;
         }
         let mut custom = None;
         let mut missing = false;
-        if item.is_noisy
+        if parts.noisy
             && let Some(slot) = self.accounts.slots.get(&key)
             && let Some(sound) = slot
                 .notification_sounds
-                .sound_for(&item.room, item.is_highlight)
+                .sound_for(parts.room, parts.highlight)
         {
             if sound.path.is_file() {
                 custom = Some((sound.path.clone(), slot.notification_sounds.volume));
@@ -333,22 +389,16 @@ impl App {
         if let Some((path, volume)) = custom {
             self.pending_sounds.push((path, volume, key));
         }
-        // The StreamerMode feature hides the names and the body from the desktop, too.
-        let (room_name, sender_name, body) = streamer::notification(
-            &item.room_name,
-            &item.sender_name,
-            &item.body,
-            self.extras.streamer_hides(),
-        );
         let (account, account_id) = self.account_label(key);
         (self.host.on_notification)(HostNotification {
             account,
             account_id,
-            room_id: item.room.as_str().to_owned(),
-            room_name,
-            sender_name,
-            body,
-            silent: !item.is_noisy || custom_plays,
+            room_id: parts.room.as_str().to_owned(),
+            event_id: parts.event.map(|event| event.as_str().to_owned()),
+            room_name: parts.room_name,
+            sender_name: parts.sender_name,
+            body: parts.body,
+            silent: !parts.noisy || custom_plays,
         });
     }
 
@@ -379,6 +429,9 @@ impl App {
         if let Some(slot) = self.accounts.slots.get_mut(&key) {
             if let Event::Extras(ExtrasEvt::NotificationSounds { settings, .. }) = event {
                 slot.notification_sounds = settings.clone();
+            }
+            if let Event::Extras(ExtrasEvt::Features { enabled, .. }) = event {
+                slot.streamer_mode = Some(enabled.contains(&FeatureId::StreamerMode));
             }
             if matches!(
                 event,
@@ -424,6 +477,7 @@ impl App {
                     slot.rooms.clear();
                     slot.unread = (0, false);
                     slot.notification_sounds = Default::default();
+                    slot.streamer_mode = None;
                     unbound = true;
                 }
                 Event::Session(SessionEvt::OwnProfile {
@@ -503,6 +557,7 @@ impl App {
         }
         match &event {
             Event::Rooms(RoomsEvt::Notification(item)) => self.send_notification(key, item),
+            Event::Extras(_) => self.show_due_reminder(key, &event),
             Event::Calls(CallsEvt::Ringing {
                 room,
                 notification,
@@ -582,6 +637,7 @@ impl App {
             }
         }
         self.pending_open = None;
+        self.pending_event = None;
         self.pending_summary = None;
         self.nav_event = None;
         self.nav_replay = None;
@@ -870,18 +926,29 @@ impl App {
     /// reading it: the window has focus and the message is in the open room. Only the shown account
     /// can be read.
     pub(super) fn reading(&self, key: AccountKey, item: &NotificationItem) -> bool {
-        self.shows_rooms(key) && self.window_focused && self.room.current() == Some(&item.room)
+        self.reading_room(key, &item.room)
     }
 
-    /// Opens `room` of account `key`, after switching to that account. The room opens once the
+    /// Whether the window has focus and shows `room` of account `key`.
+    pub(super) fn reading_room(&self, key: AccountKey, room: &RoomId) -> bool {
+        self.shows_rooms(key) && self.window_focused && self.room.current() == Some(room)
+    }
+
+    /// Opens `room` of account `key`, at `event` if there is one, after switching to that account. The room opens once the
     /// shell of the account is shown (its restore enters the shell, which clears the selection).
     /// Nothing opens when the switch is refused: the room would be looked for in the wrong account.
-    pub(super) fn open_room_of(&mut self, key: AccountKey, room: &RoomId) -> Task<Message> {
+    pub(super) fn open_room_of(
+        &mut self,
+        key: AccountKey,
+        room: &RoomId,
+        event: Option<EventId>,
+    ) -> Task<Message> {
         let switched = self.switch_account(key);
         if self.accounts.active != Some(key) {
             return Task::none();
         }
         self.pending_open = Some(room.clone());
+        self.pending_event = event.map(|event| (room.clone(), event));
         switched
     }
 }

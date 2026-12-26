@@ -215,6 +215,7 @@ fn open_room_event_shows_a_hidden_window() {
     let _ = app.update(Message::Host(HostEvent::OpenRoom {
         account: None,
         room: "!design:lattice.test".to_owned(),
+        event: None,
     }));
     assert!(app.window_visible);
 }
@@ -252,6 +253,7 @@ fn open_room_event_for_a_room_not_in_the_list_opens_nothing() {
     let _ = app.update(Message::Host(HostEvent::OpenRoom {
         account: None,
         room: "!unknown:lattice.test".to_owned(),
+        event: None,
     }));
     assert!(app.room.current().is_none());
 }
@@ -383,6 +385,7 @@ fn open_room_event_opens_the_room() {
     let _ = app.update(Message::Host(HostEvent::OpenRoom {
         account: None,
         room: "!design:lattice.test".to_owned(),
+        event: None,
     }));
     assert_eq!(
         app.room.current().map(RoomId::as_str),

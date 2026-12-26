@@ -47,6 +47,9 @@ w5-media-file-unknown-size = Taille inconnue
 # pour qu’une langue puisse les réordonner ; le remplissage des minutes par des zéros est fait dans le code.
 w5-time-today = Aujourd’hui
 w5-time-yesterday = Hier
+w5-time-tomorrow = Demain
+w5-time-day-at = { $day } à { $time }
+w5-time-weekday-date = { $weekday } { $date }
 w5-time-am = AM
 w5-time-pm = PM
 w5-time-clock-24 = { $hour }:{ $minute }
