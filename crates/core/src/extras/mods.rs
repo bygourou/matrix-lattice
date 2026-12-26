@@ -17,6 +17,7 @@ use super::store::ExtrasStore;
 use super::{choices, gif};
 
 mod message_reminders;
+mod room_folders;
 mod text_replace;
 mod translate;
 
@@ -139,6 +140,7 @@ mod_table! {
     choices;
     message_reminders: MessageReminders;
     translate: Translate;
+    room_folders: RoomFolders;
 }
 
 #[cfg(test)]

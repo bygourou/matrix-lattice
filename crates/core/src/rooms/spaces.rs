@@ -105,7 +105,7 @@ pub(super) fn scope_filter(scope: &SpaceScope, children: &SpaceChildren) -> Scop
 
 /// The rooms below `space`: its children, their children, and so on. `space` itself is not
 /// in the result, even on a cycle. Each space is expanded once, so a cycle ends.
-fn descendants(children: &SpaceChildren, space: &RoomId) -> HashSet<OwnedRoomId> {
+pub(super) fn descendants(children: &SpaceChildren, space: &RoomId) -> HashSet<OwnedRoomId> {
     let mut found = HashSet::new();
     let mut expanded = HashSet::new();
     let mut pending = vec![space.to_owned()];

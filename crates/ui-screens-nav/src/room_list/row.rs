@@ -184,7 +184,7 @@ fn unread_dot_shown(room: &RoomSummary, threads_unread: bool) -> bool {
 }
 
 /// A count as the badges take it: saturates at `u32::MAX`, which the badge shows as `999+`.
-fn count(value: u64) -> u32 {
+pub(super) fn count(value: u64) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 

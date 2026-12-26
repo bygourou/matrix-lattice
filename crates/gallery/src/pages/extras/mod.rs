@@ -13,6 +13,7 @@ pub mod message_reminders;
 pub mod notification_sounds;
 pub mod pinned_rooms;
 pub mod playback_speed;
+pub mod room_folders;
 pub mod saved_messages;
 pub mod sections;
 pub mod split_long_messages;
@@ -47,5 +48,6 @@ pub fn all() -> Vec<Page> {
         notification_sounds::page(),
         message_reminders::page(),
         translate::page(),
+        room_folders::page(),
     ]
 }

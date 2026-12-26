@@ -461,6 +461,13 @@ impl App {
                 }
             }
             Message::UnreadRoom(_) => Task::none(),
+            Message::StepFolder(forward) => {
+                if self.overlay.is_none() {
+                    self.room_list
+                        .step_folder(&self.extras.mods().room_folders, forward);
+                }
+                Task::none()
+            }
             Message::History(step) => self.step_history(step),
             Message::UserActivity => self.user_activity(),
             Message::WindowInput => {
@@ -688,7 +695,15 @@ impl App {
             Message::Verification(m) => self.verification.update(m).map(Message::Verification),
             Message::RightPanel(m) => self.right_panel.update(m).map(Message::RightPanel),
             Message::Thread(m) => self.thread.update(m).map(Message::Thread),
-            Message::Spaces(m) => self.spaces.update(m).map(Message::Spaces),
+            Message::Spaces(m) => {
+                if matches!(
+                    m,
+                    screens::spaces::Message::SelectHome | screens::spaces::Message::SelectSpace(_)
+                ) {
+                    self.room_list.leave_folder();
+                }
+                self.spaces.update(m).map(Message::Spaces)
+            }
             Message::Dialogs(m) => {
                 let task = self.dialogs.update(m).map(Message::Dialogs);
                 let task = match self.dialogs.take_clipboard() {
