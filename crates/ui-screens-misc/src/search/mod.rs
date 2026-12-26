@@ -519,7 +519,9 @@ impl State {
         if !self.filters.has_rooms() {
             page = page.push(scopes);
         }
-        if !self.filters.chips().is_empty() {
+        if self.no_index.is_some() {
+            // The body says all there is to say about the index.
+        } else if !self.filters.chips().is_empty() {
             let oldest = self.oldest_ms.map(day_label);
             page = page.push(hint_sm(filters_view::coverage(oldest, self.index)));
         } else if let Some(line) = index_line(self.index) {
