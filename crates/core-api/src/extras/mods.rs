@@ -4,8 +4,10 @@
 use super::*;
 
 mod text_replace;
+mod translate;
 
 pub use text_replace::*;
+pub use translate::*;
 
 /// Generates [`ModCmd`] and [`ModEvt`] from the rows, and the conversions up to [`Command`] and
 /// [`Event`], so a mod writes `Command::from(TextReplaceCmd::List { request })`.
@@ -48,4 +50,5 @@ macro_rules! mod_table {
 // One row per mod, in one line: `Variant(Commands, Events);`, with the variant of its `FeatureId`.
 mod_table! {
     TextReplace(TextReplaceCmd, TextReplaceEvt);
+    Translate(TranslateCmd, TranslateEvt);
 }

@@ -33,6 +33,7 @@ pub struct Language {
 #[rustfmt::skip]
 const ENGLISH: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/en/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/en/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/en/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/en/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/en/w6.ftl")),
@@ -46,6 +47,7 @@ const ENGLISH: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const CS: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/cs/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/cs/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/cs/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/cs/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/cs/w6.ftl")),
@@ -59,6 +61,7 @@ const CS: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const CY: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/cy/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/cy/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/cy/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/cy/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/cy/w6.ftl")),
@@ -71,6 +74,7 @@ const CY: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const DA: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/da/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/da/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/da/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/da/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/da/w6.ftl")),
@@ -84,6 +88,7 @@ const DA: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const DE: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/de/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/de/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/de/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/de/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/de/w6.ftl")),
@@ -97,6 +102,7 @@ const DE: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const EL: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/el/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/el/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/el/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/el/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/el/w6.ftl")),
@@ -109,6 +115,7 @@ const EL: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const EO: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/eo/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/eo/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/eo/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/eo/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/eo/w6.ftl")),
@@ -121,6 +128,7 @@ const EO: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const ES: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/es/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/es/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/es/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/es/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/es/w6.ftl")),
@@ -133,6 +141,7 @@ const ES: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const ET: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/et/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/et/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/et/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/et/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/et/w6.ftl")),
@@ -146,6 +155,7 @@ const ET: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const FA: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/fa/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/fa/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/fa/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/fa/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/fa/w6.ftl")),
@@ -158,6 +168,7 @@ const FA: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const FI: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/fi/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/fi/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/fi/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/fi/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/fi/w6.ftl")),
@@ -171,6 +182,7 @@ const FI: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const FR: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/fr/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/fr/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/fr/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/fr/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/fr/w6.ftl")),
@@ -184,6 +196,7 @@ const FR: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const GL: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/gl/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/gl/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/gl/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/gl/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/gl/w6.ftl")),
@@ -196,6 +209,7 @@ const GL: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const HE: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/he/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/he/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/he/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/he/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/he/w6.ftl")),
@@ -209,6 +223,7 @@ const HE: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const HR: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/hr/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/hr/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/hr/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/hr/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/hr/w6.ftl")),
@@ -222,6 +237,7 @@ const HR: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const HU: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/hu/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/hu/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/hu/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/hu/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/hu/w6.ftl")),
@@ -235,6 +251,7 @@ const HU: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const HY: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/hy/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/hy/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/hy/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/hy/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/hy/w6.ftl")),
@@ -248,6 +265,7 @@ const HY: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const ID: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/id/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/id/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/id/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/id/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/id/w6.ftl")),
@@ -261,6 +279,7 @@ const ID: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const IS: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/is/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/is/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/is/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/is/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/is/w6.ftl")),
@@ -273,6 +292,7 @@ const IS: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const IT: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/it/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/it/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/it/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/it/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/it/w6.ftl")),
@@ -286,6 +306,7 @@ const IT: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const JA: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/ja/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/ja/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/ja/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/ja/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/ja/w6.ftl")),
@@ -299,6 +320,7 @@ const JA: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const KA: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/ka/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/ka/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/ka/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/ka/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/ka/w6.ftl")),
@@ -312,6 +334,7 @@ const KA: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const KO: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/ko/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/ko/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/ko/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/ko/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/ko/w6.ftl")),
@@ -325,6 +348,7 @@ const KO: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const LO: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/lo/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/lo/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/lo/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/lo/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/lo/w6.ftl")),
@@ -338,6 +362,7 @@ const LO: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const LT: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/lt/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/lt/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/lt/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/lt/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/lt/w6.ftl")),
@@ -350,6 +375,7 @@ const LT: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const LV: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/lv/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/lv/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/lv/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/lv/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/lv/w6.ftl")),
@@ -363,6 +389,7 @@ const LV: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const MG: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/mg/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/mg/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/mg/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/mg/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/mg/w6.ftl")),
@@ -376,6 +403,7 @@ const MG: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const NB: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/nb/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/nb/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/nb/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/nb/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/nb/w6.ftl")),
@@ -389,6 +417,7 @@ const NB: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const NL: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/nl/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/nl/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/nl/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/nl/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/nl/w6.ftl")),
@@ -401,6 +430,7 @@ const NL: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const PL: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/pl/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/pl/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/pl/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/pl/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/pl/w6.ftl")),
@@ -414,6 +444,7 @@ const PL: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const PT: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/pt/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/pt/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/pt/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/pt/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/pt/w6.ftl")),
@@ -427,6 +458,7 @@ const PT: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const PT_BR: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/pt-BR/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/pt-BR/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/pt-BR/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/pt-BR/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/pt-BR/w6.ftl")),
@@ -440,6 +472,7 @@ const PT_BR: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const RU: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/ru/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/ru/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/ru/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/ru/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/ru/w6.ftl")),
@@ -453,6 +486,7 @@ const RU: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const SK: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/sk/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/sk/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/sk/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/sk/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/sk/w6.ftl")),
@@ -466,6 +500,7 @@ const SK: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const SQ: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/sq/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/sq/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/sq/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/sq/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/sq/w6.ftl")),
@@ -478,6 +513,7 @@ const SQ: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const SV: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/sv/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/sv/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/sv/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/sv/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/sv/w6.ftl")),
@@ -491,6 +527,7 @@ const SV: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const TR: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/tr/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/tr/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/tr/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/tr/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/tr/w6.ftl")),
@@ -504,6 +541,7 @@ const TR: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const UK: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/uk/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/uk/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/uk/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/uk/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/uk/w6.ftl")),
@@ -517,6 +555,7 @@ const UK: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const VI: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/vi/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/vi/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/vi/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/vi/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/vi/w6.ftl")),
@@ -529,6 +568,7 @@ const VI: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const ZH_HANS: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/zh-Hans/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/zh-Hans/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/zh-Hans/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/zh-Hans/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/zh-Hans/w6.ftl")),
@@ -542,6 +582,7 @@ const ZH_HANS: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const ZH_HANT: &[(&str, &str)] = &[
     ("mod-text-replace.ftl", include_str!("../../../../i18n/zh-Hant/mod-text-replace.ftl")),
+    ("mod-translate.ftl", include_str!("../../../../i18n/zh-Hant/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/zh-Hant/rel.ftl")),
     ("w5.ftl", include_str!("../../../../i18n/zh-Hant/w5.ftl")),
     ("w6.ftl", include_str!("../../../../i18n/zh-Hant/w6.ftl")),

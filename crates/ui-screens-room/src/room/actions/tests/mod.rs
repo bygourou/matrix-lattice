@@ -478,7 +478,7 @@ fn message_menu_appends_extension_items() {
     let ctx = ExtCtx::new(&extras);
     let target = target(&event);
     let own = menu_items(&target, &actions_for(&event).menu, &event);
-    let extra = extension_items(&ext, &ctx, &target);
+    let extra = extension_items(&ext, &ctx, &target, &event);
     let items = with_extensions(
         menu_items(&target, &actions_for(&event).menu, &event),
         extra,
@@ -495,7 +495,7 @@ fn local_echo_menu_has_no_extension_items() {
     ext.message_menu.register(Box::new(TestMessageMenu));
     let extras = extras::State::default();
     let ctx = ExtCtx::new(&extras);
-    assert!(extension_items(&ext, &ctx, &target(&echo)).is_empty());
+    assert!(extension_items(&ext, &ctx, &target(&echo), &echo).is_empty());
 }
 
 /// The feature switch, the core's answer, then the message menu: the Save message entry is the
@@ -528,7 +528,7 @@ fn save_message_entry_reaches_the_message_menus_after_the_feature_switch() {
     let ext = crate::screens::room::tests::ext_with_save_message();
     let ctx = ExtCtx::new(&extras);
     let target = target(&event);
-    let extra = extension_items(&ext, &ctx, &target);
+    let extra = extension_items(&ext, &ctx, &target, &event);
     let menu = message_menu(with_extensions(
         menu_items(&target, &actions_for(&event).menu, &event),
         extra,

@@ -93,7 +93,8 @@ mod tests {
         message_menu,
         MessageTarget {
             room: RoomId::from("!room:example.org"),
-            event: EventId::from("$event")
+            event: EventId::from("$event"),
+            text: None
         }
     );
     registry_test!(space_bar_renders_entry, space_bar, SpaceBarTarget);

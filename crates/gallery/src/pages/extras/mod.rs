@@ -19,6 +19,7 @@ pub mod status;
 pub mod subscriptions;
 pub mod text_replace;
 pub mod themes;
+pub mod translate;
 
 use crate::registry::Page;
 
@@ -43,5 +44,6 @@ pub fn all() -> Vec<Page> {
         themes::page(),
         playback_speed::page(),
         notification_sounds::page(),
+        translate::page(),
     ]
 }
