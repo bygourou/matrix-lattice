@@ -23,6 +23,14 @@ impl App {
             tasks.push(self.extras_intent(intent));
         }
         tasks.push(self.extras.take_tasks().map(Message::Extras));
+        // A draft never outlives its panel, whatever closed it (a logout, another account, an
+        // incoming verification). A save that runs ends first.
+        if self.extras.is_theme_editor_idle() && self.overlay != Some(Overlay::ThemeEditor) {
+            self.extras.cancel_theme_editor();
+            for intent in self.extras.take_intents() {
+                tasks.push(self.extras_intent(intent));
+            }
+        }
         for intent in self.composer.take_intents() {
             tasks.push(self.composer_intent(intent));
         }

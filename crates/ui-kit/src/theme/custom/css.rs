@@ -114,6 +114,7 @@ pub fn from_css(text: &str, id: String) -> Result<CustomTheme, ThemeError> {
         background: None,
         glass: false,
         blurred_background: false,
+        recipe: None,
     };
     ensure_usable(&theme)?;
     Ok(theme)

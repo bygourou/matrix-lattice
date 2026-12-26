@@ -117,6 +117,15 @@ impl App {
         };
         let overlay: Element<'_, Message> = match self.overlay {
             None => unfilled(),
+            // Beside the shell, which stays in view and in use.
+            Some(Overlay::ThemeEditor) => match self.extras.theme_editor_view() {
+                Some(panel) => iced::widget::container(panel.map(Message::Extras))
+                    .width(iced::Length::Fill)
+                    .height(iced::Length::Fill)
+                    .align_x(iced::alignment::Horizontal::Right)
+                    .into(),
+                None => unfilled(),
+            },
             // Full-window: the lightbox covers the shell (it draws its own background).
             Some(Overlay::Lightbox) => match &self.lightbox {
                 Some(lightbox) => {
@@ -276,6 +285,7 @@ impl App {
                     // Full-window, drawn by its own arm above: it is never framed here.
                     Overlay::Lightbox => (String::new(), iced::widget::Space::new().into()),
                     Overlay::Video => (String::new(), iced::widget::Space::new().into()),
+                    Overlay::ThemeEditor => (String::new(), iced::widget::Space::new().into()),
                     Overlay::RoomSettings => {
                         let is_space = self.room_settings.is_space();
                         let title = self
@@ -463,6 +473,9 @@ impl App {
             // modal leave confirmation owns the keys.
             if self.base_shortcuts_active() {
                 subs.push(iced::event::listen_with(global_shortcut));
+                subs.push(iced::event::listen_with(focus_shortcut));
+            }
+            if self.overlay == Some(Overlay::ThemeEditor) {
                 subs.push(iced::event::listen_with(focus_shortcut));
             }
             subs.push(iced::event::listen_with(user_activity));

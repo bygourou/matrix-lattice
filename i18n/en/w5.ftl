@@ -149,3 +149,10 @@ w5-test-count =
         [one] { $count } item
        *[other] { $count } items
     }
+
+# Colour picker (17.15). The first two are read by assistive tools.
+w5-colour-picker-square = { $name }: strength { $strength }%, brightness { $brightness }%
+w5-colour-picker-hue = { $name }: hue { $hue }°
+w5-colour-picker-code = Colour code
+w5-colour-picker-code-example = Colour code, such as 1e6edc
+w5-colour-picker-code-wrong = Not a colour code. It has six digits or letters from a to f, such as 1e6edc.

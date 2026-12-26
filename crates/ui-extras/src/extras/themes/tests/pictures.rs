@@ -10,7 +10,7 @@ fn a_picked_image_is_added_then_its_background_is_set() {
         vec![Intent::PickThemeImage { blurred: true }]
     );
     state.update(Message::ImageStarted);
-    state.update(Message::ImagePrepared(Ok(prepared())));
+    state.update(Message::ImagePrepared(Ok(Box::new(prepared()))));
     let add = request_of(&last_command(&mut state));
     let added = stored("user-new", "Red", false, false, "{}");
     state.on_list(Some(add), std::slice::from_ref(&added));
@@ -46,7 +46,7 @@ fn only_one_image_is_taken_at_a_time() {
     assert_eq!(state.image, ImageState::Preparing);
     state.update(Message::PickImage);
     assert!(state.take_intents().is_empty(), "a pick while preparing");
-    state.update(Message::ImagePrepared(Ok(prepared())));
+    state.update(Message::ImagePrepared(Ok(Box::new(prepared()))));
     assert_eq!(state.image, ImageState::Idle);
     // The theme is being added: the import stays busy until it is saved.
     state.update(Message::PickImage);
@@ -59,7 +59,7 @@ fn a_result_after_logout_is_dropped() {
     let mut state = loaded(&[]);
     started(&mut state);
     state.reset();
-    state.update(Message::ImagePrepared(Ok(prepared())));
+    state.update(Message::ImagePrepared(Ok(Box::new(prepared()))));
     assert!(state.take_outbox().is_empty());
     assert!(state.staged.is_none());
     assert_eq!(state.import.note, None);
@@ -79,7 +79,7 @@ fn a_result_while_picking_is_taken_when_its_start_was_lost() {
     state.update(Message::PickImage);
     state.take_intents();
     // The ImageStarted message was lost: the prepared image is still added.
-    state.update(Message::ImagePrepared(Ok(prepared())));
+    state.update(Message::ImagePrepared(Ok(Box::new(prepared()))));
     assert_eq!(state.image, ImageState::Idle);
     assert!(state.staged.is_some());
     assert!(matches!(
@@ -107,7 +107,7 @@ fn a_cancelled_dialog_frees_the_import() {
 fn a_failed_add_clears_the_staged_background() {
     let mut state = loaded(&[]);
     started(&mut state);
-    state.update(Message::ImagePrepared(Ok(prepared())));
+    state.update(Message::ImagePrepared(Ok(Box::new(prepared()))));
     let add = request_of(&last_command(&mut state));
     state.on_error(add, &ErrorKind::Other(String::new()));
     assert!(state.staged.is_none());
@@ -120,7 +120,7 @@ fn a_failed_add_clears_the_staged_background() {
 fn a_prepared_image_is_saved_then_the_import_is_idle() {
     let mut state = loaded(&[]);
     started(&mut state);
-    state.update(Message::ImagePrepared(Ok(prepared())));
+    state.update(Message::ImagePrepared(Ok(Box::new(prepared()))));
     assert!(state.image_busy());
     let add = request_of(&last_command(&mut state));
     let added = stored("user-new", "Red", false, false, "{}");

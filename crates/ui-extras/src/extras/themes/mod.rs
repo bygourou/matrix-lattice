@@ -1,6 +1,7 @@
 //! The Themes mod (W10.13b): the account's themes in list order, each with its switch, its
-//! position, and for a user theme a rename, an edit of its token overrides and a delete. The
-//! import takes a theme from a file, a URL or pasted text (JSON or CSS).
+//! position, and for a user theme a rename and a delete. The import takes a theme from a file, a URL
+//! or pasted text (JSON or CSS); a theme is shared as the same JSON. The colours are changed in the
+//! [`editor`].
 //!
 //! The applied themes are stacked over the base tokens by [`State::themed`]. A theme is parsed
 //! when the list arrives, not at each use: a bundled theme is resolved by its ID from
@@ -9,7 +10,7 @@
 //!
 //! The background of a theme is its image file (the core gives its path, see
 //! [`StoredTheme::background`]) or, failing that, its gradient. The last enabled theme with a
-//! background gives the one shown. The image is decoded once per path, into a handle kept by the
+//! background gives the one shown, unless a theme over it asks for a plain background. The image is decoded once per path, into a handle kept by the
 //! state. A file background set on the theme JSON itself is not shown.
 //!
 //! A theme from an image is added with its palette, then its background file is set on it: the
@@ -35,18 +36,20 @@ use super::Intent;
 use crate::t;
 use crate::theme::Tokens;
 use crate::theme::custom::image::{PrepareError, Prepared};
-use crate::theme::custom::{self, CustomTheme, ThemeError, TokenOverride, css, element};
+use crate::theme::custom::{self, CustomTheme, TokenOverride, css, element};
 use crate::widgets::button;
 use crate::widgets::checkbox::checkbox;
 use crate::widgets::scroll;
 use crate::widgets::text_field::text_field;
 use crate::widgets::toggle::toggle;
 
+pub mod editor;
 mod state;
 mod update;
 mod view;
 
-use self::state::{is_known, rows_of, usable_name};
+use self::editor::Editor;
+use self::state::{is_known, layered, stack, usable_name};
 
 /// The alpha of the panels of a glass theme: the background shows through them.
 const GLASS_ALPHA: f32 = 0.85;
@@ -79,43 +82,6 @@ impl Slot {
         };
         Self { stored, parsed }
     }
-}
-
-/// The token rows of the edit page. Not `Debug`: the rows hold the theme text.
-#[derive(Clone)]
-struct Row {
-    /// The token name, as typed.
-    token: String,
-    /// The colour, as typed.
-    value: String,
-    /// Whether the token name is not one this app knows (it is saved, and ignored).
-    ignored: bool,
-}
-
-/// Why the edit page did not save.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EditNote {
-    /// A colour is not understood.
-    Colour,
-    /// No token is set.
-    Empty,
-    /// The theme is larger than the core takes.
-    TooLarge,
-    /// The theme could not be written as JSON.
-    Failed,
-}
-
-/// The token editor of a user theme. Not `Debug`: it holds the theme text.
-#[derive(Clone)]
-struct Editor {
-    /// The theme edited.
-    id: String,
-    /// The theme as read, kept for its name, background and flags.
-    base: CustomTheme,
-    /// The token rows, in order.
-    rows: Vec<Row>,
-    /// The note under the rows, after a failed save.
-    note: Option<EditNote>,
 }
 
 /// Why an import did not start.
@@ -194,6 +160,17 @@ struct Staged {
     image: ThemeImage,
 }
 
+/// What sharing a theme did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shared {
+    /// Its text is in the clipboard.
+    Copied,
+    /// Its file was written.
+    Written,
+    /// Its file could not be written.
+    Failed,
+}
+
 /// Screen state of the Themes mod.
 #[derive(Default)]
 pub struct State {
@@ -218,8 +195,18 @@ pub struct State {
     renaming: Option<(String, String)>,
     /// Whether the name typed for the rename is not a usable name.
     rename_invalid: bool,
-    /// The token editor, when open.
+    /// The theme editor, when open.
     editing: Option<Editor>,
+    /// Whether the editor opens on the look in use once the themes are read.
+    customise_when_read: bool,
+    /// Whether the Themes feature must be switched on, to save what the editor made.
+    wants_feature: bool,
+    /// The last image request of the editor: an answer to an older one is not taken.
+    image_serial: u64,
+    /// What the last share of a theme did.
+    shared: Option<(String, Shared)>,
+    /// The colours of the app without a theme, as last given by the app.
+    base: Option<Tokens>,
     /// The import fields.
     import: Import,
     /// The theme made from an image whose add is in flight, until its background is set.
@@ -251,6 +238,8 @@ impl fmt::Debug for State {
             .field("refetch", &self.refetch)
             .field("error", &self.error)
             .field("editing", &self.editing.as_ref().map(|editor| &editor.id))
+            .field("customise_when_read", &self.customise_when_read)
+            .field("wants_feature", &self.wants_feature)
             .field("import", &self.import)
             .field("staged", &self.staged.as_ref().map(|staged| staged.add))
             .field("background", &self.background)
@@ -281,20 +270,21 @@ pub enum Message {
     RenameSave,
     /// The user chose Cancel on the rename.
     RenameCancel,
-    /// The user chose Edit on a user theme: its token editor opens.
+    /// The user chose Customise on a theme: the editor opens on it, or on a copy of a bundled one.
     EditStart(String),
-    /// The user typed a token name of the editor (row, text).
-    TokenName(usize, String),
-    /// The user typed a colour of the editor (row, text).
-    TokenValue(usize, String),
-    /// The user chose Remove on a token row.
-    RemoveToken(usize),
-    /// The user chose Add token.
-    AddToken,
-    /// The user chose Save on the token editor.
-    SaveEdit,
-    /// The user chose Cancel on the token editor.
-    CloseEdit,
+    /// The user chose Customise colours in the Appearance settings: the editor opens on the look in
+    /// use.
+    Customise,
+    /// The user chose to go back to the standard colours: every theme is switched off.
+    UseStandard,
+    /// What the user does in the editor.
+    Editor(editor::Message),
+    /// The user chose Copy on a theme: its text goes to the clipboard.
+    Copy(String),
+    /// The user chose Export on a theme: the app asks where, and writes its file.
+    Export(String),
+    /// The file of the theme was written, or not.
+    Exported(String, bool),
     /// The user chose Delete on a user theme: the next Confirm deletes it.
     DeleteAsk(String),
     /// The user confirmed the delete.
@@ -318,7 +308,7 @@ pub enum Message {
     /// The user switched the blurred background on or off for the next image.
     BlurToggle(bool),
     /// The image chosen was prepared (or could not be): its theme is added.
-    ImagePrepared(Result<Prepared, PrepareError>),
+    ImagePrepared(Result<Box<Prepared>, PrepareError>),
     /// The file dialog returned an image, which is being prepared.
     ImageStarted,
     /// The file dialog returned nothing: no image is taken.
@@ -340,20 +330,14 @@ impl fmt::Debug for Message {
             Message::RenameSave => f.write_str("RenameSave"),
             Message::RenameCancel => f.write_str("RenameCancel"),
             Message::EditStart(id) => f.debug_tuple("EditStart").field(id).finish(),
-            Message::TokenName(index, token) => f
-                .debug_tuple("TokenName")
-                .field(index)
-                .field(&token.len())
-                .finish(),
-            Message::TokenValue(index, value) => f
-                .debug_tuple("TokenValue")
-                .field(index)
-                .field(&value.len())
-                .finish(),
-            Message::RemoveToken(index) => f.debug_tuple("RemoveToken").field(index).finish(),
-            Message::AddToken => f.write_str("AddToken"),
-            Message::SaveEdit => f.write_str("SaveEdit"),
-            Message::CloseEdit => f.write_str("CloseEdit"),
+            Message::Customise => f.write_str("Customise"),
+            Message::UseStandard => f.write_str("UseStandard"),
+            Message::Editor(message) => f.debug_tuple("Editor").field(message).finish(),
+            Message::Copy(id) => f.debug_tuple("Copy").field(id).finish(),
+            Message::Export(id) => f.debug_tuple("Export").field(id).finish(),
+            Message::Exported(id, written) => {
+                f.debug_tuple("Exported").field(id).field(written).finish()
+            }
             Message::DeleteAsk(id) => f.debug_tuple("DeleteAsk").field(id).finish(),
             Message::DeleteConfirm => f.write_str("DeleteConfirm"),
             Message::DeleteCancel => f.write_str("DeleteCancel"),
@@ -377,8 +361,8 @@ impl fmt::Debug for Message {
 
 /// The background shown behind the shell: the image file of a theme, or its gradient.
 enum Backdrop<'a> {
-    /// The background file of a theme, as the core stores it.
-    Image(&'a PathBuf),
+    /// The picture of a theme.
+    Image(Handle),
     /// The two colours of a gradient.
     Gradient(&'a str, &'a str),
 }

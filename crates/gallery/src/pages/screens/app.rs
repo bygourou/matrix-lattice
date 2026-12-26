@@ -6,6 +6,7 @@
 //! channel nothing answers. Fixtures are plain `core_api` data; no network.
 
 use core_api::calls::CallIntent;
+use core_api::extras::ThemeText;
 use core_api::rooms::Membership;
 use core_api::{CoreEndpoint, CoreHandle, CryptoEvt, Event, ListDiff, RequestId, RoomId};
 use core_api::{ExtrasEvt, RoomsEvt, SessionEvt};
@@ -13,8 +14,15 @@ use iced::Element;
 use ui::app::accounts::AccountKey;
 use ui::app::{App, Message, Screen};
 use ui::screens::call::CallMessage;
+use ui::screens::extras::Message as ExtrasMessage;
+use ui::screens::extras::themes;
+use ui::screens::extras::themes::editor::{Message as Edit, Slot};
 use ui::screens::room_list::Message as RoomListMessage;
 use ui::screens::shell::Message as ShellMessage;
+use ui::screens::user_settings::{Message as SettingsMessage, Section};
+use ui::theme::Variant;
+use ui::theme::custom::recipe::Part;
+use ui::widgets::colour_picker::Event as Picked;
 
 use crate::fixtures::extras as extras_fixtures;
 use crate::fixtures::screens::{
@@ -32,6 +40,9 @@ const OWN_NAME: &str = "Alice Martin";
 /// as the app's room pane draws it). The fixtures `glass`, `glass_user_menu`, `oled` and
 /// `tokyo-night` are the same shell with that bundled theme applied through the Themes mod, as
 /// the app applies it (its tokens stacked over the appearance, with its backdrop behind the shell).
+/// `settings_appearance` has the Appearance tab open; `theme_editor` has the theme editor open on a
+/// copy of Tokyo Night, `theme_editor_bright` and `theme_editor_dark` with a very bright and a very
+/// dark draft.
 pub fn page() -> Page {
     Page {
         name: "app",
@@ -45,6 +56,10 @@ pub fn page() -> Page {
             "glass_user_menu",
             "oled",
             "tokyo-night",
+            "settings_appearance",
+            "theme_editor",
+            "theme_editor_bright",
+            "theme_editor_dark",
         ],
         build,
     }
@@ -55,7 +70,7 @@ fn applied_theme(fixture: &str) -> Option<&'static str> {
     match fixture {
         "glass" | "glass_user_menu" => Some("bundled:vibrant-glass"),
         "oled" => Some("bundled:oled"),
-        "tokyo-night" => Some("bundled:tokyo-night"),
+        "tokyo-night" | "theme_editor" | "settings_appearance" => Some("bundled:tokyo-night"),
         _ => None,
     }
 }
@@ -69,6 +84,7 @@ fn app_in(fixture: &str, window: iced::Size) -> AppPage {
     // Building the app writes the process-wide streamer flag (its updates sync it), so the build
     // holds the render lock too: no render of another test sees the flag mid-way.
     let _serial = crate::harness::serial();
+    let dark = !ui::theme::colour::is_light(ui::theme::active().colors.bg_canvas_default);
     let (handle, endpoint) = CoreHandle::channel();
     let mut app = App::new(Some(handle));
     app.screen = Screen::Shell;
@@ -151,6 +167,15 @@ fn app_in(fixture: &str, window: iced::Size) -> AppPage {
         "quick_switcher" => {
             let _ = app.update(Message::OpenQuickSwitcher);
         }
+        "settings_appearance" => {
+            let _ = app.update(Message::Shell(ShellMessage::OpenSettings));
+            let _ = app.update(Message::UserSettings(SettingsMessage::Select(
+                Section::Appearance,
+            )));
+        }
+        "theme_editor" => edit_theme(&mut app, None, dark),
+        "theme_editor_bright" => edit_theme(&mut app, Some("ffee00"), dark),
+        "theme_editor_dark" => edit_theme(&mut app, Some("050008"), dark),
         "glass_user_menu" => {
             let _ = app.update(Message::Shell(ShellMessage::UserMenu(true)));
         }
@@ -166,6 +191,23 @@ fn app_in(fixture: &str, window: iced::Size) -> AppPage {
         app,
         // Kept alive, so that the commands of the app are queued, not refused.
         _endpoint: endpoint,
+    }
+}
+
+/// Opens the theme editor as the Appearance tab does, and types a background, if any.
+fn edit_theme(app: &mut App, background: Option<&str>, dark: bool) {
+    let variant = if dark { Variant::Dark } else { Variant::Light };
+    let _ = app.update(Message::SystemTheme(variant));
+    let mut messages = vec![themes::Message::Customise];
+    if let Some(code) = background {
+        let code = ThemeText(code.to_owned());
+        messages.push(themes::Message::Editor(Edit::Pick(Slot::Part(
+            Part::Background,
+        ))));
+        messages.push(themes::Message::Editor(Edit::Picker(Picked::Typed(code))));
+    }
+    for message in messages {
+        let _ = app.update(Message::Extras(ExtrasMessage::Themes(message)));
     }
 }
 

@@ -412,8 +412,8 @@ impl State {
         }));
     }
 
-    /// Renders the tab.
-    pub fn view(&self) -> Element<'_, Message> {
+    /// Renders the first part of the tab: the theme choice. What the extensions add comes after it.
+    pub fn view_theme(&self) -> Element<'_, Message> {
         let tokens = theme::active();
         let theme_labels = [
             t!("w6-user-settings-appearance-theme-system"),
@@ -425,6 +425,17 @@ impl State {
             (Mode::Light, theme_labels[1].as_str()),
             (Mode::Dark, theme_labels[2].as_str()),
         ];
+        column![
+            heading(&tokens, t!("w6-user-settings-appearance-theme-title")),
+            radio::radio_group(&themes, Some(self.prefs.mode), Message::Theme),
+        ]
+        .spacing(tokens.space.x4)
+        .into()
+    }
+
+    /// Renders the rest of the tab.
+    pub fn view(&self) -> Element<'_, Message> {
+        let tokens = theme::active();
         let layout_labels = [
             t!("w10-layout-group"),
             t!("w10-layout-irc"),
@@ -440,8 +451,6 @@ impl State {
         // field carries the name of the setting.
         let text_size = t!("w6-user-settings-appearance-text-size-title");
         let mut items: Vec<Element<'_, Message>> = vec![
-            heading(&tokens, t!("w6-user-settings-appearance-theme-title")),
-            radio::radio_group(&themes, Some(self.prefs.mode), Message::Theme),
             heading(&tokens, t!("w10-layout-title")),
             radio::radio_group(&layouts, Some(self.layout), Message::Layout),
             // Element's compact option is offered by the Modern layout only.

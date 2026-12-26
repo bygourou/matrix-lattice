@@ -1,6 +1,5 @@
 mod background;
 mod debug;
-mod edit;
 mod import;
 mod logout;
 mod pictures;
@@ -9,7 +8,6 @@ mod sync;
 
 use super::*;
 use crate::theme::{Mode, Variant};
-use core_api::extras::is_bundled_theme;
 
 pub(super) fn light() -> Tokens {
     Tokens::for_mode(Mode::Light, Variant::Light, false)

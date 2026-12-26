@@ -125,6 +125,7 @@ pub fn from_element_value(value: &Value, id: String) -> Result<CustomTheme, Them
         background: None,
         glass: false,
         blurred_background: false,
+        recipe: None,
     };
     ensure_usable(&theme)?;
     Ok(theme)
@@ -346,6 +347,7 @@ mod tests {
             background: None,
             glass: false,
             blurred_background: false,
+            recipe: None,
         };
         let json = to_json(&theme).unwrap();
         let value: Value = serde_json::from_str(&json).unwrap();

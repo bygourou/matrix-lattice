@@ -89,6 +89,8 @@ pub enum Overlay {
     MessageDialog,
     /// The saved messages dialog, opened from the space bar (`screens::extras::saved_messages`).
     Extras,
+    /// The theme editor: a panel beside the shell, which stays in use (`screens::extras::themes`).
+    ThemeEditor,
     /// The image lightbox: a picture of the timeline, full-window (`widgets::media::lightbox`).
     Lightbox,
     /// The video view: a video of the timeline, full-window (`widgets::media::video_player`).

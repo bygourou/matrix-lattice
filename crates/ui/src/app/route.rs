@@ -486,6 +486,22 @@ impl App {
                 }
                 Task::none()
             }
+            // The panel of the theme editor keeps the focus: the fields beside it are not reached.
+            Message::FocusCycle { backward } if self.overlay == Some(Overlay::ThemeEditor) => {
+                use iced::advanced::widget::operation::{focusable, scope};
+                let panel = iced::widget::Id::new(screens::extras::themes::editor::PANEL);
+                if backward {
+                    iced::advanced::widget::operate(scope(
+                        panel,
+                        focusable::focus_previous::<Message>(),
+                    ))
+                } else {
+                    iced::advanced::widget::operate(scope(
+                        panel,
+                        focusable::focus_next::<Message>(),
+                    ))
+                }
+            }
             Message::FocusCycle { backward } => {
                 if backward {
                     iced::widget::operation::focus_previous()
@@ -627,6 +643,17 @@ impl App {
                     Some(Overlay::Extras) => {
                         self.extras.overlay_closed();
                         self.overlay = None;
+                    }
+                    // The editor decides: it closes its picker first, and asks about changes.
+                    Some(Overlay::ThemeEditor) => {
+                        return self
+                            .extras
+                            .update(screens::extras::Message::Themes(
+                                screens::extras::themes::Message::Editor(
+                                    screens::extras::themes::editor::Message::Escape,
+                                ),
+                            ))
+                            .map(Message::Extras);
                     }
                     _ => self.overlay = None,
                 }

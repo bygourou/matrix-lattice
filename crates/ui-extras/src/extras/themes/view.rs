@@ -1,19 +1,5 @@
 use super::*;
 
-/// The colour swatch of a token row: its colour, or none when the colour is not understood.
-pub(super) fn swatch<'a>(tokens: &Tokens, value: &str) -> Element<'a, Message> {
-    let colour = custom::parse_color(value);
-    let size = tokens.font.size_body_md;
-    container(text(""))
-        .width(Length::Fixed(size))
-        .height(Length::Fixed(size))
-        .style(move |_| container::Style {
-            background: colour.map(Background::Color),
-            ..container::Style::default()
-        })
-        .into()
-}
-
 pub(super) fn critical<'a>(tokens: &Tokens, line: String) -> Element<'a, Message> {
     text(line)
         .size(tokens.font.size_body_md)
@@ -22,11 +8,8 @@ pub(super) fn critical<'a>(tokens: &Tokens, line: String) -> Element<'a, Message
 }
 
 impl State {
-    /// Renders the Themes page: the list, or the token editor when open.
+    /// Renders the Themes page: the list and the import.
     pub fn view<'a>(&self, tokens: &Tokens) -> Element<'a, Message> {
-        if let Some(editor) = &self.editing {
-            return self.editor_view(tokens, editor);
-        }
         let colours = &tokens.colors;
         let mut lines: Vec<Element<'a, Message>> = vec![
             text(t!("w10-themes-intro"))
@@ -98,6 +81,15 @@ impl State {
                 &down,
             ),
         ];
+        let read = slot.parsed.is_some();
+        let edit = t!("theme-editor-customise");
+        actions.insert(
+            0,
+            button::labelled(
+                button::secondary(&edit, read.then(|| Message::EditStart(id.clone()))),
+                &edit,
+            ),
+        );
         let mut lines: Vec<Element<'a, Message>> = vec![switch];
         if slot.stored.bundled {
             lines.push(
@@ -107,16 +99,8 @@ impl State {
                     .into(),
             );
         } else {
-            let edit = t!("w10-themes-edit");
             let rename = t!("w10-themes-rename");
             let delete = t!("w10-themes-delete");
-            actions.push(button::labelled(
-                button::secondary(
-                    &edit,
-                    slot.parsed.as_ref().map(|_| Message::EditStart(id.clone())),
-                ),
-                &edit,
-            ));
             actions.push(button::labelled(
                 button::secondary(&rename, Some(Message::RenameStart(id.clone()))),
                 &rename,
@@ -174,7 +158,43 @@ impl State {
                 );
             }
         }
-        lines.push(row(actions).spacing(tokens.space.x2).into());
+        let export = t!("theme-editor-export");
+        let copy = t!("theme-editor-copy");
+        actions.push(button::labelled(
+            button::secondary(&export, read.then(|| Message::Export(id.clone()))),
+            &export,
+        ));
+        actions.push(button::labelled(
+            button::secondary(&copy, read.then(|| Message::Copy(id.clone()))),
+            &copy,
+        ));
+        lines.push(
+            row(actions)
+                .spacing(tokens.space.x2)
+                .wrap()
+                .vertical_spacing(tokens.space.x2)
+                .into(),
+        );
+        if let Some((shared, outcome)) = &self.shared
+            && *shared == id
+        {
+            lines.push(match outcome {
+                Shared::Failed => critical(tokens, t!("theme-editor-export-failed")),
+                Shared::Copied | Shared::Written => {
+                    let mut said = match outcome {
+                        Shared::Copied => t!("theme-editor-copied"),
+                        _ => t!("theme-editor-exported"),
+                    };
+                    if slot.stored.background.is_some() {
+                        said = format!("{said} {}", t!("theme-editor-no-picture"));
+                    }
+                    text(said)
+                        .size(tokens.font.size_body_sm)
+                        .color(tokens.colors.text_secondary)
+                        .into()
+                }
+            });
+        }
         if let Some(theme) = &slot.parsed
             && !theme.description.is_empty()
         {
@@ -190,95 +210,6 @@ impl State {
             .spacing(tokens.space.x1)
             .width(Length::Fill)
             .into()
-    }
-
-    /// The token editor: the rows, Add token, the note, Save and Cancel.
-    pub(super) fn editor_view<'a>(&self, tokens: &Tokens, editor: &Editor) -> Element<'a, Message> {
-        let colours = &tokens.colors;
-        let mut lines: Vec<Element<'a, Message>> = vec![
-            text(t!("w10-themes-edit-title"))
-                .size(tokens.font.size_heading_sm)
-                .color(colours.text_primary)
-                .into(),
-            text(t!("w10-themes-edit-intro"))
-                .size(tokens.font.size_body_sm)
-                .color(colours.text_secondary)
-                .into(),
-        ];
-        let token_placeholder = t!("w10-themes-token-placeholder");
-        let value_placeholder = t!("w10-themes-value-placeholder");
-        let ignored = t!("w10-themes-ignored");
-        for (index, row_data) in editor.rows.iter().enumerate() {
-            let mut cells: Vec<Element<'a, Message>> = vec![
-                text_field(None, &row_data.token, &token_placeholder, move |token| {
-                    Message::TokenName(index, token)
-                })
-                .width(Length::FillPortion(3))
-                .into(),
-                text_field(None, &row_data.value, &value_placeholder, move |value| {
-                    Message::TokenValue(index, value)
-                })
-                .width(Length::FillPortion(2))
-                .into(),
-                swatch(tokens, &row_data.value),
-            ];
-            if row_data.ignored {
-                cells.push(
-                    text(ignored.clone())
-                        .size(tokens.font.size_body_sm)
-                        .color(colours.text_secondary)
-                        .into(),
-                );
-            }
-            let remove = t!("w10-themes-remove-token");
-            cells.push(button::labelled(
-                button::secondary(&remove, Some(Message::RemoveToken(index))),
-                &remove,
-            ));
-            lines.push(
-                row(cells)
-                    .spacing(tokens.space.x2)
-                    .align_y(Alignment::Center)
-                    .into(),
-            );
-        }
-        let add = t!("w10-themes-add-token");
-        lines.push(button::labelled(
-            button::secondary(&add, Some(Message::AddToken)),
-            &add,
-        ));
-        match editor.note {
-            Some(EditNote::Colour) => lines.push(critical(tokens, t!("w10-themes-err-colour"))),
-            Some(EditNote::Empty) => lines.push(critical(tokens, t!("w10-themes-err-empty"))),
-            Some(EditNote::TooLarge) => {
-                lines.push(critical(tokens, t!("w10-themes-err-too-large")))
-            }
-            Some(EditNote::Failed) => lines.push(critical(tokens, t!("w10-themes-err-save"))),
-            None => {}
-        }
-        let save = t!("w10-themes-save");
-        let cancel = t!("w10-themes-cancel");
-        lines.push(
-            row![
-                iced::widget::space::horizontal(),
-                button::labelled(button::primary(&save, Some(Message::SaveEdit)), &save),
-                button::labelled(
-                    button::secondary(&cancel, Some(Message::CloseEdit)),
-                    &cancel
-                ),
-            ]
-            .spacing(tokens.space.x2)
-            .align_y(Alignment::Center)
-            .into(),
-        );
-        scroll::vertical(
-            column(lines)
-                .spacing(tokens.space.x4)
-                .padding([0.0, tokens.space.x4])
-                .width(Length::Fill),
-        )
-        .width(Length::Fill)
-        .into()
     }
 
     /// The import: the note on what is used from a CSS theme, the pasted text, the file, and

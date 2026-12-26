@@ -328,6 +328,32 @@ impl App {
                 Task::perform(pick, |paths| paths)
                     .then(move |paths| prepare_theme_image(paths, blurred))
             }
+            screens::extras::Intent::OpenThemeEditor => {
+                match self.overlay {
+                    Some(Overlay::UserSettings) => self.user_settings.close(),
+                    Some(Overlay::Extras) => self.extras.overlay_closed(),
+                    None | Some(Overlay::ThemeEditor) => {}
+                    // Another dialog came first: the flush closes the editor.
+                    Some(_) => return Task::none(),
+                }
+                self.overlay = Some(Overlay::ThemeEditor);
+                Task::none()
+            }
+            screens::extras::Intent::CloseThemeEditor => {
+                if self.overlay == Some(Overlay::ThemeEditor) {
+                    self.overlay = None;
+                }
+                Task::none()
+            }
+            screens::extras::Intent::PickThemeEditorImage { serial, image } => {
+                let pick = (self.host.pick_files)(t!("theme-editor-picture-pick-title"));
+                Task::perform(pick, |paths| paths)
+                    .then(move |paths| read_editor_image(paths, serial, image))
+            }
+            screens::extras::Intent::CopyTheme(text) => iced::clipboard::write(text.0),
+            screens::extras::Intent::ExportTheme { id, name, text } => {
+                self.export_theme(id, &name, text)
+            }
             screens::extras::Intent::CopyText(text) => iced::clipboard::write(text),
             screens::extras::Intent::PickNotificationSound => {
                 if !self.host.audio_supported {

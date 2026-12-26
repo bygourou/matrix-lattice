@@ -185,6 +185,8 @@ pub struct SettingsTarget {
 pub enum SettingsScope {
     /// The account-wide user settings.
     User,
+    /// The Appearance tab of the user settings, after the theme choice.
+    Appearance,
     /// The settings of one room.
     Room(RoomId),
 }
