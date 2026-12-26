@@ -1,7 +1,7 @@
 //! Themes from an image (W10.14): the colours of the image become a theme, and the image becomes
 //! its background. The palette follows elements-modding (`theme/image-theme.js`): the opaque
 //! pixels of a 160 px copy are median-cut into up to 12 colours, spread over the 14 grey tokens
-//! and the accent. The background is the image downscaled to 1600 px, laid over the theme's
+//! and the accent; [`super::paint`] gives the other tokens from them. The background is the image downscaled to 1600 px, laid over the theme's
 //! background colour (so transparent areas take it), encoded as JPEG, and blurred once here when
 //! asked, since iced has no backdrop blur.
 //!
@@ -17,11 +17,15 @@ use std::path::Path;
 use std::sync::Arc;
 
 use core_api::extras::{THEME_IMAGE_MAX_BYTES, ThemeImage, ThemeImageFormat};
+use iced::Color;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{self, FilterType};
 use image::{ExtendedColorType, ImageEncoder, ImageReader, Limits, RgbImage, Rgba, RgbaImage};
 
+use super::paint::{self, Ramp, STRONG_CONTRAST, Scheme};
+use super::recipe::Pick;
 use super::{CustomTheme, TokenOverride};
+use crate::theme::colour::{TEXT_CONTRAST, readable};
 
 /// The side of the copy the palette is taken from, in pixels.
 const PALETTE_SIDE: u32 = 160;
@@ -41,10 +45,11 @@ const BLUR_SIGMA: f32 = 28.0;
 const DECODE_MAX_SIDE: u32 = 16384;
 /// The most memory the decoder may allocate for a picture.
 const DECODE_MAX_ALLOC: u64 = 256 * 1024 * 1024;
-/// The alpha of the mention highlight on a light theme (the reference's highlight background).
-const MENTION_ALPHA_LIGHT: f64 = 0.16;
-/// The alpha of the mention highlight on a dark theme.
-const MENTION_ALPHA_DARK: f64 = 0.3;
+/// The longest side of the blurred background of the theme editor: small, since the blur leaves no
+/// detail, and quick to make.
+const SOFT_SIDE: u32 = 400;
+/// The blur of that background: [`BLUR_SIGMA`] at its size.
+const SOFT_SIGMA: f32 = BLUR_SIGMA * SOFT_SIDE as f32 / BACKGROUND_SIDE as f32;
 /// The largest image file that is read.
 pub const IMAGE_MAX_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -95,6 +100,15 @@ pub enum PrepareError {
 /// Reads the image file at `path` and prepares it (see [`prepare`]). The theme is named after the
 /// file name, without its extension.
 pub fn prepare_file(path: &Path, blurred: bool) -> Result<Prepared, PrepareError> {
+    let bytes = read_file(path)?;
+    let name = path
+        .file_stem()
+        .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+    prepare(&bytes, &name, blurred)
+}
+
+/// The bytes of the image file at `path`, at most [`IMAGE_MAX_BYTES`].
+fn read_file(path: &Path) -> Result<Vec<u8>, PrepareError> {
     let meta = std::fs::metadata(path).map_err(|_| PrepareError::Read)?;
     if !meta.is_file() {
         return Err(PrepareError::Read);
@@ -102,17 +116,11 @@ pub fn prepare_file(path: &Path, blurred: bool) -> Result<Prepared, PrepareError
     if meta.len() > IMAGE_MAX_BYTES {
         return Err(PrepareError::TooLarge);
     }
-    let bytes = std::fs::read(path).map_err(|_| PrepareError::Read)?;
-    let name = path
-        .file_stem()
-        .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
-    prepare(&bytes, &name, blurred)
+    std::fs::read(path).map_err(|_| PrepareError::Read)
 }
 
-/// Decodes an image and prepares its palette theme, named `name`, and its background. The
-/// theme is glass (its panels are translucent over the background). The background is blurred
-/// when `blurred` is set.
-pub fn prepare(bytes: &[u8], name: &str, blurred: bool) -> Result<Prepared, PrepareError> {
+/// The pixels of an image, refused before decoding when it says it is huge.
+fn decode(bytes: &[u8]) -> Result<RgbaImage, PrepareError> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|_| PrepareError::Decode)?;
@@ -122,7 +130,14 @@ pub fn prepare(bytes: &[u8], name: &str, blurred: bool) -> Result<Prepared, Prep
     limits.max_alloc = Some(DECODE_MAX_ALLOC);
     reader.limits(limits);
     let decoded = reader.decode().map_err(|_| PrepareError::Decode)?;
-    let rgba = decoded.to_rgba8();
+    Ok(decoded.to_rgba8())
+}
+
+/// Decodes an image and prepares its palette theme, named `name`, and its background. The
+/// theme is glass (its panels are translucent over the background). The background is blurred
+/// when `blurred` is set.
+pub fn prepare(bytes: &[u8], name: &str, blurred: bool) -> Result<Prepared, PrepareError> {
+    let rgba = decode(bytes)?;
     let palette = Palette::of(&sample(&rgba));
     Ok(Prepared {
         theme: CustomTheme {
@@ -130,7 +145,7 @@ pub fn prepare(bytes: &[u8], name: &str, blurred: bool) -> Result<Prepared, Prep
             blurred_background: blurred,
             ..named(&palette, name)
         },
-        background: background(&rgba, palette.greys[0], blurred)?,
+        background: background(&rgba, palette.greys[0], blurred.then_some(BLUR_SIGMA))?,
     })
 }
 
@@ -151,6 +166,7 @@ fn named(palette: &Palette, name: &str) -> CustomTheme {
         background: None,
         glass: false,
         blurred_background: false,
+        recipe: None,
     }
 }
 
@@ -199,85 +215,90 @@ impl Palette {
         }
     }
 
-    /// The token overrides of the palette: one per Compound token the theme sets.
+    /// The token overrides of the palette: the whole look, by the derivation of [`super::paint`].
     fn overrides(&self) -> Vec<TokenOverride> {
-        let light = self.light;
-        let accent = self.accent;
-        let darken_or_lighten = |colour: Rgb, dark: f64, bright: f64| {
-            if light {
-                mix(colour, BLACK, dark)
-            } else {
-                mix(colour, WHITE, bright)
-            }
-        };
-        let accent_hovered = darken_or_lighten(accent, 0.12, 0.15);
-        let accent_pressed = if light {
-            mix(accent, WHITE, 0.12)
-        } else {
-            mix(accent, BLACK, 0.15)
-        };
-        let accent_light = darken_or_lighten(accent, 0.2, 0.3);
-        let accent_lighter = darken_or_lighten(accent, 0.35, 0.45);
-        let react_selected = darken_or_lighten(accent, 0.22, 0.25);
-        let react_selected_hovered = darken_or_lighten(accent, 0.18, 0.3);
-        let react_selected_pressed = darken_or_lighten(accent, 0.28, 0.2);
-        let on_accent = if luminance(accent) > 127.5 {
-            [10.0, 10.0, 12.0]
-        } else {
-            [250.0, 250.0, 252.0]
-        };
-
-        let mut overrides = Vec::new();
-        let mut set = |token: &str, value: String| {
-            overrides.push(TokenOverride {
-                token: format!("cpd-color-{token}"),
-                value,
-            });
-        };
-        for (i, grey) in self.greys.iter().enumerate() {
-            set(&format!("gray-{}", 100 + i * 100), hex(*grey));
-        }
-        set("theme-bg", hex(self.greys[0]));
-
-        set("bg-accent-rest", hex(accent));
-        set("bg-accent-hovered", hex(accent_hovered));
-        set("bg-accent-pressed", hex(accent_pressed));
-        set("bg-accent-selected", rgba(accent, 0.3));
-        set("text-action-accent", hex(accent_light));
-        set("icon-accent-primary", hex(accent_light));
-        set("border-accent-primary", hex(accent));
-
-        // The selected reaction pills: Element styles them from the green scale.
-        set("green-100", rgba(accent, 0.35));
-        set("green-200", rgba(accent, 0.55));
-        set("green-300", hex(react_selected));
-        set("green-400", hex(react_selected_hovered));
-        set("green-500", hex(accent));
-        set("green-600", hex(accent));
-        set("green-700", hex(react_selected_pressed));
-        set("green-800", hex(accent));
-        set("green-900", hex(react_selected_pressed));
-
-        set("blue-900", hex(accent));
-        set("blue-1100", hex(accent_lighter));
-
-        // The mention highlight is the accent, faintly.
-        let mention_alpha = if light {
-            MENTION_ALPHA_LIGHT
-        } else {
-            MENTION_ALPHA_DARK
-        };
-        set("yellow-200", rgba(accent, mention_alpha));
-
-        set("bg-action-primary-rest", hex(accent));
-        set("bg-action-primary-hovered", hex(accent_hovered));
-        set("bg-action-primary-pressed", hex(accent_pressed));
-        let on_accent = hex(on_accent);
-        set("text-action-primary", on_accent.clone());
-        set("text-on-solid-primary", on_accent.clone());
-        set("icon-on-solid-primary", on_accent);
-        overrides
+        let text = self.colours().text.colour();
+        let accent = colour_of(self.accent);
+        let colours = paint::paint(&Scheme {
+            ramp: Ramp {
+                canvas: colour_of(self.greys[0]),
+                greys: self.greys.map(colour_of),
+            },
+            text,
+            accent,
+            action: accent,
+            link: self.colours().links.colour(),
+            strong: false,
+        });
+        paint::overrides_of(&colours, paint::all())
     }
+
+    /// The four colours of the theme editor.
+    fn colours(&self) -> ImageColours {
+        let canvas = colour_of(self.greys[0]);
+        let end = if self.light { BLACK } else { WHITE };
+        let link = colour_of(mix(self.accent, end, 0.4));
+        ImageColours {
+            background: canvas.into(),
+            text: readable(colour_of(self.greys[13]), &[canvas], STRONG_CONTRAST).into(),
+            accent: colour_of(self.accent).into(),
+            links: readable(link, &[canvas], TEXT_CONTRAST).into(),
+        }
+    }
+}
+
+/// The colours taken from an image, for the theme editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageColours {
+    /// The background.
+    pub background: Pick,
+    /// The text.
+    pub text: Pick,
+    /// The accent.
+    pub accent: Pick,
+    /// The links.
+    pub links: Pick,
+}
+
+/// A picture chosen in the theme editor: its colours, and it as a background, sharp and blurred, so
+/// that the blur switches at once.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditorPicture {
+    /// The colours of the picture.
+    pub colours: ImageColours,
+    /// The background as it is.
+    pub sharp: ThemeImage,
+    /// The background, blurred.
+    pub blurred: ThemeImage,
+}
+
+/// The colours of the image file at `path`.
+pub fn colours_of_file(path: &Path) -> Result<ImageColours, PrepareError> {
+    let rgba = decode(&read_file(path)?)?;
+    Ok(Palette::of(&sample(&rgba)).colours())
+}
+
+/// The image file at `path` as a background, and its colours.
+pub fn picture_of_file(path: &Path) -> Result<EditorPicture, PrepareError> {
+    picture_of(&read_file(path)?)
+}
+
+/// See [`picture_of_file`].
+pub fn picture_of(bytes: &[u8]) -> Result<EditorPicture, PrepareError> {
+    let rgba = decode(bytes)?;
+    let palette = Palette::of(&sample(&rgba));
+    let small = fit(&rgba, SOFT_SIDE);
+    Ok(EditorPicture {
+        colours: palette.colours(),
+        sharp: background(&rgba, palette.greys[0], None)?,
+        blurred: background(&small, palette.greys[0], Some(SOFT_SIGMA))?,
+    })
+}
+
+/// A palette colour as the tokens hold it.
+fn colour_of(rgb: Rgb) -> Color {
+    let [r, g, b] = rgb.map(channel);
+    Color::from_rgb8(r, g, b)
 }
 
 /// The opaque pixels of a copy of the image, at most [`PALETTE_SIDE`] pixels on its longest side.
@@ -337,9 +358,13 @@ fn unpremultiply(value: u8, alpha: u32) -> u8 {
 }
 
 /// The background of the image: at most [`BACKGROUND_SIDE`] pixels on its longest side, laid over
-/// `backdrop` (the theme's background colour, so transparent areas take it), blurred when asked,
+/// `backdrop` (the theme's background colour, so transparent areas take it), blurred by `blur`,
 /// and encoded as JPEG.
-fn background(rgba: &RgbaImage, backdrop: Rgb, blurred: bool) -> Result<ThemeImage, PrepareError> {
+fn background(
+    rgba: &RgbaImage,
+    backdrop: Rgb,
+    blur: Option<f32>,
+) -> Result<ThemeImage, PrepareError> {
     let small = fit(rgba, BACKGROUND_SIDE);
     let flat = RgbImage::from_fn(small.width(), small.height(), |x, y| {
         let pixel = small.get_pixel(x, y);
@@ -349,10 +374,9 @@ fn background(rgba: &RgbaImage, backdrop: Rgb, blurred: bool) -> Result<ThemeIma
         };
         image::Rgb([over(0), over(1), over(2)])
     });
-    let picture = if blurred {
-        imageops::blur(&flat, BLUR_SIGMA)
-    } else {
-        flat
+    let picture = match blur {
+        Some(sigma) => imageops::blur(&flat, sigma),
+        None => flat,
     };
     let bytes = encode_within(&picture, THEME_IMAGE_MAX_BYTES)?;
     Ok(ThemeImage {
@@ -504,18 +528,6 @@ fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
     ]
 }
 
-/// The colour as `#rrggbb`.
-fn hex(colour: Rgb) -> String {
-    let [r, g, b] = colour.map(channel);
-    format!("#{r:02x}{g:02x}{b:02x}")
-}
-
-/// The colour as `rgba(r, g, b, alpha)`.
-fn rgba(colour: Rgb, alpha: f64) -> String {
-    let [r, g, b] = colour.map(channel);
-    format!("rgba({r}, {g}, {b}, {alpha})")
-}
-
 /// A channel rounded and clamped to a byte.
 fn channel(value: f64) -> u8 {
     value.round().clamp(0.0, 255.0) as u8
@@ -558,9 +570,7 @@ mod tests {
     #[test]
     fn the_palette_sets_every_token_of_the_set() {
         let theme = palette_theme(&solid(8, 8, [200, 30, 30, 255]), "Red");
-        // 14 greys, the theme background, 7 accent, 9 green, 2 blue, the mention highlight, 6
-        // primary button tokens.
-        assert_eq!(theme.overrides.len(), 40);
+        assert_eq!(theme.overrides.len(), paint::all().count());
         assert!(
             unknown_tokens(&theme).is_empty(),
             "{:?}",
@@ -576,14 +586,14 @@ mod tests {
         let theme = palette_theme(&solid(8, 8, [200, 30, 30, 255]), "Red");
         assert_eq!(value(&theme, "cpd-color-bg-accent-rest"), "#c81e1e");
         // Luminance 81 is below the threshold: the text on the accent is light.
-        assert_eq!(value(&theme, "cpd-color-text-action-primary"), "#fafafc");
+        assert_eq!(value(&theme, "cpd-color-text-on-solid-primary"), "#fafafc");
         assert!(luma(&theme, "cpd-color-gray-100") < luma(&theme, "cpd-color-gray-1400"));
     }
 
     #[test]
     fn a_light_image_has_a_light_surface_and_dark_text() {
         let theme = palette_theme(&solid(8, 8, [250, 250, 240, 255]), "Paper");
-        assert_eq!(value(&theme, "cpd-color-text-action-primary"), "#0a0a0c");
+        assert_eq!(value(&theme, "cpd-color-text-on-solid-primary"), "#0a0a0c");
         // The greys are reversed: the first is the lightest.
         assert!(luma(&theme, "cpd-color-gray-100") > luma(&theme, "cpd-color-gray-1400"));
         assert_eq!(
@@ -603,8 +613,7 @@ mod tests {
         }
         let theme = palette_theme(&image, "Split");
         assert_eq!(value(&theme, "cpd-color-bg-accent-rest"), "#1e3cdc");
-        assert_eq!(value(&theme, "cpd-color-border-accent-primary"), "#1e3cdc");
-        assert_eq!(value(&theme, "cpd-color-blue-900"), "#1e3cdc");
+        assert_eq!(value(&theme, "cpd-color-bg-action-primary-rest"), "#1e3cdc");
     }
 
     #[test]
@@ -631,7 +640,7 @@ mod tests {
     fn an_image_with_no_opaque_pixel_uses_the_fallback_palette() {
         let theme = palette_theme(&solid(4, 4, [255, 0, 0, 0]), "Clear");
         assert_eq!(value(&theme, "cpd-color-bg-accent-rest"), "#24242e");
-        assert_eq!(theme.overrides.len(), 40);
+        assert_eq!(theme.overrides.len(), paint::all().count());
     }
 
     #[test]
@@ -733,7 +742,7 @@ mod tests {
     fn a_single_colour_image_takes_that_colour_as_its_accent() {
         let theme = palette_theme(&solid(64, 64, [30, 60, 220, 255]), "Flat");
         assert_eq!(value(&theme, "cpd-color-bg-accent-rest"), "#1e3cdc");
-        assert_eq!(theme.overrides.len(), 40);
+        assert_eq!(theme.overrides.len(), paint::all().count());
     }
 
     #[test]

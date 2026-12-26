@@ -4,10 +4,12 @@
 //! or [`system_theme_changes`] to follow it live). Bundled fonts live in [`fonts`].
 //! Views read the active tokens ([`active`]), set by the app ([`set_active`]).
 
+pub mod colour;
 pub mod custom;
 pub mod fonts;
 pub mod tokens;
 
+use std::cell::RefCell;
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use iced::Subscription;
@@ -53,11 +55,35 @@ static ACTIVE: LazyLock<RwLock<Active>> =
 /// the value down. A poisoned lock is recovered (the value is replaced whole, never half
 /// written), so this never panics.
 pub fn active() -> Arc<Tokens> {
+    if let Some(tokens) = SCOPE.with_borrow(Clone::clone) {
+        return tokens;
+    }
     ACTIVE
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .tokens
         .clone()
+}
+
+thread_local! {
+    /// The tokens [`scoped`] gives to what is built inside it.
+    static SCOPE: RefCell<Option<Arc<Tokens>>> = const { RefCell::new(None) };
+}
+
+/// Runs `build` with `tokens` in place of the active ones, on this thread: the widgets it builds
+/// are drawn with them. The theme editor keeps its own controls readable this way while the
+/// rest of the app shows a draft. A widget that reads [`active`] later (when it is drawn) is not
+/// covered: build those outside.
+pub fn scoped<T>(tokens: Arc<Tokens>, build: impl FnOnce() -> T) -> T {
+    /// Puts the previous scope back, even if `build` panics.
+    struct Restore(Option<Arc<Tokens>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SCOPE.set(self.0.take());
+        }
+    }
+    let _restore = Restore(SCOPE.replace(Some(tokens)));
+    build()
 }
 
 /// Makes `tokens` the active tokens. The app calls it on startup and whenever the theme,
@@ -251,6 +277,17 @@ mod tests {
         set_active(Tokens::dark());
         assert_eq!(*active(), Tokens::dark());
         set_active(Tokens::default());
+        assert_eq!(*active(), Tokens::light());
+    }
+
+    #[test]
+    fn scoped_tokens_last_as_long_as_the_build() {
+        let _serial = serial();
+        let inside = scoped(Arc::new(Tokens::dark()), || {
+            scoped(Arc::new(Tokens::dark_hc()), active);
+            active()
+        });
+        assert_eq!(*inside, Tokens::dark());
         assert_eq!(*active(), Tokens::light());
     }
 

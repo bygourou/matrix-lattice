@@ -10,6 +10,8 @@
 pub mod css;
 pub mod element;
 pub mod image;
+mod paint;
+pub mod recipe;
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -21,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::theme::tokens::{Shadows, Tokens};
 
 /// A theme: a stable id, its metadata, the token overrides, and the look of the background.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CustomTheme {
     /// Stable id: `bundled:oled` for a bundled theme, a generated id for a user one.
     pub id: String,
@@ -45,6 +47,14 @@ pub struct CustomTheme {
     /// (done once, when the image is imported), and nothing blurs it again when it is shown.
     #[serde(default)]
     pub blurred_background: bool,
+    /// The choices of the theme editor the overrides were made from, if it made the theme (see
+    /// [`recipe`]).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "recipe::lenient"
+    )]
+    pub recipe: Option<recipe::Recipe>,
 }
 
 /// One Compound token set to a colour.
@@ -343,6 +353,20 @@ pub fn to_json(theme: &CustomTheme) -> Result<String, ThemeError> {
     serde_json::to_string_pretty(theme).map_err(|error| ThemeError::Write(error.to_string()))
 }
 
+/// Writes a theme to be shared, as `name`: without its id, and without the path of a background
+/// file, which says where the files of this computer are.
+pub fn to_shared_json(theme: &CustomTheme, name: &str) -> Result<String, ThemeError> {
+    let mut shared = CustomTheme {
+        id: String::new(),
+        name: name.to_owned(),
+        ..theme.clone()
+    };
+    if matches!(shared.background, Some(ThemeBackground::File(_))) {
+        shared.background = None;
+    }
+    to_json(&shared)
+}
+
 /// The bundled themes (oled, tokyo-night, vibrant-glass), parsed once. A broken asset is
 /// logged and left out (a test checks that none is).
 pub fn bundled() -> Vec<CustomTheme> {
@@ -405,6 +429,7 @@ mod tests {
             background: None,
             glass: false,
             blurred_background: false,
+            recipe: None,
         }
     }
 

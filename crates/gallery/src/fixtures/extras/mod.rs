@@ -725,6 +725,7 @@ pub fn image_prepared() -> ui::theme::custom::image::Prepared {
             background: None,
             glass: true,
             blurred_background: true,
+            recipe: None,
         },
         background: ThemeImage {
             bytes: std::sync::Arc::new(vec![0xff, 0xd8, 0xff]),

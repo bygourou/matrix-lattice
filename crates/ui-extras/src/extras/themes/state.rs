@@ -37,6 +37,7 @@ pub(super) fn with_overrides(overrides: Vec<TokenOverride>) -> CustomTheme {
         background: None,
         glass: false,
         blurred_background: false,
+        recipe: None,
     }
 }
 
