@@ -76,12 +76,17 @@ impl Editor {
 
     /// Shows the draft over `base` and the `others`, in their order.
     pub(in super::super) fn refresh(&mut self, base: &Tokens, others: &[&CustomTheme]) {
-        self.under = layered(base, others);
         self.others = !others.is_empty();
-        let theme = self.theme();
-        let mut themes = others.to_vec();
-        themes.push(&theme);
-        self.preview = stack(base, &themes);
+        let shown_with = |theme: &CustomTheme| {
+            let mut themes = others.to_vec();
+            themes.push(theme);
+            (
+                custom::layers::settle(base, &themes).under(others.len()),
+                stack(base, &themes),
+            )
+        };
+        // The draft's background chooses the palette under it.
+        (self.under, self.preview) = shown_with(&self.theme());
     }
 
     /// The draft as a theme, with the overrides it has over [`Editor::under`].
