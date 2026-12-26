@@ -388,6 +388,66 @@ async fn the_room_being_read_stays_in_a_folder_of_unread_rooms() {
 }
 
 #[tokio::test]
+async fn an_invite_shows_in_a_folder_of_unread_rooms() {
+    let unread = FolderRule {
+        unread_only: true,
+        ..folder(WORK, &[TEAM, INVITE])
+    };
+    let mut world = World::new(json!({TEAM: joined(TEAM, 0, 0)}), vec![unread]).await;
+    let invite = json!({"invite_state": {"events": [
+        state(INVITE, "m.room.name", "", json!({"name": "Invited"}))]}});
+    world.sync(json!({"invite": {INVITE: invite}}));
+    world.lists(&[INVITE]).await;
+    world.counts(WORK, (2, 0, 0, true)).await;
+}
+
+#[tokio::test]
+async fn a_room_hidden_while_changes_are_gathered_leaves_the_badge() {
+    let join = json!({TEAM: joined(TEAM, 3, 0), LUNCH: joined(LUNCH, 5, 0)});
+    let mut world = World::new(join, vec![folder(WORK, &[TEAM, LUNCH])]).await;
+    world.counts(WORK, (2, 8, 0, false)).await;
+    world
+        .handler
+        .state
+        .thread_unread
+        .send_replace(Arc::new(ThreadUnread {
+            rows: Vec::new(),
+            rooms: BTreeSet::from([api::RoomId::from(TEAM)]),
+        }));
+    tokio::time::sleep(Duration::from_millis(15)).await;
+    world
+        .ctx
+        .set_hidden_rooms(BTreeSet::from([api::RoomId::from(LUNCH)]));
+    world.counts(WORK, (1, 3, 0, true)).await;
+}
+
+#[tokio::test]
+async fn counts_of_replaced_folders_are_dropped() {
+    let join = json!({TEAM: joined(TEAM, 1, 0)});
+    let mut world = World::new(join, vec![folder(WORK, &[TEAM])]).await;
+    world.counts(WORK, (1, 1, 0, false)).await;
+    let old = world.ctx.folders().borrow().clone();
+    world.ctx.clear_folders();
+    let late = FolderCount {
+        id: WORK,
+        rooms: 9,
+        unread: 9,
+        highlights: 0,
+        dot: false,
+    };
+    world.ctx.set_folder_counts(&old, vec![late]);
+    world.ctx.resend_folder_counts();
+    while let Ok(event) = world.events.try_recv() {
+        if let Event::Extras(ExtrasEvt::Mod(ModEvt::RoomFolders(RoomFoldersEvt::Counts {
+            counts,
+        }))) = event
+        {
+            assert!(counts.is_empty(), "{counts:?}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn only_a_change_of_the_folder_shown_sends_the_list_again() {
     let join = json!({TEAM: joined(TEAM, 0, 0), PLANS: joined(PLANS, 0, 0)});
     let mut world = World::new(join, vec![folder(WORK, &[TEAM]), folder(ALL, &[])]).await;

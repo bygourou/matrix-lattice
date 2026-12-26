@@ -3,6 +3,7 @@
 //! creates one: buttons in the row would take a line of a narrow list. The folders and their counts are the mod's (`extras::mods::room_folders`); the folder shown is part of the
 //! query of the screen, so it filters in the core like the chips below.
 
+use core_api::RoomId;
 use core_api::extras::{Folder, FolderCount, FolderId};
 use core_api::rooms::{RoomListFilter, RoomListQuery};
 use iced::alignment::Horizontal;
@@ -75,6 +76,11 @@ pub(super) fn edit_entry(open: Option<FolderId>) -> Option<MenuItem> {
         t!("mod-room-folders-edit-shown"),
         ModMessage::Edit(Some(open)),
     ))
+}
+
+/// The entry of a room's menu: the folders and the labels of the room.
+pub(super) fn room_entry(room: RoomId) -> MenuItem {
+    entry(t!("mod-room-folders-entry"), ModMessage::OpenRoom(room))
 }
 
 /// The entry of the compose menu that creates a folder.

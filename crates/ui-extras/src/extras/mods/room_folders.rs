@@ -1,6 +1,6 @@
 //! The Room folders & labels mod: what the room list draws of the folders, the dialog (the folders
 //! and labels of a room, or the editor of a folder) and the settings page. The room list shows the
-//! folders above its filters (`room_list/folders.rs`); the room menu opens the dialog.
+//! folders above its filters (`room_list/folders.rs`), and the entries of its menus that open the dialog.
 //!
 //! Every list of the core replaces the one shown, whatever request it answers: they come in the
 //! order the store changed.

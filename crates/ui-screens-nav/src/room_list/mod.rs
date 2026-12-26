@@ -1046,6 +1046,22 @@ fn menu_entries(
         context_menu::items_with_threads(room, threads_unread, developer_mode, notify)
             .map(context_menu::to_app)
             .unwrap_or_default();
+    // Above the space entries: a room menu is long, and its end is out of sight in a small window.
+    let at = entries.iter().position(|item| {
+        matches!(
+            item,
+            Item::Action {
+                on_select: Some(Message::MenuAction(_, RoomAction::AddToSpace)),
+                ..
+            }
+        )
+    });
+    let mods = ctx.get::<extras::State>().map(extras::State::mods);
+    if let Some(at) = at
+        && mods.is_some_and(|mods| mods.room_folders.ready())
+    {
+        entries.insert(at, folders::room_entry(room.id.clone()));
+    }
     let extra = ext.room_menu.menu_items(
         ctx,
         &RoomTarget {

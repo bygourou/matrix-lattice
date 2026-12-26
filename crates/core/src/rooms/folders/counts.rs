@@ -49,7 +49,7 @@ pub(in crate::rooms) async fn watch(state: &RoomsState, ctx: &CoreCtx) {
                 count(&client, ctx, &mut clients, &mut folders, threads).await
             }
             None => {
-                ctx.push_folder_counts(Some(Vec::new()));
+                ctx.set_folder_counts(&published, Vec::new());
                 tokio::select! {
                     changed = clients.changed() => changed.is_ok(),
                     changed = folders.changed() => changed.is_ok(),
@@ -91,7 +91,7 @@ async fn count(
     let mut facts = Table::read(client, &resolved, &hidden.borrow_and_update().clone());
     loop {
         let counts = facts.counts(&resolved, &threads.borrow_and_update().clone());
-        ctx.push_folder_counts(Some(counts));
+        ctx.set_folder_counts(&published, counts);
 
         let mut changed = Changed::default();
         tokio::select! {
@@ -142,7 +142,12 @@ async fn count(
                 changed.all = true;
             }
         }
-        let hidden = hidden.borrow_and_update().clone();
+        let hidden = {
+            let hidden = hidden.borrow_and_update();
+            // Hidden or shown again while the changes were gathered: this read takes the change.
+            changed.all |= hidden.has_changed();
+            hidden.clone()
+        };
         if changed.all {
             facts = Table::read(client, &resolved, &hidden);
         } else {

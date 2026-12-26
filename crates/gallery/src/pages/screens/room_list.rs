@@ -27,7 +27,8 @@ use crate::registry::{Page, PageMsg, PageView};
 /// first row: `space_picker` (loaded), `space_picker_move` ("Move to space", the list's space
 /// left out), `space_picker_loading`, `space_picker_empty` (no space to add to) and
 /// `space_picker_error` (the move refused). With the Room folders & labels mod: `folders` (one
-/// shown, with the badges), `folders_menu` (the options menu open), `folders_none`, `folders_many` (collapsed, long names), `folders_all`
+/// shown, with the badges), `folders_menu` (the options menu open),
+/// `folders_room_menu` (the menu of a room open), `folders_none`, `folders_many` (collapsed, long names), `folders_all`
 /// (the same, expanded), `folders_empty`, `folders_read` (all read) and `folders_narrow`, at the
 /// width of the real room list.
 pub fn page() -> Page {
@@ -51,6 +52,7 @@ pub fn page() -> Page {
             "space_picker_error",
             "folders",
             "folders_menu",
+            "folders_room_menu",
             "folders_none",
             "folders_many",
             "folders_all",
@@ -83,7 +85,7 @@ fn build(fixture: &str) -> Box<dyn PageView> {
     }
     if let Some(first) = first {
         match fixture {
-            "context_menu" => {
+            "context_menu" | "folders_room_menu" => {
                 let _ = state.update(Message::OpenMenu(first, Point::new(40.0, 120.0)));
             }
             "leave_confirm" => {
@@ -164,7 +166,8 @@ fn show_folders(state: &mut State, extras: &mut extras::State, fixture: &str) {
         .into(),
     );
     extras.on_event(&RoomFoldersEvt::Counts { counts }.into());
-    if fixture != "folders_none" {
+    // Showing a folder closes the open menu.
+    if !matches!(fixture, "folders_none" | "folders_room_menu") {
         let _ = state.update(Message::Folder(Some(FolderId(1))));
     }
     let _ = state.update(Message::SortMenu(fixture == "folders_menu"));
@@ -378,6 +381,7 @@ mod tests {
         for (fixture, shown) in [
             ("folders", "Family, 12 unread messages"),
             ("folders_menu", "Edit folder…"),
+            ("folders_room_menu", "Folders and labels…"),
             ("folders_none", "New folder"),
             ("folders_many", "Show all folders"),
             ("folders_all", "Reading, unread"),
@@ -389,6 +393,7 @@ mod tests {
         }
         assert!(!dump("folders_many").contains("Reading"));
         assert!(!dump("default").contains("New folder"), "the mod is off");
+        assert!(!dump("context_menu").contains("Folders and labels"));
     }
 
     #[test]

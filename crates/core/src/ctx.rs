@@ -337,16 +337,33 @@ impl CoreCtx {
         });
     }
 
-    /// Sends the counts of the folders to the UI: `counts` if they changed, or the last ones again
-    /// with `None`. The lock is held while they are sent, so the last sent are the last counted.
-    pub(crate) fn push_folder_counts(&self, counts: Option<Vec<FolderCount>>) {
+    /// Sends the counts of `folders` to the UI if they changed. Counts of folders replaced since (by
+    /// a change, or by a logout) are dropped: another account never gets them.
+    pub(crate) fn set_folder_counts(&self, folders: &Arc<Folders>, counts: Vec<FolderCount>) {
+        self.send_folder_counts(Some((folders, counts)));
+    }
+
+    /// Sends the last counts of the folders to the UI again.
+    pub(crate) fn resend_folder_counts(&self) {
+        self.send_folder_counts(None);
+    }
+
+    /// Replaces the folders by none and their counts by none, at logout.
+    pub(crate) fn clear_folders(&self) {
+        self.set_folders(Folders::default());
+        let none = self.inner.folders.borrow().clone();
+        self.set_folder_counts(&none, Vec::new());
+    }
+
+    /// The lock is held while the counts are sent, so the last sent are the last counted.
+    fn send_folder_counts(&self, new: Option<(&Arc<Folders>, Vec<FolderCount>)>) {
         let mut last = self
             .inner
             .folder_counts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(counts) = counts {
-            if *last == counts {
+        if let Some((folders, counts)) = new {
+            if *last == counts || !Arc::ptr_eq(folders, &self.inner.folders.borrow()) {
                 return;
             }
             *last = counts;

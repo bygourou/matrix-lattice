@@ -12,7 +12,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use matrix_sdk::ruma::{OwnedRoomId, RoomId};
 use matrix_sdk::{Client, Room, RoomState};
 
-use super::room_list::unread_messages;
+use super::room_list::{unread_mentions, unread_messages};
 use super::spaces::{SpaceChildren, descendants, space_children};
 use super::state::ThreadUnread;
 use crate::api;
@@ -151,9 +151,14 @@ impl Live {
         changed
     }
 
-    /// Whether a folder of unread rooms shows `room`.
+    /// Whether a folder of unread rooms shows `room`: what gives it a badge (see `counts::Facts`), and
+    /// the rooms on screen.
     pub(super) fn shows(&self, room: &Room) -> bool {
-        if unread_messages(room) > 0 || room.is_marked_unread() {
+        if unread_messages(room) > 0
+            || unread_mentions(room) > 0
+            || room.is_marked_unread()
+            || room.state() == RoomState::Invited
+        {
             return true;
         }
         let id = api::RoomId::from(room.room_id().as_str());

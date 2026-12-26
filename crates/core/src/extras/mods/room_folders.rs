@@ -86,7 +86,7 @@ impl ModHooks for Mod {
     fn logout(&self, ctx: &CoreCtx) {
         ctx.abort_task(UPGRADES_TASK);
         features::lock(&self.known).clear();
-        ctx.set_folders(Folders::default());
+        ctx.clear_folders();
         ctx.emit(event(None, Listed::default()));
     }
 
@@ -117,7 +117,7 @@ pub(super) async fn handle(state: &Arc<StoreState>, cmd: RoomFoldersCmd, ctx: &C
                 ctx,
             );
             // The UI follows one account at a time: it may have missed the last push.
-            ctx.push_folder_counts(None);
+            ctx.resend_folder_counts();
         }
         RoomFoldersCmd::SaveFolder {
             request,
@@ -269,7 +269,11 @@ fn publish(state: &StoreState, ctx: &CoreCtx, store: &ExtrasStore) -> Result<(),
     let (rules, known) = store.with_conn(|conn| Ok((rules_on(conn)?, known_on(conn)?)))?;
     let cache = features::lock(&state.cache);
     let owner = match (cache.as_ref(), features::logged_in_user(ctx)) {
-        (Some((cached, _)), Some(user)) if *cached == user => user,
+        (Some((cached, current)), Some(user))
+            if *cached == user && std::ptr::eq(Arc::as_ptr(current), store) =>
+        {
+            user
+        }
         _ => return Ok(()),
     };
     *features::lock(&state.mods.room_folders.known) = known;
