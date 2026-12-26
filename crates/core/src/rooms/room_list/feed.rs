@@ -25,6 +25,7 @@ use eyeball_im::{Vector, VectorDiff};
 use eyeball_im_util::vector::VectorObserverExt;
 use futures_util::{Stream, StreamExt};
 use matrix_sdk::Client;
+use matrix_sdk::ruma::{OwnedRoomId, RoomId};
 use matrix_sdk_base::{RoomInfoNotableUpdate, RoomInfoNotableUpdateReasons};
 use matrix_sdk_ui::room_list_service::RoomListItem;
 use matrix_sdk_ui::room_list_service::filters::BoxedFilterFn;
@@ -61,7 +62,13 @@ pub struct RoomFeed {
     /// page asked for in that window grows the limit instead of being judged
     /// against the previous filter's count and lost.
     total: Arc<AtomicUsize>,
+    /// The rooms to check again under the current filter, see [`RoomFeed::check_again`].
+    again_tx: broadcast::Sender<OwnedRoomId>,
 }
+
+/// How many rooms can wait to be checked again. A user opens rooms one by one, and few rooms have
+/// unread threads.
+const AGAIN_CAPACITY: usize = 1024;
 
 impl RoomFeed {
     /// Builds the feed over `client`'s rooms and its stream of room list diffs.
@@ -83,10 +90,12 @@ impl RoomFeed {
             filter_tx: filter_tx.clone(),
             limit_tx: limit_tx.clone(),
             total: Arc::clone(&total),
+            again_tx: broadcast::Sender::new(AGAIN_CAPACITY),
         };
+        let again = controller.again_tx.clone();
         let client = client.clone();
         tokio::spawn(async move {
-            run(client, filter_rx, filter_tx, limit_tx, total, out_tx).await;
+            run(client, filter_rx, filter_tx, limit_tx, total, again, out_tx).await;
         });
         let stream = futures_util::stream::unfold(out_rx, |mut rx| async move {
             rx.recv().await.map(|item| (item, rx))
@@ -103,6 +112,15 @@ impl RoomFeed {
         // built; mark it unknown until the restarted pipeline reports.
         self.total.store(usize::MAX, Ordering::SeqCst);
         self.filter_tx.send(filter).is_ok()
+    }
+
+    /// Checks `rooms` again under the current filter, for a filter that reads something else than the
+    /// room. Each one joins, stays in or leaves the list by a diff: the list is not sent again.
+    pub fn check_again(&self, rooms: Vec<OwnedRoomId>) {
+        for room in rooms {
+            // Without a pipeline there is nothing to correct: the next one checks every room.
+            let _ = self.again_tx.send(room);
+        }
     }
 
     /// Shows one page (`PAGE_SIZE`) more rooms, counted on the local rooms: the
@@ -134,6 +152,7 @@ async fn run(
     filter_keepalive: mpsc::UnboundedSender<BoxedFilterFn>,
     limit_tx: watch::Sender<usize>,
     total: Arc<AtomicUsize>,
+    again: broadcast::Sender<OwnedRoomId>,
     out_tx: mpsc::UnboundedSender<Vec<VectorDiff<RoomListItem>>>,
 ) {
     // Held for the task's whole life: dropping the controller must not close
@@ -150,7 +169,16 @@ async fn run(
     };
     let mut current = Some(filter);
     while let Some(filter) = current {
-        current = pipeline(&client, &mut filter_rx, filter, &limit_tx, &total, &out_tx).await;
+        current = pipeline(
+            &client,
+            &mut filter_rx,
+            filter,
+            &limit_tx,
+            &total,
+            &again,
+            &out_tx,
+        )
+        .await;
     }
 }
 
@@ -164,14 +192,18 @@ async fn pipeline(
     filter: BoxedFilterFn,
     limit_tx: &watch::Sender<usize>,
     total: &Arc<AtomicUsize>,
+    again: &broadcast::Sender<OwnedRoomId>,
     out_tx: &mpsc::UnboundedSender<Vec<VectorDiff<RoomListItem>>>,
 ) -> Option<BoxedFilterFn> {
+    // Subscribed before the filter runs, so a room to check again meanwhile is not missed.
+    let again = again.subscribe();
     let (raw_values, raw_stream) = client.rooms_stream();
     let values: Vector<RoomListItem> = raw_values.into_iter().map(RoomListItem::from).collect();
     let merged = merged_stream(
         values.clone(),
         raw_stream,
         client.room_info_notable_update_receiver(),
+        again,
     );
     let (sorted_values, sorted) =
         (values, merged)
@@ -251,16 +283,28 @@ fn merged_stream<'a>(
     current_values: Vector<RoomListItem>,
     raw_stream: impl Stream<Item = Vec<VectorDiff<matrix_sdk::Room>>> + Send + 'a,
     notable: broadcast::Receiver<RoomInfoNotableUpdate>,
+    again: broadcast::Receiver<OwnedRoomId>,
 ) -> std::pin::Pin<Box<dyn Stream<Item = Vec<VectorDiff<RoomListItem>>> + Send + 'a>> {
     struct State<'a> {
         raw: std::pin::Pin<Box<dyn Stream<Item = Vec<VectorDiff<matrix_sdk::Room>>> + Send + 'a>>,
         notable: broadcast::Receiver<RoomInfoNotableUpdate>,
+        again: broadcast::Receiver<OwnedRoomId>,
         current: Vector<RoomListItem>,
+    }
+
+    impl State<'_> {
+        /// The diff that makes the adapters read `id` again, `None` for an unknown room.
+        fn refresh(&self, id: &RoomId) -> Option<Vec<VectorDiff<RoomListItem>>> {
+            let index = self.current.iter().position(|room| room.room_id() == id)?;
+            let value = RoomListItem::from(self.current[index].clone().into_inner());
+            Some(vec![VectorDiff::Set { index, value }])
+        }
     }
     Box::pin(futures_util::stream::unfold(
         State {
             raw: Box::pin(raw_stream),
             notable,
+            again,
             current: current_values,
         },
         |mut state| async move {
@@ -293,18 +337,9 @@ fn merged_stream<'a>(
                                 if update.reasons == RoomInfoNotableUpdateReasons::RECENCY_STAMP {
                                     continue;
                                 }
-                                if let Some(index) = state
-                                    .current
-                                    .iter()
-                                    .position(|room| room.room_id() == update.room_id)
-                                {
+                                if let Some(diffs) = state.refresh(&update.room_id) {
                                     trace!(room = %update.room_id, "notable update");
-                                    let room =
-                                        RoomListItem::from(state.current[index].clone().into_inner());
-                                    return Some((
-                                        vec![VectorDiff::Set { index, value: room }],
-                                        state,
-                                    ));
+                                    return Some((diffs, state));
                                 }
                             }
                             Err(RecvError::Closed) => {
@@ -314,6 +349,12 @@ fn merged_stream<'a>(
                             Err(RecvError::Lagged(n)) => {
                                 error!(number_of_missed_updates = n, "Lag when receiving room info notable update");
                             }
+                        }
+                    }
+                    // The sender lives as long as the pipeline: `Closed` cannot come.
+                    Ok(room) = state.again.recv() => {
+                        if let Some(diffs) = state.refresh(&room) {
+                            return Some((diffs, state));
                         }
                     }
                 }

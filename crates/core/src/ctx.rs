@@ -14,6 +14,7 @@ use crate::api::{Area, ErrorKind, Event, EventId, ListSubscription, RequestId, R
 use crate::calls::video::VideoChannel;
 use crate::lists::ListRegistry;
 use crate::ports::{CameraSource, CoreConfig, ScreenSource, SecretStore, UrlOpener};
+use crate::rooms::folders::Folders;
 use crate::settings::{SettingsError, SettingsStore};
 use crate::shared::AccountClaim;
 use crate::timeline::taps::Attachment;
@@ -119,6 +120,8 @@ struct Inner {
     claim: Mutex<Option<AccountClaim>>,
     /// Rooms hidden by the user (W10 hide room).
     hidden_rooms: watch::Sender<Arc<BTreeSet<RoomId>>>,
+    /// The folders of the account (Room folders & labels).
+    folders: watch::Sender<Arc<Folders>>,
     /// Rooms whose live timeline list runs (the rooms on screen). The rooms area subscribes them
     /// in sliding sync: the server sends the receipts of a room only once it is subscribed.
     timeline_rooms: watch::Sender<Arc<BTreeSet<RoomId>>>,
@@ -189,6 +192,7 @@ impl CoreCtx {
                 stopped: AtomicBool::new(false),
                 claim: Mutex::default(),
                 hidden_rooms: watch::Sender::new(Arc::default()),
+                folders: watch::Sender::new(Arc::default()),
                 timeline_rooms: watch::Sender::new(Arc::default()),
                 tap_guards: Mutex::default(),
                 server_recovered: watch::Sender::new(0),
@@ -311,6 +315,22 @@ impl CoreCtx {
     /// and filter again when it changes. Empty unless the feature is on.
     pub fn hidden_rooms(&self) -> watch::Receiver<Arc<BTreeSet<RoomId>>> {
         self.inner.hidden_rooms.subscribe()
+    }
+
+    /// The folders of the account, for the room list and the badges. Empty unless the feature is on.
+    pub(crate) fn folders(&self) -> watch::Receiver<Arc<Folders>> {
+        self.inner.folders.subscribe()
+    }
+
+    /// Replaces the folders (extras area only). Watchers are woken only on a change.
+    pub(crate) fn set_folders(&self, folders: Folders) {
+        self.inner.folders.send_if_modified(|current| {
+            if **current == folders {
+                return false;
+            }
+            *current = Arc::new(folders);
+            true
+        });
     }
 
     /// Rooms whose live timeline list runs. Watchers are woken only on a change.

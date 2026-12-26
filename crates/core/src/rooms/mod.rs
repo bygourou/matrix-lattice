@@ -10,6 +10,7 @@ mod directory;
 mod error;
 mod export;
 mod filters;
+pub(crate) mod folders;
 mod general;
 mod ignore;
 mod invites;
@@ -61,6 +62,8 @@ const CLIENT_WATCH_TASK: &str = "rooms.client_watch";
 const NOTIFY_TASK: &str = "rooms.notify";
 /// Key of the task that scans the rooms with unread threads.
 const THREAD_UNREAD_TASK: &str = "rooms.thread_unread";
+/// Key of the task that counts the unread messages of the folders.
+const FOLDER_COUNTS_TASK: &str = "rooms.folder_counts";
 
 /// Handles [`RoomsCmd`].
 #[derive(Debug, Default)]
@@ -113,6 +116,13 @@ impl RoomsHandler {
                 thread_unread::watch_clients(&threads_state, &threads_ctx).await;
             });
             ctx.replace_task(THREAD_UNREAD_TASK, threads.abort_handle());
+
+            let counts_state = Arc::clone(&self.state);
+            let counts_ctx = ctx.clone();
+            let counts = tokio::spawn(async move {
+                folders::counts::watch(&counts_state, &counts_ctx).await;
+            });
+            ctx.replace_task(FOLDER_COUNTS_TASK, counts.abort_handle());
         });
     }
 }

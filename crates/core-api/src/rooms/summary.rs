@@ -136,6 +136,11 @@ pub struct RoomListQuery {
     pub sort: RoomSort,
     /// Text typed in the search box; empty means no text filter.
     pub text: String,
+    /// The folder shown (Room folders & labels). A folder holds rooms of any space, so the space
+    /// scope does not apply; the other filters do. A folder that does not exist, or the feature
+    /// off, is the same as `None`.
+    #[serde(default)]
+    pub folder: Option<crate::extras::FolderId>,
 }
 
 /// Who invited us.

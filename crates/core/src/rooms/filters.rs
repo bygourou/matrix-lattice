@@ -15,6 +15,7 @@ use matrix_sdk_ui::room_list_service::filters::{
     new_filter_normalized_match_room_name, new_filter_space,
 };
 
+use super::folders::{FolderRooms, Live};
 use super::room_list::{unread_mentions, unread_messages};
 use super::state::ThreadUnread;
 use crate::api::rooms::{RoomListFilter, RoomListQuery};
@@ -46,6 +47,8 @@ impl ScopeFilter {
 /// in `hidden`. Called by the room list producer on every query, scope or hidden change, then
 /// passed to `RoomListDynamicEntriesController::set_filter`.
 ///
+/// `folder` is the folder shown, if any: it takes the place of the scope (see [`super::folders`]).
+///
 /// Every filter keeps non-left rooms (`new_filter_non_left`, which keeps invites and
 /// knocks) and drops the joined spaces: they have their own navigation (2.14a) and never
 /// appear in the room list. A space invite is kept like a room invite, so that it can be
@@ -56,12 +59,15 @@ pub(super) fn build_filter(
     scope: &ScopeFilter,
     hidden: Arc<BTreeSet<crate::api::RoomId>>,
     thread_unread: Arc<ThreadUnread>,
+    folder: Option<(Arc<FolderRooms>, Arc<Live>)>,
 ) -> BoxedFilterFn {
     let mut filters: Vec<BoxedFilterFn> = vec![
         Box::new(new_filter_non_left()),
         Box::new(not_joined_space()),
     ];
-    if let Some(scope) = scope_rule(scope) {
+    if let Some((folder, live)) = folder {
+        filters.push(folder_rule(folder, live));
+    } else if let Some(scope) = scope_rule(scope) {
         filters.push(scope);
     }
     if let Some(hidden) = hidden_rule(&hidden) {
@@ -92,6 +98,14 @@ fn scope_rule(scope: &ScopeFilter) -> Option<BoxedFilterFn> {
     let scope = scope.clone();
     let filter: BoxedFilterFn = Box::new(move |room: &RoomListItem| scope.keeps(room.room_id()));
     Some(filter)
+}
+
+/// The filter of a folder: the rooms it holds and, when it shows only the unread ones, those that
+/// `live` shows now.
+fn folder_rule(folder: Arc<FolderRooms>, live: Arc<Live>) -> BoxedFilterFn {
+    Box::new(move |room: &RoomListItem| {
+        folder.holds(room) && (!folder.rule.unread_only || live.shows(room))
+    })
 }
 
 /// The rule that drops the hidden rooms, or `None` when no room is hidden. Only joined and left
@@ -276,7 +290,7 @@ mod tests {
         query: &RoomListQuery,
         scope: &ScopeFilter,
     ) -> Vec<String> {
-        let filter = build_filter(query, scope, Arc::default(), Arc::default());
+        let filter = build_filter(query, scope, Arc::default(), Arc::default(), None);
         rooms
             .iter()
             .filter(|room| filter(room))
@@ -297,7 +311,13 @@ mod tests {
                 .map(|id| crate::api::RoomId::from(*id))
                 .collect(),
         });
-        let filter = build_filter(query, &ScopeFilter::Any, Arc::default(), thread_unread);
+        let filter = build_filter(
+            query,
+            &ScopeFilter::Any,
+            Arc::default(),
+            thread_unread,
+            None,
+        );
         rooms
             .iter()
             .filter(|room| filter(room))
@@ -316,6 +336,7 @@ mod tests {
             &ScopeFilter::Any,
             Arc::new(hidden),
             Arc::default(),
+            None,
         );
         rooms
             .iter()
