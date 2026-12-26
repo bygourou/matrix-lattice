@@ -318,3 +318,14 @@ pub struct SearchResult {
   Context: `Room::event_with_context(event_id, lazy_load_members, context_size: UInt, None) -> EventWithContextResponse
   { event, events_before (reverse), events_after }` (`room/mod.rs:989`).
 - `EventCache::subscribe()` is idempotent (safe from several callers).
+
+## Fields other than `body` in a query (17.8, run against matrix-sdk-search 0.20.1)
+
+Proven by `search::filtered::tests::index_matches_a_sender_with_colons_and_date_ranges`:
+
+- `+sender:"@ann:localhost:8448"` matches the whole id only (raw field), colons included; `OR` works in a group.
+- `+date:[2026-03-10T00:00:00Z TO 2026-03-11T00:00:00Z}` works, `*` is an open end. Dates are kept to the second, and
+  messages of one second come back in no order.
+- `*` alone matches every document, so a search without words works.
+- The document of an edited message has the date of its last edit, not of the message.
+- `Client::search_messages` merges every joined room; for some rooms only, merge `Room::search_messages` by hand.

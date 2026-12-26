@@ -502,6 +502,10 @@ impl App {
                     return self.close_gif_picker_and_focus();
                 }
                 if self.search.is_open() {
+                    // The filter suggestions first.
+                    if let Some(focus) = self.search.close_suggestions() {
+                        return focus.map(Message::Search);
+                    }
                     self.search.close();
                 } else if !self.spaces.close_create() {
                     if let Some(task) = self.leave_composer_mode(captured) {

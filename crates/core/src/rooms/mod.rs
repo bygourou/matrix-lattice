@@ -41,6 +41,8 @@ mod unread_backfill;
 mod upgrade;
 
 pub use error::RoomsError;
+#[cfg(feature = "search-index")]
+pub(crate) use export::utc_parts;
 pub use state::{RoomsState, Synced};
 
 /// The unread messages and mentions of a room, as the badges count them (see `room_list`).

@@ -33,6 +33,7 @@ pub struct Language {
 #[rustfmt::skip]
 const ENGLISH: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/en/mod-message-reminders.ftl")),
+    ("mod-search-filters.ftl", include_str!("../../../../i18n/en/mod-search-filters.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/en/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/en/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/en/rel.ftl")),
@@ -193,6 +194,7 @@ const FI: &[(&str, &str)] = &[
 #[rustfmt::skip]
 const FR: &[(&str, &str)] = &[
     ("mod-message-reminders.ftl", include_str!("../../../../i18n/fr/mod-message-reminders.ftl")),
+    ("mod-search-filters.ftl", include_str!("../../../../i18n/fr/mod-search-filters.ftl")),
     ("mod-text-replace.ftl", include_str!("../../../../i18n/fr/mod-text-replace.ftl")),
     ("mod-translate.ftl", include_str!("../../../../i18n/fr/mod-translate.ftl")),
     ("rel.ftl", include_str!("../../../../i18n/fr/rel.ftl")),

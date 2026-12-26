@@ -90,7 +90,7 @@ pub(super) async fn search(
 
 /// The joined room of a scope: an invalid id is an error, and so is a room the client does not
 /// know or has left (its messages are not searched any more).
-fn joined_room(client: &Client, id: &RoomId) -> Result<Room, SearchError> {
+pub(super) fn joined_room(client: &Client, id: &RoomId) -> Result<Room, SearchError> {
     let room_id = matrix_sdk::ruma::RoomId::parse(id.as_str())
         .map_err(|_| SearchError::InvalidRoom(id.to_string()))?;
     match client.get_room(&room_id) {
@@ -113,7 +113,7 @@ pub(super) fn to_index_query(query: &str) -> Option<String> {
 }
 
 /// A word as a tantivy quoted phrase: `"` and `\` are escaped, nothing else is special.
-fn quote(word: &str) -> String {
+pub(super) fn quote(word: &str) -> String {
     let mut quoted = String::with_capacity(word.len() + 2);
     quoted.push('"');
     for c in word.chars() {
@@ -152,7 +152,10 @@ where
 /// key shows as a MAC error), a query the parser rejects is `InvalidQuery`.
 pub(super) fn map_index_error(err: &IndexError) -> SearchError {
     match err {
-        IndexError::QueryParserError(_) => SearchError::InvalidQuery(err.to_string()),
+        // Its text quotes the query, which must not reach the logs.
+        IndexError::QueryParserError(_) => {
+            SearchError::InvalidQuery("refused by the index".to_owned())
+        }
         other => SearchError::IndexUnreadable(other.to_string()),
     }
 }
@@ -165,7 +168,7 @@ pub(super) fn map_index_error(err: &IndexError) -> SearchError {
 /// under the original event id, as a plain document of the index, whenever the index no longer
 /// has the document that stands for that message. Only rooms with a redaction in the event
 /// cache are scanned; the check is idempotent.
-async fn restore_redacted_edits(client: &Client, room: &Room) {
+pub(super) async fn restore_redacted_edits(client: &Client, room: &Room) {
     let Ok((cache, _handles)) = room.event_cache().await else {
         return;
     };
@@ -298,6 +301,23 @@ async fn load_hit(
     query: &str,
     context: u8,
 ) -> Option<SearchHit> {
+    let mut hit = load_message(room, event_id, query, |_| true).await?;
+    if context > 0 {
+        let target_id = OwnedEventId::try_from(hit.event.as_str()).ok()?;
+        (hit.before, hit.after) = context_of(room, &target_id, context).await;
+    }
+    Some(hit)
+}
+
+/// The hit behind `event_id`, without the messages around it. `None` in the cases of [`load_hit`],
+/// and when `wanted` refuses the indexed event: that is asked first, before its edits are read.
+/// An empty `query` matches every text.
+pub(super) async fn load_message(
+    room: &Room,
+    event_id: &OwnedEventId,
+    query: &str,
+    wanted: impl FnOnce(&Value) -> bool,
+) -> Option<SearchHit> {
     let event = match room.load_or_fetch_event(event_id, None).await {
         Ok(event) => event,
         Err(err) => {
@@ -306,6 +326,9 @@ async fn load_hit(
         }
     };
     let value: Value = serde_json::from_str(event.raw().json().get()).ok()?;
+    if !wanted(&value) {
+        return None;
+    }
     let target_id = original_of(&value).unwrap_or_else(|| event_id.to_owned());
     let text = match latest_message(room, &target_id).await {
         Ok(Some(text)) => text,
@@ -319,15 +342,10 @@ async fn load_hit(
         }
     };
     let indexed = message_body(&value);
-    if !still_matches(indexed.as_deref(), &text.body, query) {
+    if !query.is_empty() && !still_matches(indexed.as_deref(), &text.body, query) {
         tracing::debug!(room = %room.room_id(), event = %event_id, target = %target_id, "search hit dropped: latest text does not match the query");
         return None;
     }
-    let (before, after) = if context > 0 {
-        context_of(room, &target_id, context).await
-    } else {
-        (Vec::new(), Vec::new())
-    };
     Some(SearchHit {
         room: RoomId::from(room.room_id().as_str()),
         event: EventId::from(target_id.as_str()),
@@ -339,8 +357,8 @@ async fn load_hit(
         // Since matrix-sdk 0.20 the index gives timestamps, not relevance scores.
         score: None,
         source: HitSource::Local,
-        before,
-        after,
+        before: Vec::new(),
+        after: Vec::new(),
     })
 }
 

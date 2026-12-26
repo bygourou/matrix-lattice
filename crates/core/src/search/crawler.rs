@@ -44,6 +44,13 @@ impl Default for State {
     }
 }
 
+impl State {
+    /// Whether indexing is switched on.
+    pub(super) fn is_on(&self) -> bool {
+        *self.status.borrow() != IndexState::Disabled
+    }
+}
+
 /// Handles `SearchCmd::SetIndexing`.
 pub(super) async fn set_indexing(state: &State, enabled: bool, ctx: &CoreCtx) {
     if !enabled {

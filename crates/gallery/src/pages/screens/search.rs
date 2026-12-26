@@ -5,10 +5,13 @@
 //! query). Fixtures are plain `core_api` data; no network. The dark look is the gallery's
 //! `--dark` flag.
 
-use core_api::search::{IndexState, SearchCmd, SearchEvt, SearchHit, SearchScope};
-use core_api::{Area, Command, ErrorKind, Event};
+use core_api::search::{
+    FilterLookup, FilterMatch, FilterTarget, FilteredPage, IndexState, SearchCmd, SearchEvt,
+    SearchHit, SearchScope,
+};
+use core_api::{Area, Command, ErrorKind, Event, UserId};
 use iced::Element;
-use ui::screens::search::{Message, State};
+use ui::screens::search::{FilterKind, Message, State};
 
 use crate::fixtures::screens::search as fixtures;
 use crate::registry::{Page, PageMsg, PageView};
@@ -19,7 +22,9 @@ const QUERY: &str = "lunch";
 /// The page, with fixtures `idle` (the room scope, no query yet), `loading` (the query is on its
 /// way), `results_room` (the hits of the open room), `results_all_rooms` (the hits of all the
 /// rooms, grouped by room), `no_results` (a query that matches nothing), `error` (the core
-/// refuses the search) and `indexing` (the local index is being crawled, with results).
+/// refuses the search) and `indexing` (the local index is being crawled, with results). The
+/// `filters_` ones have the search filters on: suggestions, a name of several people, chips with
+/// their results, and what is said when a filter or the index stops the search.
 pub fn page() -> Page {
     Page {
         name: "search",
@@ -32,6 +37,18 @@ pub fn page() -> Page {
             "error",
             "indexing",
             "index_off",
+            "filters_idle",
+            "filters_suggestions",
+            "filters_dates",
+            "filters_which_person",
+            "filters_results",
+            "filters_nothing_yet",
+            "filters_no_results",
+            "filters_bad_date",
+            "filters_unknown_person",
+            "filters_indexing",
+            "filters_index_off",
+            "filters_no_index",
         ],
         build,
     }
@@ -80,7 +97,50 @@ fn build(fixture: &str) -> Box<dyn PageView> {
             let _ = state.on_event(&Event::Search(SearchEvt::IndexStatus(IndexState::Disabled)));
             search(&mut state, QUERY);
         }
-        _ => {}
+        filters => {
+            state.set_filters(true, Some(&UserId::from("@me:example.org")));
+            state.open(Some(fixtures::team()));
+            let index = match filters {
+                "filters_indexing" => IndexState::Crawling {
+                    rooms_done: 3,
+                    rooms_total: 8,
+                },
+                "filters_index_off" | "filters_no_index" => IndexState::Disabled,
+                _ => IndexState::Idle,
+            };
+            let _ = state.on_event(&Event::Search(SearchEvt::IndexStatus(index)));
+            match filters {
+                "filters_suggestions" => {
+                    let _ = state.update(Message::Input("lunch from:a".to_owned()));
+                }
+                "filters_dates" => {
+                    let _ = state.update(Message::StartFilter(FilterKind::Before));
+                }
+                "filters_which_person" => run_typed(&mut state, "from:ann lunch"),
+                "filters_results" => run_typed(
+                    &mut state,
+                    "lunch from:@alina:example.org after:2026-01-09 before:2026-02-01 in:this",
+                ),
+                "filters_nothing_yet" => {
+                    run_typed(&mut state, "has:image from:me");
+                    answer = answer_nothing_yet;
+                }
+                "filters_no_results" | "filters_indexing" => {
+                    run_typed(&mut state, "zebra has:image");
+                }
+                "filters_bad_date" => run_typed(&mut state, "lunch before:2026-02-30"),
+                "filters_unknown_person" => run_typed(&mut state, "from:zoe"),
+                "filters_index_off" => {
+                    run_typed(&mut state, "from:me lunch");
+                    answer = answer_index_off;
+                }
+                "filters_no_index" => {
+                    run_typed(&mut state, "from:me lunch");
+                    answer = answer_no_index;
+                }
+                _ => {}
+            }
+        }
     }
     let log = settle(&mut state, answer);
     Box::new(SearchPage { state, log })
@@ -92,13 +152,86 @@ fn search(state: &mut State, query: &str) {
     let _ = state.update(Message::Submit);
 }
 
+/// [`search`] by a fast typist: Enter comes before the suggestions.
+fn run_typed(state: &mut State, query: &str) {
+    let _ = state.update(Message::Input(query.to_owned()));
+    let _ = state.take_outbox();
+    let _ = state.update(Message::Submit);
+}
+
+/// The answer to a filtered search without an index.
+fn no_index(command: &Command, available: bool) -> Option<Event> {
+    match command {
+        Command::Search(SearchCmd::Search { request, .. }) => {
+            Some(Event::Search(SearchEvt::NoIndex {
+                request: *request,
+                available,
+            }))
+        }
+        _ => None,
+    }
+}
+
+fn answer_index_off(command: &Command) -> Option<Event> {
+    no_index(command, true)
+}
+
+fn answer_no_index(command: &Command) -> Option<Event> {
+    no_index(command, false)
+}
+
+/// A filtered page that stopped before it found anything.
+fn answer_nothing_yet(command: &Command) -> Option<Event> {
+    let Command::Search(SearchCmd::Search { request, .. }) = command else {
+        return None;
+    };
+    Some(Event::Search(SearchEvt::Results {
+        request: *request,
+        hits: Vec::new(),
+        next_page: Some("next".to_owned()),
+        filtered: Some(FilteredPage {
+            searched_back_to_ms: Some(1_767_960_000_000),
+            oldest_ms: Some(1_741_000_000_000),
+        }),
+    }))
+}
+
+/// The people a filter names: two of them are called Ann.
+fn people(text: &str) -> Vec<FilterMatch> {
+    [
+        ("@ann:example.org", "Ann"),
+        ("@ann.martin:other.example", "Ann"),
+        (
+            "@alina:example.org",
+            "Alina with a very long display name that has to wrap",
+        ),
+        ("@bob:example.org", "Bob"),
+    ]
+    .into_iter()
+    .filter(|(_, name)| name.to_lowercase().starts_with(&text.to_lowercase()))
+    .map(|(id, name)| FilterMatch {
+        target: FilterTarget::Person(UserId::from(id)),
+        name: name.to_owned(),
+        detail: Some(id.to_owned()),
+        exact: name.eq_ignore_ascii_case(text),
+    })
+    .collect()
+}
+
 /// Answers the commands the search queued with `answer`, and returns their log.
 fn settle(state: &mut State, answer: fn(&Command) -> Option<Event>) -> Vec<String> {
     let mut log = Vec::new();
-    for command in state.take_outbox() {
-        log.push(format!("cmd: {command:?}"));
-        if let Some(event) = answer(&command) {
-            let _ = state.on_event(&event);
+    // An answer can queue a command: the search that waited for a name.
+    loop {
+        let commands = state.take_outbox();
+        if commands.is_empty() {
+            break;
+        }
+        for command in commands {
+            log.push(format!("cmd: {command:?}"));
+            if let Some(event) = answer(&command) {
+                let _ = state.on_event(&event);
+            }
         }
     }
     log
@@ -106,23 +239,53 @@ fn settle(state: &mut State, answer: fn(&Command) -> Option<Event>) -> Vec<Strin
 
 /// The core's answers when everything works: the messages in scope that match the query.
 fn answer_ok(command: &Command) -> Option<Event> {
-    let Command::Search(SearchCmd::Search {
+    let Command::Search(command) = command else {
+        return None;
+    };
+    if let SearchCmd::FindFilter {
+        request,
+        lookup,
+        text,
+        ..
+    } = command
+    {
+        return Some(Event::Search(SearchEvt::FilterMatches {
+            request: *request,
+            matches: match lookup {
+                FilterLookup::People => people(&text.0),
+                FilterLookup::Rooms => Vec::new(),
+            },
+            more: false,
+        }));
+    }
+    let SearchCmd::Search {
         request,
         query,
         scope,
+        filters,
         ..
-    }) = command
+    } = command
     else {
         return None;
     };
-    let hits: Vec<SearchHit> = fixtures::messages()
+    let sent_by = |hit: &SearchHit| filters.from.is_empty() || filters.from.contains(&hit.sender);
+    let mut hits: Vec<SearchHit> = fixtures::messages()
         .into_iter()
-        .filter(|hit| in_scope(hit, scope) && matches_query(hit, query))
+        .filter(|hit| in_scope(hit, scope) && matches_query(hit, query) && sent_by(hit))
         .collect();
+    // The core gives no message around the hits of a filtered search.
+    for hit in hits.iter_mut().filter(|_| !filters.is_empty()) {
+        hit.before.clear();
+        hit.after.clear();
+    }
     Some(Event::Search(SearchEvt::Results {
         request: *request,
         hits,
         next_page: None,
+        filtered: (!filters.is_empty()).then_some(FilteredPage {
+            searched_back_to_ms: None,
+            oldest_ms: Some(1_741_000_000_000),
+        }),
     }))
 }
 
@@ -256,5 +419,26 @@ mod tests {
             out.contains("@alina:example.org · Fri, 9 Jan 2026, "),
             "{out}"
         );
+    }
+
+    #[test]
+    fn filter_fixtures_say_what_happens() {
+        for (fixture, expected) in [
+            ("filters_idle", "Add filter"),
+            ("filters_suggestions", "@ann.martin:other.example"),
+            ("filters_dates", "yesterday"),
+            ("filters_which_person", "Several people have this name"),
+            ("filters_results", "@alina:example.org"),
+            ("filters_nothing_yet", "Search further back"),
+            ("filters_no_results", "No message on this device matches"),
+            ("filters_bad_date", "is not a date"),
+            ("filters_unknown_person", "knows nobody called"),
+            ("filters_indexing", "still being added"),
+            ("filters_index_off", "which is off"),
+            ("filters_no_index", "does not have"),
+        ] {
+            let out = dump(fixture);
+            assert!(out.contains(expected), "{fixture}: {out}");
+        }
     }
 }

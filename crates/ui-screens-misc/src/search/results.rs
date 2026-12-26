@@ -122,7 +122,7 @@ fn match_len(text: &str, word: &str) -> Option<usize> {
 }
 
 /// The clock format of the timestamps of the results.
-fn clock(prefs: DisplayPrefs) -> ClockFormat {
+pub(super) fn clock(prefs: DisplayPrefs) -> ClockFormat {
     if prefs.twelve_hour_timestamps {
         ClockFormat::H12
     } else {
