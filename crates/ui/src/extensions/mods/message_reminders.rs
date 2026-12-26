@@ -103,6 +103,7 @@ mod tests {
         let target = MessageTarget {
             room: RoomId::from("!room:example.org"),
             event: EventId::from("$event"),
+            text: None,
         };
         MessageEntry
             .menu_items(&ExtCtx::new(extras), &target)
