@@ -27,7 +27,7 @@ pub struct FolderId(pub u64);
 #[serde(transparent)]
 pub struct LabelId(pub u64);
 
-/// A private text of the mod: the name of a folder, a label or a room, an emoji, or a typed search.
+/// A private text of the mod: the name of a folder, a label or a room, or a typed search.
 /// Its `Debug` prints `<redacted>`, since commands and events are logged.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -74,8 +74,6 @@ pub struct Folder {
     pub id: FolderId,
     /// Its name, never empty. Two folders cannot have the same name, whatever the case.
     pub name: FolderText,
-    /// Its emoji, empty when it has none.
-    pub emoji: FolderText,
     /// What fills it by itself.
     pub fill: FolderFill,
 }
@@ -119,8 +117,6 @@ pub struct FolderCount {
 pub struct FolderDraft {
     /// The name: 1 to [`FOLDER_NAME_MAX_CHARS`] characters once trimmed.
     pub name: FolderText,
-    /// The emoji, or empty.
-    pub emoji: FolderText,
     /// What fills the folder by itself.
     pub fill: FolderFill,
     /// The rooms to put in the folder. The rooms in neither list keep their place.
@@ -155,7 +151,8 @@ pub struct FolderSpace {
 /// full list is `ErrorKind::Forbidden`, an unknown folder or label `ErrorKind::NotFound`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum RoomFoldersCmd {
-    /// Reads the folders and the labels: answered with [`RoomFoldersEvt::Folders`].
+    /// Reads the folders and the labels: answered with [`RoomFoldersEvt::Folders`], then the last
+    /// [`RoomFoldersEvt::Counts`] is pushed again.
     List {
         /// Correlates the answer.
         request: RequestId,
@@ -311,15 +308,11 @@ mod tests {
             folder: None,
             draft: FolderDraft {
                 name: "Divorce".into(),
-                emoji: "💔".into(),
                 ..FolderDraft::default()
             },
         };
         let shown = format!("{command:?}");
-        assert!(
-            !shown.contains("Divorce") && !shown.contains('💔'),
-            "{shown}"
-        );
+        assert!(!shown.contains("Divorce"), "{shown}");
     }
 
     #[test]

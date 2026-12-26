@@ -40,8 +40,6 @@ use super::{Account, ModHooks};
 const UPGRADES_TASK: &str = "extras-folders-upgrades";
 /// How long the task gathers the syncs before it looks at the rooms.
 const GATHER: Duration = Duration::from_millis(500);
-/// The longest emoji, in characters: one with skin tones and joiners has up to ten.
-const EMOJI_MAX_CHARS: usize = 16;
 
 /// The state of the mod.
 #[derive(Debug, Default)]
@@ -59,7 +57,7 @@ type Listed = (Vec<Folder>, Vec<Label>, Vec<RoomLabels>);
 impl ModHooks for Mod {
     const MIGRATIONS: &'static [&'static str] = &[
         "CREATE TABLE mod_room_folders_folders (id INTEGER PRIMARY KEY AUTOINCREMENT, \
-         position INTEGER NOT NULL, name TEXT NOT NULL, emoji TEXT NOT NULL, fill TEXT NOT NULL); \
+         position INTEGER NOT NULL, name TEXT NOT NULL, fill TEXT NOT NULL); \
          CREATE TABLE mod_room_folders_rooms (folder INTEGER NOT NULL, room TEXT NOT NULL, \
          inside INTEGER NOT NULL, PRIMARY KEY (folder, room)); \
          CREATE TABLE mod_room_folders_labels (id INTEGER PRIMARY KEY AUTOINCREMENT, \
@@ -118,6 +116,8 @@ pub(super) async fn handle(state: &Arc<StoreState>, cmd: RoomFoldersCmd, ctx: &C
                 result.map(|listed| event(Some(request), listed)),
                 ctx,
             );
+            // The UI follows one account at a time: it may have missed the last push.
+            ctx.push_folder_counts(None);
         }
         RoomFoldersCmd::SaveFolder {
             request,
@@ -374,17 +374,15 @@ fn listed(store: &ExtrasStore) -> Result<Listed, ExtrasError> {
 
 fn folders_on(conn: &Connection) -> rusqlite::Result<Vec<Folder>> {
     let labels: HashSet<LabelId> = labels_on(conn)?.iter().map(|label| label.id).collect();
-    let mut stmt = conn.prepare(
-        "SELECT id, name, emoji, fill FROM mod_room_folders_folders ORDER BY position, id",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT id, name, fill FROM mod_room_folders_folders ORDER BY position, id")?;
     let rows = stmt.query_map([], |row| {
-        let mut fill = read_fill(&row.get::<_, String>(3)?);
+        let mut fill = read_fill(&row.get::<_, String>(2)?);
         // The deleted labels.
         fill.labels.retain(|label| labels.contains(label));
         Ok(Folder {
             id: FolderId(from_column(row.get(0)?)),
             name: FolderText(row.get(1)?),
-            emoji: FolderText(row.get(2)?),
             fill,
         })
     })?;
@@ -449,16 +447,12 @@ fn save(
         .filter(|other| Some(other.id) != folder)
         .map(|other| other.name.0.clone());
     let name = checked_name(&draft.name, FOLDER_NAME_MAX_CHARS, others)?;
-    let emoji = draft.emoji.0.trim();
-    if emoji.chars().count() > EMOJI_MAX_CHARS {
-        return Err(ExtrasError::InvalidFolder("the emoji is too long"));
-    }
     let fill = serde_json::to_string(&draft.fill)?;
     let folder = match folder {
         Some(folder) => {
             let changed = conn.execute(
-                "UPDATE mod_room_folders_folders SET name = ?2, emoji = ?3, fill = ?4 WHERE id = ?1",
-                params![to_column(folder.0), name, emoji, fill],
+                "UPDATE mod_room_folders_folders SET name = ?2, fill = ?3 WHERE id = ?1",
+                params![to_column(folder.0), name, fill],
             )?;
             if changed == 0 {
                 return Err(ExtrasError::FolderNotFound);
@@ -472,9 +466,9 @@ fn save(
                 ));
             }
             conn.execute(
-                "INSERT INTO mod_room_folders_folders (position, name, emoji, fill) VALUES \
-                 ((SELECT COALESCE(MAX(position) + 1, 0) FROM mod_room_folders_folders), ?1, ?2, ?3)",
-                params![name, emoji, fill],
+                "INSERT INTO mod_room_folders_folders (position, name, fill) VALUES \
+                 ((SELECT COALESCE(MAX(position) + 1, 0) FROM mod_room_folders_folders), ?1, ?2)",
+                params![name, fill],
             )?;
             FolderId(from_column(conn.last_insert_rowid()))
         }

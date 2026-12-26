@@ -18,7 +18,7 @@ use super::super::room_list::{DirectWatch, unread_mentions, unread_messages};
 use super::super::state::ThreadUnread;
 use super::{FolderRooms, Folders, children_for, is_hidden};
 use crate::api;
-use crate::api::extras::{FolderCount, RoomFoldersEvt};
+use crate::api::extras::FolderCount;
 use crate::ctx::CoreCtx;
 
 /// How long the changes are gathered before the sums are made: a sync often changes many rooms.
@@ -39,7 +39,6 @@ struct Facts {
 pub(in crate::rooms) async fn watch(state: &RoomsState, ctx: &CoreCtx) {
     let mut clients = ctx.client_changes();
     let mut folders = ctx.folders();
-    let mut last = Vec::new();
     loop {
         let client = clients.borrow_and_update().clone();
         let published = folders.borrow_and_update().clone();
@@ -47,10 +46,10 @@ pub(in crate::rooms) async fn watch(state: &RoomsState, ctx: &CoreCtx) {
         let open = match client {
             Some(client) => {
                 let threads = state.thread_unread.subscribe();
-                count(&client, ctx, &mut clients, &mut folders, threads, &mut last).await
+                count(&client, ctx, &mut clients, &mut folders, threads).await
             }
             None => {
-                push(ctx, &mut last, Vec::new());
+                ctx.push_folder_counts(Some(Vec::new()));
                 tokio::select! {
                     changed = clients.changed() => changed.is_ok(),
                     changed = folders.changed() => changed.is_ok(),
@@ -71,7 +70,6 @@ async fn count(
     clients: &mut watch::Receiver<Option<Client>>,
     folders: &mut watch::Receiver<Arc<Folders>>,
     mut threads: watch::Receiver<Arc<ThreadUnread>>,
-    last: &mut Vec<FolderCount>,
 ) -> bool {
     // Subscribed before the rooms are read, so no change is missed.
     let mut notable = client.room_info_notable_update_receiver();
@@ -93,7 +91,7 @@ async fn count(
     let mut facts = Table::read(client, &resolved, &hidden.borrow_and_update().clone());
     loop {
         let counts = facts.counts(&resolved, &threads.borrow_and_update().clone());
-        push(ctx, last, counts);
+        ctx.push_folder_counts(Some(counts));
 
         let mut changed = Changed::default();
         tokio::select! {
@@ -176,14 +174,6 @@ fn drain<T: Clone>(
             // A closed channel ends the count at its next wait.
             Err(TryRecvError::Empty | TryRecvError::Closed) => return,
         }
-    }
-}
-
-/// Pushes `counts` if they are not the last ones pushed.
-fn push(ctx: &CoreCtx, last: &mut Vec<FolderCount>, counts: Vec<FolderCount>) {
-    if *last != counts {
-        last.clone_from(&counts);
-        ctx.emit(RoomFoldersEvt::Counts { counts }.into());
     }
 }
 

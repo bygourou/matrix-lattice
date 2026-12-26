@@ -10,6 +10,7 @@ use tokio::sync::{broadcast, watch};
 use tokio::task::AbortHandle;
 
 use crate::api::calls::VideoFrames;
+use crate::api::extras::{FolderCount, RoomFoldersEvt};
 use crate::api::{Area, ErrorKind, Event, EventId, ListSubscription, RequestId, RoomId, UserId};
 use crate::calls::video::VideoChannel;
 use crate::lists::ListRegistry;
@@ -122,6 +123,8 @@ struct Inner {
     hidden_rooms: watch::Sender<Arc<BTreeSet<RoomId>>>,
     /// The folders of the account (Room folders & labels).
     folders: watch::Sender<Arc<Folders>>,
+    /// The counts of the folders last sent to the UI.
+    folder_counts: Mutex<Vec<FolderCount>>,
     /// Rooms whose live timeline list runs (the rooms on screen). The rooms area subscribes them
     /// in sliding sync: the server sends the receipts of a room only once it is subscribed.
     timeline_rooms: watch::Sender<Arc<BTreeSet<RoomId>>>,
@@ -193,6 +196,7 @@ impl CoreCtx {
                 claim: Mutex::default(),
                 hidden_rooms: watch::Sender::new(Arc::default()),
                 folders: watch::Sender::new(Arc::default()),
+                folder_counts: Mutex::default(),
                 timeline_rooms: watch::Sender::new(Arc::default()),
                 tap_guards: Mutex::default(),
                 server_recovered: watch::Sender::new(0),
@@ -331,6 +335,24 @@ impl CoreCtx {
             *current = Arc::new(folders);
             true
         });
+    }
+
+    /// Sends the counts of the folders to the UI: `counts` if they changed, or the last ones again
+    /// with `None`. The lock is held while they are sent, so the last sent are the last counted.
+    pub(crate) fn push_folder_counts(&self, counts: Option<Vec<FolderCount>>) {
+        let mut last = self
+            .inner
+            .folder_counts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(counts) = counts {
+            if *last == counts {
+                return;
+            }
+            *last = counts;
+        }
+        let counts = last.clone();
+        self.emit(RoomFoldersEvt::Counts { counts }.into());
     }
 
     /// Rooms whose live timeline list runs. Watchers are woken only on a change.
