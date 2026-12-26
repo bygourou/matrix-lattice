@@ -132,8 +132,6 @@ pub struct FolderChoice {
     pub room: RoomId,
     /// Its name.
     pub name: FolderText,
-    /// Its avatar.
-    pub avatar: Option<MxcUri>,
     /// Whether it is in the folder now, by hand or by what fills the folder.
     pub inside: bool,
 }

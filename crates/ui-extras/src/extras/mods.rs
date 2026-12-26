@@ -16,6 +16,7 @@ use crate::i18n::tr;
 use crate::theme::Tokens;
 
 pub mod message_reminders;
+pub mod room_folders;
 pub mod text_replace;
 pub mod translate;
 
@@ -223,4 +224,5 @@ mod_table! {
     text_replace: TextReplace;
     message_reminders: MessageReminders;
     translate: Translate;
+    room_folders: RoomFolders;
 }

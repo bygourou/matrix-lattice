@@ -25,7 +25,7 @@ use crate::api::extras::{
     FolderDraft, FolderFill, FolderId, FolderSpace, FolderText, LABEL_NAME_MAX_CHARS, LABELS_MAX,
     Label, LabelId, RoomFoldersCmd, RoomFoldersEvt, RoomLabels,
 };
-use crate::api::{Area, Event, MxcUri, RequestId, RoomId};
+use crate::api::{Area, Event, RequestId, RoomId};
 use crate::ctx::CoreCtx;
 use crate::rooms::folders::{self, FolderRule, Folders};
 use crate::rooms::name::name_text;
@@ -725,7 +725,6 @@ async fn choices(
             .map(|(inside, name, room)| FolderChoice {
                 room: RoomId::from(room.room_id().as_str()),
                 name: FolderText(name),
-                avatar: room.avatar_url().map(|url| MxcUri::from(url.as_str())),
                 inside,
             })
             .collect(),
