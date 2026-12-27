@@ -76,6 +76,7 @@ pub use attachments::{
 pub use decorations::{CAP as MAX_DECORATIONS, Decoration, DecorationError, Severity, Stroke};
 pub use view::{attachment_remove_id, rule, send_button, toolbar_button, view};
 
+pub use attach::HeldAttachment;
 use attachments::{Chip, NAME_MAX_CHARS, display_name, thumbnail_task, validate};
 use decorations::{Change, Decorations, change_between};
 use editor::Content;

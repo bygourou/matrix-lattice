@@ -1,5 +1,36 @@
 use super::*;
 
+/// An attachment set aside with its file and its edit state, to be put back in a composer later.
+/// The room composer keeps it opaque.
+#[derive(Clone)]
+pub struct HeldAttachment(Chip);
+
+impl HeldAttachment {
+    /// The file as the composer holds it now.
+    pub fn attachment(&self) -> &Attachment {
+        &self.0.attachment
+    }
+
+    /// The file, once the held attachments are sent.
+    pub fn into_attachment(self) -> Attachment {
+        let HeldAttachment(chip) = self;
+        chip.attachment
+    }
+
+    /// The ticket of the edited file it waits for, if any.
+    pub fn waiting(&self) -> Option<EditTicket> {
+        self.0.attachment.waiting
+    }
+
+    /// Replaces the waiting file with the rendered one, keeping the original and the edit so
+    /// the picture can be edited again or put back in the composer.
+    pub fn set_rendered(&mut self, attachment: Attachment) {
+        self.0.thumbnail = None;
+        self.0.thumbnail_generation = self.0.thumbnail_generation.wrapping_add(1);
+        self.0.set_file(attachment);
+    }
+}
+
 impl State {
     /// The attachments, oldest first. Cloning them shares the bytes.
     pub fn attachments(&self) -> Vec<Attachment> {
@@ -51,6 +82,38 @@ impl State {
     /// Removes every attachment. The text stays.
     pub fn clear_attachments(&mut self) {
         self.attachments.clear();
+    }
+
+    /// The attachments held now, with their edit state, to put back after a failed split send.
+    pub fn held_attachments(&self) -> Vec<HeldAttachment> {
+        self.attachments
+            .iter()
+            .cloned()
+            .map(HeldAttachment)
+            .collect()
+    }
+
+    /// Puts back attachments taken with [`State::held_attachments`] as they were, without
+    /// validating them again: a picture that is still being edited has no bytes yet and waits
+    /// for its ticket. Returns the tasks that decode the thumbnails of restored files without
+    /// one.
+    pub fn restore_attachments(&mut self, held: Vec<HeldAttachment>) -> Task<Message> {
+        let mut tasks = Vec::new();
+        for HeldAttachment(chip) in held {
+            if chip.thumbnail.is_none() && chip.attachment.waiting.is_none() {
+                tasks.push(thumbnail_task(
+                    chip.id,
+                    chip.thumbnail_generation,
+                    &chip.attachment,
+                ));
+            }
+            self.attachments.push(chip);
+        }
+        if tasks.is_empty() {
+            Task::none()
+        } else {
+            Task::batch(tasks)
+        }
     }
 
     /// Sets the decorations of `source`, replacing its previous ones; an empty list clears it.

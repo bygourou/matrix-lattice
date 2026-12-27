@@ -49,8 +49,8 @@ use crate::widgets::autocomplete;
 use crate::widgets::button;
 use crate::widgets::composer::rich::{ActionState, ActionStates};
 use crate::widgets::composer::{
-    self as editor, Attachment, Decoration, EditSource, EditTicket, FormatAction, MAX_DECORATIONS,
-    Out, RichAction, Severity, Stroke,
+    self as editor, Attachment, Decoration, EditSource, EditTicket, FormatAction, HeldAttachment,
+    MAX_DECORATIONS, Out, RichAction, Severity, Stroke,
 };
 use crate::widgets::emoji_picker;
 use crate::widgets::icon::{self, Icon, IconButtonSize};
@@ -124,8 +124,14 @@ pub struct RecordingView {
 }
 
 /// Screen state.
-/// Attachments waiting for the last split part: room, files, reply target and thread root.
-type DeferredAttachments = Option<(RoomId, Vec<Attachment>, Option<EventId>, Option<EventId>)>;
+/// Attachments waiting for the last split part: room, files with their edit state, reply target
+/// and thread root.
+type DeferredAttachments = Option<(
+    RoomId,
+    Vec<HeldAttachment>,
+    Option<EventId>,
+    Option<EventId>,
+)>;
 
 pub struct State {
     /// The room the composer sends to; `None` while no joined room is open.

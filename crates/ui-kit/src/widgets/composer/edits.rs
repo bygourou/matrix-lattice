@@ -228,7 +228,7 @@ impl Chip {
     }
 
     /// Changes the file. What it was edited from is not touched.
-    fn set_file(&mut self, attachment: Attachment) {
+    pub(super) fn set_file(&mut self, attachment: Attachment) {
         self.name_label = display_name(&attachment.name, NAME_MAX_CHARS);
         self.size_label = size_label(attachment.size());
         self.attachment = attachment;
