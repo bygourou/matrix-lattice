@@ -230,6 +230,10 @@ impl App {
                 self.unlocked()
             }
             LockMessage::Unlocked(Ok(())) => Task::none(),
+            // The erase of an earlier start is finished first, on the screen that says so.
+            LockMessage::Unlocked(Err(LockError::Erasing)) if !self.lock.erases() => {
+                self.sign_out_everywhere()
+            }
             LockMessage::Unlocked(Err(err)) => {
                 self.lock.screen.refused(err);
                 self.focus_lock()

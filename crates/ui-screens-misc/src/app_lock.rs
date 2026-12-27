@@ -146,7 +146,7 @@ impl State {
         self.keyring_failed = err == LockError::Keyring;
         match err {
             LockError::Wrong { wait } | LockError::Wait(wait) => self.set_wait(wait),
-            LockError::Keyring => {}
+            LockError::Keyring | LockError::Erasing => {}
         }
     }
 
