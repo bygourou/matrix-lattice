@@ -222,6 +222,8 @@ pub struct State {
     /// An edit took the place of a draft, which is stored: it is loaded when the edit ends (see
     /// [`State::draft_after_edit`]).
     draft_waits: bool,
+    /// The user changed the message being edited: leaving it is told.
+    edit_changed: bool,
     /// A tab keeps what the composer holds: the switch that follows loses nothing (see
     /// [`State::park`]).
     leaves_parked: bool,
@@ -525,6 +527,7 @@ impl State {
             parked_files: false,
             save_after_load: false,
             draft_waits: false,
+            edit_changed: false,
             leaves_parked: false,
             draft_generation: 0,
             draft_files_notified: false,
@@ -798,11 +801,16 @@ impl State {
         } else {
             // The draft keeps no picture whose edit is not done: the original must not come back.
             // Nor one whose edit ended in a tab, until the draft is loaded and saved again.
-            let edited = self.editor.held_attachments();
-            let edited = edited.iter().any(HeldAttachment::is_edited);
+            let files = self.editor.held_attachments();
+            let edited = files.iter().any(HeldAttachment::is_edited);
             if self.unfinished_edit() || (self.draft_request.is_some() && edited) {
                 self.intents
                     .push(Intent::Notify(t!("mod-image-editor-left-room")));
+            }
+            let editing = matches!(self.mode, Mode::Edit { .. });
+            if editing && (self.edit_changed || !files.is_empty()) {
+                self.intents
+                    .push(Intent::Notify(t!("w11-composer-not-kept")));
             }
             self.save_draft();
         }
@@ -1025,6 +1033,7 @@ impl State {
             return Task::none();
         }
         self.draft_before_edit();
+        self.edit_changed = false;
         self.mode = Mode::Edit {
             key: event.key.clone(),
         };

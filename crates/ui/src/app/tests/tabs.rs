@@ -640,3 +640,37 @@ fn an_expired_session_leaves_the_file_in_one_place() {
         "the composer does not"
     );
 }
+
+/// Two tabs, and in the one of A, not shown, a file the stored draft cannot hold.
+fn with_a_big_file() -> App {
+    let mut app = app(&[A, B, C]);
+    click(&mut app, A);
+    new_tab(&mut app, B);
+    let big = Attachment::new("a.bin", "text/plain", vec![0; 21 * 1024 * 1024]);
+    let _ = app.composer.add_attachment(big);
+    show(&mut app, B);
+    app
+}
+
+#[test]
+fn a_tab_that_goes_with_a_file_the_draft_cannot_hold_is_told() {
+    let mut app = with_a_big_file();
+    let before = app.shell.toast_count();
+    tab(&mut app, TabMessage::Close(RoomId::from(A)));
+    assert_eq!(app.shell.toast_count(), before + 1);
+
+    let mut app = with_a_big_file();
+    let before = app.shell.toast_count();
+    let _ = app.update(features(Vec::new()));
+    assert_eq!(app.shell.toast_count(), before + 1);
+
+    // Nothing to tell when the draft holds it all.
+    let mut app = self::app(&[A, B]);
+    click(&mut app, A);
+    new_tab(&mut app, B);
+    attach(&mut app, "a.txt");
+    show(&mut app, B);
+    let before = app.shell.toast_count();
+    tab(&mut app, TabMessage::Close(RoomId::from(A)));
+    assert_eq!(app.shell.toast_count(), before);
+}

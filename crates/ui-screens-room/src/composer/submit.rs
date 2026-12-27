@@ -937,6 +937,7 @@ impl State {
     pub(super) fn text_changed(&mut self) {
         self.text_revision = self.text_revision.wrapping_add(1);
         self.command_error = None;
+        self.edit_changed = matches!(self.mode, Mode::Edit { .. });
         self.recheck_spelling();
         self.update_split_preview();
         if self.room.is_none() {

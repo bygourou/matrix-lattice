@@ -43,6 +43,8 @@ pub(super) struct Tabs {
     saving: Option<RequestId>,
     /// They could not be stored: tried again from then on.
     retry_at: Option<Instant>,
+    /// A tab went with something the stored draft does not hold: the user is to be told.
+    lost: bool,
 }
 
 /// Where the read of the stored tabs is.
@@ -79,6 +81,11 @@ impl Parked {
         let thread = self.thread.iter_mut();
         let thread = thread.filter_map(|(_, composer)| composer.as_mut());
         self.composer.iter_mut().chain(thread)
+    }
+
+    /// Whether dropping this loses something the stored drafts do not hold.
+    fn loses_work(&mut self) -> bool {
+        self.composers().any(|parked| parked.loses_work())
     }
 }
 
@@ -141,7 +148,7 @@ impl Tabs {
                 self.shown = Some(index);
                 if let Some(tab) = self.list.get_mut(index) {
                     tab.info = info;
-                    tab.parked = Parked::default();
+                    self.lost |= std::mem::take(&mut tab.parked).loses_work();
                 }
             }
             None => {
@@ -154,7 +161,7 @@ impl Tabs {
 
     /// Removes a tab. The one shown stays shown, unless it is the one removed.
     fn remove(&mut self, index: usize) {
-        self.list.remove(index);
+        self.lost |= self.list.remove(index).parked.loses_work();
         self.shown = match self.shown {
             Some(shown) if shown == index => None,
             Some(shown) if shown > index => Some(shown - 1),
@@ -337,8 +344,10 @@ impl App {
         }
         self.room.resume(&mut tab.parked.position);
         // The list of its threads is what was asked for.
-        if self.pending_threads.as_ref() == Some(&room) {
-            tab.parked.thread = None;
+        if self.pending_threads.as_ref() == Some(&room)
+            && let Some((_, Some(composer))) = tab.parked.thread.take()
+        {
+            tabs.lost |= composer.loses_work();
         }
         let at_event = self.nav_event.as_ref().is_some_and(|(of, _)| *of == room);
         !at_event
@@ -528,6 +537,10 @@ impl App {
         let on = self.tabs_on();
         self.room_list.set_tabs(on);
         let key = self.shown_key();
+        let tabs = self.tabs.get_mut(&key);
+        if tabs.is_some_and(|tabs| std::mem::take(&mut tabs.lost)) {
+            self.info_toast(t!("w11-composer-not-kept"));
+        }
         if !on {
             // Not known yet after a change of account: the tabs wait.
             if self.extras.features_loaded()
@@ -536,6 +549,9 @@ impl App {
                 if let Some(history) = tabs.history_mut() {
                     let history = std::mem::take(history);
                     self.histories.insert(key, history);
+                }
+                if tabs.list.iter_mut().any(|tab| tab.parked.loses_work()) {
+                    self.info_toast(t!("w11-composer-not-kept"));
                 }
                 self.thread.hold_read_marker(self.lock.covers());
             }

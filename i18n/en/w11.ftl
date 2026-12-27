@@ -565,6 +565,7 @@ w11-autocomplete-at-room = Notify the whole room
 
 # The files of a draft are kept up to 20 MB in all (F43b): a larger set is saved as text only.
 w11-draft-files-too-big = Attachments over 20 MB are not kept in the draft
+w11-composer-not-kept = An edit or files you had not sent were not kept.
 
 # Accessible labels of icon buttons (F20, D27), from element-web en_EN.json. The other labels
 # reuse the keys that already hold their text.

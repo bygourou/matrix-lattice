@@ -171,3 +171,34 @@ fn files_too_big_for_the_draft_left_before_it_loads_are_told() {
         "the stored text stays"
     );
 }
+
+fn not_kept(state: &mut State) -> usize {
+    let notice = t!("w11-composer-not-kept");
+    state
+        .take_intents()
+        .iter()
+        .filter(|intent| matches!(intent, Intent::Notify(text) if *text == notice))
+        .count()
+}
+
+#[test]
+fn an_edit_left_for_good_is_told_when_it_was_changed() {
+    let mut state = open();
+    let mine = event("$mine", "@em:example.org", "before", true);
+    let _ = state.edit(&mine);
+    assert!(!state.park(usize::MAX).expect("kept").loses_work());
+    state.leaves_parked = false;
+    state.set_room(Some(other()));
+    assert_eq!(not_kept(&mut state), 0, "nothing was changed");
+
+    let _ = state.edit(&mine);
+    type_text(&mut state, "!");
+    state.set_room(Some(room()));
+    assert_eq!(not_kept(&mut state), 1);
+
+    let _ = state.edit(&mine);
+    type_text(&mut state, "!");
+    assert!(state.park(usize::MAX).expect("kept").loses_work());
+    state.set_room(Some(other()));
+    assert_eq!(not_kept(&mut state), 0, "the tab has it");
+}
