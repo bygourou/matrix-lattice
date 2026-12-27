@@ -136,6 +136,59 @@ fn switch_clears_view_and_restores_target() {
     assert_eq!(app.own_user(), Some(&UserId::from("@bob:example.org")));
 }
 
+/// Types `text` in the composer whose messages `wrap` makes.
+fn type_in(app: &mut App, wrap: fn(screens::composer::Message) -> Message, text: &str) {
+    use iced::widget::text_editor::{Action, Edit};
+    let edit = Action::Edit(Edit::Paste(Arc::new(text.to_owned())));
+    let message = crate::widgets::composer::Message::Edit(edit);
+    let _ = app.update(wrap(screens::composer::Message::Editor(message)));
+}
+
+/// The texts of the drafts saved by `commands`.
+fn drafts(commands: &[Command]) -> Vec<String> {
+    commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            Command::Timeline(TimelineCmd::SaveDraft { draft, .. }) => {
+                draft.as_ref().map(|draft| draft.text.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_drafts_of_an_account_stay_with_it_at_a_switch() {
+    let (mut app, mut endpoint_a, mut endpoint_b, _, key_b) = two_accounts(Host::default());
+    let _ = app.update(room_list_diff(ListDiff::Reset(vec![room_summary(
+        "!a:x",
+        Membership::Joined,
+    )])));
+    let _ = app.update(Message::RoomList(screens::room_list::Message::Open(
+        RoomId::from("!a:x"),
+    )));
+    let _ = app.open_thread(EventId::from("$root"));
+    let _ = app.flush();
+    type_in(&mut app, Message::Composer, "for the room");
+    type_in(&mut app, Message::ThreadComposer, "for the thread");
+    let _ = sent(&mut endpoint_a);
+
+    let _ = app.update(Message::SwitchAccount(key_b));
+
+    assert_eq!(
+        drafts(&sent(&mut endpoint_a)),
+        ["for the room", "for the thread"]
+    );
+    let of_b = sent(&mut endpoint_b);
+    assert!(
+        !of_b.iter().any(|cmd| matches!(
+            cmd,
+            Command::Timeline(TimelineCmd::SaveDraft { .. } | TimelineCmd::SetTyping { .. })
+        )),
+        "{of_b:?}"
+    );
+}
+
 /// A space for the switcher's reset test.
 fn test_space(id: &str) -> core_api::rooms::SpaceSummary {
     core_api::rooms::SpaceSummary {
