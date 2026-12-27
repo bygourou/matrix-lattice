@@ -210,6 +210,18 @@ impl<T> State<T> {
             self.viewport_height = height;
             return self.place();
         }
+        // A frame reports its measures first, then the offset it was laid out at, cut at the end of
+        // its content. The list has moved on from there, and its scroll is on its way.
+        let behind = |passed: &f32| f32::min(*passed, end) == offset;
+        if self.offset.min(end) != offset
+            && let Some(last) = self.passed.iter().rposition(behind)
+        {
+            self.passed.drain(..=last);
+            self.viewport_height = height;
+            self.raise_edges();
+            return Task::none();
+        }
+        self.passed.clear();
         self.scrolled(offset, height, content);
         Task::none()
     }

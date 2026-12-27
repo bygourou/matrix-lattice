@@ -86,6 +86,9 @@ pub struct State<T> {
     heights: Heights,
     /// Vertical scroll offset, from the last viewport report.
     offset: f32,
+    /// Offsets the measures moved the list from since the scrollable last reported its own. A
+    /// report of one of them was made before the scrollable followed (see `reported`).
+    passed: Vec<f32>,
     /// Viewport height, from the last viewport report (0 before the first one).
     viewport_height: f32,
     /// Bumped by every diff. Rows are keyed by it, so a diff re-measures rows whose index
@@ -112,6 +115,7 @@ impl<T> State<T> {
             heights: Heights::with_len(items.len()),
             items,
             offset: 0.0,
+            passed: Vec::new(),
             viewport_height: 0.0,
             generation: NEXT_GENERATION.fetch_add(GENERATION_STRIDE, Ordering::Relaxed),
             id: Id::unique(),
@@ -328,8 +332,17 @@ impl<T> State<T> {
                 if delta == 0.0 {
                     return Task::none();
                 }
+                self.passed.push(self.offset);
                 self.offset += delta;
-                operation::scroll_by(self.id.clone(), AbsoluteOffset { x: 0.0, y: delta })
+                // Not `scroll_by(delta)`: a frame measures many rows, and each of these scrolls
+                // would be cut at the end of the content laid out before all of them.
+                operation::scroll_to(
+                    self.id.clone(),
+                    AbsoluteOffset {
+                        x: None,
+                        y: Some(self.offset),
+                    },
+                )
             }
         }
     }
@@ -674,6 +687,21 @@ mod tests {
     }
 
     #[test]
+    fn a_report_from_before_a_measure_does_not_undo_it() {
+        let mut state = list(10, 0, 0.0);
+        let _task = state.reported(200.0, 100.0, 480.0);
+        let _task = state.update(measure(&state, 1, 60.0));
+        assert_eq!(state.offset, 248.0);
+        // The frame that measured the row reports the offset it was laid out at.
+        let _task = state.reported(200.0, 100.0, 480.0);
+        assert_eq!(state.offset, 248.0);
+        // The scrollable followed: from then on, 200 is a scroll of the user.
+        let _task = state.reported(248.0, 100.0, 600.0);
+        let _task = state.reported(200.0, 100.0, 600.0);
+        assert_eq!(state.offset, 200.0);
+    }
+
+    #[test]
     fn measure_below_viewport_keeps_offset() {
         let mut state = list(10, 10, 48.0);
         state.viewport_height = 100.0;
@@ -790,5 +818,7 @@ mod tests {
         assert_eq!(state.offset, 0.0);
     }
 }
+#[cfg(test)]
+mod frames;
 #[cfg(test)]
 mod perf;
