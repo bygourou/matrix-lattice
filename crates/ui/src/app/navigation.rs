@@ -1,4 +1,5 @@
 use super::*;
+use crate::screens::extras::streamer;
 
 /// How long the room of a link that the account does not have is waited for before each look: a room
 /// joined a moment ago comes with the next sync.
@@ -9,6 +10,22 @@ fn look_later(room: RoomId) -> Task<Message> {
     Task::perform(
         async { tokio::time::sleep(LINK_ROOM_WAIT).await },
         move |()| Message::LinkRoomLook(room.clone()),
+    )
+}
+
+/// What a link to a room address says: it does not open yet. The streamer mode hides the address.
+pub(super) fn unsupported_alias(alias: &str) -> String {
+    t!(
+        "w11-link-alias-unsupported",
+        alias = streamer::name(alias).into_owned()
+    )
+}
+
+/// The same for a link to a person.
+pub(super) fn unsupported_user(user: &str) -> String {
+    t!(
+        "w11-link-user-unsupported",
+        user = streamer::name(user).into_owned()
     )
 }
 
@@ -225,11 +242,11 @@ impl App {
                 Some(DeepLink::Room(room)) => tasks.push(self.open_link_room(RoomId::from(room))),
                 Some(DeepLink::Alias(alias, _)) => {
                     tracing::info!("alias deep link: not supported yet");
-                    self.info_toast(t!("w11-link-alias-unsupported", alias = alias.as_str()));
+                    self.info_toast(unsupported_alias(alias.as_str()));
                 }
                 Some(DeepLink::User(user)) => {
                     tracing::info!("user deep link: not supported yet");
-                    self.info_toast(t!("w11-link-user-unsupported", user = user.as_str()));
+                    self.info_toast(unsupported_user(user.as_str()));
                 }
                 None => tracing::info!("deep link not recognised, ignored"),
             }

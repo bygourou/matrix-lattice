@@ -384,6 +384,23 @@ fn deep_links_to_an_alias_and_a_user_say_they_cannot_open() {
 }
 
 #[test]
+fn unsupported_links_hide_the_address_in_streamer_mode() {
+    use crate::app::navigation::{unsupported_alias, unsupported_user};
+    use crate::screens::extras::streamer::MASK;
+
+    let (alias, user) = ("#general:lattice.test", "@alice:lattice.test");
+    avatar::set_streamer_mode(false);
+    assert!(unsupported_alias(alias).contains(alias));
+    assert!(unsupported_user(user).contains(user));
+    avatar::set_streamer_mode(true);
+    for text in [unsupported_alias(alias), unsupported_user(user)] {
+        assert!(text.contains(MASK), "{text}");
+        assert!(!text.contains("lattice.test"), "{text}");
+    }
+    avatar::set_streamer_mode(false);
+}
+
+#[test]
 fn matrix_to_permalinks_give_rooms_aliases_and_users() {
     let room = Some(DeepLink::Room("!abc:example.org".to_owned()));
     assert_eq!(
