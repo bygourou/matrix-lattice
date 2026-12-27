@@ -146,6 +146,7 @@ impl PageView for ShellPage {
                 Vec::new(),
             ),
             room_list: text("room list").into(),
+            tabs: None,
             room: text("room").into(),
             right_panel: self
                 .state

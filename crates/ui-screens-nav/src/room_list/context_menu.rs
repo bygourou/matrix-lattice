@@ -16,6 +16,8 @@ use crate::widgets::menu::{Item, Menu};
 /// What an entry of a room's context menu does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
+    /// Opens the room in a new tab, behind the one shown (the Room tabs mod).
+    OpenInNewTab,
     /// Marks the room read (`false`) or flags it unread (`true`).
     SetUnread(bool),
     /// Adds (`true`) or removes the favourite tag.

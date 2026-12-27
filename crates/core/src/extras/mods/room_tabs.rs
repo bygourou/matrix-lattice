@@ -218,7 +218,8 @@ async fn shown(client: &Client, id: RoomId) -> TabRoom {
             unread_count: 0,
             highlight_count: 0,
             marked_unread: false,
-            gone: true,
+            // Not known yet, as after a fresh login: its tab waits for the sync.
+            gone: false,
         };
     };
     TabRoom {
@@ -352,7 +353,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_joined_room_is_shown_and_an_unknown_one_is_gone() {
+    async fn a_joined_room_is_shown_and_an_unknown_one_waits() {
         let mut account = logged_in().await;
         account.turn_on(FeatureId::RoomTabs).await;
         let client = account.ctx.client().unwrap();
@@ -366,7 +367,8 @@ mod tests {
         let shown = rooms(&mut account, |rooms| rooms.len() == 2).await;
         assert_eq!(shown[0].room, RoomId::from(A));
         assert!(!shown[0].gone);
-        assert!(shown[1].gone, "the account is not in it");
+        assert!(!shown[1].gone, "the sync may still bring it");
+        assert_eq!(shown[1].name, TabName::default());
     }
 
     #[tokio::test]

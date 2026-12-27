@@ -50,7 +50,8 @@ pub struct TabRoom {
     pub highlight_count: u64,
     /// Whether the user flagged the room unread.
     pub marked_unread: bool,
-    /// Whether the user is no longer in the room: it was left, forgotten, or they were removed.
+    /// Whether the user is no longer in the room: they left it or were removed. A room that is not
+    /// known (yet) is not gone.
     pub gone: bool,
 }
 

@@ -13,6 +13,7 @@ use super::MenuItem;
 use super::{AccountsMenu, Banner, Message, Panes, Splitter, State};
 use crate::model::{AccountSummary, AppRequest};
 use crate::screens::extras::streamer;
+use crate::screens::tab_strip;
 use crate::screens::user_settings::Section as SettingsSection;
 use crate::t;
 use crate::theme::{self, Tokens, fonts};
@@ -56,9 +57,16 @@ pub fn layout<'a, M: From<Message> + 'a>(state: &'a State, panes: Panes<'a, M>) 
         user_menu,
         space_bar_slots,
         room_list,
+        tabs,
         room,
         right_panel,
     } = panes;
+    // The toasts stay under the header of the room, which the strip pushes down.
+    let toast_top = TOAST_TOP + if tabs.is_some() { tab_strip::HEIGHT } else { 0.0 };
+    // The place of the strip is always there (not a void element, which `Column` skips): the room
+    // keeps its widget tree, and its scroll offset, when the strip comes or goes.
+    let tabs = tabs.unwrap_or_else(|| Space::new().width(Length::Fill).into());
+    let room = column([tabs, room]).into();
 
     let fit = state.fit_panes();
     let mut items: Vec<Element<'a, M>> = vec![
@@ -101,7 +109,7 @@ pub fn layout<'a, M: From<Message> + 'a>(state: &'a State, panes: Panes<'a, M>) 
         .height(Length::Fill)
         .align_x(Horizontal::Right)
         .align_y(Vertical::Top)
-        .padding(Padding::ZERO.top(TOAST_TOP).right(TOAST_MARGIN))
+        .padding(Padding::ZERO.top(toast_top).right(TOAST_MARGIN))
         .into()
     };
     let body = stack([body, layer]).into();

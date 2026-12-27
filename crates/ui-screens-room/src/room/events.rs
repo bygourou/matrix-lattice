@@ -372,6 +372,11 @@ impl State {
             None => Subscription::none(),
         };
         let motion = self.tiles.subscription().map(Message::Tile);
-        Subscription::batch([event::listen_with(file_dropped), picker, motion])
+        Subscription::batch([
+            event::listen_with(file_dropped),
+            picker,
+            motion,
+            self.glance_end(),
+        ])
     }
 }

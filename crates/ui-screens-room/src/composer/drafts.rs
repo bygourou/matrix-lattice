@@ -120,7 +120,12 @@ impl State {
             return Task::none();
         }
         self.draft_request = None;
+        let parked = self.parked_reply.take();
         let Some(draft) = draft else {
+            // A reply with nothing written yet has no draft.
+            if let Some(reply) = parked {
+                self.mode = reply;
+            }
             return Task::none();
         };
         let shown = self.room.as_ref() == Some(room) && self.thread == *thread;
@@ -148,7 +153,21 @@ impl State {
         self.recheck_spelling();
         self.answer_autocomplete();
         if let DraftKind::Reply(event) = &draft.kind {
-            self.pending_reply = Some(event.clone());
+            match parked {
+                // Its message need not be loaded: the tab kept what the banner shows.
+                Some(Mode::Reply {
+                    event: parked,
+                    sender,
+                    excerpt,
+                }) if &parked == event => {
+                    self.mode = Mode::Reply {
+                        event: parked,
+                        sender,
+                        excerpt,
+                    };
+                }
+                _ => self.pending_reply = Some(event.clone()),
+            }
         }
         let tasks = draft
             .attachments
