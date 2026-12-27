@@ -486,6 +486,7 @@ w11-sessions-verify = Doğrula
 w11-search-quick-heading = Mesajlar
 w11-auth-soft-logout-intro-sso = Oturum açın ve yeniden hesabınıza ulaşın.
 w11-split-save = Kaydet
+w11-unsent-account = { $account }{ $notice }
 w11-custom-commands-edit = Düzenle
 w11-custom-commands-delete = Sil
 w11-custom-commands-add = Ekle

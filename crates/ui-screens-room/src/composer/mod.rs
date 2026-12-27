@@ -15,6 +15,7 @@ mod update;
 mod view;
 
 pub use park::Parked;
+pub use update::file_refused;
 use view::*;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -159,6 +160,28 @@ struct Unsent {
     /// The load of the stored draft the text is added to, when the message failed while another
     /// room or thread was shown.
     load: Option<RequestId>,
+}
+
+/// A text or a file given to the core of an account just before this was left, and not answered yet.
+/// No `Debug`: it holds what the user wrote.
+pub struct Unanswered {
+    request: RequestId,
+    what: Sent,
+}
+
+/// What an [`Unanswered`] request sent.
+pub enum Sent {
+    /// A text, a part of a split one, or an edit.
+    Text {
+        /// The room it was sent to.
+        room: RoomId,
+        /// The thread it was sent to.
+        thread: Option<EventId>,
+        /// The text, as typed.
+        text: String,
+    },
+    /// A file, by its name.
+    File(String),
 }
 
 /// A text that failed to go out from an account no longer shown, to add to the stored draft of its

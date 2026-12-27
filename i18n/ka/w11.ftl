@@ -385,6 +385,7 @@ w11-sessions-verify = $
 w11-search-quick-heading = შეტყობინებები
 w11-auth-soft-logout-intro-sso = შედით სისტემაში და აღადგინეთ წვდომა თქვენს ანგარიშზე.
 w11-split-save = შენახვა
+w11-unsent-account = { $account }:{ $notice }
 w11-custom-commands-edit = რედაქტირება
 w11-custom-commands-delete = წაშლა
 w11-custom-commands-add = რჩეულებში

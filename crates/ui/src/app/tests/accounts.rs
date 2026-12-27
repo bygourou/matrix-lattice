@@ -189,6 +189,165 @@ fn the_drafts_of_an_account_stay_with_it_at_a_switch() {
     );
 }
 
+/// Sends `text` and a file from a room of the first account, then shows the second one. Gives the
+/// requests of the text and of the file.
+fn send_then_switch(
+    app: &mut App,
+    endpoint: &mut CoreEndpoint,
+    keys: (AccountKey, AccountKey),
+    text: &str,
+) -> (RequestId, RequestId) {
+    let _ = app.update(room_list_diff(ListDiff::Reset(vec![room_summary(
+        "!a:x",
+        Membership::Joined,
+    )])));
+    for key in [keys.0, keys.1] {
+        let _ = app.update(Message::Core(
+            key,
+            Event::Extras(ExtrasEvt::Features {
+                request: None,
+                enabled: Vec::new(),
+            }),
+        ));
+    }
+    let _ = app.update(Message::RoomList(screens::room_list::Message::Open(
+        RoomId::from("!a:x"),
+    )));
+    let load = sent(endpoint)
+        .iter()
+        .find_map(load_of)
+        .expect("the draft is loaded");
+    let _ = app.update(Message::Core(keys.0, draft_answer(load, None)));
+    type_in(app, Message::Composer, text);
+    let file = crate::widgets::composer::Attachment::new("a.txt", "text/plain", vec![1]);
+    let _ = app.composer.add_attachment(file);
+    let _ = app.update(Message::Composer(screens::composer::Message::Send));
+    let _ = app.update(Message::SwitchAccount(keys.1));
+    let commands = sent(endpoint);
+    let text = commands.iter().find_map(|cmd| match cmd {
+        Command::Timeline(TimelineCmd::SendText { request, .. }) => Some(*request),
+        _ => None,
+    });
+    let file = commands.iter().find_map(|cmd| match cmd {
+        Command::Timeline(TimelineCmd::SendAttachment { request, .. }) => Some(*request),
+        _ => None,
+    });
+    (text.expect("the text"), file.expect("the file"))
+}
+
+/// The request of `cmd` when it loads a draft.
+fn load_of(cmd: &Command) -> Option<RequestId> {
+    match cmd {
+        Command::Timeline(TimelineCmd::LoadDraft { request, .. }) => Some(*request),
+        _ => None,
+    }
+}
+
+fn draft_answer(request: RequestId, text: Option<&str>) -> Event {
+    Event::Timeline(TimelineEvt::Draft {
+        request,
+        room: RoomId::from("!a:x"),
+        thread: None,
+        draft: text.map(|text| core_api::timeline::Draft {
+            text: text.to_owned(),
+            html: None,
+            kind: core_api::timeline::DraftKind::NewMessage,
+            attachments: Vec::new(),
+        }),
+    })
+}
+
+fn refused(request: RequestId) -> Event {
+    Event::Error {
+        area: core_api::Area::Timeline,
+        request: Some(request),
+        kind: core_api::ErrorKind::Other("no".to_owned()),
+    }
+}
+
+#[test]
+fn what_the_account_left_could_not_send_is_told_and_its_text_kept() {
+    let (mut app, mut endpoint_a, mut endpoint_b, key_a, key_b) = two_accounts(Host::default());
+    let (text, file) = send_then_switch(&mut app, &mut endpoint_a, (key_a, key_b), "hello");
+    let before = app.shell.toast_count();
+
+    let _ = app.update(Message::Core(key_a, refused(text)));
+    assert_eq!(app.shell.toast_count(), before + 1);
+    let notice = app.accounts.slots[&key_a].refusal.clone().expect("told");
+    let user = account().user_id;
+    assert!(
+        notice.starts_with(user.as_str()) && notice.contains("Design review"),
+        "{notice}"
+    );
+    let load = sent(&mut endpoint_a)
+        .iter()
+        .find_map(load_of)
+        .expect("its stored draft is read");
+    let _ = app.update(Message::Core(key_a, draft_answer(load, Some("before"))));
+    assert_eq!(drafts(&sent(&mut endpoint_a)), ["before\n\nhello"]);
+
+    let _ = app.update(Message::Core(key_a, refused(file)));
+    assert_eq!(app.shell.toast_count(), before + 2);
+    let notice = app.accounts.slots[&key_a].refusal.clone().expect("told");
+    assert!(notice.contains("a.txt"), "{notice}");
+    // Once each, and nothing of it goes to the other account.
+    let _ = app.update(Message::Core(key_a, refused(text)));
+    assert_eq!(app.shell.toast_count(), before + 2);
+    assert!(drafts(&sent(&mut endpoint_b)).is_empty());
+}
+
+#[test]
+fn what_the_account_left_did_send_is_not_told() {
+    let (mut app, mut endpoint_a, _endpoint_b, key_a, key_b) = two_accounts(Host::default());
+    let (text, file) = send_then_switch(&mut app, &mut endpoint_a, (key_a, key_b), "hello");
+    let before = app.shell.toast_count();
+    for request in [text, file] {
+        let queued = Event::Timeline(TimelineEvt::Queued {
+            request,
+            room: RoomId::from("!a:x"),
+        });
+        let _ = app.update(Message::Core(key_a, queued));
+        let _ = app.update(Message::Core(key_a, refused(request)));
+    }
+    assert_eq!(app.shell.toast_count(), before);
+    assert!(app.accounts.slots[&key_a].unanswered.is_empty());
+    assert!(
+        sent(&mut endpoint_a)
+            .iter()
+            .all(|cmd| load_of(cmd).is_none())
+    );
+}
+
+#[test]
+fn a_text_refused_once_its_account_is_back_goes_to_the_composer() {
+    let (mut app, mut endpoint_a, _endpoint_b, key_a, key_b) = two_accounts(Host::default());
+    let (text, _) = send_then_switch(&mut app, &mut endpoint_a, (key_a, key_b), "hello");
+    let _ = app.update(Message::Core(key_a, refused(text)));
+    let stored = sent(&mut endpoint_a).iter().find_map(load_of);
+    // Shown again, on the same room, before the core answers.
+    let _ = app.update(Message::SwitchAccount(key_a));
+    let request = restore_request(&mut endpoint_a);
+    let _ = app.update(Message::Core(
+        key_a,
+        Event::Session(SessionEvt::Restored {
+            request,
+            account: account(),
+        }),
+    ));
+    let _ = app.update(Message::RoomList(screens::room_list::Message::Open(
+        RoomId::from("!a:x"),
+    )));
+    let loads = sent(&mut endpoint_a);
+    let opened = loads.iter().rev().find_map(load_of).expect("a load");
+    let _ = app.update(Message::Core(key_a, draft_answer(opened, Some("before"))));
+    let stored = stored.expect("its stored draft is read");
+    let _ = app.update(Message::Core(key_a, draft_answer(stored, Some("before"))));
+    app.composer.save_now();
+    let _ = app.flush();
+    let saved = drafts(&sent(&mut endpoint_a));
+    assert_eq!(saved, ["before\n\nhello"]);
+}
+
 /// A space for the switcher's reset test.
 fn test_space(id: &str) -> core_api::rooms::SpaceSummary {
     core_api::rooms::SpaceSummary {

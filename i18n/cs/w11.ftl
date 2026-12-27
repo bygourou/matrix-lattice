@@ -499,6 +499,7 @@ w11-sessions-verify = Ověřit
 w11-search-quick-heading = Zprávy
 w11-auth-soft-logout-intro-sso = Přihlaste se a získejte přístup ke svému účtu.
 w11-split-save = Uložit
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Upravit
 w11-custom-commands-delete = Smazat
 w11-custom-commands-add = Přidat

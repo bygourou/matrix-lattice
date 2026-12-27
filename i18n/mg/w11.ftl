@@ -464,6 +464,7 @@ w11-sessions-verify = Hamarinina
 w11-search-quick-heading = Hafatra
 w11-auth-soft-logout-intro-sso = Midira ary mahazo miditra amin'ny kaontinao indray.
 w11-split-save = Hitahiry
+w11-unsent-account = { $account }:{ $notice }
 w11-custom-commands-edit = Ahitsy
 w11-custom-commands-delete = Esorina
 w11-custom-commands-add = Ametraka

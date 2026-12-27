@@ -492,6 +492,7 @@ w11-sessions-verify = 验证
 w11-search-quick-heading = 消息
 w11-auth-soft-logout-intro-sso = 登录并重新获得对账户的访问权。
 w11-split-save = 保存
+w11-unsent-account = { $account }：{ $notice }
 w11-custom-commands-edit = 编辑
 w11-custom-commands-delete = 删除
 w11-custom-commands-add = 添加

@@ -19,6 +19,7 @@ use super::files::unread_state;
 use super::{App, EarlyEvents, Message, Screen};
 use crate::host::{AccountSlotReq, HostNotification};
 use crate::screens;
+use crate::screens::composer::{Sent, Unanswered, UnsentText};
 use crate::screens::extras::streamer;
 use crate::t;
 pub use ui_kit::model::{AccountKey, AccountSummary};
@@ -77,7 +78,11 @@ pub struct Slot {
     pub streamer_mode: Option<bool>,
     /// The texts that failed to go out just before the account was left, until the stored drafts
     /// they are added to are loaded.
-    pub unsent: Vec<screens::composer::UnsentText>,
+    pub unsent: Vec<UnsentText>,
+    /// What was given to the core just before the account was left, until it is answered.
+    pub unanswered: Vec<Unanswered>,
+    /// The last notice of a refusal among them.
+    pub refusal: Option<String>,
 }
 
 impl Slot {
@@ -101,6 +106,8 @@ impl Slot {
             notification_sounds: core_api::extras::NotificationSoundSettings::default(),
             streamer_mode: None,
             unsent: Vec::new(),
+            unanswered: Vec::new(),
+            refusal: None,
         }
     }
 }
@@ -489,6 +496,7 @@ impl App {
                     self.tabs.remove(&key);
                     slot.state = SlotState::SignedOut;
                     slot.unsent.clear();
+                    slot.unanswered.clear();
                     slot.user = None;
                     slot.device = None;
                     slot.name = None;
@@ -765,7 +773,115 @@ impl App {
         if let Some(slot) = self.accounts.active_slot_mut() {
             slot.unsent.extend(self.composer.take_unsent_texts());
             slot.unsent.extend(self.thread_composer.take_unsent_texts());
+            slot.refusal = None;
+            slot.unanswered.extend(self.composer.take_unanswered());
+            slot.unanswered
+                .extend(self.thread_composer.take_unanswered());
         }
+    }
+
+    /// Whether `event` answers what was given to the core of `key` just before it was left. When it
+    /// is refused, the user is told and a text goes back to the draft of its room.
+    pub(super) fn left_answer(&mut self, key: AccountKey, event: &Event) {
+        let Some(slot) = self.accounts.slots.get_mut(&key) else {
+            return;
+        };
+        let answered = |sent: &Unanswered| sent.answered_by(event);
+        let Some(at) = slot.unanswered.iter().position(answered) else {
+            return;
+        };
+        let sent = slot.unanswered.remove(at).into_sent();
+        let Event::Error { kind, .. } = event else {
+            return;
+        };
+        let notice = match sent {
+            Sent::File(name) => screens::composer::file_refused(&name, kind),
+            Sent::Text { room, thread, text } => {
+                let name = self.room_name_of(key, &room);
+                self.return_text(key, room, thread, text);
+                t!("w11-unsent-text", room = name.as_str())
+            }
+        };
+        let notice = if self.shows_rooms(key) {
+            notice
+        } else {
+            let account = self.account_name_of(key);
+            t!(
+                "w11-unsent-account",
+                account = account.as_str(),
+                notice = notice.as_str()
+            )
+        };
+        // The parts of one message fail one by one, with the same words.
+        let Some(slot) = self.accounts.slots.get_mut(&key) else {
+            return;
+        };
+        if slot.refusal.replace(notice.clone()).as_ref() != Some(&notice) {
+            self.error_toast(notice);
+        }
+    }
+
+    /// Whether a notice hides the names of account `key`: it is in streamer mode, or the account
+    /// shown is, as their cores last said. A refusal comes right after a switch, when the screens do
+    /// not know the features of the account shown yet and hide every name.
+    fn hides_in_notice(&self, key: AccountKey) -> bool {
+        [key, self.shown_key()].iter().any(|key| {
+            let slot = self.accounts.slots.get(key);
+            slot.is_none_or(|slot| slot.streamer_mode.unwrap_or(true))
+        })
+    }
+
+    /// The display name of account `key`, else its user id, as a notice shows it.
+    fn account_name_of(&self, key: AccountKey) -> String {
+        if self.hides_in_notice(key) {
+            return streamer::MASK.to_owned();
+        }
+        let slot = self.accounts.slots.get(&key);
+        let name = slot.and_then(|slot| slot.name.clone().filter(|name| !name.is_empty()));
+        let user = || slot.and_then(|slot| slot.user.as_ref().map(ToString::to_string));
+        name.or_else(user).unwrap_or_default()
+    }
+
+    /// The name of `room` in account `key`, as a notice shows it.
+    fn room_name_of(&self, key: AccountKey, room: &RoomId) -> String {
+        if self.hides_in_notice(key) {
+            return streamer::MASK.to_owned();
+        }
+        let rooms = match self.accounts.slots.get(&key) {
+            Some(slot) if !self.shows_rooms(key) => slot.rooms.as_slice(),
+            _ => self.room_list.rooms(),
+        };
+        let listed = rooms.iter().find(|summary| summary.id == *room);
+        listed.map_or_else(|| room.to_string(), |summary| summary.name.clone())
+    }
+
+    /// Puts a text that failed to go out from `key` back in the draft of its room or thread. The
+    /// composer does it when the account is shown: it may be on that room.
+    fn return_text(
+        &mut self,
+        key: AccountKey,
+        room: RoomId,
+        thread: Option<EventId>,
+        text: String,
+    ) {
+        if self.shows_rooms(key) {
+            let composer = match thread {
+                Some(_) => &mut self.thread_composer,
+                None => &mut self.composer,
+            };
+            composer.take_back(room, thread, text);
+            return;
+        }
+        let Some(slot) = self.accounts.slots.get_mut(&key) else {
+            return;
+        };
+        let mut waiting = slot.unsent.iter_mut();
+        if waiting.any(|unsent| unsent.joins(&room, thread.as_ref(), &text)) {
+            return;
+        }
+        let (unsent, load) = UnsentText::new(room, thread, text);
+        slot.unsent.push(unsent);
+        self.send_to(key, load);
     }
 
     /// Adds a text that failed to go out before `key` was left to the stored draft `event` answers.
@@ -776,7 +892,14 @@ impl App {
         let Some(at) = slot.unsent.iter().position(|unsent| unsent.awaits(event)) else {
             return;
         };
-        match slot.unsent.remove(at).added_to(event) {
+        let unsent = slot.unsent.remove(at);
+        // Shown again: its composer may hold that draft already, and would save over this one.
+        if self.shows_rooms(key) {
+            let (room, thread, text) = unsent.into_parts();
+            self.return_text(key, room, thread, text);
+            return;
+        }
+        match unsent.added_to(event) {
             Some(command) => {
                 self.send_to(key, command);
             }

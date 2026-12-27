@@ -492,6 +492,7 @@ w11-sessions-verify = Звірити
 w11-search-quick-heading = Повідомлення
 w11-auth-soft-logout-intro-sso = Ввійдіть і відновіть доступ до свого облікового запису.
 w11-split-save = Зберегти
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Змінити
 w11-custom-commands-delete = Видалити
 w11-custom-commands-add = Додати

@@ -5,6 +5,7 @@ impl App {
     pub(super) fn route(&mut self, message: Message) -> Task<Message> {
         // Whether its account is shown again or not.
         if let Message::Core(key, event) = &message {
+            self.left_answer(*key, event);
             self.unsent_answer(*key, event);
         }
         match message {

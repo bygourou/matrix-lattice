@@ -505,6 +505,7 @@ w11-sessions-verify = Potvrdi
 w11-search-quick-heading = Poruke
 w11-auth-soft-logout-intro-sso = Prijavite se i ponovno dobijte pristup svom računu.
 w11-split-save = Spremi
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Uredi
 w11-custom-commands-delete = Izbriši
 w11-custom-commands-add = Dodaj

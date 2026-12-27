@@ -503,6 +503,7 @@ w11-sessions-verify = Verifiera
 w11-search-quick-heading = Meddelanden
 w11-auth-soft-logout-intro-sso = Logga in och återfå tillgång till ditt konto.
 w11-split-save = Spara
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Ändra
 w11-custom-commands-delete = Radera
 w11-custom-commands-add = Lägg till

@@ -316,6 +316,7 @@ w11-sessions-verify = تأیید
 w11-search-quick-heading = پیام ها
 w11-auth-soft-logout-intro-sso = وارد شوید و به حساب کاربری خود دسترسی داشته باشید.
 w11-split-save = ذخیره
+w11-unsent-account = { $account }:{ $notice }
 w11-custom-commands-edit = ویرایش
 w11-custom-commands-delete = پاک‌کردن
 w11-custom-commands-add = افزودن

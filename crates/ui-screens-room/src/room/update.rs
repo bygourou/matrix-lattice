@@ -445,11 +445,34 @@ impl State {
     /// clamped to the new (shorter) content, which would pin the timeline to the bottom; that
     /// transient report is ignored and the reading position is restored as the new rows report
     /// their heights.
+    ///
+    /// A tab that comes back holds its row the same way, from rows that are all unmeasured: a report
+    /// can tell the offset of before the measures that came with it, which is another row by now.
+    /// The row is held until those on screen are measured and the list is there, unless the user
+    /// moves it.
     fn timeline_message(&mut self, message: virtual_list::Message) -> Task<Message> {
         let Some(anchor) = self.layout_anchor.as_mut() else {
             return self.list.update(message).map(Message::Timeline);
         };
         match message {
+            virtual_list::Message::Scrolled(viewport)
+                if anchor.event.is_some() && !anchor.touched =>
+            {
+                let reported = viewport.absolute_offset().y;
+                let update = self
+                    .list
+                    .update(virtual_list::Message::Scrolled(viewport))
+                    .map(Message::Timeline);
+                let restore = self
+                    .list
+                    .restore_anchor(anchor.row, anchor.inset)
+                    .map(Message::Timeline);
+                let there = (reported - self.list.offset()).abs() <= 1.0;
+                if there && self.list.on_screen_measured() {
+                    self.layout_anchor = None;
+                }
+                Task::batch([update, restore])
+            }
             virtual_list::Message::Scrolled(viewport) => {
                 let offset = viewport.absolute_offset().y;
                 let max = (viewport.content_bounds().height - viewport.bounds().height).max(0.0);

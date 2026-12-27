@@ -27,8 +27,9 @@ pub(crate) mod taps;
 mod thread;
 pub(crate) mod thread_members;
 
-use crate::api::{Event, ListSubscription, TimelineCmd, TimelineEvt};
-use crate::ctx::{AreaHandler, CoreCtx};
+use crate::api::{Event, EventId, ListSubscription, RoomId, TimelineCmd, TimelineEvt};
+use crate::ctx::{AreaHandler, CoreCtx, Turn};
+use crate::turns::Turns;
 
 pub use error::TimelineError;
 
@@ -40,10 +41,23 @@ pub struct TimelineHandler {
     poll_cursors: poll::PollCursors,
     /// The live location shares started by this account.
     live_shares: location::LiveShares,
+    /// The draft commands of a room or a thread, one after another: a load gives what the saves sent
+    /// before it stored.
+    drafts: Turns<(RoomId, Option<EventId>)>,
 }
 
 impl AreaHandler for TimelineHandler {
     type Cmd = TimelineCmd;
+
+    fn turn(&self, cmd: &TimelineCmd) -> Option<Turn> {
+        match cmd {
+            TimelineCmd::SaveDraft { room, thread, .. }
+            | TimelineCmd::LoadDraft { room, thread, .. } => {
+                Some(self.drafts.take((room.clone(), thread.clone())))
+            }
+            _ => None,
+        }
+    }
 
     async fn handle(&self, cmd: TimelineCmd, ctx: &CoreCtx) {
         match cmd {

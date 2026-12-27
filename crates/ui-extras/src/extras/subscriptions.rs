@@ -179,6 +179,16 @@ fn more_button<'a>(hidden: u32) -> Element<'a, Message> {
     tooltip::tooltip(button, &title, Position::Right)
 }
 
+/// The name of a subscription button: its word and its room.
+fn button_title(subscription: &Subscription) -> String {
+    let room = streamer::name(&subscription.room_name);
+    t!(
+        "w10-subs-title",
+        word = subscription.word.0.as_str(),
+        room = room.as_ref()
+    )
+}
+
 /// One subscription button: its round avatar, the word's initial, with the count of new matches
 /// on the corner. It opens the subscription's matches. Its title, "word in room", is the tooltip
 /// and the accessible name.
@@ -220,11 +230,7 @@ fn subscription_button(subscription: &Subscription) -> Element<'_, Message> {
                 ..button::Style::default()
             }
         });
-    let title = t!(
-        "w10-subs-title",
-        word = subscription.word.0.as_str(),
-        room = subscription.room_name.as_str()
-    );
+    let title = button_title(subscription);
     let button = action::labelled(button, &title);
     tooltip::tooltip(button, &title, Position::Right)
 }
@@ -232,8 +238,27 @@ fn subscription_button(subscription: &Subscription) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::widgets::avatar::set_streamer_mode;
     use core_api::extras::SubscriptionWord;
     use core_api::{Event, ExtrasEvt, RoomId};
+
+    #[test]
+    fn the_tooltip_of_a_button_hides_the_room_in_streamer_mode() {
+        let subscription = Subscription {
+            id: 1,
+            room: RoomId::from("!a:example.org"),
+            room_name: "Design".to_owned(),
+            word: SubscriptionWord("rust".to_owned()),
+            days: 7,
+            total: 0,
+            new: 0,
+        };
+        assert!(button_title(&subscription).contains("Design"));
+        set_streamer_mode(true);
+        let title = button_title(&subscription);
+        set_streamer_mode(false);
+        assert!(!title.contains("Design") && title.contains(streamer::MASK));
+    }
 
     #[test]
     fn the_page_shows_nothing_on_the_space_bar_while_the_feature_is_off() {

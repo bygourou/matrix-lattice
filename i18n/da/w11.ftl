@@ -470,6 +470,7 @@ w11-sessions-verify = Verificér
 w11-search-quick-heading = Beskeder
 w11-auth-soft-logout-intro-sso = Log ind og få adgang til din konto igen.
 w11-split-save = Gem
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Rediger
 w11-custom-commands-delete = Slet
 w11-custom-commands-add = Tilføj

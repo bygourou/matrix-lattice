@@ -1124,6 +1124,9 @@ w11-split-in-progress = Wait for the parts of the previous message to be sent.
 w11-split-send-failed = Couldn't send all parts of the message. The unsent text is back in the composer.
 w11-composer-text-refused = Couldn't send the message. Its text is back in the composer.
 w11-composer-edit-refused = Couldn't save the edit. Its text is back in the composer, as a new message.
+w11-unsent-text = Couldn't send a message in { $room }. Its text is back in the draft of that room.
+# A failure in an account that is not the one shown.
+w11-unsent-account = { $account }: { $notice }
 w11-split-html-hint = Rich text and HTML messages are split as plain text parts, so no markup is cut.
 
 ## Custom commands

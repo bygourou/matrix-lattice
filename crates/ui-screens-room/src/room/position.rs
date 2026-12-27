@@ -122,6 +122,7 @@ impl State {
                 inset,
                 restored: false,
                 event: Some(event),
+                touched: false,
             });
             return self.list.restore_anchor(row, inset).map(Message::Timeline);
         }
@@ -165,8 +166,12 @@ impl State {
         if let Some(resume) = self.resume.as_mut() {
             resume.touched = true;
             self.list_moved();
-        } else if wheel && self.restoring() {
-            self.layout_anchor = None;
+        } else if self.restoring() {
+            if wheel {
+                self.layout_anchor = None;
+            } else if let Some(anchor) = self.layout_anchor.as_mut() {
+                anchor.touched = true;
+            }
         }
     }
 

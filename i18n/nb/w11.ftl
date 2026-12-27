@@ -494,6 +494,7 @@ w11-sessions-verify = Bekreft
 w11-search-quick-heading = Meldinger
 w11-auth-soft-logout-intro-sso = Logg på og få tilgang til kontoen din igjen.
 w11-split-save = Lagre
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Rediger
 w11-custom-commands-delete = Slett
 w11-custom-commands-add = Legg til

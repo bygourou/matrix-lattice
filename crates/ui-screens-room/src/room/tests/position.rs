@@ -179,6 +179,67 @@ fn a_scroll_of_the_user_releases_the_row_held() {
     assert!(state.layout_anchor.is_none());
 }
 
+/// The report of a view 400 px high over `content` px, scrolled to `offset`.
+fn report(content: f32, offset: f32) -> Message {
+    let list = iced::widget::scrollable(
+        iced::widget::column![iced::widget::space().height(content)].width(iced::Length::Fill),
+    )
+    .width(iced::Length::Fill)
+    .height(400.0)
+    .on_scroll(|viewport| viewport);
+    let mut sim: iced_test::Simulator<'_, iced::widget::scrollable::Viewport> =
+        iced_test::simulator(list);
+    sim.point_at(iced::Point::new(50.0, 50.0));
+    let _ = sim.simulate([iced::Event::Mouse(iced::mouse::Event::WheelScrolled {
+        delta: iced::mouse::ScrollDelta::Pixels { x: 0.0, y: -offset },
+    })]);
+    let viewport = sim.into_messages().last().expect("the scroll is reported");
+    assert_eq!(viewport.absolute_offset().y, offset);
+    Message::Timeline(virtual_list::Message::Scrolled(viewport))
+}
+
+/// A room of 40 messages that comes back to the message 20, whose rows on screen were measured:
+/// 26 px each, where the list guessed 48.
+fn measured_at_twenty() -> State {
+    let mut state = opened(Some(Position {
+        event: EventId::from("$e20"),
+        inset: 0.0,
+    }));
+    let items = (0..40).map(|i| message_item(&format!("$e{i}")));
+    let _ = state.on_diff(ListDiff::Reset(items.collect()));
+    let generation = state.list.generation();
+    for index in 18..38 {
+        let _ = state.update(Message::Timeline(virtual_list::Message::Measured {
+            generation,
+            index,
+            height: 26.0,
+        }));
+    }
+    state
+}
+
+#[test]
+fn a_report_older_than_the_measures_does_not_move_the_row_held() {
+    let mut state = measured_at_twenty();
+    // The offset of the guess: 20 rows of 48 px, far below by now.
+    let _ = state.update(report(1920.0, 960.0));
+    assert!(state.layout_anchor.is_some(), "still held");
+    assert_eq!(state.list.offset(), 520.0);
+    // The list is there: the row is let go.
+    let _ = state.update(report(1040.0, 520.0));
+    assert!(state.layout_anchor.is_none());
+    assert_eq!(state.list.top_anchor(), (20, 0.0));
+}
+
+#[test]
+fn a_drag_of_the_scrollbar_releases_the_row_held() {
+    let mut state = measured_at_twenty();
+    let _ = state.update(Message::Moved(false));
+    let _ = state.update(report(1040.0, 130.0));
+    assert!(state.layout_anchor.is_none());
+    assert_eq!(state.list.offset(), 130.0);
+}
+
 #[test]
 fn a_position_is_not_taken_when_the_room_opens_at_an_event() {
     let mut state = State::default();

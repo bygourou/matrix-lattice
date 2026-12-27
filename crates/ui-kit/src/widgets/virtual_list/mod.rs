@@ -161,6 +161,14 @@ impl<T> State<T> {
         (row, self.offset - self.heights.offset_of(row))
     }
 
+    /// Whether every row on screen has its real height: until then the place of a row is a guess.
+    pub fn on_screen_measured(&self) -> bool {
+        let first = self.heights.index_at(self.offset);
+        let last = self.heights.index_at(self.offset + self.view_height());
+        (first..=last.min(self.items.len().saturating_sub(1)))
+            .all(|index| self.heights.measured(index).is_some())
+    }
+
     /// Keeps `row` at the top of the viewport (its top `inset` pixels above the viewport
     /// top), scrolled away from the bottom. Used to restore the reading position after a
     /// relayout changed the row heights. Returns the task that moves the scrollable.
@@ -558,6 +566,16 @@ mod tests {
         // Rows 50..=59 on screen; 45..=60 is the on-screen rows plus the touching row,
         // and the 5 overscan rows above and below.
         assert_eq!(state.visible_range(), 45..66);
+    }
+
+    #[test]
+    fn the_rows_on_screen_are_measured_or_not() {
+        let mut state = list(100, 20, 10.0);
+        state.viewport_height = 100.0;
+        assert!(state.on_screen_measured());
+        // Rows 15..=25 are on screen, the last ones are not measured.
+        state.offset = 150.0;
+        assert!(!state.on_screen_measured());
     }
 
     #[test]

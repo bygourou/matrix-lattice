@@ -85,6 +85,8 @@ struct LayoutAnchor {
     /// The event of the row, when a tab came back to it: the row follows it as older messages load
     /// above.
     event: Option<EventId>,
+    /// Whether the user pressed something since: a move of the list may be theirs then.
+    touched: bool,
 }
 
 /// A jump to an event, pending until the timeline shows it.
@@ -912,6 +914,7 @@ impl State {
                 inset,
                 restored: false,
                 event: None,
+                touched: false,
             });
         }
         self.prefs = prefs;
