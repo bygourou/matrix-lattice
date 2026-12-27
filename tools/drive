@@ -42,6 +42,7 @@
 #   gone "text" [secs]          until the text is no longer on screen (default 10 s)
 #   scroll DY [X Y]             wheel DY lines (positive up, negative down) over X Y, else over
 #                               the largest scrollable
+#   hscroll DX [X Y]            the same sideways (positive left, negative right)
 #   shot [label]                a PNG of the window, prints its path
 #   pick <path>...              answer the next file dialog with these files
 #   drop <path>                 drop a file on the window

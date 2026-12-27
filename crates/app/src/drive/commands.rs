@@ -175,7 +175,8 @@ where
             "wait" => self.wait_for(rest, true).await,
             "gone" => self.wait_for(rest, false).await,
             "find" => self.find(rest),
-            "scroll" => self.scroll(rest).await,
+            "scroll" => self.scroll(rest, false).await,
+            "hscroll" => self.scroll(rest, true).await,
             "pick" => self.pick(rest),
             "drop" => self.drop_file(rest).await,
             "host" => self.host_event(rest).await,
@@ -189,7 +190,7 @@ where
                 "OK bye".to_owned()
             }
             other => format!(
-                "ERR unknown command {other:?} (tree find click rclick mclick cclick hover drag type key wait gone scroll shot pick drop host notifications clipboard resize sleep quit)"
+                "ERR unknown command {other:?} (tree find click rclick mclick cclick hover drag type key wait gone scroll hscroll shot pick drop host notifications clipboard resize sleep quit)"
             ),
         }
     }
@@ -541,8 +542,8 @@ where
     }
 
     /// `scroll DY [X Y]`: a wheel turn of DY lines (positive up, negative down) at X Y, or over
-    /// the largest scrollable on screen.
-    async fn scroll(&mut self, args: &[String]) -> String {
+    /// the largest scrollable on screen. `hscroll` turns it sideways (positive left).
+    async fn scroll(&mut self, args: &[String], sideways: bool) -> String {
         let (dy, at) = match parse_scroll(args) {
             Ok(parsed) => parsed,
             Err(err) => return format!("ERR {err}"),
@@ -554,7 +555,10 @@ where
                 core::time::Instant::now(),
             )),
             core::Event::Mouse(mouse::Event::WheelScrolled {
-                delta: mouse::ScrollDelta::Lines { x: 0.0, y: dy },
+                delta: match sideways {
+                    true => mouse::ScrollDelta::Lines { x: dy, y: 0.0 },
+                    false => mouse::ScrollDelta::Lines { x: 0.0, y: dy },
+                },
             }),
         ];
         let head = format!("OK scroll {dy} at {},{}", at.x.round(), at.y.round());
