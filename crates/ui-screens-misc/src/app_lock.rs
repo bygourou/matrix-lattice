@@ -73,7 +73,7 @@ pub enum Message {
     Retry,
     /// Shows what a forgotten passcode costs.
     Forgot,
-    /// Leaves the confirmation.
+    /// Escape, or Cancel: leaves the confirmation.
     Cancel,
     /// Signs out and erases, once confirmed.
     Erase,
@@ -177,10 +177,11 @@ impl State {
                 self.erase_failed = false;
             }
             Message::Cancel => {
-                if self.forgot && !self.busy {
+                if !self.busy {
                     self.forgot = false;
-                    return focus_field();
                 }
+                // Escape takes the cursor out of a field: the passcode gets it back.
+                return focus_field();
             }
             Message::Erase if self.busy => {}
             Message::Erase => {

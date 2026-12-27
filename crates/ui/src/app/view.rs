@@ -574,7 +574,10 @@ impl App {
             subs.push(iced::event::listen_with(global_shortcut));
             subs.push(iced::event::listen_with(focus_shortcut));
         }
-        if self.overlay == Some(Overlay::ThemeEditor) {
+        if matches!(
+            self.overlay,
+            Some(Overlay::ThemeEditor | Overlay::UserSettings)
+        ) {
             subs.push(iced::event::listen_with(focus_shortcut));
         }
         subs.push(iced::event::listen_with(user_activity));
