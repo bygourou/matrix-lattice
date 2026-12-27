@@ -21,7 +21,8 @@ use crate::widgets::composer::{EditTicket, MAX_TOTAL_BYTES};
 
 /// The memory the files of the messages being written may hold in the tabs not shown, in bytes, over
 /// all the accounts: as much as the files of one message. Past it, a tab left keeps only what the
-/// stored draft does.
+/// stored draft does, and an edited picture that ends up too big is a failed edit. The files of the
+/// messages sent and not out yet, or given back by one that failed, are not counted: they go soon.
 const PARKED_FILES_MAX: usize = MAX_TOTAL_BYTES;
 
 /// How long after a failure the tabs are stored again, at the next update of the app.
@@ -441,10 +442,13 @@ impl App {
     /// Gives an edited picture that is ready, or could not be made, to the tab whose message holds
     /// it, of any account.
     pub(super) fn parked_edit_done(&mut self, ticket: EditTicket, attachment: Option<Attachment>) {
+        let held = self.tabs.values_mut().map(Tabs::parked_bytes);
+        let held = held.fold(0usize, usize::saturating_add);
+        let spare = PARKED_FILES_MAX.saturating_sub(held);
         let mut attachment = attachment;
         let tabs = self.tabs.values_mut().flat_map(|tabs| &mut tabs.list);
         for parked in tabs.flat_map(|tab| tab.parked.composers()) {
-            match parked.edit_done(ticket, attachment) {
+            match parked.edit_done(ticket, attachment, spare) {
                 Ok(()) => return,
                 Err(back) => attachment = back,
             }

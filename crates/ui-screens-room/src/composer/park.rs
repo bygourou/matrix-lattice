@@ -35,22 +35,24 @@ impl Parked {
     }
 
     /// The edited picture of `ticket` is ready, or could not be made (`None`): it goes in its place
-    /// among the files. Gives it back when it is not one of them.
+    /// among the files. Gives it back when it is not one of them. One that takes over `spare` bytes
+    /// more than was counted for it is a failed edit: never the original in its place.
     pub fn edit_done(
         &mut self,
         ticket: EditTicket,
         attachment: Option<Attachment>,
+        spare: usize,
     ) -> Result<(), Option<Attachment>> {
         let file = self
             .files
             .iter_mut()
             .find(|file| file.waiting() == Some(ticket));
         match (file, attachment) {
-            (Some(file), Some(attachment)) => {
+            (Some(file), Some(attachment)) if file.has_room_for(attachment.size(), spare) => {
                 file.set_rendered(attachment);
                 self.rendered = true;
             }
-            (Some(file), None) => file.set_failed(),
+            (Some(file), _) => file.set_failed(),
             (None, attachment) => return Err(attachment),
         }
         Ok(())

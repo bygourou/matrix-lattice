@@ -46,6 +46,13 @@ impl HeldAttachment {
         }
     }
 
+    /// Whether the edited file it waits for, of `size` bytes, takes at most `spare` more memory than
+    /// what [`Self::bytes`] counted for it.
+    pub fn has_room_for(&self, size: usize, spare: usize) -> bool {
+        // Counted as the original twice: the file to come and the original itself.
+        size <= (self.bytes() / 2).saturating_add(spare)
+    }
+
     /// The memory it holds, in bytes: its file, and the picture an edited one was made from. One
     /// still being made counts as big as that picture.
     pub fn bytes(&self) -> usize {
