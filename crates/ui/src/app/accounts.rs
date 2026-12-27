@@ -376,7 +376,10 @@ impl App {
         }
         let mut custom = None;
         let mut missing = false;
+        // While the lock hides the notifications, a sound chosen for a room, for the mentions or in
+        // one account would tell what it hides: the system sound plays.
         if parts.noisy
+            && !self.lock.hides_notifications()
             && let Some(slot) = self.accounts.slots.get(&key)
             && let Some(sound) = slot
                 .notification_sounds

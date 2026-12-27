@@ -611,3 +611,67 @@ async fn hanging_up_from_the_lock_screen_ends_a_call_that_connects() {
     assert!(!shows(&app, &crate::t!("w11-lock-call-hang-up")));
     assert!(!app.call_screens[&room].connecting());
 }
+
+#[tokio::test]
+async fn a_sound_that_tells_who_writes_does_not_play_while_locked() {
+    use core_api::extras::{
+        MessageRemindersEvt, NotificationSound, NotificationSoundSettings, Reminder, ReminderText,
+        RoomNotificationSound,
+    };
+
+    // Any file that is there will do: nothing plays it.
+    let sound = NotificationSound {
+        name: "carol.ogg".to_owned(),
+        path: concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into(),
+    };
+    for hide_notifications in [true, false] {
+        let (host, reports) = host_with_notifications();
+        let mut app = open_app(
+            host,
+            LockPolicy {
+                hide_notifications,
+                ..LockPolicy::default()
+            },
+        );
+        let _ = app.update(core_event(Event::Extras(ExtrasEvt::NotificationSounds {
+            request: None,
+            settings: NotificationSoundSettings {
+                enabled: true,
+                volume: 60,
+                default: Some(sound.clone()),
+                mention: Some(sound.clone()),
+                rooms: vec![RoomNotificationSound {
+                    room: RoomId::from(ROOM),
+                    sound: sound.clone(),
+                }],
+            },
+        })));
+        tell(&mut app, LockMessage::Now);
+        let before = app.sound_generation;
+        let _ = app.update(core_event(notification_event(ROOM, true)));
+        let _ = app.update(core_event(
+            MessageRemindersEvt::Due {
+                reminder: Reminder {
+                    room: RoomId::from(ROOM),
+                    event: EventId::from("$plan:lattice.test"),
+                    room_name: ReminderText("Design".to_owned()),
+                    sender_name: ReminderText("Alice".to_owned()),
+                    preview: None,
+                    gone: false,
+                    due_ms: 1,
+                    fired_ms: Some(1),
+                },
+                missed: false,
+                silent: false,
+                notify_open_room: true,
+            }
+            .into(),
+        ));
+        // One sound each: the system one, or the custom one with a silent notification.
+        let reports = reports.lock().unwrap();
+        let silent: Vec<bool> = reports.iter().map(|report| report.silent).collect();
+        assert_eq!(silent, [!hide_notifications; 2]);
+        let played = app.sound_generation.wrapping_sub(before);
+        assert_eq!(played, if hide_notifications { 0 } else { 2 });
+    }
+}
