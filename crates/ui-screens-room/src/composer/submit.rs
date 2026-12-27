@@ -241,6 +241,8 @@ impl State {
                 thread: self.thread.clone(),
                 draft: None,
             }));
+            // The draft still loading, or the reply it was for, must not come back over it.
+            self.forget_load();
         }
         // A save still scheduled for the text just sent must not write it back.
         self.invalidate_draft_ticks();

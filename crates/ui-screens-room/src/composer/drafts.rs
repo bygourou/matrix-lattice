@@ -109,6 +109,15 @@ impl State {
         }));
     }
 
+    /// Forgets the draft load still in flight and all that waits for it.
+    pub(super) fn forget_load(&mut self) {
+        self.draft_request = None;
+        self.pending_reply = None;
+        self.parked_reply = None;
+        self.parked_files = false;
+        self.save_after_load = false;
+    }
+
     /// Forgets the draft load still in flight, if any: its answer fills nothing. The reply a tab
     /// came back to does not wait for it any more.
     pub(super) fn cancel_load(&mut self) {

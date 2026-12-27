@@ -805,10 +805,7 @@ impl State {
         self.clear_pills();
         self.recheck_spelling();
         self.mode = Mode::Normal;
-        self.pending_reply = None;
-        self.parked_reply = None;
-        self.parked_files = false;
-        self.save_after_load = false;
+        self.forget_load();
         self.command_error = None;
         // The popup, the picker and the attach menu belong to the old room's draft.
         self.autocomplete = autocomplete::State::default();
@@ -993,6 +990,9 @@ impl State {
     /// Puts `text` before the draft and focuses the editor, as a quote of a message. The draft
     /// keeps its own text after it. The text goes in as plain text, in rich mode too.
     pub fn quote(&mut self, text: &str) -> Task<Message> {
+        // As when the user types: the draft still loading does not fill the composer any more.
+        self.text_edited |= self.save_after_load;
+        self.cancel_load();
         let draft = format!("{text}{}", self.editor.text());
         self.editor.set_text(&draft);
         self.text_replaced();

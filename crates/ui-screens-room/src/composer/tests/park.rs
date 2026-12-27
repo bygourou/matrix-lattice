@@ -85,3 +85,38 @@ fn files_over_the_limit_are_left_to_the_draft() {
     let draft = saved_draft(&mut state).expect("a draft");
     assert_eq!(draft.attachments.len(), 1);
 }
+
+#[test]
+fn a_draft_that_comes_after_the_send_does_not_come_back() {
+    let mut state = open();
+    let _ = state.reply_to(&event("$one", "@ann:example.org", "question", false));
+    type_text(&mut state, "answer");
+    let _ = state.add_attachment(Attachment::new("a.txt", "text/plain", vec![1, 2]));
+    let parked = state.park(usize::MAX).expect("kept");
+    state.set_room(Some(other()));
+    let draft = saved_draft(&mut state);
+    state.set_room(Some(room()));
+    let request = load_request(&mut state);
+    let _ = state.unpark(parked);
+    send(&mut state);
+    let _ = state.take_outbox();
+    let _ = state.on_event(&draft_answer(request, &room(), None, draft));
+    assert_eq!(state.text(), "");
+    assert_eq!(state.mode, Mode::Normal);
+    assert_eq!(state.take_pending_reply(), None);
+    assert!(state.editor.attachments().is_empty());
+    assert!(!state.text_edited);
+    assert!(drafts(&mut state).is_empty(), "nothing is saved again");
+}
+
+#[test]
+fn a_draft_that_comes_after_a_quote_does_not_replace_it() {
+    let mut state = State::default();
+    state.set_room(Some(room()));
+    let request = load_request(&mut state);
+    let _ = state.quote("> a\n\n");
+    let draft = Some(new_message("stored"));
+    let _ = state.on_event(&draft_answer(request, &room(), None, draft));
+    assert_eq!(state.text(), "> a\n\n");
+    assert_eq!(state.draft_request, None);
+}
