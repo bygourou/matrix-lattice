@@ -419,14 +419,16 @@ mod tests {
         assert!(items.is_empty(), "{items:?}");
     }
 
-    /// Mounts the answer of one sync: `timeline` and the receipts `ephemeral` in the test room.
+    /// Mounts the answer of one sync, whose token is `token` (the SDK skips one it saw already):
+    /// `timeline` and the receipts `ephemeral` in the test room.
     async fn mount_one_sync(
         server: &MatrixMockServer,
+        token: &str,
         timeline: Vec<Value>,
         ephemeral: Vec<Value>,
     ) {
         let body = json!({
-            "next_batch": "s1",
+            "next_batch": token,
             "rooms": {"join": {ROOM: {
                 "timeline": {"events": timeline},
                 "state": {"events": [own_membership()]},
@@ -470,12 +472,24 @@ mod tests {
 
         let sent = now_ms();
         let message = |id: &str| text(&format!("${id}:localhost"), ALICE, sent, id);
-        mount_one_sync(&server, vec![message("one"), message("two")], Vec::new()).await;
+        mount_one_sync(
+            &server,
+            "s1",
+            vec![message("one"), message("two")],
+            Vec::new(),
+        )
+        .await;
         client.sync_once(SyncSettings::default()).await.unwrap();
         assert_eq!(told(&mut rx).await, ["one", "two"]);
 
         // Sent with the others, it comes after they were notified. The server sends one again.
-        mount_one_sync(&server, vec![message("two"), message("three")], Vec::new()).await;
+        mount_one_sync(
+            &server,
+            "s2",
+            vec![message("two"), message("three")],
+            Vec::new(),
+        )
+        .await;
         client.sync_once(SyncSettings::default()).await.unwrap();
         assert_eq!(told(&mut rx).await, ["three"]);
         task.abort();
@@ -517,7 +531,7 @@ mod tests {
             // Sent just before the receipt: the clocks may differ, so it is shown.
             text("$new:localhost", ALICE, read - 1000, "new"),
         ];
-        mount_one_sync(&server, timeline, vec![receipt]).await;
+        mount_one_sync(&server, "s1", timeline, vec![receipt]).await;
         client.sync_once(SyncSettings::default()).await.unwrap();
 
         let shown: Vec<String> = std::iter::from_fn(|| received.try_recv().ok())
