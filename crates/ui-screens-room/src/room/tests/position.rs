@@ -190,16 +190,18 @@ fn a_position_is_not_taken_when_the_room_opens_at_an_event() {
 }
 
 #[test]
-fn a_room_left_after_a_jump_opens_again_at_its_live_end() {
-    let (mut state, request) = focus_pending("$target");
-    focused(&mut state, request);
+fn a_room_left_after_a_jump_is_only_closed() {
+    let (mut state, asked) = focus_pending("$target");
+    focused(&mut state, asked);
     let _ = state.take_outbox();
     state.close();
-    let asked = focus_requests(&state.take_outbox());
-    assert!(
-        matches!(asked.as_slice(), [(_, room, None)] if room.as_str() == DESIGN),
-        "{asked:?}"
-    );
+    let outbox = state.take_outbox();
+    // The core forgets the focus with it.
+    assert!(focus_requests(&outbox).is_empty());
+    assert!(outbox.iter().any(|command| matches!(
+        command,
+        Command::Timeline(TimelineCmd::Close { request, .. }) if *request > asked
+    )));
 }
 
 #[test]

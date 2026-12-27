@@ -152,6 +152,15 @@ struct Unsent {
     load: Option<RequestId>,
 }
 
+/// A text that failed to go out from an account no longer shown, to add to the stored draft of its
+/// room once this is loaded. No `Debug`: it holds what the user wrote.
+pub struct UnsentText {
+    request: RequestId,
+    room: RoomId,
+    thread: Option<EventId>,
+    text: String,
+}
+
 /// Screen state.
 pub struct State {
     /// The room the composer sends to; `None` while no joined room is open.
@@ -219,6 +228,11 @@ pub struct State {
     parked_files: bool,
     /// The files changed while the draft was loading: it is saved again once it is there.
     save_after_load: bool,
+    /// An edit took the place of a draft, which is stored: it is loaded when the edit ends (see
+    /// [`State::draft_after_edit`]).
+    draft_waits: bool,
+    /// The user changed the message being edited: leaving it is told.
+    edit_changed: bool,
     /// A tab keeps what the composer holds: the switch that follows loses nothing (see
     /// [`State::park`]).
     leaves_parked: bool,
@@ -521,6 +535,8 @@ impl State {
             parked_reply: None,
             parked_files: false,
             save_after_load: false,
+            draft_waits: false,
+            edit_changed: false,
             leaves_parked: false,
             draft_generation: 0,
             draft_files_notified: false,
@@ -793,9 +809,17 @@ impl State {
             self.draft_files_notified = notified;
         } else {
             // The draft keeps no picture whose edit is not done: the original must not come back.
-            if self.unfinished_edit() {
+            // Nor one whose edit ended in a tab, until the draft is loaded and saved again.
+            let files = self.editor.held_attachments();
+            let edited = files.iter().any(HeldAttachment::is_edited);
+            if self.unfinished_edit() || (self.draft_request.is_some() && edited) {
                 self.intents
                     .push(Intent::Notify(t!("mod-image-editor-left-room")));
+            }
+            let editing = matches!(self.mode, Mode::Edit { .. });
+            if editing && (self.edit_changed || !files.is_empty()) {
+                self.intents
+                    .push(Intent::Notify(t!("w11-composer-not-kept")));
             }
             self.save_draft();
         }
@@ -805,10 +829,8 @@ impl State {
         self.clear_pills();
         self.recheck_spelling();
         self.mode = Mode::Normal;
-        self.pending_reply = None;
-        self.parked_reply = None;
-        self.parked_files = false;
-        self.save_after_load = false;
+        self.forget_load();
+        self.draft_waits = false;
         self.command_error = None;
         // The popup, the picker and the attach menu belong to the old room's draft.
         self.autocomplete = autocomplete::State::default();
@@ -830,6 +852,8 @@ impl State {
         self.editor.set_enabled(self.room.is_some());
         self.settle_format();
         self.load_draft();
+        // One that waited for the end of an edit, or for the draft, in the room just left.
+        self.load_for_unsent();
     }
 
     /// Takes the reply a loaded draft was for. The app starts it as a reply once that message is
@@ -993,6 +1017,9 @@ impl State {
     /// Puts `text` before the draft and focuses the editor, as a quote of a message. The draft
     /// keeps its own text after it. The text goes in as plain text, in rich mode too.
     pub fn quote(&mut self, text: &str) -> Task<Message> {
+        // As when the user types: the draft still loading does not fill the composer any more.
+        self.text_edited |= self.save_after_load;
+        self.cancel_load();
         let draft = format!("{text}{}", self.editor.text());
         self.editor.set_text(&draft);
         self.text_replaced();
@@ -1016,6 +1043,8 @@ impl State {
             self.command_error = Some(CommandError::EditWithAttachments);
             return Task::none();
         }
+        self.draft_before_edit();
+        self.edit_changed = false;
         self.mode = Mode::Edit {
             key: event.key.clone(),
         };

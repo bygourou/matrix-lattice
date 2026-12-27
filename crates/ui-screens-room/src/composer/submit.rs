@@ -235,12 +235,15 @@ impl State {
             self.intents.push(Intent::Sent);
         }
         // The message replaces the draft it was written in. An edit never had one.
-        if !matches!(self.mode, Mode::Edit { .. }) {
+        let editing = matches!(self.mode, Mode::Edit { .. });
+        if !editing {
             self.outbox.push(Command::Timeline(TimelineCmd::SaveDraft {
                 room,
                 thread: self.thread.clone(),
                 draft: None,
             }));
+            // The draft still loading, or the reply it was for, must not come back over it.
+            self.forget_load();
         }
         // A save still scheduled for the text just sent must not write it back.
         self.invalidate_draft_ticks();
@@ -255,6 +258,9 @@ impl State {
         self.more_open = false;
         self.command_error = None;
         self.stop_typing();
+        if editing {
+            self.draft_after_edit();
+        }
     }
 
     /// The body and the format of a message whose mention pills become links, or `None` when the
@@ -729,24 +735,61 @@ impl State {
                 append_text(&mut text, body);
             }
         }
-        let shown = self.shows(&split.room, &split.thread);
-        let load = (!shown).then(RequestId::next);
-        if let Some(request) = load {
-            self.outbox.push(Command::Timeline(TimelineCmd::LoadDraft {
-                request,
-                room: split.room.clone(),
-                thread: split.thread.clone(),
-            }));
+        // One per room and thread: two would each add to the same stored draft, and the second
+        // would overwrite the first.
+        let same =
+            |unsent: &&mut Unsent| unsent.room == split.room && unsent.thread == split.thread;
+        if let Some(unsent) = self.unsent.iter_mut().find(same) {
+            append_text(&mut unsent.text, &text);
+            unsent.files.extend(split.files);
+        } else {
+            self.unsent.push(Unsent {
+                room: split.room,
+                thread: split.thread,
+                text,
+                files: split.files,
+                load: None,
+            });
         }
-        self.unsent.push(Unsent {
-            room: split.room,
-            thread: split.thread,
-            text,
-            files: split.files,
-            load,
-        });
+        self.load_for_unsent();
         self.intents
             .push(Intent::Notify(t!("w11-split-send-failed")));
+    }
+
+    /// Loads the stored draft of each room or thread, but the one shown, where a text failed to go
+    /// out: it is added there (see [`State::unsent_draft`]).
+    pub(super) fn load_for_unsent(&mut self) {
+        let (room, thread) = (&self.room, &self.thread);
+        for unsent in &mut self.unsent {
+            let shown = room.as_ref() == Some(&unsent.room) && *thread == unsent.thread;
+            if shown || unsent.load.is_some() || unsent.text.is_empty() {
+                continue;
+            }
+            let request = RequestId::next();
+            unsent.load = Some(request);
+            self.outbox.push(Command::Timeline(TimelineCmd::LoadDraft {
+                request,
+                room: unsent.room.clone(),
+                thread: unsent.thread.clone(),
+            }));
+        }
+    }
+
+    /// Hands over the texts that wait for their stored draft: the account is being left, and this
+    /// does not see the answers of its core any more.
+    pub fn take_unsent_texts(&mut self) -> Vec<UnsentText> {
+        let waiting = self.unsent.iter_mut().filter_map(|unsent| {
+            Some(UnsentText {
+                request: unsent.load.take()?,
+                room: unsent.room.clone(),
+                thread: unsent.thread.clone(),
+                text: std::mem::take(&mut unsent.text),
+            })
+        });
+        let texts = waiting.collect();
+        self.unsent
+            .retain(|unsent| !unsent.files.is_empty() || !unsent.text.is_empty());
+        texts
     }
 
     /// Whether the composer is on this room and thread.
@@ -776,20 +819,10 @@ impl State {
             return true;
         };
         let text = std::mem::take(&mut unsent.text);
-        let mut draft = stored.cloned().unwrap_or(Draft {
-            text: String::new(),
-            html: None,
-            kind: DraftKind::NewMessage,
-            attachments: Vec::new(),
-        });
-        if let Some(html) = draft.html.as_mut() {
-            html.push_str(&format!("<p>{}</p>", html_text(&text)));
-        }
-        append_text(&mut draft.text, &text);
         self.outbox.push(Command::Timeline(TimelineCmd::SaveDraft {
             room: unsent.room.clone(),
             thread: unsent.thread.clone(),
-            draft: Some(draft),
+            draft: Some(with_text(stored, &text)),
         }));
         if unsent.files.is_empty() {
             self.unsent.remove(at);
@@ -931,6 +964,7 @@ impl State {
     pub(super) fn text_changed(&mut self) {
         self.text_revision = self.text_revision.wrapping_add(1);
         self.command_error = None;
+        self.edit_changed = matches!(self.mode, Mode::Edit { .. });
         self.recheck_spelling();
         self.update_split_preview();
         if self.room.is_none() {
@@ -996,10 +1030,53 @@ impl State {
             self.text_replaced();
             self.recheck_spelling();
             self.stop_typing();
+            self.draft_after_edit();
         }
         self.settle_format();
         self.update_split_preview();
     }
+}
+
+impl UnsentText {
+    /// Whether `event` is the answer this waits for.
+    pub fn awaits(&self, event: &Event) -> bool {
+        match event {
+            Event::Timeline(TimelineEvt::Draft { request, .. })
+            | Event::Error {
+                request: Some(request),
+                ..
+            } => *request == self.request,
+            _ => false,
+        }
+    }
+
+    /// The command that stores the draft `event` answers with this text added. `None` when it could
+    /// not be read: what is stored is not overwritten.
+    pub fn added_to(self, event: &Event) -> Option<Command> {
+        let Event::Timeline(TimelineEvt::Draft { draft, .. }) = event else {
+            return None;
+        };
+        Some(Command::Timeline(TimelineCmd::SaveDraft {
+            draft: Some(with_text(draft.as_ref(), &self.text)),
+            room: self.room,
+            thread: self.thread,
+        }))
+    }
+}
+
+/// The draft `stored` with `text` added at its end.
+fn with_text(stored: Option<&Draft>, text: &str) -> Draft {
+    let mut draft = stored.cloned().unwrap_or(Draft {
+        text: String::new(),
+        html: None,
+        kind: DraftKind::NewMessage,
+        attachments: Vec::new(),
+    });
+    if let Some(html) = draft.html.as_mut() {
+        html.push_str(&format!("<p>{}</p>", html_text(text)));
+    }
+    append_text(&mut draft.text, text);
+    draft
 }
 
 /// Adds `more` to `text`, as a paragraph of its own.

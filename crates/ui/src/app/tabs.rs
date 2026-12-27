@@ -21,7 +21,8 @@ use crate::widgets::composer::{EditTicket, MAX_TOTAL_BYTES};
 
 /// The memory the files of the messages being written may hold in the tabs not shown, in bytes, over
 /// all the accounts: as much as the files of one message. Past it, a tab left keeps only what the
-/// stored draft does.
+/// stored draft does, and an edited picture that ends up too big is a failed edit. The files of the
+/// messages sent and not out yet, or given back by one that failed, are not counted: they go soon.
 const PARKED_FILES_MAX: usize = MAX_TOTAL_BYTES;
 
 /// How long after a failure the tabs are stored again, at the next update of the app.
@@ -43,6 +44,8 @@ pub(super) struct Tabs {
     saving: Option<RequestId>,
     /// They could not be stored: tried again from then on.
     retry_at: Option<Instant>,
+    /// A tab went with something the stored draft does not hold: the user is to be told.
+    lost: bool,
 }
 
 /// Where the read of the stored tabs is.
@@ -79,6 +82,11 @@ impl Parked {
         let thread = self.thread.iter_mut();
         let thread = thread.filter_map(|(_, composer)| composer.as_mut());
         self.composer.iter_mut().chain(thread)
+    }
+
+    /// Whether dropping this loses something the stored drafts do not hold.
+    fn loses_work(&mut self) -> bool {
+        self.composers().any(|parked| parked.loses_work())
     }
 }
 
@@ -141,7 +149,7 @@ impl Tabs {
                 self.shown = Some(index);
                 if let Some(tab) = self.list.get_mut(index) {
                     tab.info = info;
-                    tab.parked = Parked::default();
+                    self.lost |= std::mem::take(&mut tab.parked).loses_work();
                 }
             }
             None => {
@@ -154,7 +162,7 @@ impl Tabs {
 
     /// Removes a tab. The one shown stays shown, unless it is the one removed.
     fn remove(&mut self, index: usize) {
-        self.list.remove(index);
+        self.lost |= self.list.remove(index).parked.loses_work();
         self.shown = match self.shown {
             Some(shown) if shown == index => None,
             Some(shown) if shown > index => Some(shown - 1),
@@ -337,8 +345,10 @@ impl App {
         }
         self.room.resume(&mut tab.parked.position);
         // The list of its threads is what was asked for.
-        if self.pending_threads.as_ref() == Some(&room) {
-            tab.parked.thread = None;
+        if self.pending_threads.as_ref() == Some(&room)
+            && let Some((_, Some(composer))) = tab.parked.thread.take()
+        {
+            tabs.lost |= composer.loses_work();
         }
         let at_event = self.nav_event.as_ref().is_some_and(|(of, _)| *of == room);
         !at_event
@@ -432,10 +442,13 @@ impl App {
     /// Gives an edited picture that is ready, or could not be made, to the tab whose message holds
     /// it, of any account.
     pub(super) fn parked_edit_done(&mut self, ticket: EditTicket, attachment: Option<Attachment>) {
+        let held = self.tabs.values_mut().map(Tabs::parked_bytes);
+        let held = held.fold(0usize, usize::saturating_add);
+        let spare = PARKED_FILES_MAX.saturating_sub(held);
         let mut attachment = attachment;
         let tabs = self.tabs.values_mut().flat_map(|tabs| &mut tabs.list);
         for parked in tabs.flat_map(|tab| tab.parked.composers()) {
-            match parked.edit_done(ticket, attachment) {
+            match parked.edit_done(ticket, attachment, spare) {
                 Ok(()) => return,
                 Err(back) => attachment = back,
             }
@@ -528,6 +541,10 @@ impl App {
         let on = self.tabs_on();
         self.room_list.set_tabs(on);
         let key = self.shown_key();
+        let tabs = self.tabs.get_mut(&key);
+        if tabs.is_some_and(|tabs| std::mem::take(&mut tabs.lost)) {
+            self.info_toast(t!("w11-composer-not-kept"));
+        }
         if !on {
             // Not known yet after a change of account: the tabs wait.
             if self.extras.features_loaded()
@@ -536,6 +553,9 @@ impl App {
                 if let Some(history) = tabs.history_mut() {
                     let history = std::mem::take(history);
                     self.histories.insert(key, history);
+                }
+                if tabs.list.iter_mut().any(|tab| tab.parked.loses_work()) {
+                    self.info_toast(t!("w11-composer-not-kept"));
                 }
                 self.thread.hold_read_marker(self.lock.covers());
             }

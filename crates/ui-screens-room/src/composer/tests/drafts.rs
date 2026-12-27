@@ -745,3 +745,69 @@ fn invalid_html_draft_restores_as_plain_text_in_a_rich_session() {
     assert!(!state.editor.is_rich());
     assert_eq!(state.editor.text(), "hi");
 }
+
+/// The composer of the room, its draft still loading, and the request of that load.
+fn loading() -> (State, RequestId) {
+    let mut state = State::default();
+    state.set_room(Some(room()));
+    let request = load_request(&mut state);
+    (state, request)
+}
+
+#[test]
+fn a_reply_started_while_the_draft_loads_gets_its_text() {
+    let (mut state, request) = loading();
+    let _ = state.reply_to(&event("$alice", "@alice:example.org", "Hi", false));
+    let mode = state.mode.clone();
+    let stored = Draft {
+        kind: DraftKind::Reply(EventId::from("$older")),
+        ..new_message("stored")
+    };
+    let _ = state.on_event(&draft_answer(request, &room(), None, Some(stored)));
+    assert_eq!(state.text(), "stored");
+    assert_eq!(state.mode, mode);
+    assert_eq!(state.take_pending_reply(), None);
+}
+
+#[test]
+fn a_reply_left_before_the_draft_came_does_not_clear_it() {
+    let (mut state, _) = loading();
+    let _ = state.reply_to(&event("$alice", "@alice:example.org", "Hi", false));
+    state.save_now();
+    state.set_room(Some(RoomId::from("!other:example.org")));
+    let cmds = drafts(&mut state);
+    assert!(
+        matches!(cmds.as_slice(), [TimelineCmd::LoadDraft { .. }]),
+        "{cmds:?}"
+    );
+}
+
+#[test]
+fn the_draft_comes_back_after_an_edit_started_while_it_loaded() {
+    let (mut state, request) = loading();
+    let _ = state.edit(&event("$own", "@em:example.org", "Fine", true));
+    let stored = Some(new_message("stored"));
+    let _ = state.on_event(&draft_answer(request, &room(), None, stored.clone()));
+    assert_eq!(state.text(), "Fine");
+    type_text(&mut state, "!");
+    send(&mut state);
+    let cmds = drafts(&mut state);
+    let [TimelineCmd::LoadDraft { request, .. }] = cmds.as_slice() else {
+        panic!("the draft is only loaded again: {cmds:?}");
+    };
+    let _ = state.on_event(&draft_answer(*request, &room(), None, stored));
+    assert_eq!(state.text(), "stored");
+}
+
+#[test]
+fn an_edit_puts_the_text_written_aside() {
+    let mut state = open();
+    type_text(&mut state, "half written");
+    let _ = state.edit(&event("$own", "@em:example.org", "Fine", true));
+    let draft = saved_draft(&mut state);
+    assert_eq!(draft, Some(new_message("half written")));
+    let _ = state.update(Message::CancelMode);
+    let request = load_request(&mut state);
+    let _ = state.on_event(&draft_answer(request, &room(), None, draft));
+    assert_eq!(state.text(), "half written");
+}

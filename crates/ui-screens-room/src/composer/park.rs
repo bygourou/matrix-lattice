@@ -11,9 +11,22 @@ pub struct Parked {
     edit: Option<EditText>,
     /// The files, oldest first: ready, waiting for their edit, or whose edit failed.
     files: Vec<HeldAttachment>,
+    /// An edited picture came since: the stored draft does not have it.
+    rendered: bool,
 }
 
 impl Parked {
+    /// Whether dropping this loses something: what the stored draft does not hold.
+    pub fn loses_work(&self) -> bool {
+        let edit = self.edit.as_ref();
+        let edit = edit.is_some_and(|edit| edit.changed || !self.files.is_empty());
+        let sizes = self.files.iter().map(|file| file.attachment().size());
+        edit || self.rendered
+            // A picture whose edit is not done has no bytes.
+            || sizes.clone().any(|size| size == 0)
+            || sizes.sum::<usize>() > DRAFT_FILES_MAX_BYTES
+    }
+
     /// The memory the files hold, in bytes.
     pub fn bytes(&self) -> usize {
         self.files
@@ -22,19 +35,24 @@ impl Parked {
     }
 
     /// The edited picture of `ticket` is ready, or could not be made (`None`): it goes in its place
-    /// among the files. Gives it back when it is not one of them.
+    /// among the files. Gives it back when it is not one of them. One that takes over `spare` bytes
+    /// more than was counted for it is a failed edit: never the original in its place.
     pub fn edit_done(
         &mut self,
         ticket: EditTicket,
         attachment: Option<Attachment>,
+        spare: usize,
     ) -> Result<(), Option<Attachment>> {
         let file = self
             .files
             .iter_mut()
             .find(|file| file.waiting() == Some(ticket));
         match (file, attachment) {
-            (Some(file), Some(attachment)) => file.set_rendered(attachment),
-            (Some(file), None) => file.set_failed(),
+            (Some(file), Some(attachment)) if file.has_room_for(attachment.size(), spare) => {
+                file.set_rendered(attachment);
+                self.rendered = true;
+            }
+            (Some(file), _) => file.set_failed(),
             (None, attachment) => return Err(attachment),
         }
         Ok(())
@@ -46,6 +64,8 @@ struct EditText {
     /// Its HTML, when it is edited as rich text.
     html: Option<String>,
     format: TextFormat,
+    /// See [`State::edit_changed`].
+    changed: bool,
 }
 
 impl State {
@@ -62,6 +82,7 @@ impl State {
                 text: self.editor.plain_text(),
                 html: self.editor.rich_html(),
                 format: self.editor.format(),
+                changed: self.edit_changed,
             }),
         };
         let mode = match &self.mode {
@@ -73,6 +94,7 @@ impl State {
             mode,
             edit,
             files: self.editor.held_attachments(),
+            rendered: false,
         };
         if parked.bytes() > room_for {
             parked.files.clear();
@@ -88,9 +110,9 @@ impl State {
         if self.room.is_none() {
             return Task::none();
         }
+        let has_files = !parked.files.is_empty();
+        let thumbnails = self.editor.restore_attachments(parked.files);
         let Some(edit) = parked.edit else {
-            let has_files = !parked.files.is_empty();
-            let thumbnails = self.editor.restore_attachments(parked.files);
             // The text comes with the draft, which fills only a composer that does nothing yet.
             if self.draft_request.is_some() {
                 self.parked_files = has_files;
@@ -102,7 +124,10 @@ impl State {
             }
             return thumbnails.map(Message::Editor);
         };
-        self.cancel_load();
+        self.forget_load();
+        // The draft of the room comes after the edit.
+        self.draft_waits = true;
+        self.edit_changed = edit.changed;
         self.mode = parked.mode;
         self.clear_pills();
         self.editor.set_rich(edit.html.is_some());
@@ -119,6 +144,6 @@ impl State {
         self.format_pending = true;
         self.text_replaced();
         self.recheck_spelling();
-        Task::none()
+        thumbnails.map(Message::Editor)
     }
 }

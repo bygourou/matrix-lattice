@@ -106,7 +106,7 @@ pub(in crate::timeline) async fn live_peek(
 pub(in crate::timeline) fn to_error(failure: Failure) -> TimelineError {
     match failure {
         Failure::Timeline(err) => err,
-        Failure::InvalidRoomId => TimelineError::RoomNotFound,
+        Failure::InvalidRoomId | Failure::Superseded => TimelineError::RoomNotFound,
     }
 }
 
@@ -123,7 +123,7 @@ pub(in crate::timeline) async fn live(
     // the old focus over this one.
     let room_lock = reg.focus_lock(room);
     let _turn = room_lock.lock().await;
-    if let Some(ack) = set_focus(reg, ctx, room, None).await? {
+    if let Some(ack) = set_focus(reg, ctx, room, None, None).await? {
         ack.wait().await;
     }
     Ok((open(reg, ctx, room).await?, true))

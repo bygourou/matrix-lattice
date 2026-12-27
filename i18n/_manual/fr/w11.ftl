@@ -278,6 +278,7 @@ w11-autocomplete-at-room = Prévenir toute la salle
 
 # Les fichiers d’un brouillon sont conservés jusqu’à 20 Mo au total (F43b) : au-delà, seul le texte est enregistré.
 w11-draft-files-too-big = Les pièces jointes de plus de 20 Mo ne sont pas conservées dans le brouillon
+w11-composer-not-kept = Une modification ou des fichiers que vous n’aviez pas envoyés n’ont pas été conservés.
 
 # Libellés accessibles des boutons à icône (F20, D27), d’après element-web en_EN.json. Les autres libellés
 # réutilisent les clés qui contiennent déjà leur texte.

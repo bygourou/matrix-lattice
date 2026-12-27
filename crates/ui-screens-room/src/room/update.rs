@@ -334,19 +334,7 @@ impl State {
             return;
         };
         if room.membership == Membership::Joined {
-            // The core keeps the focus of a room that is closed: it would open again on the event
-            // of the jump, as if this was its live end.
-            let to_event = matches!(self.focus.in_flight, Some((_, Target::Event(_))));
-            let focused = self.focused || to_event;
-            let id = room.id.clone();
             self.leave_timeline(room.id);
-            if focused {
-                self.outbox.push(Command::Timeline(TimelineCmd::Focus {
-                    request: RequestId::next(),
-                    room: id,
-                    event: None,
-                }));
-            }
         } else {
             self.reset_timeline();
         }
@@ -357,8 +345,10 @@ impl State {
     pub(super) fn leave_timeline(&mut self, room: RoomId) {
         self.outbox
             .push(Command::Timeline(TimelineCmd::StopWatchTyping));
-        self.outbox
-            .push(Command::Timeline(TimelineCmd::Close { room }));
+        self.outbox.push(Command::Timeline(TimelineCmd::Close {
+            request: RequestId::next(),
+            room,
+        }));
         self.reset_timeline();
     }
 

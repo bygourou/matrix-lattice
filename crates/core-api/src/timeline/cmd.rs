@@ -12,8 +12,12 @@ pub enum TimelineCmd {
         request: RequestId,
     },
     /// Stops the producer of the room's timeline list (the 3 most recent timelines stay
-    /// warm in the core regardless).
+    /// warm in the core regardless). A focus on an event is forgotten: the room opens again on its
+    /// live timeline.
     Close {
+        /// Orders this among the `Focus` commands of the room: an older one is superseded, a newer
+        /// one is kept. It gets no answer.
+        request: RequestId,
         /// The room.
         room: RoomId,
     },

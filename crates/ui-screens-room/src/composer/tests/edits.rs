@@ -486,7 +486,7 @@ fn a_tab_keeps_a_picture_whose_edit_runs() {
     let (mut state, mut parked, ticket) = parked_picture();
     finish(&mut state, ticket);
     let made = handed_over(&mut state);
-    assert!(parked.edit_done(ticket, made).is_ok());
+    assert!(parked.edit_done(ticket, made, usize::MAX).is_ok());
     state.set_room(Some(room()));
     let _ = state.unpark(parked);
     let id = state.last_editable().expect("it can be edited again");
@@ -521,7 +521,7 @@ fn a_tab_keeps_a_picture_whose_edit_failed_without_its_original() {
     fail(&mut state, ticket);
     let made = handed_over(&mut state);
     assert!(made.is_none());
-    assert!(parked.edit_done(ticket, made).is_ok());
+    assert!(parked.edit_done(ticket, made, usize::MAX).is_ok());
     state.set_room(Some(room()));
     let _ = state.unpark(parked);
     let attachments = state.editor.attachments();
@@ -529,4 +529,24 @@ fn a_tab_keeps_a_picture_whose_edit_failed_without_its_original() {
     send(&mut state);
     assert!(files(&mut state).is_empty(), "never the original");
     assert_eq!(state.editor.attachments().len(), 1);
+}
+
+#[test]
+fn an_edited_picture_too_big_for_a_tab_is_a_failed_edit() {
+    let original = Attachment::new("private.png", "image/png", picture());
+    for (spare, kept) in [(0, false), (usize::MAX, true)] {
+        let (mut state, id) = with_picture();
+        let ticket = edit(&mut state, id);
+        let mut parked = state.park(usize::MAX).expect("the file is kept");
+        let big = Attachment::new("private.png", "image/png", vec![1; original.size() + 1]);
+        assert!(parked.edit_done(ticket, Some(big), spare).is_ok());
+        state.set_room(Some(RoomId::from("!other:example.org")));
+        state.set_room(Some(room()));
+        let _ = state.unpark(parked);
+        let files = state.editor.attachments();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].waiting, None);
+        let size = if kept { original.size() + 1 } else { 0 };
+        assert_eq!(files[0].size(), size, "never the original");
+    }
 }

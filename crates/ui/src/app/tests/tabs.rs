@@ -615,3 +615,62 @@ fn the_shown_tab_comes_back_after_an_expired_session() {
     assert_eq!(app.screen, Screen::Auth);
     assert_eq!(app.tabs[&key_a].to_save(), saved(&[A, B], Some(B)));
 }
+
+#[test]
+fn an_expired_session_leaves_the_file_in_one_place() {
+    let (mut app, mut endpoint_a, _endpoint_b, key_a, _) = two_accounts(Host::default());
+    let _ = app.update(room_list_diff(reset(&[A])));
+    let _ = app.update(features(vec![FeatureId::RoomTabs]));
+    answer_read(&mut app, &mut endpoint_a, SavedTabs::default());
+    click(&mut app, A);
+    attach(&mut app, "a.txt");
+    let _ = app.update(Message::Core(
+        key_a,
+        Event::Session(SessionEvt::SoftLogout {
+            request: None,
+            account: super::dialogs::account(),
+            oidc: false,
+        }),
+    ));
+    let tabs = app.tabs.get_mut(&key_a).expect("its tabs");
+    assert_eq!(tabs.parked_bytes(), 1, "the tab keeps the file");
+    assert_eq!(app.composer.room(), None);
+    assert!(
+        app.composer.park(usize::MAX).is_none(),
+        "the composer does not"
+    );
+}
+
+/// Two tabs, and in the one of A, not shown, a file the stored draft cannot hold.
+fn with_a_big_file() -> App {
+    let mut app = app(&[A, B, C]);
+    click(&mut app, A);
+    new_tab(&mut app, B);
+    let big = Attachment::new("a.bin", "text/plain", vec![0; 21 * 1024 * 1024]);
+    let _ = app.composer.add_attachment(big);
+    show(&mut app, B);
+    app
+}
+
+#[test]
+fn a_tab_that_goes_with_a_file_the_draft_cannot_hold_is_told() {
+    let mut app = with_a_big_file();
+    let before = app.shell.toast_count();
+    tab(&mut app, TabMessage::Close(RoomId::from(A)));
+    assert_eq!(app.shell.toast_count(), before + 1);
+
+    let mut app = with_a_big_file();
+    let before = app.shell.toast_count();
+    let _ = app.update(features(Vec::new()));
+    assert_eq!(app.shell.toast_count(), before + 1);
+
+    // Nothing to tell when the draft holds it all.
+    let mut app = self::app(&[A, B]);
+    click(&mut app, A);
+    new_tab(&mut app, B);
+    attach(&mut app, "a.txt");
+    show(&mut app, B);
+    let before = app.shell.toast_count();
+    tab(&mut app, TabMessage::Close(RoomId::from(A)));
+    assert_eq!(app.shell.toast_count(), before);
+}

@@ -50,7 +50,9 @@ impl AreaHandler for TimelineHandler {
             TimelineCmd::Ping { request } => {
                 ctx.emit(Event::Timeline(TimelineEvt::Pong { request }))
             }
-            TimelineCmd::Close { room } => registry::close(&self.registry, ctx, &room),
+            TimelineCmd::Close { request, room } => {
+                registry::close(&self.registry, ctx, request, &room)
+            }
             TimelineCmd::Preload {
                 room,
                 aggressiveness,

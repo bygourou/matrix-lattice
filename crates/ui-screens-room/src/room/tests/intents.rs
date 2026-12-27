@@ -582,7 +582,7 @@ fn close_queues_close_and_stop_watching_typing() {
     );
     assert!(outbox.iter().any(|command| matches!(
         command,
-        Command::Timeline(TimelineCmd::Close { room }) if room.as_str() == "!design:lattice.test"
+        Command::Timeline(TimelineCmd::Close { room, .. }) if room.as_str() == "!design:lattice.test"
     )));
     assert!(state.current().is_none());
 }

@@ -75,6 +75,9 @@ pub struct Slot {
     /// Whether the StreamerMode feature of the account is on, as its core last said. `None` until
     /// then. Kept per slot so a background account hides its own names: see [`App::hides_names_of`].
     pub streamer_mode: Option<bool>,
+    /// The texts that failed to go out just before the account was left, until the stored drafts
+    /// they are added to are loaded.
+    pub unsent: Vec<screens::composer::UnsentText>,
 }
 
 impl Slot {
@@ -97,6 +100,7 @@ impl Slot {
             session_generation: 0,
             notification_sounds: core_api::extras::NotificationSoundSettings::default(),
             streamer_mode: None,
+            unsent: Vec::new(),
         }
     }
 }
@@ -484,6 +488,7 @@ impl App {
                     self.histories.remove(&key);
                     self.tabs.remove(&key);
                     slot.state = SlotState::SignedOut;
+                    slot.unsent.clear();
                     slot.user = None;
                     slot.device = None;
                     slot.name = None;
@@ -756,6 +761,33 @@ impl App {
     fn close_composers(&mut self) {
         self.composer.send_all_waiting();
         self.thread_composer.send_all_waiting();
+        self.leave_composers();
+        if let Some(slot) = self.accounts.active_slot_mut() {
+            slot.unsent.extend(self.composer.take_unsent_texts());
+            slot.unsent.extend(self.thread_composer.take_unsent_texts());
+        }
+    }
+
+    /// Adds a text that failed to go out before `key` was left to the stored draft `event` answers.
+    pub(super) fn unsent_answer(&mut self, key: AccountKey, event: &Event) {
+        let Some(slot) = self.accounts.slots.get_mut(&key) else {
+            return;
+        };
+        let Some(at) = slot.unsent.iter().position(|unsent| unsent.awaits(event)) else {
+            return;
+        };
+        match slot.unsent.remove(at).added_to(event) {
+            Some(command) => {
+                self.send_to(key, command);
+            }
+            None => tracing::warn!("an unsent text is lost: its draft could not be read"),
+        }
+    }
+
+    /// Closes both composers, as [`Self::close_composers`] does, but what the user sent and still
+    /// waits for its turn stays in them. For an expired session, whose core can send nothing: each
+    /// part or file fails in its turn, and is told or given back.
+    pub(super) fn leave_composers(&mut self) {
         self.composer.set_room(None);
         self.thread_composer.set_room(None);
         let mut commands = self.composer.take_outbox();

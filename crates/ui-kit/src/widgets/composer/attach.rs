@@ -23,6 +23,11 @@ impl HeldAttachment {
         self.0.attachment.waiting
     }
 
+    /// Whether the image editor changed it.
+    pub fn is_edited(&self) -> bool {
+        matches!(self.0.edited, Edited::Yes { .. })
+    }
+
     /// Replaces the waiting file with the rendered one, keeping the original and the edit so
     /// the picture can be edited again or put back in the composer.
     pub fn set_rendered(&mut self, attachment: Attachment) {
@@ -39,6 +44,13 @@ impl HeldAttachment {
         if let Edited::Yes { failed, .. } = &mut self.0.edited {
             *failed = true;
         }
+    }
+
+    /// Whether the edited file it waits for, of `size` bytes, takes at most `spare` more memory than
+    /// what [`Self::bytes`] counted for it.
+    pub fn has_room_for(&self, size: usize, spare: usize) -> bool {
+        // Counted as the original twice: the file to come and the original itself.
+        size <= (self.bytes() / 2).saturating_add(spare)
     }
 
     /// The memory it holds, in bytes: its file, and the picture an edited one was made from. One
