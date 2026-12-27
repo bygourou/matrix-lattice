@@ -154,6 +154,12 @@ pub enum AttachError {
     /// The edit of a picture failed: the message waits until it is edited again or removed.
     #[error("the edit of a picture failed")]
     EditFailed,
+    /// The edited picture is larger than [`MAX_ATTACHMENT_BYTES`].
+    #[error("the edited picture {name} is larger than the {max} bytes allowed")]
+    EditTooLarge { name: String, max: usize },
+    /// The edited picture makes the attachments total more than [`MAX_TOTAL_BYTES`].
+    #[error("the edited picture would make the attachments total more than {max} bytes")]
+    EditTotalTooLarge { max: usize },
 }
 
 impl AttachError {
@@ -172,6 +178,15 @@ impl AttachError {
                 t!("w5-composer-attach-total-too-large", max = size_label(*max))
             }
             Self::EditFailed => t!("mod-image-editor-failed-send"),
+            Self::EditTooLarge { name, max } => t!(
+                "mod-image-editor-too-large-send",
+                name = name.as_str(),
+                max = size_label(*max)
+            ),
+            Self::EditTotalTooLarge { max } => t!(
+                "mod-image-editor-total-too-large-send",
+                max = size_label(*max)
+            ),
         }
     }
 }

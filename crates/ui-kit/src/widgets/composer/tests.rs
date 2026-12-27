@@ -1643,3 +1643,126 @@ fn a_stale_thumbnail_is_dropped_for_one_attachment_only() {
         "the other attachment still gets its thumbnail"
     );
 }
+
+#[test]
+fn an_edited_file_is_checked_against_the_file_and_total_limits() {
+    assert!(matches!(
+        edits::check_edited_size("a.png", MAX_ATTACHMENT_BYTES, 0),
+        Ok(())
+    ));
+    assert!(matches!(
+        edits::check_edited_size("a.png", MAX_ATTACHMENT_BYTES + 1, 0),
+        Err(AttachError::EditTooLarge { name, max })
+            if name == "a.png" && max == MAX_ATTACHMENT_BYTES
+    ));
+    let other = MAX_TOTAL_BYTES - MAX_ATTACHMENT_BYTES;
+    assert!(matches!(
+        edits::check_edited_size("a.png", MAX_ATTACHMENT_BYTES, other),
+        Ok(())
+    ));
+    assert!(matches!(
+        edits::check_edited_size("a.png", MAX_ATTACHMENT_BYTES, other + 1),
+        Err(AttachError::EditTotalTooLarge { max }) if max == MAX_TOTAL_BYTES
+    ));
+}
+
+#[test]
+fn an_edited_file_over_the_limits_enters_the_failed_state() {
+    let mut state = State::new();
+    let original = editable_png("private.png");
+    let _ = state.add_attachment(original.clone()).expect("added");
+    let id = state.attachments[0].id;
+    assert!(state.apply_edit(id, hide_all_edit()).is_some());
+    let ticket = waiting_ticket(&state);
+    let big = Arc::new(vec![0u8; MAX_ATTACHMENT_BYTES + 1]);
+    let oversized = Attachment {
+        name: "private.png".to_owned(),
+        mime: "image/png".to_owned(),
+        data: Arc::clone(&big),
+        waiting: None,
+    };
+    let made = Rendered {
+        attachment: oversized,
+        thumbnail: Handle::from_rgba(1, 1, vec![0, 0, 0, 0]),
+    };
+    let _ = state.take_outbox();
+    let _ = state.update(Message::EditReady(ticket, Ok(Box::new(made))));
+    assert!(matches!(
+        state.attachments[0].edited,
+        Edited::Yes { failed: true, .. }
+    ));
+    assert_eq!(
+        state.attachments[0].attachment.size(),
+        0,
+        "the original is not put back"
+    );
+    assert!(
+        state
+            .take_outbox()
+            .contains(&Out::AttachmentRejected(AttachError::EditTooLarge {
+                name: "private.png".to_owned(),
+                max: MAX_ATTACHMENT_BYTES,
+            }))
+    );
+
+    // With two big files beside it, an edited file that fits alone can pass the total limit.
+    let mut state = State::new();
+    let original = editable_png("private.png");
+    let _ = state.add_attachment(original.clone()).expect("added");
+    let id = state.attachments[0].id;
+    let other = Attachment {
+        name: "other.bin".to_owned(),
+        mime: "application/octet-stream".to_owned(),
+        data: Arc::clone(&big),
+        waiting: None,
+    };
+    for _ in 0..2 {
+        let next = state.next_id;
+        state.next_id = state.next_id.wrapping_add(1);
+        state.attachments.push(Chip::new(next, other.clone()));
+    }
+    assert!(state.apply_edit(id, hide_all_edit()).is_some());
+    let ticket = waiting_ticket(&state);
+    let made = Rendered {
+        attachment: Attachment::new("private.png", "image/png", vec![1]),
+        thumbnail: Handle::from_rgba(1, 1, vec![0, 0, 0, 0]),
+    };
+    let _ = state.take_outbox();
+    let _ = state.update(Message::EditReady(ticket, Ok(Box::new(made))));
+    assert!(matches!(
+        state.attachments[0].edited,
+        Edited::Yes { failed: true, .. }
+    ));
+    assert_eq!(state.attachments[0].attachment.size(), 0);
+    assert!(state.take_outbox().contains(&Out::AttachmentRejected(
+        AttachError::EditTotalTooLarge {
+            max: MAX_TOTAL_BYTES,
+        }
+    )));
+}
+
+#[test]
+fn a_render_that_is_too_large_for_a_file_says_so_and_fails_the_edit() {
+    let mut state = State::new();
+    let _ = state
+        .add_attachment(editable_png("private.png"))
+        .expect("added");
+    let id = state.attachments[0].id;
+    assert!(state.apply_edit(id, hide_all_edit()).is_some());
+    let ticket = waiting_ticket(&state);
+    let _ = state.take_outbox();
+    let _ = state.update(Message::EditReady(ticket, Err(Refusal::TooLarge)));
+    assert!(matches!(
+        state.attachments[0].edited,
+        Edited::Yes { failed: true, .. }
+    ));
+    assert_eq!(state.attachments[0].attachment.size(), 0);
+    assert!(
+        state
+            .take_outbox()
+            .contains(&Out::AttachmentRejected(AttachError::EditTooLarge {
+                name: "private.png".to_owned(),
+                max: MAX_ATTACHMENT_BYTES,
+            }))
+    );
+}

@@ -129,21 +129,51 @@ impl State {
         ticket: EditTicket,
         result: Result<Box<Rendered>, Refusal>,
     ) {
-        let chip = self
+        let index = self
             .attachments
-            .iter_mut()
-            .find(|chip| chip.attachment.waiting == Some(ticket));
-        let Some(chip) = chip else {
-            let attachment = result.ok().map(|rendered| rendered.attachment);
+            .iter()
+            .position(|chip| chip.attachment.waiting == Some(ticket));
+        let Some(index) = index else {
+            let attachment = match result {
+                Ok(rendered) => {
+                    let Rendered { attachment, .. } = *rendered;
+                    check_edited_size(attachment.name.as_str(), attachment.size(), 0)
+                        .is_ok()
+                        .then_some(attachment)
+                }
+                Err(_) => None,
+            };
             self.outbox.push(Out::EditDone(ticket, attachment));
             return;
         };
+        let others = self
+            .attachments
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != index)
+            .fold(0, |sum, (_, chip)| {
+                sum.saturating_add(chip.attachment.size())
+            });
+        let chip = &mut self.attachments[index];
         match result {
             Ok(rendered) => {
                 let Rendered {
                     attachment,
                     thumbnail,
                 } = *rendered;
+                if let Err(err) =
+                    check_edited_size(attachment.name.as_str(), attachment.size(), others)
+                {
+                    tracing::warn!(%err, "an edited picture is over the size limit");
+                    chip.thumbnail_generation = chip.thumbnail_generation.wrapping_add(1);
+                    chip.attachment.waiting = None;
+                    if let Edited::Yes { failed, .. } = &mut chip.edited {
+                        *failed = true;
+                    }
+                    self.outbox.push(Out::AttachmentRejected(err));
+                    self.outbox.push(Out::AttachmentsChanged);
+                    return;
+                }
                 chip.thumbnail_generation = chip.thumbnail_generation.wrapping_add(1);
                 chip.set_file(attachment);
                 chip.thumbnail = Some(thumbnail);
@@ -156,10 +186,39 @@ impl State {
                 if let Edited::Yes { failed, .. } = &mut chip.edited {
                     *failed = true;
                 }
+                if matches!(err, Refusal::TooLarge) {
+                    self.outbox
+                        .push(Out::AttachmentRejected(AttachError::EditTooLarge {
+                            name: chip.attachment.name.clone(),
+                            max: MAX_ATTACHMENT_BYTES,
+                        }));
+                }
                 self.outbox.push(Out::AttachmentsChanged);
             }
         }
     }
+}
+
+/// Why an edited file of `size` bytes cannot be kept with `others` bytes of other attachments:
+/// over the per-file limit or over the total one. `Ok(())` when it fits.
+pub(super) fn check_edited_size(name: &str, size: usize, others: usize) -> Result<(), AttachError> {
+    if size == 0 {
+        return Err(AttachError::Empty {
+            name: name.to_owned(),
+        });
+    }
+    if size > MAX_ATTACHMENT_BYTES {
+        return Err(AttachError::EditTooLarge {
+            name: name.to_owned(),
+            max: MAX_ATTACHMENT_BYTES,
+        });
+    }
+    if others.saturating_add(size) > MAX_TOTAL_BYTES {
+        return Err(AttachError::EditTotalTooLarge {
+            max: MAX_TOTAL_BYTES,
+        });
+    }
+    Ok(())
 }
 
 impl Chip {
