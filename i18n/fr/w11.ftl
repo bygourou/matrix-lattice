@@ -539,6 +539,7 @@ w11-composer-command-forbidden = vous n’avez pas la permission nécessaire
 w11-composer-command-not-found = la salle ou la personne est introuvable
 w11-autocomplete-at-room = Prévenir toute la salle
 w11-draft-files-too-big = Les pièces jointes de plus de 20 Mo ne sont pas conservées dans le brouillon
+w11-composer-not-kept = Une modification ou des fichiers que vous n’aviez pas envoyés n’ont pas été conservés.
 w11-a11y-voice-call = Appel audio
 w11-a11y-video-call = Appel vidéo
 w11-a11y-cancel-reply = Annuler la réponse à un message
