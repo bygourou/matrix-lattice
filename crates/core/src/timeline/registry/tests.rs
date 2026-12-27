@@ -1087,6 +1087,39 @@ async fn focus_older_request_after_newer_is_superseded() {
 }
 
 #[tokio::test]
+async fn closing_a_focused_room_forgets_the_focus() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, mut rx) = context(&client);
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    mock_context(&server, "$old:localhost").await;
+    let target = || Some(EventId::from("$old:localhost"));
+
+    let request = RequestId::next();
+    focus(&reg, request, room.clone(), target(), &ctx).await;
+    assert!(reg.focus_of(&room).is_some());
+    let late = RequestId::next();
+    close(&reg, &ctx, RequestId::next(), &room);
+    assert!(reg.focus_of(&room).is_none());
+    assert!(
+        reg.cached(&room).is_none(),
+        "its timeline is not the live one"
+    );
+
+    // Asked before the close, run after it.
+    focus(&reg, late, room.clone(), target(), &ctx).await;
+    assert!(matches!(error_of(&mut rx, late).await, ErrorKind::Other(_)));
+    assert!(reg.focus_of(&room).is_none());
+
+    // Opened again before the close ran.
+    let close_request = RequestId::next();
+    let request = RequestId::next();
+    focus(&reg, request, room.clone(), target(), &ctx).await;
+    close(&reg, &ctx, close_request, &room);
+    assert!(reg.focus_of(&room).is_some(), "the newer focus stays");
+}
+
+#[tokio::test]
 async fn focus_same_room_runs_one_at_a_time() {
     let (server, client) = logged_in_room().await;
     let (_dir, ctx, mut rx) = context(&client);
@@ -1719,7 +1752,7 @@ async fn close_stops_producer() {
     assert!(matches!(next_diff(&mut stream).await, ListDiff::Reset(_)));
     assert!(ctx.lists().is_active(&key));
 
-    close(&reg, &ctx, &room);
+    close(&reg, &ctx, RequestId::next(), &room);
 
     assert!(!ctx.lists().is_active(&key));
     // The aborted producer drops its sink, so the stream ends.

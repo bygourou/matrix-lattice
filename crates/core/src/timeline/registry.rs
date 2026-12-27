@@ -640,15 +640,21 @@ impl Registry {
     }
 
     /// Makes `timeline` the open timeline of `room` with focus `target`. When a list of
-    /// `room` runs, it is asked to re-subscribe, and the returned ack tells when it has.
+    /// `room` runs, it is asked to re-subscribe, and the returned ack tells when it has. Refused
+    /// when the room was closed after `request`: the check and the store share one lock.
     fn replace(
         &self,
         room: &RoomId,
         target: Option<OwnedEventId>,
         timeline: Arc<Timeline>,
         show_hidden: bool,
-    ) -> Option<Ack> {
+        request: Option<RequestId>,
+    ) -> Result<Option<Ack>, Failure> {
         let mut state = lock(&self.state);
+        let last = state.focus_applied.get(room).copied();
+        if last.zip(request).is_some_and(|(last, asked)| last > asked) {
+            return Err(Failure::Superseded);
+        }
         // Returning from an event focus to the live timeline keeps the list in place: the
         // producer sends only the differences between the old and the new snapshot.
         let smooth = target.is_none() && state.focus.contains_key(room);
@@ -657,7 +663,11 @@ impl Registry {
             None => state.focus.remove(room),
         };
         state.store(room, timeline, show_hidden);
-        request_resubscribe(&state, &ListKey::Timeline(room.clone()), smooth)
+        Ok(request_resubscribe(
+            &state,
+            &ListKey::Timeline(room.clone()),
+            smooth,
+        ))
     }
 
     /// `replace` for a rebuild: stores `timeline` only while the registry is still under
@@ -675,6 +685,10 @@ impl Registry {
         let mut state = lock(&self.state);
         if state.generation != generation {
             return false;
+        }
+        // Closed meanwhile: the focus is not brought back.
+        if target.is_some() && state.focus.get(room) != target.as_ref() {
+            return true;
         }
         match target {
             Some(target) => state.focus.insert(room.clone(), target),
@@ -746,11 +760,25 @@ impl Registry {
             .is_some_and(|applied| *applied > request)
     }
 
-    /// Records `request` as the last focus applied to `room`.
+    /// Records `request` as the last focus applied to `room`, unless it was closed since.
     fn record_focus(&self, room: &RoomId, request: RequestId) {
-        lock(&self.state)
-            .focus_applied
-            .insert(room.clone(), request);
+        let mut state = lock(&self.state);
+        let last = state.focus_applied.entry(room.clone()).or_insert(request);
+        *last = request.max(*last);
+    }
+
+    /// `room` was closed by the command `request`: its focus is forgotten with its timeline, and
+    /// the older focus commands still to run are superseded. A newer focus stays: the room was
+    /// opened again.
+    fn unfocus(&self, room: &RoomId, request: RequestId) {
+        if self.superseded(room, request) {
+            return;
+        }
+        self.record_focus(room, request);
+        let mut state = lock(&self.state);
+        if state.focus.remove(room).is_some() {
+            state.open.remove(room);
+        }
     }
 
     /// Registers the running list `key`, replacing the bookkeeping of an older one.

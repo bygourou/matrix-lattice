@@ -371,7 +371,7 @@ fn switching_rooms_closes_previous_timeline() {
     assert!(
         outbox.iter().any(|command| matches!(
             command,
-            Command::Timeline(TimelineCmd::Close { room }) if room.as_str() == "!design:lattice.test"
+            Command::Timeline(TimelineCmd::Close { room, .. }) if room.as_str() == "!design:lattice.test"
         )),
         "{outbox:?}"
     );

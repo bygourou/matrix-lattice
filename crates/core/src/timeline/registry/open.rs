@@ -11,6 +11,8 @@ use super::*;
 pub(in crate::timeline) enum Failure {
     Timeline(TimelineError),
     InvalidRoomId,
+    /// The room was closed while its focus was built.
+    Superseded,
 }
 
 impl From<TimelineError> for Failure {
@@ -25,6 +27,7 @@ impl Failure {
         match self {
             Self::Timeline(err) => err.kind(),
             Self::InvalidRoomId => ErrorKind::Other("invalid room id".to_owned()),
+            Self::Superseded => ErrorKind::Other("superseded: the room was closed".to_owned()),
         }
     }
 }

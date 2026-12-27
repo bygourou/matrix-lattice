@@ -2,9 +2,11 @@
 
 use super::*;
 
-/// Stops the producer of `room`'s list. The timeline stays open in the cache.
-pub(in crate::timeline) fn close(_reg: &Registry, ctx: &CoreCtx, room: &RoomId) {
+/// Stops the producer of `room`'s list. A live timeline stays open in the cache, one focused on an
+/// event does not.
+pub(in crate::timeline) fn close(reg: &Registry, ctx: &CoreCtx, request: RequestId, room: &RoomId) {
     ctx.lists().cancel(&ListKey::Timeline(room.clone()));
+    reg.unfocus(room, request);
 }
 
 /// Handles `TimelineCmd::PaginateBackwards`.
@@ -149,7 +151,7 @@ pub(in crate::timeline) async fn focus(
         ctx.emit(Event::Timeline(TimelineEvt::Focused { request, room }));
         return;
     }
-    match set_focus(reg, ctx, &room, target).await {
+    match set_focus(reg, ctx, &room, target, Some(request)).await {
         Ok(ack) => {
             reg.record_focus(&room, request);
             if let Some(ack) = ack {
@@ -164,12 +166,14 @@ pub(in crate::timeline) async fn focus(
     }
 }
 
-/// Builds `room`'s timeline with the new focus and makes it the open one.
+/// Builds `room`'s timeline with the new focus and makes it the open one, unless the room was
+/// closed after the command `request`.
 pub(super) async fn set_focus(
     reg: &Registry,
     ctx: &CoreCtx,
     room: &RoomId,
     target: Option<OwnedEventId>,
+    request: Option<RequestId>,
 ) -> Result<Option<Ack>, Failure> {
     let client = client(ctx)?;
     let sdk_room = sdk_room(&client, room)?;
@@ -182,5 +186,5 @@ pub(super) async fn set_focus(
         Arc::clone(ctx.thread_members()),
     )
     .await?;
-    Ok(reg.replace(room, target, timeline, show_hidden))
+    reg.replace(room, target, timeline, show_hidden, request)
 }
