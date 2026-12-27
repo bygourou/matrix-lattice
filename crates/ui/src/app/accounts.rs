@@ -644,6 +644,7 @@ impl App {
     /// one of them: the caller drives it.
     pub(super) fn clear_account_view(&mut self) -> Task<Message> {
         self.leave_tabs();
+        self.close_composers();
         if let Some(key) = self.accounts.active.filter(|key| self.shows_rooms(*key)) {
             let rooms = self.room_list.rooms().to_vec();
             if let Some(slot) = self.accounts.slots.get_mut(&key) {
@@ -714,7 +715,15 @@ impl App {
         // The screens the sign-out of the auth flow closes too (see `App::auth_outcome`).
         self.room.reset_account();
         self.thread.reset_account();
-        self.thread_composer.set_room(None);
+        // They close the timelines on the core of the account left, not on the next one.
+        if let Some(key) = self.accounts.active {
+            for cmd in self.room.take_outbox() {
+                self.send_to(key, cmd);
+            }
+            for cmd in self.thread.take_outbox() {
+                self.send_to(key, cmd);
+            }
+        }
         self.dialogs.quick_switcher.close();
         self.dialogs.create_room.close();
         self.dialogs.start_dm.close();
@@ -739,6 +748,23 @@ impl App {
         self.shell.reset_session();
         self.push_display_prefs();
         Task::batch(tasks)
+    }
+
+    /// Closes both composers and sends what that queues (the drafts, the end of the typing notices)
+    /// to the core of the account shown. Later, they would go to the core of the next one. What the
+    /// user sent and still waits for its turn goes first.
+    fn close_composers(&mut self) {
+        self.composer.send_all_waiting();
+        self.thread_composer.send_all_waiting();
+        self.composer.set_room(None);
+        self.thread_composer.set_room(None);
+        let mut commands = self.composer.take_outbox();
+        commands.extend(self.thread_composer.take_outbox());
+        if let Some(key) = self.accounts.active {
+            for cmd in commands {
+                self.send_to(key, cmd);
+            }
+        }
     }
 
     /// Delivers the sign-out to each screen but the auth one, as the event chain does. The tasks

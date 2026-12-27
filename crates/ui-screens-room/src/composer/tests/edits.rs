@@ -443,7 +443,7 @@ fn a_failed_split_send_restores_a_picture_edited_while_deferred() {
 }
 
 #[test]
-fn leaving_the_room_with_a_deferred_edit_says_the_picture_is_gone() {
+fn leaving_the_room_does_not_stop_a_picture_held_for_a_split_message() {
     let (mut state, id) = with_picture();
     let ticket = edit(&mut state, id);
     let _ = state.take_intents();
@@ -453,10 +453,80 @@ fn leaving_the_room_with_a_deferred_edit_says_the_picture_is_gone() {
     }));
     type_text(&mut state, &"word ".repeat(60));
     send(&mut state);
-    assert!(state.deferred_attachments.is_some());
     let _ = state.take_intents();
     state.set_room(Some(RoomId::from("!other:example.org")));
-    assert_eq!(notices(&mut state), 1, "the lost picture is told");
+    assert_eq!(notices(&mut state), 0, "nothing is lost");
     finish(&mut state, ticket);
-    assert!(files(&mut state).is_empty());
+    assert_eq!(state.splits[0].files.len(), 1);
+    assert!(is_hidden(&state.splits[0].files[0].attachment().data));
+}
+
+/// Leaves the room for another tab while an edit runs, and gives what the tab keeps.
+fn parked_picture() -> (State, composer::Parked, EditTicket) {
+    let (mut state, id) = with_picture();
+    let ticket = edit(&mut state, id);
+    let parked = state.park(usize::MAX).expect("the picture is kept");
+    state.set_room(Some(RoomId::from("!other:example.org")));
+    assert_eq!(notices(&mut state), 0, "nothing is lost");
+    (state, parked, ticket)
+}
+
+/// The edited picture the composer does not hold, given to the app.
+fn handed_over(state: &mut State) -> Option<Attachment> {
+    let intents = state.take_intents();
+    let done = intents.into_iter().find_map(|intent| match intent {
+        Intent::EditDone(_, attachment) => Some(attachment),
+        _ => None,
+    });
+    done.expect("the app is given the picture")
+}
+
+#[test]
+fn a_tab_keeps_a_picture_whose_edit_runs() {
+    let (mut state, mut parked, ticket) = parked_picture();
+    finish(&mut state, ticket);
+    let made = handed_over(&mut state);
+    assert!(parked.edit_done(ticket, made).is_ok());
+    state.set_room(Some(room()));
+    let _ = state.unpark(parked);
+    let id = state.last_editable().expect("it can be edited again");
+    assert_eq!(
+        state.image_to_edit(id).map(|source| source.edit),
+        Some(hides_all())
+    );
+    let _ = state.take_outbox();
+    send(&mut state);
+    assert!(is_hidden(&files(&mut state)[0].1));
+}
+
+#[test]
+fn a_tab_shown_again_before_the_edit_ends_gets_the_picture() {
+    let (mut state, parked, ticket) = parked_picture();
+    state.set_room(Some(room()));
+    let request = load_request(&mut state);
+    let _ = state.unpark(parked);
+    finish(&mut state, ticket);
+    // The draft still fills the text, and is saved with the picture.
+    let before = state.draft_generation;
+    let draft = Some(new_message("look"));
+    let _ = state.on_event(&draft_answer(request, &room(), None, draft));
+    assert_eq!(state.text(), "look");
+    assert_ne!(state.draft_generation, before);
+    assert!(is_hidden(&state.editor.attachments()[0].data));
+}
+
+#[test]
+fn a_tab_keeps_a_picture_whose_edit_failed_without_its_original() {
+    let (mut state, mut parked, ticket) = parked_picture();
+    fail(&mut state, ticket);
+    let made = handed_over(&mut state);
+    assert!(made.is_none());
+    assert!(parked.edit_done(ticket, made).is_ok());
+    state.set_room(Some(room()));
+    let _ = state.unpark(parked);
+    let attachments = state.editor.attachments();
+    assert_eq!((attachments.len(), attachments[0].size()), (1, 0));
+    send(&mut state);
+    assert!(files(&mut state).is_empty(), "never the original");
+    assert_eq!(state.editor.attachments().len(), 1);
 }

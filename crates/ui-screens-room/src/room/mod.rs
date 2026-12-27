@@ -179,8 +179,6 @@ pub struct State {
     /// Whether the core timeline is focused on an event rather than the live end (after a
     /// jump's `Focused`): the "Jump to present" button shows while it is.
     focused: bool,
-    /// The event the core timeline is focused on, while `focused`.
-    focused_at: Option<EventId>,
     /// The reading position a tab comes back to, until the list shows it.
     resume: Option<Resume>,
     /// The room was just shown by a change of tab: nothing is marked read until it was looked at
@@ -281,7 +279,6 @@ impl Default for State {
             highlighted: None,
             highlight_generation: 0,
             focused: false,
-            focused_at: None,
             resume: None,
             glance: None,
             glances: 0,
@@ -335,6 +332,8 @@ pub enum Message {
     HighlightExpired(u64),
     /// The room shown by a change of tab stayed long enough to be read (see [`State::resume`]).
     Looked(u64),
+    /// The user scrolled (`true`) or pressed something while a tab came back to its position.
+    Moved(bool),
     /// Scroll to the newest message.
     JumpToBottom,
     /// Return from a jump to the live end: the core timeline is re-opened without focus.
@@ -567,7 +566,7 @@ impl State {
             self.jump = None;
             return Task::none();
         }
-        self.resume = None;
+        self.cancel_resume();
         match self.event_index(&event) {
             Some(index) => {
                 // The loaded event is highlighted now and the timeline stays where it is: no
@@ -600,7 +599,7 @@ impl State {
             return Task::none();
         };
         self.jump = None;
-        self.resume = None;
+        self.cancel_resume();
         if !self.focused && self.focus.in_flight.is_none() && self.focus.queued.is_none() {
             if self.list.at_bottom() {
                 return Task::none();
@@ -690,7 +689,6 @@ impl State {
         let task = match (target, failure) {
             (Target::Event(event), None) => {
                 self.focused = true;
-                self.focused_at = Some(event.clone());
                 if superseded {
                     Task::none()
                 } else {
@@ -702,17 +700,13 @@ impl State {
                 if !superseded && !is_superseded(kind) {
                     self.jump = None;
                     self.highlighted = None;
-                    // The user asked for a room, not for this message: the newest ones do.
-                    if self.resume.take().is_none() {
-                        self.intents.push(Intent::JumpNotice(jump_failure(kind)));
-                    }
+                    self.intents.push(Intent::JumpNotice(jump_failure(kind)));
                 }
                 Task::none()
             }
             (Target::Present { keep_highlight }, None) => {
                 let at_live_end = self.focused_at_live_end();
                 self.focused = false;
-                self.focused_at = None;
                 if at_live_end {
                     self.list_live = true;
                 }
@@ -735,7 +729,6 @@ impl State {
                 Task::none()
             }
         };
-        let task = task.chain(self.settle_resume(false));
         let task = self.after_list_change(task);
         if let Some(target) = self.focus.queued.take()
             && let Some(room) = self.timeline_room().cloned()
@@ -980,7 +973,6 @@ impl State {
         let mut tombstoned = false;
         let mut pins_changed = false;
         let mut levels_changed = false;
-        let mut was_reset = false;
         let mut tasks = Vec::with_capacity(diffs.len() * 2);
         // The rows only grew at the end when every diff is an append: the tiles then read the new
         // rows only, which keeps the cost of a new message independent of the size of the room.
@@ -990,7 +982,6 @@ impl State {
             .then(|| self.list.items().len());
         for diff in diffs {
             let reset = matches!(diff, ListDiff::Reset(_));
-            was_reset |= reset;
             tombstoned |= carries_tombstone(&diff);
             pins_changed |=
                 carries_state(&diff, |change| matches!(change, StateChange::PinnedEvents));
@@ -1032,7 +1023,7 @@ impl State {
         self.refresh_list_kind();
         self.follow_resumed_row();
         // After the scroll of the diffs, which goes to the newest message on a Reset.
-        let list = Task::batch(tasks).chain(self.settle_resume(was_reset));
+        let list = Task::batch(tasks).chain(self.settle_resume());
         Task::batch([self.after_list_change(list), tiles])
     }
 
@@ -1169,6 +1160,7 @@ impl State {
     /// and keeps the search until its answer, which the notice names by `day` (`None` names
     /// no day). With no joined room open nothing is asked and the failure is noticed.
     fn find_at(&mut self, timestamp_ms: u64, day: Option<String>) -> Task<Message> {
+        self.cancel_resume();
         let Some(room) = self.timeline_room().cloned() else {
             self.intents.push(Intent::JumpNotice(jump::Notice::Failed));
             return Task::none();
@@ -1229,7 +1221,6 @@ impl State {
                 if self.current() == Some(room) =>
             {
                 self.focused = false;
-                self.focused_at = None;
                 self.list_live = true;
                 if let Some(tip) = self.newest_remote_event() {
                     self.live_tip = Some(tip);

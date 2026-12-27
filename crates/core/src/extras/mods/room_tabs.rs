@@ -27,7 +27,7 @@ use super::{Account, ModHooks};
 /// Where the tabs are stored.
 const TABS: ModSettings<SavedTabs> = ModSettings::new("mod.room_tabs.tabs");
 
-/// Key of the task that follows the rooms of the tabs.
+/// Key of the task that follows the rooms of the tabs. It runs only while the feature is on.
 const WATCH_TASK: &str = "extras-room-tabs";
 
 /// The state of the mod.
@@ -43,12 +43,9 @@ pub(in crate::extras) struct Mod {
 impl ModHooks for Mod {
     async fn login(&self, account: &Account) {
         let _order = self.order.lock().await;
-        if let Some(rooms) = account.read("room tabs", rooms_to_follow).await
-            && features::still_owner(&account.ctx, &account.user).is_ok()
-        {
-            self.rooms.send_replace(rooms);
+        if let Some(Some(rooms)) = account.read("room tabs", rooms_to_follow).await {
+            self.start(rooms, account);
         }
-        follow(self.rooms.subscribe(), &account.ctx, &account.user);
     }
 
     fn logout(&self, ctx: &CoreCtx) {
@@ -71,10 +68,27 @@ impl ModHooks for Mod {
                 rooms_to_follow(store)
             })
             .await;
-        if let Some(rooms) = rooms
-            && features::still_owner(&account.ctx, &account.user).is_ok()
-        {
+        match rooms {
+            Some(Some(rooms)) => self.start(rooms, account),
+            Some(None) if features::still_owner(&account.ctx, &account.user).is_ok() => {
+                account.ctx.abort_task(WATCH_TASK);
+                self.rooms.send_replace(Vec::new());
+                account
+                    .ctx
+                    .emit(RoomTabsEvt::Rooms { rooms: Vec::new() }.into());
+            }
+            // Another account's, or the store could not be read.
+            _ => {}
+        }
+    }
+}
+
+impl Mod {
+    /// Follows `rooms` for `account`, whose feature is on. Nothing once it is logged out.
+    fn start(&self, rooms: Vec<RoomId>, account: &Account) {
+        if features::still_owner(&account.ctx, &account.user).is_ok() {
             self.rooms.send_replace(rooms);
+            follow(self.rooms.subscribe(), &account.ctx, &account.user);
         }
     }
 }
@@ -127,12 +141,12 @@ fn checked(tabs: SavedTabs) -> SavedTabs {
     SavedTabs { rooms, active }
 }
 
-/// The rooms whose tabs are shown: none while the feature is off.
-fn rooms_to_follow(store: &ExtrasStore) -> Result<Vec<RoomId>, ExtrasError> {
+/// The rooms whose tabs are shown, `None` while the feature is off.
+fn rooms_to_follow(store: &ExtrasStore) -> Result<Option<Vec<RoomId>>, ExtrasError> {
     if store.with_conn(|conn| feature_on(conn, FeatureId::RoomTabs))? {
-        Ok(TABS.read(store)?.rooms)
+        Ok(Some(TABS.read(store)?.rooms))
     } else {
-        Ok(Vec::new())
+        Ok(None)
     }
 }
 
@@ -311,6 +325,7 @@ mod tests {
     #[tokio::test]
     async fn tabs_are_refused_while_the_feature_is_off() {
         let mut account = logged_in().await;
+        assert!(!account.ctx.has_task(WATCH_TASK), "off is no task");
         let answer = save(&mut account, tabs(&[A], Some(A))).await;
         assert!(
             matches!(&answer, Event::Error { kind, .. } if *kind == ExtrasError::FeatureOff.kind()),
@@ -336,6 +351,7 @@ mod tests {
         account.log_in().await;
         // Pushed once the login is done.
         rooms(&mut account, |rooms| rooms.len() == 2).await;
+        assert!(account.ctx.has_task(WATCH_TASK));
         assert_eq!(get(&mut account).await, saved);
 
         let off = account
@@ -349,6 +365,7 @@ mod tests {
             .await;
         assert!(!matches!(off, Event::Error { .. }), "{off:?}");
         rooms(&mut account, <[TabRoom]>::is_empty).await;
+        assert!(!account.ctx.has_task(WATCH_TASK));
         assert_eq!(get(&mut account).await, SavedTabs::default());
     }
 

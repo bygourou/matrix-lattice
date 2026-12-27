@@ -19,7 +19,7 @@ fn split_sends_parts_in_order_waiting_for_each_local_echo() {
         [TimelineCmd::SendText { request, body, .. }] => (*request, body.clone()),
         other => panic!("one first part expected: {other:?}"),
     };
-    assert!(state.part_in_flight.is_some());
+    assert!(state.splits[0].in_flight.is_some());
     assert!(messages(&mut state).is_empty());
     let _ = state.on_event(&Event::Timeline(TimelineEvt::Queued {
         request: first.0,
@@ -143,8 +143,7 @@ fn refused_part_stops_and_restores_unsent_text() {
         kind: ErrorKind::Other("refused".to_owned()),
     });
     assert!(messages(&mut state).is_empty(), "no further part is sent");
-    assert!(state.part_in_flight.is_none());
-    assert!(state.parts_waiting.is_empty());
+    assert!(state.splits.is_empty());
     let restored = state.editor.text();
     assert!(restored.contains(&first), "{restored:?}");
     assert!(restored.contains("five"), "{restored:?}");
@@ -170,7 +169,7 @@ fn a_part_timeout_fails_and_restores_unsent_text() {
     let request = *request;
     let _ = state.update(Message::PartTimeout(request));
     assert!(messages(&mut state).is_empty());
-    assert!(state.part_in_flight.is_none());
+    assert!(state.splits.is_empty());
     assert!(
         state.editor.text().contains("five"),
         "{:?}",
@@ -287,5 +286,184 @@ fn feature_off_sends_one_message() {
     assert_eq!(cmds.len(), 1, "{cmds:?}");
     assert!(
         matches!(&cmds[0], TimelineCmd::SendText { body, .. } if body == "one two three four five")
+    );
+}
+
+fn other() -> RoomId {
+    RoomId::from("!other:example.org")
+}
+
+fn answer(state: &mut State, request: RequestId, room: RoomId) {
+    let _ = state.on_event(&Event::Timeline(TimelineEvt::Queued { request, room }));
+}
+
+fn refuse(state: &mut State, request: RequestId) {
+    let _ = state.on_event(&Event::Error {
+        area: Area::Timeline,
+        request: Some(request),
+        kind: ErrorKind::Other("refused".to_owned()),
+    });
+}
+
+/// Sends a text in several parts from `state`, and gives the request of the first.
+fn send_split(state: &mut State) -> RequestId {
+    state.set_split_settings(Some(split_settings(10, false)));
+    type_text(state, "one two three four five");
+    send(state);
+    let cmds = messages(state);
+    let (request, _) = State::timeline_part(cmds.first().expect("a part")).expect("a part");
+    request
+}
+
+/// Answers every part and file as it comes, and gives them all.
+fn send_rest(state: &mut State, first: RequestId) -> Vec<TimelineCmd> {
+    let mut sent = Vec::new();
+    answer(state, first, room());
+    loop {
+        let cmds = messages(state);
+        if cmds.is_empty() {
+            return sent;
+        }
+        for cmd in cmds {
+            let request = match &cmd {
+                TimelineCmd::SendAttachment { request, .. } => *request,
+                cmd => State::timeline_part(cmd).expect("a part").0,
+            };
+            answer(state, request, room());
+            sent.push(cmd);
+        }
+    }
+}
+
+#[test]
+fn a_split_message_goes_out_whole_after_the_room_is_left() {
+    let mut state = open();
+    let root = EventId::from("$root");
+    state.set_thread(Some(room()), Some(root.clone()));
+    let _ = state.add_attachment(Attachment::new("a.txt", "text/plain", vec![1]));
+    let first = send_split(&mut state);
+    state.set_room(Some(other()));
+    let sent = send_rest(&mut state, first);
+    assert!(sent.len() > 2, "{sent:?}");
+    let (file, parts) = sent.split_last().expect("something was sent");
+    assert!(
+        matches!(file, TimelineCmd::SendAttachment { room: of, thread, name, .. }
+            if *of == room() && thread.as_ref() == Some(&root) && name == "a.txt"),
+        "{file:?}"
+    );
+    for part in parts {
+        assert!(
+            matches!(part, TimelineCmd::SendThreadText { room: of, root: thread, .. }
+                if *of == room() && *thread == root),
+            "{part:?}"
+        );
+    }
+    assert!(state.splits.is_empty());
+    assert!(
+        state.editor.is_empty(),
+        "nothing of it is in the other room"
+    );
+}
+
+#[test]
+fn a_split_message_does_not_hold_the_other_rooms() {
+    let mut state = open();
+    let first = send_split(&mut state);
+    state.set_room(Some(other()));
+    let second = send_split(&mut state);
+    assert_eq!(state.splits.len(), 2);
+    let rooms = |cmds: Vec<TimelineCmd>| -> Vec<RoomId> {
+        cmds.into_iter()
+            .map(|cmd| match cmd {
+                TimelineCmd::SendText { room, .. } => room,
+                other => panic!("a part expected: {other:?}"),
+            })
+            .collect()
+    };
+    answer(&mut state, first, room());
+    assert_eq!(rooms(messages(&mut state)), [room()]);
+    answer(&mut state, second, other());
+    assert_eq!(rooms(messages(&mut state)), [other()]);
+}
+
+#[test]
+fn a_message_that_fails_after_the_room_is_left_goes_to_its_draft() {
+    let mut state = open();
+    let _ = state.add_attachment(Attachment::new("a.txt", "text/plain", vec![1]));
+    let first = send_split(&mut state);
+    state.set_room(Some(other()));
+    let _ = load_request(&mut state);
+    refuse(&mut state, first);
+    let load = load_request(&mut state);
+    let _ = state.on_event(&draft_answer(
+        load,
+        &room(),
+        None,
+        Some(new_message("before")),
+    ));
+    assert!(state.editor.is_empty(), "the other room is shown");
+    let draft = saved_draft(&mut state).expect("the draft of the room");
+    assert!(draft.text.starts_with("before\n\none"), "{draft:?}");
+    assert!(draft.text.ends_with("five"), "{draft:?}");
+    // The file comes back with the room.
+    state.set_room(Some(room()));
+    let load = load_request(&mut state);
+    let _ = state.on_event(&draft_answer(load, &room(), None, Some(draft.clone())));
+    assert_eq!(state.editor.text(), draft.text);
+    assert_eq!(state.editor.attachments().len(), 1);
+    assert!(state.unsent.is_empty());
+}
+
+#[test]
+fn a_message_that_fails_as_its_room_comes_back_waits_for_the_draft() {
+    let mut state = open();
+    let first = send_split(&mut state);
+    state.set_room(Some(other()));
+    state.set_room(Some(room()));
+    let load = load_request(&mut state);
+    refuse(&mut state, first);
+    assert!(state.editor.is_empty());
+    let _ = state.on_event(&draft_answer(
+        load,
+        &room(),
+        None,
+        Some(new_message("before")),
+    ));
+    let text = state.editor.text();
+    assert!(
+        text.starts_with("before\n\none") && text.ends_with("five"),
+        "{text:?}"
+    );
+}
+
+#[test]
+fn what_failed_to_go_out_is_not_put_in_an_edit() {
+    let mut state = open();
+    let first = send_split(&mut state);
+    let _ = state.edit(&event("$own", "@em:example.org", "Fine", true));
+    refuse(&mut state, first);
+    assert_eq!(state.editor.text(), "Fine");
+    let _ = state.update(Message::CancelMode);
+    assert!(state.editor.text().ends_with("five"));
+}
+
+#[test]
+fn leaving_the_account_sends_all_that_waits() {
+    let mut state = open();
+    let _ = state.add_attachment(Attachment::new("a.txt", "text/plain", vec![1]));
+    let _ = send_split(&mut state);
+    state.send_all_waiting();
+    let sent = messages(&mut state);
+    assert!(sent.len() > 2, "{sent:?}");
+    assert!(matches!(
+        sent.last(),
+        Some(TimelineCmd::SendAttachment { .. })
+    ));
+    let _ = state.on_event(&Event::Session(SessionEvt::LoggedOut { request: None }));
+    assert!(
+        state
+            .take_intents()
+            .iter()
+            .all(|i| matches!(i, Intent::Sent))
     );
 }

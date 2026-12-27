@@ -22,3 +22,4 @@ mod-room-tabs-previous = Onglet de salon précédent
 mod-room-tabs-close = Fermer l’onglet du salon
 mod-room-tabs-switch = Aller à un onglet de salon (9 est le dernier)
 mod-room-tabs-key-digits = 1-9
+mod-room-tabs-key-note = Marche quand la fonctionnalité Onglets de salons est activée

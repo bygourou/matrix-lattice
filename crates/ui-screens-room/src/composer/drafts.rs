@@ -8,6 +8,10 @@ impl State {
         let Some(room) = self.room.clone() else {
             return;
         };
+        // Not filled yet, nor changed by the user: the stored draft is the right one.
+        if self.draft_request.is_some() && self.mode == Mode::Normal && self.editor.is_empty() {
+            return;
+        }
         // In rich mode the draft keeps the plain text and the HTML, so that it reopens as rich text.
         let (text, html) = if self.editor.is_rich() {
             (self.editor.plain_text(), self.editor.rich_html())
@@ -105,6 +109,19 @@ impl State {
         }));
     }
 
+    /// Forgets the draft load still in flight, if any: its answer fills nothing. The reply a tab
+    /// came back to does not wait for it any more.
+    pub(super) fn cancel_load(&mut self) {
+        self.draft_request = None;
+        self.parked_files = false;
+        self.save_after_load = false;
+        if let Some(reply) = self.parked_reply.take()
+            && self.mode == Mode::Normal
+        {
+            self.mode = reply;
+        }
+    }
+
     /// Applies the answer to a draft load. The text and the files fill the composer only while it
     /// still shows that pair, it is empty and no reply or edit is in progress. A reply draft keeps
     /// its reply as pending. Any other answer just ends the wait. The task decodes the thumbnails
@@ -121,6 +138,9 @@ impl State {
         }
         self.draft_request = None;
         let parked = self.parked_reply.take();
+        let parked_files = std::mem::take(&mut self.parked_files);
+        // Saved by the update this ends.
+        self.text_edited |= std::mem::take(&mut self.save_after_load);
         let Some(draft) = draft else {
             // A reply with nothing written yet has no draft.
             if let Some(reply) = parked {
@@ -131,7 +151,7 @@ impl State {
         let shown = self.room.as_ref() == Some(room) && self.thread == *thread;
         if !shown
             || !self.editor.is_empty()
-            || !self.editor.attachments().is_empty()
+            || (!parked_files && !self.editor.attachments().is_empty())
             || self.mode != Mode::Normal
         {
             return Task::none();
@@ -168,6 +188,9 @@ impl State {
                 }
                 _ => self.pending_reply = Some(event.clone()),
             }
+        }
+        if parked_files {
+            return Task::none();
         }
         let tasks = draft
             .attachments

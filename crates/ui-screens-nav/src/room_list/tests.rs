@@ -1388,3 +1388,17 @@ fn ctrl_counts_only_while_there_are_tabs() {
     state.set_tabs(false);
     assert!(!state.new_tab_key, "a click opens the room as before");
 }
+
+#[test]
+fn ctrl_does_not_outlive_the_focus_of_the_window() {
+    let mut state = with_rooms(&["!a:x"]);
+    state.set_tabs(true);
+    let _task = state.update(Message::Modifiers(Modifiers::COMMAND));
+    let left = modifiers_changed(
+        iced::Event::Window(iced::window::Event::Unfocused),
+        iced::event::Status::Ignored,
+        iced::window::Id::unique(),
+    );
+    let _task = state.update(left.expect("the keys are let go"));
+    assert!(!state.new_tab_key);
+}

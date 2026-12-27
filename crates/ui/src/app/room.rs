@@ -96,7 +96,7 @@ impl App {
             self.composer.set_room(open);
         }
         self.sync_thread();
-        self.unpark_tab();
+        tasks.push(self.unpark_tab());
         // A reply draft becomes the banner once its message is loaded; otherwise the room's is
         // dropped. The thread's waits for its message: the thread page may still be loading.
         if let Some(id) = self.composer.take_pending_reply()
@@ -178,15 +178,15 @@ impl App {
             }
         }
         let composer_cmds = self.composer.take_outbox();
-        // The composer sends to the open room only: a message it queued is the user's own.
+        // The composer sends to the open room, or ends there what it sent to the one before.
         if composer_cmds.iter().any(|cmd| {
             matches!(
                 cmd,
                 Command::Timeline(
-                    TimelineCmd::SendText { .. }
-                        | TimelineCmd::Reply { .. }
-                        | TimelineCmd::SendAttachment { .. }
-                )
+                    TimelineCmd::SendText { room, .. }
+                        | TimelineCmd::Reply { room, .. }
+                        | TimelineCmd::SendAttachment { room, .. }
+                ) if self.room.current() == Some(room)
             )
         }) {
             self.room.on_own_send();

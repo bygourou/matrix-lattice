@@ -1,3 +1,4 @@
+use super::edits::Edited;
 use super::*;
 
 /// An attachment set aside with its file and its edit state, to be put back in a composer later.
@@ -28,6 +29,30 @@ impl HeldAttachment {
         self.0.thumbnail = None;
         self.0.thumbnail_generation = self.0.thumbnail_generation.wrapping_add(1);
         self.0.set_file(attachment);
+    }
+
+    /// The edited file it waits for could not be made. It stays without a file, as in a composer:
+    /// the user makes the edit again, or removes it.
+    pub fn set_failed(&mut self) {
+        self.0.thumbnail_generation = self.0.thumbnail_generation.wrapping_add(1);
+        self.0.attachment.waiting = None;
+        if let Edited::Yes { failed, .. } = &mut self.0.edited {
+            *failed = true;
+        }
+    }
+
+    /// The memory it holds, in bytes: its file, and the picture an edited one was made from. One
+    /// still being made counts as big as that picture.
+    pub fn bytes(&self) -> usize {
+        let original = match &self.0.edited {
+            Edited::Yes { original, .. } => original.size(),
+            Edited::No => 0,
+        };
+        let file = match self.waiting() {
+            Some(_) => original,
+            None => self.0.attachment.size(),
+        };
+        original.saturating_add(file)
     }
 }
 

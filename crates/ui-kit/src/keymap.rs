@@ -558,6 +558,16 @@ pub fn action_for(key: &Key, modifiers: Modifiers) -> Option<Action> {
         .map(|binding| binding.action)
 }
 
+/// What must be on for the shortcut to work, for the settings tab. `None` when nothing must.
+pub fn note(action: Action) -> Option<String> {
+    match action {
+        Action::NextTab | Action::PrevTab | Action::CloseTab | Action::SwitchToTab => {
+            Some(t!("mod-room-tabs-key-note"))
+        }
+        _ => None,
+    }
+}
+
 /// The name of an action, for the settings tab.
 pub fn label(action: Action) -> String {
     match action {

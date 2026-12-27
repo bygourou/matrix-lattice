@@ -22,6 +22,8 @@ pub struct Group {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     pub action: String,
+    /// What must be on for it to work, under the action.
+    pub note: Option<String>,
     pub keys: String,
 }
 
@@ -36,6 +38,7 @@ pub fn sections() -> Vec<Group> {
                 .filter(|binding| binding.supported && binding.action.category() == category)
                 .map(|binding| Row {
                     action: keymap::label(binding.action),
+                    note: keymap::note(binding.action),
                     keys: keymap::combo_text(binding.keys),
                 })
                 .collect();
@@ -55,6 +58,7 @@ pub fn view<'a, M: 'a>() -> Element<'a, M> {
         entry(
             &tokens,
             t!("w6-user-settings-keyboard-action"),
+            None,
             t!("w6-user-settings-keyboard-keys"),
             tokens.colors.text_secondary,
         ),
@@ -65,6 +69,7 @@ pub fn view<'a, M: 'a>() -> Element<'a, M> {
             items.push(entry(
                 &tokens,
                 shortcut.action,
+                shortcut.note,
                 shortcut.keys,
                 tokens.colors.text_primary,
             ));
@@ -73,12 +78,23 @@ pub fn view<'a, M: 'a>() -> Element<'a, M> {
     column(items).spacing(tokens.space.x3).into()
 }
 
-/// One row of the list: the action on the left (wider), the keys on the right.
-fn entry<'a, M: 'a>(tokens: &Tokens, action: String, keys: String, color: Color) -> Element<'a, M> {
+/// One row of the list: the action on the left (wider), with its note under it, the keys on the
+/// right.
+fn entry<'a, M: 'a>(
+    tokens: &Tokens,
+    action: String,
+    note: Option<String>,
+    keys: String,
+    color: Color,
+) -> Element<'a, M> {
+    let note = note.map(|note| {
+        text(note)
+            .size(tokens.font.size_body_sm)
+            .color(tokens.colors.text_secondary)
+    });
     row![
-        text(action)
-            .size(tokens.font.size_root)
-            .color(color)
+        column![text(action).size(tokens.font.size_root).color(color)]
+            .push(note)
             .width(Length::FillPortion(2)),
         text(keys)
             .size(tokens.font.size_root)
@@ -107,6 +123,7 @@ mod tests {
         for binding in supported {
             let row = Row {
                 action: keymap::label(binding.action),
+                note: keymap::note(binding.action),
                 keys: keymap::combo_text(binding.keys),
             };
             assert!(rows.contains(&row), "{:?} is listed", binding.action);

@@ -8,7 +8,7 @@ use core_api::{MxcUri, RoomId};
 use iced::alignment::Vertical;
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::tooltip::Position;
-use iced::widget::{Row, button, container, mouse_area, responsive, row, scrollable};
+use iced::widget::{Row, Space, button, container, mouse_area, responsive, row, scrollable};
 use iced::{Border, Element, Length, Padding};
 
 use crate::screens::extras::streamer;
@@ -65,8 +65,12 @@ pub enum Message {
     Nth(usize),
 }
 
-/// The strip of `tabs`. `shown` is the index of the tab shown.
+/// The strip of `tabs`, which takes no height without a tab. `shown` is the index of the tab shown.
 pub fn view<'a>(tabs: Vec<Tab<'a>>, shown: Option<usize>) -> Element<'a, Message> {
+    if tabs.is_empty() {
+        // Not a void element, which `Column` skips: the ones after it would move.
+        return Space::new().width(Length::Fill).into();
+    }
     let tokens = theme::active();
     let gap = tokens.space.x1;
     let side = tokens.space.x2;

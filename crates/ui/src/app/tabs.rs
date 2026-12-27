@@ -17,6 +17,15 @@ use core_api::extras::{
 use super::history::NavHistory;
 use super::*;
 use crate::screens::tab_strip;
+use crate::widgets::composer::{EditTicket, MAX_TOTAL_BYTES};
+
+/// The memory the files of the messages being written may hold in the tabs not shown, in bytes, over
+/// all the accounts: as much as the files of one message. Past it, a tab left keeps only what the
+/// stored draft does.
+const PARKED_FILES_MAX: usize = MAX_TOTAL_BYTES;
+
+/// How long after a failure the tabs are stored again, at the next update of the app.
+const SAVE_RETRY: Duration = Duration::from_secs(5);
 
 /// The open tabs of an account.
 #[derive(Default)]
@@ -30,6 +39,10 @@ pub(super) struct Tabs {
     stored: Stored,
     /// The tabs as they were last read or stored.
     saved: SavedTabs,
+    /// The last request that stores them.
+    saving: Option<RequestId>,
+    /// They could not be stored: tried again from then on.
+    retry_at: Option<Instant>,
 }
 
 /// Where the read of the stored tabs is.
@@ -60,6 +73,15 @@ struct Parked {
     thread: Option<(EventId, Option<screens::composer::Parked>)>,
 }
 
+impl Parked {
+    /// What was being written in the room and in its thread.
+    fn composers(&mut self) -> impl Iterator<Item = &mut screens::composer::Parked> {
+        let thread = self.thread.iter_mut();
+        let thread = thread.filter_map(|(_, composer)| composer.as_mut());
+        self.composer.iter_mut().chain(thread)
+    }
+}
+
 impl Tab {
     fn new(info: TabRoom) -> Self {
         Self {
@@ -75,6 +97,12 @@ impl Tabs {
         self.list.iter().position(|tab| &tab.info.room == room)
     }
 
+    /// What the tab of `room` shows.
+    #[cfg(test)]
+    pub(super) fn info(&self, room: &RoomId) -> Option<&TabRoom> {
+        self.index_of(room).map(|index| &self.list[index].info)
+    }
+
     /// The history of the tab shown.
     pub(super) fn history(&self) -> Option<&NavHistory> {
         self.list.get(self.shown?).map(|tab| &tab.history)
@@ -83,6 +111,20 @@ impl Tabs {
     /// The history of the tab shown, for writing.
     pub(super) fn history_mut(&mut self) -> Option<&mut NavHistory> {
         self.list.get_mut(self.shown?).map(|tab| &mut tab.history)
+    }
+
+    /// Ends the wait before the tabs are stored again.
+    #[cfg(test)]
+    pub(super) fn retry_now(&mut self) {
+        self.retry_at = self.retry_at.map(|_| Instant::now());
+    }
+
+    /// The memory held by the files the tabs keep.
+    pub(super) fn parked_bytes(&mut self) -> usize {
+        self.list
+            .iter_mut()
+            .flat_map(|tab| tab.parked.composers())
+            .fold(0usize, |sum, parked| sum.saturating_add(parked.bytes()))
     }
 
     /// Gives `info`'s room, now shown, to a tab. Returns whether it was in a tab already.
@@ -212,17 +254,14 @@ impl App {
         self.extras.is_enabled(FeatureId::RoomTabs)
     }
 
-    /// The strip of the open rooms, when there is one. No tab is marked as shown while the home of
+    /// The strip of the open rooms, `None` while the mod is off. No tab is marked as shown while the home of
     /// a space takes the place of the room.
     pub(super) fn tab_strip(&self) -> Option<Element<'_, Message>> {
         if !self.tabs_on() {
             return None;
         }
-        let tabs = self.tabs.get(&self.shown_key())?;
-        if tabs.list.is_empty() {
-            return None;
-        }
-        let list = tabs.list.iter().map(|tab| {
+        let tabs = self.tabs.get(&self.shown_key());
+        let list = tabs.iter().flat_map(|tabs| &tabs.list).map(|tab| {
             let name = tab.info.name.0.as_str();
             tab_strip::Tab {
                 room: &tab.info.room,
@@ -233,7 +272,9 @@ impl App {
                 marked_unread: tab.info.marked_unread,
             }
         });
-        let shown = tabs.shown.filter(|_| !self.spaces.main_page_open());
+        let shown = tabs
+            .and_then(|tabs| tabs.shown)
+            .filter(|_| !self.spaces.main_page_open());
         Some(tab_strip::view(list.collect(), shown).map(Message::Tabs))
     }
 
@@ -256,7 +297,8 @@ impl App {
         // with that room, so that an invisible picker does not take the Escape of the new one.
         self.extras.close_gif_picker();
         let moves = self.room.current() != Some(&room.id);
-        if moves {
+        // Without a tab of its own the room replaces the one shown, which keeps nothing.
+        if moves && self.tab_waits(&room.id) {
             self.park_tab();
         }
         self.room.open(room.clone());
@@ -293,7 +335,7 @@ impl App {
         if !had_tab {
             return false;
         }
-        self.room.resume(tab.parked.position.take());
+        self.room.resume(&mut tab.parked.position);
         // The list of its threads is what was asked for.
         if self.pending_threads.as_ref() == Some(&room) {
             tab.parked.thread = None;
@@ -306,9 +348,18 @@ impl App {
                 .is_some_and(|entry| entry.room == room)
     }
 
-    /// Keeps what the tab shown must find again. Called before another room takes its place.
+    /// Whether `room` has a tab, shown or not.
+    fn tab_waits(&self, room: &RoomId) -> bool {
+        let tabs = self.tabs.get(&self.shown_key());
+        tabs.is_some_and(|tabs| tabs.index_of(room).is_some())
+    }
+
+    /// Keeps what the tab shown must find again. Called before another one takes its place.
     fn park_tab(&mut self) {
         let key = self.shown_key();
+        let held = self.tabs.values_mut().map(Tabs::parked_bytes);
+        let held = held.fold(0usize, usize::saturating_add);
+        let room_for = PARKED_FILES_MAX.saturating_sub(held);
         let Some(tab) = self
             .tabs
             .get_mut(&key)
@@ -325,7 +376,13 @@ impl App {
         if self.composer.room() != Some(room) {
             return;
         }
-        tab.parked.composer = self.composer.park();
+        tab.parked.composer = self.composer.park(room_for);
+        let used = tab
+            .parked
+            .composer
+            .as_ref()
+            .map_or(0, |parked| parked.bytes());
+        let room_for = room_for.saturating_sub(used);
         tab.parked.thread = self
             .thread
             .key()
@@ -333,40 +390,56 @@ impl App {
             .map(|(of, root)| {
                 let here = self.thread_composer.room() == Some(of)
                     && self.thread_composer.thread() == Some(root);
-                let composer = here.then(|| self.thread_composer.park()).flatten();
+                let composer = here.then(|| self.thread_composer.park(room_for)).flatten();
                 (root.clone(), composer)
             });
     }
 
     /// Puts back what the tab shown kept, once the composer is on its room. Then holds the read
     /// marker of the thread as long as the room's: going past a tab reads neither.
-    pub(super) fn unpark_tab(&mut self) {
+    pub(super) fn unpark_tab(&mut self) -> Task<Message> {
         let key = self.shown_key();
         let Some(tab) = self
             .tabs
             .get_mut(&key)
             .and_then(|tabs| tabs.list.get_mut(tabs.shown?))
         else {
-            return;
+            return Task::none();
         };
+        let mut tasks = Vec::new();
         let held = self.lock.covers() || self.room.glancing();
         if self.composer.room() == Some(&tab.info.room) {
             if let Some(parked) = tab.parked.composer.take() {
-                self.composer.unpark(parked);
+                tasks.push(self.composer.unpark(parked).map(Message::Composer));
             }
-            if let Some((root, composer)) = tab.parked.thread.take()
-                && self.thread.key().is_none()
+            if self.thread.key().is_none()
+                && let Some((root, composer)) = tab.parked.thread.take()
             {
                 self.thread.hold_read_marker(held);
                 self.thread.open(tab.info.room.clone(), root);
                 self.thread.set_pinned(self.room.pinned().clone());
                 self.sync_thread();
                 if let Some(composer) = composer {
-                    self.thread_composer.unpark(composer);
+                    let shown = self.thread_composer.unpark(composer);
+                    tasks.push(shown.map(Message::ThreadComposer));
                 }
             }
         }
         self.thread.hold_read_marker(held);
+        Task::batch(tasks)
+    }
+
+    /// Gives an edited picture that is ready, or could not be made, to the tab whose message holds
+    /// it, of any account.
+    pub(super) fn parked_edit_done(&mut self, ticket: EditTicket, attachment: Option<Attachment>) {
+        let mut attachment = attachment;
+        let tabs = self.tabs.values_mut().flat_map(|tabs| &mut tabs.list);
+        for parked in tabs.flat_map(|tab| tab.parked.composers()) {
+            match parked.edit_done(ticket, attachment) {
+                Ok(()) => return,
+                Err(back) => attachment = back,
+            }
+        }
     }
 
     /// Keeps the tab shown for the return to this account, which is being left.
@@ -425,14 +498,21 @@ impl App {
                 request: Some(request),
                 ..
             } if tabs.stored == Stored::Asked(*request) => tabs.stored = Stored::Read,
+            Event::Error {
+                request: Some(request),
+                ..
+            } if tabs.saving == Some(*request) => {
+                tabs.saving = None;
+                tabs.retry_at = Some(Instant::now() + SAVE_RETRY);
+            }
             Event::Extras(ExtrasEvt::Mod(ModEvt::RoomTabs(RoomTabsEvt::Rooms { rooms }))) => {
                 for info in rooms {
                     if let Some(index) = tabs.index_of(&info.room) {
                         let tab = &mut tabs.list[index];
+                        let known = std::mem::replace(&mut tab.info, info.clone());
                         // A name once known stays: the room may not be loaded again yet.
-                        let known = !info.name.0.is_empty() || tab.info.name.0.is_empty();
-                        if known || info.gone {
-                            tab.info = info.clone();
+                        if tab.info.name.0.is_empty() {
+                            tab.info.name = known.name;
                         }
                     }
                 }
@@ -531,17 +611,16 @@ impl App {
             return;
         };
         let now = tabs.to_save();
-        if now == tabs.saved {
-            return;
+        match tabs.retry_at {
+            Some(at) if Instant::now() < at => return,
+            None if now == tabs.saved => return,
+            _ => {}
         }
+        let request = RequestId::next();
         tabs.saved = now.clone();
-        self.send(
-            RoomTabsCmd::Save {
-                request: RequestId::next(),
-                tabs: now,
-            }
-            .into(),
-        );
+        tabs.saving = Some(request);
+        tabs.retry_at = None;
+        self.send(RoomTabsCmd::Save { request, tabs: now }.into());
     }
 
     /// Handles the strip and the shortcuts. Like the other shortcuts, does nothing while a dialog

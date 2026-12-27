@@ -19,7 +19,7 @@ impl State {
         {
             return Task::none();
         }
-        let mut task = match message {
+        let task = match message {
             // The app takes these before the screen (see `app::lift`).
             Message::Extras(_) | Message::Ext(_) => Task::none(),
             Message::Editor(message) => {
@@ -234,25 +234,28 @@ impl State {
                 Task::none()
             }
             Message::PartTimeout(request) => {
-                let _ = self.part_failed(&request);
+                self.part_failed(&request);
                 Task::none()
             }
         };
         self.drain();
         self.settle_emoji();
         self.settle_format();
+        self.settle(task)
+    }
+
+    /// Ends an update or an event: puts back what failed to go out, and gives the tasks this
+    /// started with `task`.
+    fn settle(&mut self, task: Task<Message>) -> Task<Message> {
+        self.place_unsent();
+        let mut tasks = vec![task];
         if std::mem::take(&mut self.text_edited) {
             // The user changed the composer: a draft load still in flight must not fill it now.
-            self.draft_request = None;
-            task = Task::batch([task, self.schedule_draft()]);
+            self.cancel_load();
+            tasks.push(self.schedule_draft());
         }
-        if self.part_tasks.is_empty() {
-            task
-        } else {
-            let mut tasks = vec![task];
-            tasks.extend(std::mem::take(&mut self.part_tasks));
-            Task::batch(tasks)
-        }
+        tasks.append(&mut self.part_tasks);
+        Task::batch(tasks)
     }
 
     /// Answers an [`Intent::Suggest`] with the members of the open room (users) or the joined
@@ -291,6 +294,15 @@ impl State {
     /// runs), the saved emoji recents and skin tone.
     pub fn on_event(&mut self, event: &Event) -> Task<Message> {
         let task = match event {
+            Event::Timeline(TimelineEvt::Draft { request, draft, .. })
+                if self.unsent_draft(request, Some(draft.as_ref())) =>
+            {
+                Task::none()
+            }
+            Event::Error {
+                request: Some(request),
+                ..
+            } if self.unsent_draft(request, None) => Task::none(),
             Event::Timeline(TimelineEvt::Draft {
                 request,
                 room,
@@ -301,7 +313,7 @@ impl State {
                 request: Some(request),
                 ..
             } if self.draft_request == Some(*request) => {
-                self.draft_request = None;
+                self.cancel_load();
                 Task::none()
             }
             Event::Timeline(TimelineEvt::ImagePacks { request, packs, .. })
@@ -318,7 +330,7 @@ impl State {
             }
             Event::Media(evt) => self.emoji.on_evt(evt).map(Message::Emoji),
             Event::Session(SessionEvt::LoggedOut { .. }) => {
-                self.drop_waiting_files();
+                self.drop_unsent();
                 Task::none()
             }
             Event::Error {
@@ -365,13 +377,7 @@ impl State {
             self.restore_setting(key, value);
         }
         self.settle_emoji();
-        if self.part_tasks.is_empty() {
-            task
-        } else {
-            let mut tasks = vec![task];
-            tasks.extend(std::mem::take(&mut self.part_tasks));
-            Task::batch(tasks)
-        }
+        self.settle(task)
     }
 
     /// The keyboard of the emoji picker (Escape closes it), while it is open. The app keeps it

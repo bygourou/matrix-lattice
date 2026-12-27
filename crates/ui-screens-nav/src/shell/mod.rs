@@ -208,7 +208,9 @@ pub struct Panes<'a, M> {
     pub space_bar_slots: Vec<Element<'a, M>>,
     /// The room list.
     pub room_list: Element<'a, M>,
-    /// The strip of the open rooms above the room (`screens::tab_strip`), when there is one.
+    /// The strip of the open rooms above the room (`screens::tab_strip`), `None` while the mod is
+    /// off. Without a tab it is an empty strip: the room then keeps its place in the widget tree,
+    /// and its scroll offset, when the first tab comes.
     pub tabs: Option<Element<'a, M>>,
     /// The room timeline.
     pub room: Element<'a, M>,

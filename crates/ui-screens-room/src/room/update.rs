@@ -141,13 +141,15 @@ impl State {
                     self.tiles.close_day_menu();
                 }
                 let task = self.timeline_message(m);
+                self.list_moved();
                 self.after_list_change(task)
             }
             Message::Looked(glance) => {
-                if self.glance == Some(glance) {
-                    self.glance = None;
-                    self.mark_read();
-                }
+                self.looked(glance);
+                Task::none()
+            }
+            Message::Moved(wheel) => {
+                self.user_moved(wheel);
                 Task::none()
             }
             Message::Invite(m) => {
@@ -159,7 +161,7 @@ impl State {
                 Task::none()
             }
             Message::JumpToUnread if self.first_unread.is_some() => {
-                self.resume = None;
+                self.cancel_resume();
                 let event = self.first_unread.take();
                 let index = self.first_unread_index.take();
                 match (index, event, self.timeline_room().cloned()) {
@@ -173,10 +175,14 @@ impl State {
             }
             Message::JumpToUnread => match self.read_marker {
                 Some(index) => {
+                    self.cancel_resume();
                     let task = self.list.scroll_to(index).map(Message::Timeline);
                     self.after_list_change(task)
                 }
-                None => self.ask_fully_read(),
+                None => {
+                    self.cancel_resume();
+                    self.ask_fully_read()
+                }
             },
             Message::HighlightExpired(generation) => {
                 if generation == self.highlight_generation {
@@ -185,7 +191,7 @@ impl State {
                 Task::none()
             }
             Message::JumpToBottom => {
-                self.resume = None;
+                self.cancel_resume();
                 let task = self.list.scroll_to_end().map(Message::Timeline);
                 self.after_list_change(task)
             }
@@ -328,7 +334,19 @@ impl State {
             return;
         };
         if room.membership == Membership::Joined {
+            // The core keeps the focus of a room that is closed: it would open again on the event
+            // of the jump, as if this was its live end.
+            let to_event = matches!(self.focus.in_flight, Some((_, Target::Event(_))));
+            let focused = self.focused || to_event;
+            let id = room.id.clone();
             self.leave_timeline(room.id);
+            if focused {
+                self.outbox.push(Command::Timeline(TimelineCmd::Focus {
+                    request: RequestId::next(),
+                    room: id,
+                    event: None,
+                }));
+            }
         } else {
             self.reset_timeline();
         }
@@ -356,7 +374,6 @@ impl State {
         self.date_entry = None;
         self.highlighted = None;
         self.focused = false;
-        self.focused_at = None;
         self.resume = None;
         self.glance = None;
         self.focus = Focus::default();

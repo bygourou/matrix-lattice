@@ -12,14 +12,19 @@ use crate::registry::{Page, PageMsg, PageView};
 /// Width of the room pane in a narrow window.
 const NARROW: f32 = 420.0;
 
+/// Width of a room pane with no place for the avatars of 10 tabs.
+const TINY: f32 = 300.0;
+
 /// The page, with fixtures `one`, `few`, `unread` (a count, a mention, a room marked unread), `long`
 /// (long names), `many` (10 tabs, the names cut), `narrow` (10 tabs that show only their avatar),
-/// `loading` (rooms not known yet) and `streamer` (the names hidden).
+/// `scroll` (not even the avatars fit, the last tab is shown), `loading` (rooms not known yet),
+/// `home` (the home of a space covers the room: no tab is shown) and `streamer` (the names hidden).
 pub fn page() -> Page {
     Page {
         name: "tab_strip",
         fixtures: &[
-            "few", "one", "unread", "long", "many", "narrow", "loading", "streamer",
+            "few", "one", "unread", "long", "many", "narrow", "scroll", "loading", "home",
+            "streamer",
         ],
         build,
     }
@@ -64,7 +69,7 @@ fn rooms(fixture: &str) -> Vec<Room> {
     };
     match fixture {
         "one" => first(1),
-        "unread" | "many" | "narrow" => {
+        "unread" | "many" | "narrow" | "scroll" => {
             let mut rooms = first(if fixture == "unread" { 4 } else { 10 });
             rooms[1].unread = 3;
             rooms[2].unread = 1200;
@@ -92,13 +97,18 @@ fn rooms(fixture: &str) -> Vec<Room> {
 }
 
 fn build(fixture: &str) -> Box<dyn PageView> {
+    let rooms = rooms(fixture);
     Box::new(TabStripPage {
-        rooms: rooms(fixture),
-        shown: Some(0),
-        width: if fixture == "narrow" {
-            Length::Fixed(NARROW)
-        } else {
-            Length::Fill
+        shown: match fixture {
+            "home" => None,
+            "scroll" => Some(rooms.len() - 1),
+            _ => Some(0),
+        },
+        rooms,
+        width: match fixture {
+            "narrow" => Length::Fixed(NARROW),
+            "scroll" => Length::Fixed(TINY),
+            _ => Length::Fill,
         },
         streamer: fixture == "streamer",
         log: Vec::new(),
@@ -180,6 +190,13 @@ mod tests {
         assert!(out.contains("Alice, 3 unread messages"), "{out}");
         assert!(out.contains("Games 🎮, unread"), "{out}");
         assert!(out.contains("Design, tab shown"), "{out}");
+    }
+
+    #[test]
+    fn no_tab_is_shown_under_the_home_of_a_space() {
+        let out = dump("home");
+        assert!(out.contains("Design"), "{out}");
+        assert!(!out.contains("tab shown"), "{out}");
     }
 
     #[test]
