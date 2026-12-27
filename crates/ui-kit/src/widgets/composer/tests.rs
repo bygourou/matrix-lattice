@@ -557,8 +557,10 @@ fn a_thumbnail_arrives_by_message_and_is_not_decoded_on_add() {
     let Some(id) = id else {
         panic!("the attachment was added");
     };
+    let generation = state.attachments[0].thumbnail_generation;
     let _ = state.update(Message::ThumbnailReady {
         id,
+        generation,
         thumbnail: attachments::thumbnail(data.as_slice()),
     });
     assert!(state.attachments[0].thumbnail.is_some());
@@ -574,17 +576,21 @@ fn a_thumbnail_for_a_removed_attachment_is_ignored() {
         .add_attachment(png_attachment("b.png"))
         .expect("added");
     let first = state.attachments[0].id;
+    let first_generation = state.attachments[0].thumbnail_generation;
     let second = state.attachments[1].id;
+    let second_generation = state.attachments[1].thumbnail_generation;
     let _ = state.update(Message::RemoveAttachment(0));
     let ready = Handle::from_rgba(1, 1, vec![0, 0, 0, 0]);
     let _ = state.update(Message::ThumbnailReady {
         id: first,
+        generation: first_generation,
         thumbnail: Some(ready.clone()),
     });
     assert_eq!(state.attachments().len(), 1);
     assert!(state.attachments[0].thumbnail.is_none());
     let _ = state.update(Message::ThumbnailReady {
         id: second,
+        generation: second_generation,
         thumbnail: Some(ready),
     });
     assert!(state.attachments[0].thumbnail.is_some());
@@ -1460,4 +1466,180 @@ fn clear_keeps_rich_mode() {
     assert_eq!(state.text(), "");
     assert_eq!(state.plain_text(), "");
     assert!(state.rich_html().is_none());
+}
+
+/// A PNG attachment of 8 by 8 pixels, which the image editor can edit.
+fn editable_png(name: &str) -> Attachment {
+    Attachment::new(name, "image/png", attachments::png_bytes(8, 8))
+}
+
+/// An edit that hides the whole 8 by 8 picture.
+fn hide_all_edit() -> Arc<crate::image_edit::Edit> {
+    Arc::new(crate::image_edit::Edit {
+        marks: vec![Arc::new(crate::image_edit::Mark::Cover {
+            area: Rectangle::new(iced::Point::ORIGIN, iced::Size::new(8.0, 8.0)),
+            ink: crate::image_edit::Ink([0, 0, 0]),
+        })],
+        ..crate::image_edit::Edit::default()
+    })
+}
+
+/// An edit that keeps the top-left 4 by 4 pixels.
+fn crop_edit() -> Arc<crate::image_edit::Edit> {
+    Arc::new(crate::image_edit::Edit {
+        crop: Some(Rectangle::new(
+            iced::Point::ORIGIN,
+            iced::Size::new(4.0, 4.0),
+        )),
+        ..crate::image_edit::Edit::default()
+    })
+}
+
+/// The RGBA size of a thumbnail handle.
+fn thumbnail_size(handle: &Option<Handle>) -> Option<(u32, u32)> {
+    match handle {
+        Some(Handle::Rgba { width, height, .. }) => Some((*width, *height)),
+        _ => None,
+    }
+}
+
+/// The rendered file of `edit` on `original`, as the blocking task gives it.
+fn rendered(original: &Attachment, edit: &crate::image_edit::Edit) -> Box<Rendered> {
+    Box::new(crate::image_edit::codec::render(original, edit).expect("a rendered picture"))
+}
+
+/// The ticket of the first attachment waiting for its edited file.
+fn waiting_ticket(state: &State) -> EditTicket {
+    state.attachments[0]
+        .attachment
+        .waiting
+        .expect("an edit is waiting")
+}
+
+#[test]
+fn a_stale_original_thumbnail_is_dropped_during_the_render() {
+    let mut state = State::new();
+    let original = editable_png("private.png");
+    let _ = state.add_attachment(original.clone()).expect("added");
+    let id = state.attachments[0].id;
+    let generation = state.attachments[0].thumbnail_generation;
+    let stale = Handle::from_rgba(1, 1, vec![255, 0, 0, 255]);
+    assert!(state.apply_edit(id, hide_all_edit()).is_some());
+    let ticket = waiting_ticket(&state);
+    // The answer of the original file arrives while the edited file is made.
+    let _ = state.update(Message::ThumbnailReady {
+        id,
+        generation,
+        thumbnail: Some(stale),
+    });
+    assert!(
+        state.attachments[0].thumbnail.is_none(),
+        "the original thumbnail must not show what was hidden"
+    );
+    let edit = hide_all_edit();
+    let _ = state.update(Message::EditReady(ticket, Ok(rendered(&original, &edit))));
+    assert_eq!(
+        thumbnail_size(&state.attachments[0].thumbnail),
+        Some((8, 8)),
+        "the edited thumbnail is shown"
+    );
+}
+
+#[test]
+fn a_stale_original_thumbnail_is_dropped_after_the_render() {
+    let mut state = State::new();
+    let original = editable_png("private.png");
+    let _ = state.add_attachment(original.clone()).expect("added");
+    let id = state.attachments[0].id;
+    let generation = state.attachments[0].thumbnail_generation;
+    assert!(state.apply_edit(id, hide_all_edit()).is_some());
+    let ticket = waiting_ticket(&state);
+    let edit = hide_all_edit();
+    let _ = state.update(Message::EditReady(ticket, Ok(rendered(&original, &edit))));
+    assert_eq!(
+        thumbnail_size(&state.attachments[0].thumbnail),
+        Some((8, 8))
+    );
+    // The late answer of the original file must not replace the edited thumbnail.
+    let stale = Handle::from_rgba(1, 1, vec![255, 0, 0, 255]);
+    let _ = state.update(Message::ThumbnailReady {
+        id,
+        generation,
+        thumbnail: Some(stale),
+    });
+    assert_eq!(
+        thumbnail_size(&state.attachments[0].thumbnail),
+        Some((8, 8)),
+        "the edited thumbnail stays"
+    );
+}
+
+#[test]
+fn a_stale_original_thumbnail_is_dropped_after_a_second_edit() {
+    let mut state = State::new();
+    let original = editable_png("private.png");
+    let _ = state.add_attachment(original.clone()).expect("added");
+    let id = state.attachments[0].id;
+    let generation = state.attachments[0].thumbnail_generation;
+    let edit = hide_all_edit();
+    assert!(state.apply_edit(id, Arc::clone(&edit)).is_some());
+    let first = waiting_ticket(&state);
+    let _ = state.update(Message::EditReady(first, Ok(rendered(&original, &edit))));
+    // A second edit crops the picture: its thumbnail is smaller.
+    let crop = crop_edit();
+    assert!(state.apply_edit(id, Arc::clone(&crop)).is_some());
+    let second = waiting_ticket(&state);
+    let stale = Handle::from_rgba(1, 1, vec![255, 0, 0, 255]);
+    let _ = state.update(Message::ThumbnailReady {
+        id,
+        generation,
+        thumbnail: Some(stale),
+    });
+    assert!(state.attachments[0].thumbnail.is_none());
+    let _ = state.update(Message::EditReady(second, Ok(rendered(&original, &crop))));
+    assert_eq!(
+        thumbnail_size(&state.attachments[0].thumbnail),
+        Some((4, 4))
+    );
+    let _ = state.update(Message::ThumbnailReady {
+        id,
+        generation,
+        thumbnail: Some(Handle::from_rgba(1, 1, vec![255, 0, 0, 255])),
+    });
+    assert_eq!(
+        thumbnail_size(&state.attachments[0].thumbnail),
+        Some((4, 4)),
+        "the second edit's thumbnail stays"
+    );
+}
+
+#[test]
+fn a_stale_thumbnail_is_dropped_for_one_attachment_only() {
+    let mut state = State::new();
+    let original = editable_png("private.png");
+    let other = editable_png("other.png");
+    let _ = state.add_attachment(original.clone()).expect("added");
+    let _ = state.add_attachment(other).expect("added");
+    let first_id = state.attachments[0].id;
+    let first_generation = state.attachments[0].thumbnail_generation;
+    let second_id = state.attachments[1].id;
+    let second_generation = state.attachments[1].thumbnail_generation;
+    assert!(state.apply_edit(first_id, hide_all_edit()).is_some());
+    let _ = state.update(Message::ThumbnailReady {
+        id: first_id,
+        generation: first_generation,
+        thumbnail: Some(Handle::from_rgba(1, 1, vec![255, 0, 0, 255])),
+    });
+    assert!(state.attachments[0].thumbnail.is_none());
+    let other_thumbnail = Handle::from_rgba(2, 2, vec![0, 255, 0, 255]);
+    let _ = state.update(Message::ThumbnailReady {
+        id: second_id,
+        generation: second_generation,
+        thumbnail: Some(other_thumbnail),
+    });
+    assert_eq!(
+        thumbnail_size(&state.attachments[1].thumbnail),
+        Some((2, 2)),
+        "the other attachment still gets its thumbnail"
+    );
 }

@@ -20,7 +20,7 @@ impl State {
     pub fn add_attachment(&mut self, attachment: Attachment) -> Result<Task<Message>, AttachError> {
         self.check(&attachment)?;
         let id = self.next_id();
-        let task = thumbnail_task(id, &attachment);
+        let task = thumbnail_task(id, 0, &attachment);
         self.attachments.push(Chip::new(id, attachment));
         Ok(task)
     }
@@ -90,9 +90,14 @@ impl State {
         }
     }
 
-    /// Gives the decoded thumbnail to attachment `id`. An id that is gone is ignored.
-    pub(super) fn set_thumbnail(&mut self, id: u64, thumbnail: Option<Handle>) {
-        if let Some(chip) = self.attachments.iter_mut().find(|chip| chip.id == id) {
+    /// Gives the decoded thumbnail to attachment `id`, when it is still the file `generation`
+    /// of it. An id that is gone or another file is ignored.
+    pub(super) fn set_thumbnail(&mut self, id: u64, generation: u64, thumbnail: Option<Handle>) {
+        if let Some(chip) = self
+            .attachments
+            .iter_mut()
+            .find(|chip| chip.id == id && chip.thumbnail_generation == generation)
+        {
             chip.thumbnail = thumbnail;
         }
     }

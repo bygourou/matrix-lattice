@@ -202,6 +202,8 @@ pub(super) struct Chip {
     pub(super) attachment: Attachment,
     /// `None` until the thumbnail is decoded, and for a file or an image with no thumbnail.
     pub(super) thumbnail: Option<Handle>,
+    /// Counts the changes of the file: a thumbnail answer made from another file is dropped.
+    pub(super) thumbnail_generation: u64,
     /// The name, shortened by [`display_name`].
     pub(super) name_label: String,
     /// The size, as [`size_label`] writes it.
@@ -223,6 +225,7 @@ impl Chip {
             id,
             attachment,
             thumbnail: None,
+            thumbnail_generation: 0,
             name_label,
             size_label,
             editable,
@@ -237,15 +240,17 @@ pub(super) fn wants_thumbnail(attachment: &Attachment) -> bool {
     attachment.kind() == AttachmentKind::Image && attachment.size() <= THUMBNAIL_MAX_SOURCE_BYTES
 }
 
-/// The task that decodes the thumbnail of attachment `id` on the blocking pool, and answers
-/// with [`Message::ThumbnailReady`]. A task with nothing to decode is [`Task::none`].
-pub(super) fn thumbnail_task(id: u64, attachment: &Attachment) -> Task<Message> {
+/// The task that decodes the thumbnail of the file `generation` of attachment `id` on the
+/// blocking pool, and answers with [`Message::ThumbnailReady`]. A task with nothing to decode is
+/// [`Task::none`].
+pub(super) fn thumbnail_task(id: u64, generation: u64, attachment: &Attachment) -> Task<Message> {
     if !wants_thumbnail(attachment) {
         return Task::none();
     }
     let data = Arc::clone(&attachment.data);
     Task::perform(decode(data), move |thumbnail| Message::ThumbnailReady {
         id,
+        generation,
         thumbnail,
     })
 }

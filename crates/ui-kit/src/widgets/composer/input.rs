@@ -113,7 +113,11 @@ impl State {
                 }
             }
             Message::AttachmentAdded(attachment) => return self.attach(attachment),
-            Message::ThumbnailReady { id, thumbnail } => self.set_thumbnail(id, thumbnail),
+            Message::ThumbnailReady {
+                id,
+                generation,
+                thumbnail,
+            } => self.set_thumbnail(id, generation, thumbnail),
             Message::RemoveAttachment(index) => {
                 if self.enabled {
                     self.remove_attachment(index);

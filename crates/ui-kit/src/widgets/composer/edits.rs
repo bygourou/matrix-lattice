@@ -78,11 +78,12 @@ impl State {
     pub fn apply_edit(&mut self, id: u64, edit: Arc<PictureEdit>) -> Option<Task<Message>> {
         let EditSource { original, .. } = self.edit_source(id)?;
         let chip = self.attachments.iter_mut().find(|chip| chip.id == id)?;
+        chip.thumbnail_generation = chip.thumbnail_generation.wrapping_add(1);
         chip.thumbnail = None;
         if edit.is_empty() {
             chip.edited = Edited::No;
             chip.set_file(original);
-            let task = thumbnail_task(id, &chip.attachment);
+            let task = thumbnail_task(id, chip.thumbnail_generation, &chip.attachment);
             self.outbox.push(Out::AttachmentsChanged);
             return Some(task);
         }
@@ -150,12 +151,14 @@ impl State {
                     attachment,
                     thumbnail,
                 } = *rendered;
+                chip.thumbnail_generation = chip.thumbnail_generation.wrapping_add(1);
                 chip.set_file(attachment);
                 chip.thumbnail = Some(thumbnail);
                 self.outbox.push(Out::AttachmentsChanged);
             }
             Err(err) => {
                 tracing::warn!(%err, "a picture could not be edited");
+                chip.thumbnail_generation = chip.thumbnail_generation.wrapping_add(1);
                 chip.attachment.waiting = None;
                 if let Edited::Yes { failed, .. } = &mut chip.edited {
                     *failed = true;
