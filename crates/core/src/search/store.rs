@@ -9,17 +9,13 @@ use std::path::{Path, PathBuf};
 use matrix_sdk::ruma::TransactionId;
 use matrix_sdk::search_index::SearchIndexStoreKind;
 
-use super::SearchError;
+use super::{SearchError, password_key};
 use crate::ports::{CoreConfig, PortError};
 
-/// Directory under the data dir holding one index directory per account.
-const SEARCH_DIR: &str = "search";
 /// Directory holding the marker files that ask for an index to be deleted before it is opened.
 /// A user id never encodes to a name starting with `.` ([`encode_user_id`] escapes it), so this
 /// name cannot be a user's index directory.
 const PENDING_DIR: &str = ".delete-pending";
-/// Keyring key prefix of the index password (`search-index:<user id>`).
-const PASSWORD_KEY_PREFIX: &str = "search-index:";
 
 /// The index store for the account `user_id`: an encrypted directory under the data dir, with a
 /// random password kept in the keyring (created on first use). Also performs a pending
@@ -58,7 +54,7 @@ pub(super) fn mark_for_deletion(config: &CoreConfig, user_id: &str) -> Result<()
 }
 
 fn search_root(config: &CoreConfig) -> PathBuf {
-    config.data_dir.join(SEARCH_DIR)
+    super::root_dir(&config.data_dir)
 }
 
 fn pending_dir(config: &CoreConfig) -> PathBuf {
@@ -88,10 +84,6 @@ fn encode_user_id(user_id: &str) -> String {
         }
     }
     name
-}
-
-fn password_key(user_id: &str) -> String {
-    format!("{PASSWORD_KEY_PREFIX}{user_id}")
 }
 
 /// The stored password of `user_id`, or a new one stored in the keyring when there is none.

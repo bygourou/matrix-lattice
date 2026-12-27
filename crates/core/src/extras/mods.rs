@@ -19,7 +19,7 @@ use super::{choices, gif};
 mod message_reminders;
 mod room_folders;
 mod text_replace;
-mod translate;
+pub(super) mod translate;
 
 /// What a mod does when the account changes. Implemented by the `Mod` struct of its file, which
 /// also holds its in-memory state (`state.mods.<mod>`).

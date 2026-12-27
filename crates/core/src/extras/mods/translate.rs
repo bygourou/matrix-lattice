@@ -38,7 +38,7 @@ mod tests;
 const SETTINGS: ModSettings<Stored> = ModSettings::new("mod.translate.settings");
 /// The keyring entry of the API key, under the user ID. Its value is the server, a line break and
 /// the key: see [`key_for`].
-const KEY_NAME: &str = "mod-translate-key";
+pub(in crate::extras) const KEY_NAME: &str = "mod-translate-key";
 
 /// What is stored for the account.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

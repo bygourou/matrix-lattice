@@ -32,7 +32,7 @@ use crate::api::{EventId, MxcUri, RoomId, UserId};
 use crate::ports::{PortError, SecretStore};
 
 /// Directory under the data dir holding one directory per account.
-const EXTRAS_DIR: &str = "extras";
+pub(super) const EXTRAS_DIR: &str = "extras";
 /// File name of the store inside the account directory.
 const FILE_NAME: &str = "extras.sqlite";
 /// Directory of the theme background images inside the account directory.
@@ -452,6 +452,11 @@ fn hex(text: &str) -> String {
     out
 }
 
+/// The keyring key of the store passphrase of `user_id`.
+pub(super) fn passphrase_key(user_id: &str) -> String {
+    format!("{user_id}/extras-passphrase")
+}
+
 /// The store passphrase of `user_id`: the one in the keyring, or a new one stored there when
 /// there is none. `store_exists` tells whether the store file is already on disk: if it is and
 /// the keyring has no passphrase, a new one could never open it, so [`ExtrasError::KeyMissing`]
@@ -461,7 +466,7 @@ pub(crate) fn passphrase(
     user_id: &str,
     store_exists: bool,
 ) -> Result<String, ExtrasError> {
-    let key = format!("{user_id}/extras-passphrase");
+    let key = passphrase_key(user_id);
     let existing = secrets.get(&key).map_err(keyring_error)?;
     if let Some(existing) = existing.filter(|value| !value.is_empty()) {
         return Ok(existing);

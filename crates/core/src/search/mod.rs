@@ -24,6 +24,17 @@ pub use error::SearchError;
 #[cfg(feature = "search-index")]
 pub use store::index_store;
 
+/// The directory holding one index directory per account, in the data dir. Known to every build:
+/// the erase of the accounts removes it even when this one has no index.
+pub(crate) fn root_dir(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("search")
+}
+
+/// Keyring key of the index password of `user_id`.
+pub(crate) fn password_key(user_id: &str) -> String {
+    format!("search-index:{user_id}")
+}
+
 use crate::api::search::{IndexState, IndexStats, SearchHit};
 use crate::api::{Event, SearchCmd, SearchEvt};
 use crate::ctx::{AreaHandler, CoreCtx};

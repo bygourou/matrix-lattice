@@ -399,7 +399,7 @@ async fn search_gifs(
 }
 
 /// The keyring entry of the key of `provider`, under the user ID.
-fn key_name(provider: GifProvider) -> String {
+pub(super) fn key_name(provider: GifProvider) -> String {
     format!("gif-key-{}", provider.key())
 }
 
