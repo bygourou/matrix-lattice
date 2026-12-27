@@ -1095,3 +1095,20 @@ fn join_of_a_ring_on_another_account_waits_for_its_restore() {
     assert!(app.pending_join.is_none(), "the join is done");
     assert_eq!(app.room_list.selected(), Some(&room), "the room opens");
 }
+
+#[tokio::test]
+async fn a_shown_account_whose_saved_session_ended_leaves_its_place_to_the_next() {
+    let (handle_a, mut endpoint_a) = CoreHandle::channel();
+    let (handle_b, _endpoint_b) = CoreHandle::channel();
+    let mut app = App::with_cores(vec![handle_a, handle_b], Host::default());
+    let keys: Vec<AccountKey> = app.accounts.slots.keys().copied().collect();
+    let request = restore_request(&mut endpoint_a);
+    for event in [
+        SessionEvt::LoginRequired { request },
+        SessionEvt::LoggedOut { request: None },
+    ] {
+        let _ = app.update(Message::Core(keys[0], Event::Session(event)));
+    }
+    assert_eq!(app.accounts.active, Some(keys[1]));
+    assert!(!app.accounts.slots.contains_key(&keys[0]));
+}

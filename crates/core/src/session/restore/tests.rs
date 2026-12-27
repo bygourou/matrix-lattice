@@ -231,6 +231,11 @@ async fn restore_with_hard_invalid_token_erases_and_requires_login() {
         answer(&mut rx).await,
         Some(Event::Session(SessionEvt::LoginRequired { request }))
     );
+    // The UI then says that the user was signed out.
+    assert_eq!(
+        answer(&mut rx).await,
+        Some(Event::Session(SessionEvt::LoggedOut { request: None }))
+    );
     assert!(ctx.client().is_none());
     assert!(store::load_all(&ctx).await.unwrap().is_empty());
     assert_eq!(ctx.secrets().get(&format!("{USER}/session")).unwrap(), None);

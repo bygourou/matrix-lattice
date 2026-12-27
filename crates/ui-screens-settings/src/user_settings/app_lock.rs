@@ -180,7 +180,7 @@ impl State {
             Err(LockError::Wrong { wait } | LockError::Wait(wait)) => {
                 form.problem = Some(Problem::Wait(Instant::now() + wait));
             }
-            Err(LockError::Keyring) => form.problem = Some(Problem::Keyring),
+            Err(LockError::Keyring | LockError::Erasing) => form.problem = Some(Problem::Keyring),
         }
     }
 
