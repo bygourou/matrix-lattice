@@ -10,8 +10,10 @@ use super::*;
 use crate::screens::app_lock::{Cover, Message as LockScreen};
 use crate::screens::call::{CallMessage, CallScreen};
 
-/// A store that answers nothing by itself: the tests feed the answers as messages.
-struct NoStore;
+/// A store that answers nothing by itself: the tests feed the answers as messages. It counts the
+/// notes that the app locks.
+#[derive(Default)]
+struct NoStore(Arc<Mutex<u32>>);
 
 impl AppLock for NoStore {
     fn load(&self) -> LockLoad {
@@ -29,6 +31,9 @@ impl AppLock for NoStore {
     fn set_policy(&self, _: LockPolicy) -> Result<(), LockError> {
         Err(LockError::Keyring)
     }
+    fn note_locked(&self) {
+        *self.0.lock().unwrap() += 1;
+    }
     fn mark_locked(&self) -> Result<(), LockError> {
         Ok(())
     }
@@ -41,7 +46,7 @@ const ROOM: &str = "!design:lattice.test";
 
 fn lockable(host: Host) -> Host {
     Host {
-        app_lock: Some(Arc::new(NoStore)),
+        app_lock: Some(Arc::new(NoStore::default())),
         ..host
     }
 }
@@ -505,7 +510,7 @@ async fn a_forgotten_passcode_signs_every_account_out_then_restarts() {
         ..Host::default()
     };
     let (mut app, mut a, mut b, key_a, key_b) = two_accounts(host);
-    app.host.app_lock = Some(Arc::new(NoStore));
+    app.host.app_lock = Some(Arc::new(NoStore::default()));
     loaded(&mut app, LockPolicy::default(), true);
     tell(&mut app, LockMessage::EraseAsked(Err("full".to_owned())));
     assert_eq!(app.lock.cover(), Some(Cover::Locked));
@@ -537,7 +542,7 @@ async fn a_server_that_does_not_answer_does_not_stop_the_erase() {
         ..Host::default()
     };
     let (mut app, _a, _b, ..) = two_accounts(host);
-    app.host.app_lock = Some(Arc::new(NoStore));
+    app.host.app_lock = Some(Arc::new(NoStore::default()));
     loaded(&mut app, LockPolicy::default(), true);
     tell(&mut app, LockMessage::EraseAsked(Ok(())));
     tell(&mut app, LockMessage::EraseDeadline);
@@ -744,4 +749,44 @@ async fn an_ended_session_does_not_show_its_account_before_the_lock_is_read() {
         oidc: false,
     })));
     assert_eq!(app.lock.cover(), Some(Cover::Checking));
+}
+
+#[tokio::test]
+async fn locking_is_noted_before_the_window_is_covered() {
+    let notes = Arc::new(Mutex::new(0));
+    let mut app = open_app(Host::default(), LockPolicy::default());
+    app.host.app_lock = Some(Arc::new(NoStore(Arc::clone(&notes))));
+    let _ = app.lock_now();
+    assert_eq!(*notes.lock().unwrap(), 1, "without waiting for a job");
+    let _ = app.lock_now();
+    assert_eq!(*notes.lock().unwrap(), 1, "once");
+}
+
+#[tokio::test]
+async fn a_lock_that_cannot_be_read_ends_on_a_screen_that_tries_again() {
+    // What `load_lock` answers when its job panics.
+    let job = tokio::task::spawn_blocking(|| -> LockLoad { panic!("the keyring library") });
+    let answer = crate::app::lock::lock_answer(
+        job,
+        LockMessage::Loaded,
+        LockMessage::Loaded(LockLoad::Unreadable { known: true }),
+    )
+    .await;
+    let mut app = shell_with_room(lockable(Host::default()), ROOM);
+    tell(&mut app, answer);
+    assert_eq!(app.lock.cover(), Some(Cover::Keyring));
+    assert!(shows(&app, &crate::t!("w11-lock-retry")));
+    tell(&mut app, LockMessage::Screen(LockScreen::Retry));
+    assert_eq!(app.lock.cover(), Some(Cover::Checking));
+}
+
+#[tokio::test]
+async fn an_erase_is_not_undone_by_a_late_answer() {
+    let (mut app, _a, _b, ..) = two_accounts(Host::default());
+    app.host.app_lock = Some(Arc::new(NoStore::default()));
+    loaded(&mut app, LockPolicy::default(), true);
+    tell(&mut app, LockMessage::EraseAsked(Ok(())));
+    tell(&mut app, LockMessage::Unlocked(Ok(())));
+    loaded(&mut app, LockPolicy::default(), false);
+    assert_eq!(app.lock.cover(), Some(Cover::Erasing));
 }

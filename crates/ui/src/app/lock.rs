@@ -28,6 +28,9 @@ const ERASE_DEADLINE: Duration = Duration::from_secs(15);
 /// How long the lock screen gets to be drawn before the window hides.
 const HIDE_AFTER: Duration = Duration::from_millis(100);
 
+/// How long before the lock is recorded again, when it could not be.
+const MARK_AGAIN: Duration = Duration::from_secs(10);
+
 /// The most links and notification clicks kept for the unlock.
 const MAX_WAITING: usize = 8;
 
@@ -94,8 +97,26 @@ pub enum LockMessage {
     EraseDeadline,
     /// The lock screen was drawn since the window asked to hide: it hides now.
     Hide,
-    /// The lock was recorded.
-    Marked,
+    /// Whether the lock was recorded for the next start.
+    Marked(bool),
+    /// Records the lock again.
+    Mark,
+}
+
+/// The answer of a job on the store of the lock; `failed` when it panicked or was dropped, so that
+/// the app never waits for it for ever.
+pub(super) async fn lock_answer<T>(
+    job: tokio::task::JoinHandle<T>,
+    answer: impl FnOnce(T) -> LockMessage,
+    failed: LockMessage,
+) -> LockMessage {
+    match job.await {
+        Ok(done) => answer(done),
+        Err(err) => {
+            tracing::error!(%err, "a job of the app lock did not finish");
+            failed
+        }
+    }
 }
 
 impl Lock {
@@ -155,30 +176,47 @@ impl Lock {
 impl App {
     /// Reads the lock: the first thing the app does at start.
     pub(super) fn load_lock(&self) -> Task<Message> {
-        self.on_lock(|lock| lock.load(), LockMessage::Loaded)
+        // A lock that cannot be read is closed, and can be read again from its screen.
+        self.on_lock(
+            |lock| lock.load(),
+            LockMessage::Loaded,
+            LockMessage::Loaded(LockLoad::Unreadable { known: true }),
+        )
     }
 
-    /// Runs `work` on the store of the lock, off the UI thread.
+    /// Records that the app is locked.
+    fn mark_locked(&self) -> Task<Message> {
+        self.on_lock(
+            |lock| lock.mark_locked().is_ok(),
+            LockMessage::Marked,
+            LockMessage::Marked(false),
+        )
+    }
+
+    /// Runs `work` on the store of the lock, off the UI thread. `failed` answers a job that does
+    /// not finish.
     fn on_lock<T: Send + 'static>(
         &self,
         work: impl FnOnce(&dyn AppLock) -> T + Send + 'static,
-        answer: impl Fn(T) -> LockMessage + Send + 'static,
+        answer: impl FnOnce(T) -> LockMessage + Send + 'static,
+        failed: LockMessage,
     ) -> Task<Message> {
         let Some(lock) = self.host.app_lock.clone() else {
             return Task::none();
         };
         let job = tokio::task::spawn_blocking(move || work(lock.as_ref()));
-        // A job that panicked answers nothing: the screen stays closed.
-        Task::future(async move { job.await.ok() })
-            .and_then(Task::done)
-            .map(move |done| Message::Lock(answer(done)))
+        Task::perform(lock_answer(job, answer, failed), Message::Lock)
     }
 
     /// Handles a message of the lock.
     pub(super) fn lock_message(&mut self, message: LockMessage) -> Task<Message> {
         match message {
             LockMessage::Loaded(load) => self.lock_loaded(load),
-            LockMessage::Unlocked(Ok(())) => self.unlocked(),
+            // Only the lock screen that asked opens: not the erase, for one.
+            LockMessage::Unlocked(Ok(())) if self.lock.phase == Phase::Covered(Cover::Locked) => {
+                self.unlocked()
+            }
+            LockMessage::Unlocked(Ok(())) => Task::none(),
             LockMessage::Unlocked(Err(err)) => {
                 self.lock.screen.refused(err);
                 self.focus_lock()
@@ -240,16 +278,24 @@ impl App {
             // Not when it was shown again meanwhile.
             LockMessage::Hide if self.window_visible => Task::none(),
             LockMessage::Hide => hide_now(),
-            LockMessage::Marked => Task::none(),
+            LockMessage::Marked(false) if self.lock.cover() == Some(Cover::Locked) => {
+                Task::perform(tokio::time::sleep(MARK_AGAIN), |()| {
+                    Message::Lock(LockMessage::Mark)
+                })
+            }
+            LockMessage::Mark if self.lock.cover() == Some(Cover::Locked) => self.mark_locked(),
+            LockMessage::Marked(_) | LockMessage::Mark => Task::none(),
         }
     }
 
     /// Acts on what the lock screen asks.
     fn lock_intent(&mut self, intent: Intent) -> Task<Message> {
         match intent {
-            Intent::Unlock(passcode) => {
-                self.on_lock(move |lock| lock.unlock(&passcode), LockMessage::Unlocked)
-            }
+            Intent::Unlock(passcode) => self.on_lock(
+                move |lock| lock.unlock(&passcode),
+                LockMessage::Unlocked,
+                LockMessage::Unlocked(Err(LockError::Keyring)),
+            ),
             Intent::Reload => {
                 self.lock.phase = Phase::Covered(Cover::Checking);
                 self.load_lock()
@@ -303,6 +349,13 @@ impl App {
 
     /// The lock was read. The sessions are restored once it is known, whether it is closed or not.
     fn lock_loaded(&mut self, load: LockLoad) -> Task<Message> {
+        // A second answer (Try again pressed twice) changes nothing: least of all an erase.
+        if matches!(
+            self.lock.phase,
+            Phase::Open | Phase::Covered(Cover::Locked | Cover::Damaged | Cover::Erasing)
+        ) {
+            return Task::none();
+        }
         // A start that was waiting for the lock: the session is restored now.
         let restore = !self.lock.read && !matches!(load, LockLoad::Unreadable { known: true });
         let was_covered = self.lock.covers();
@@ -351,6 +404,11 @@ impl App {
             return Task::none();
         }
         tracing::info!("the app is locked");
+        // Before anything else, and not in the background: whatever ends the app from here on, the
+        // next start is locked.
+        if let Some(lock) = &self.host.app_lock {
+            lock.note_locked();
+        }
         self.lock.phase = Phase::Covered(Cover::Locked);
         // The microphone does not stay open behind the lock, and nothing is read out loud.
         self.stop_voice();
@@ -359,14 +417,7 @@ impl App {
         }
         // A call goes on with its sound only: `sync_call_screens` tells the call screens, which turn
         // the camera and the screen share off.
-        let marked = self.on_lock(
-            |lock| {
-                // Logged by the host; the app is locked all the same.
-                let _ = lock.mark_locked();
-            },
-            |()| LockMessage::Marked,
-        );
-        Task::batch([marked, self.cover_window()])
+        Task::batch([self.mark_locked(), self.cover_window()])
     }
 
     /// Puts the cursor in the passcode field, when the window is covered.
@@ -490,11 +541,13 @@ impl App {
             Request::Set { current, new } => self.on_lock(
                 move |lock| lock.set(&current, &new).map(Some),
                 LockMessage::Changed,
+                LockMessage::Changed(Err(LockError::Keyring)),
             ),
             Request::Clear { current } => self.clear_lock(current),
             Request::Policy(policy) => self.on_lock(
                 move |lock| lock.set_policy(policy).map(|()| Some(policy)),
                 LockMessage::Changed,
+                LockMessage::Changed(Err(LockError::Keyring)),
             ),
             Request::LockNow => self.lock_now(),
         }
@@ -504,6 +557,7 @@ impl App {
         self.on_lock(
             move |lock| lock.clear(&current).map(|()| None),
             LockMessage::Changed,
+            LockMessage::Changed(Err(LockError::Keyring)),
         )
     }
 
