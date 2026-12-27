@@ -387,6 +387,7 @@ mod tests {
                         height: Some(480),
                         blurhash: None,
                         mimetype: Some("image/png".to_owned()),
+                        is_animated: None,
                     }),
                 }),
                 reactions: Vec::new(),

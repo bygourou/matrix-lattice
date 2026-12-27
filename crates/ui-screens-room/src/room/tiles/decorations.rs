@@ -1073,6 +1073,7 @@ mod tests {
             height: None,
             blurhash: None,
             mimetype: None,
+            is_animated: None,
         });
         for kind in [image, MessageKind::File(file()), MessageKind::Audio(file())] {
             let event = attachment_echo(kind);

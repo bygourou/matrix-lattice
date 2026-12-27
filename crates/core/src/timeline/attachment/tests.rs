@@ -15,7 +15,9 @@ use wiremock::matchers::{body_string_contains, method, path_regex};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::*;
+use crate::api::timeline::{MessageKind, TimelineContent, TimelineItemKind};
 use crate::test_util::{self, await_event};
+use crate::timeline::item::to_vm;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -440,6 +442,23 @@ async fn nothing_but_the_bytes_given_is_uploaded() {
         }
     });
     done.await.unwrap();
+    // The echo says what is sent: a still picture.
+    let user = client.user_id().unwrap();
+    let echoes = timeline.items().await;
+    let flags: Vec<Option<bool>> = echoes
+        .iter()
+        .filter_map(|item| match to_vm(item, user).kind {
+            TimelineItemKind::Event(event) => match event.content {
+                TimelineContent::Message(message) => match message.kind {
+                    MessageKind::Image(image) => Some(image.is_animated),
+                    _ => None,
+                },
+                _ => None,
+            },
+            TimelineItemKind::Virtual(_) => None,
+        })
+        .collect();
+    assert_eq!(flags, [Some(false)]);
     let event = tokio::time::timeout(TIMEOUT, sent)
         .await
         .expect("the edited attachment is sent in time")
@@ -450,6 +469,7 @@ async fn nothing_but_the_bytes_given_is_uploaded() {
     assert_eq!(info["size"], json!(file.len()));
     assert_eq!(info["w"], json!(expected.width));
     assert_eq!(info["h"], json!(expected.height));
+    assert_eq!(info["is_animated"], json!(false));
     match &expected.blurhash {
         Some(blurhash) => assert_eq!(info["xyz.amorgan.blurhash"], json!(blurhash)),
         None => assert!(info.get("xyz.amorgan.blurhash").is_none()),
@@ -1013,7 +1033,7 @@ fn png_with_alpha_gets_a_png_thumbnail() {
 
 #[test]
 fn info_for_fills_image_meta() {
-    let meta = ImageMeta {
+    let mut meta = ImageMeta {
         width: 3,
         height: 2,
         blurhash: Some("LEHV6nWB2yk8".to_owned()),
@@ -1031,6 +1051,11 @@ fn info_for_fills_image_meta() {
                 && info.blurhash.as_deref() == Some("LEHV6nWB2yk8")
                 && info.is_animated == Some(true)
     ));
+    for flag in [Some(false), None] {
+        meta.is_animated = flag;
+        let info = info_for("image/png", UInt::new(4), Some(&meta));
+        assert!(matches!(info, AttachmentInfo::Image(info) if info.is_animated == flag));
+    }
 }
 
 /// A GIF of `frames` solid 4×4 frames, as the encoder writes them.

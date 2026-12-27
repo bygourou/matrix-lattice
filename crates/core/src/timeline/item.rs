@@ -599,6 +599,7 @@ fn image_info(source: MediaRef, info: Option<&SdkImageInfo>) -> ImageInfo {
             .and_then(|h| u32::try_from(h).ok()),
         blurhash: info.and_then(|i| i.blurhash.clone()),
         mimetype: info.and_then(|i| i.mimetype.clone()),
+        is_animated: info.and_then(|i| i.is_animated),
     }
 }
 

@@ -373,6 +373,7 @@ fn image_click_queues_open_image_intent_with_the_full_file() {
                 height: Some(480),
                 blurhash: None,
                 mimetype: None,
+                is_animated: None,
             }),
         });
     }

@@ -158,6 +158,7 @@ pub fn files() -> Vec<RoomFile> {
                 height: Some(600),
                 blurhash: None,
                 mimetype: Some("image/png".to_owned()),
+                is_animated: None,
             }),
         ),
         room_file(

@@ -415,6 +415,40 @@ async fn image_keeps_the_blurhash_the_sender_gave() {
 }
 
 #[tokio::test]
+async fn image_keeps_whether_the_sender_says_it_is_animated() {
+    let image = |id: &str, info: Value| {
+        let content = json!({
+            "msgtype": "m.image",
+            "body": "cat.png",
+            "url": "mxc://localhost/cat",
+            "info": info,
+        });
+        message(id, "@alice:localhost", content)
+    };
+    let (_server, client, timeline) = timeline_with(vec![
+        image("$still:localhost", json!({ "is_animated": false })),
+        image("$moves:localhost", json!({ "is_animated": true })),
+        image("$silent:localhost", json!({ "w": 4, "h": 4 })),
+    ])
+    .await;
+    let own = client.user_id().expect("logged in").to_owned();
+
+    let events = event_items(&timeline, &own).await;
+
+    let flags: Vec<Option<bool>> = events
+        .iter()
+        .filter_map(|event| match &event.content {
+            TimelineContent::Message(message) => match &message.kind {
+                MessageKind::Image(image) => Some(image.is_animated),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(flags, [Some(false), Some(true), None]);
+}
+
+#[tokio::test]
 async fn reactions_are_grouped_by_key_in_order() {
     let annotation = |id: &str, sender: &str, key: &str| {
         json!({

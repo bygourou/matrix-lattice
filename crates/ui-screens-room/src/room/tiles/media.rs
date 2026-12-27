@@ -679,9 +679,9 @@ fn need_of(item: &TimelineItem) -> Option<Need<'_>> {
     }
 }
 
-/// The full file of an animated image message (GIF, WebP, APNG), when `item` may be one. A
-/// still PNG or WebP is decoded once its full file is fetched and loses the badge (see
-/// [`Media::shows_gif_badge`]).
+/// The full file of an animated image message (GIF, WebP, APNG), when `item` may be one: not when
+/// its sender says it is still. When the sender does not say, a still PNG or WebP is decoded once
+/// its full file is fetched and loses the badge (see [`Media::shows_gif_badge`]).
 fn gif_of(item: &TimelineItem) -> Option<MediaRef> {
     let TimelineItemKind::Event(event) = &item.kind else {
         return None;
@@ -692,6 +692,9 @@ fn gif_of(item: &TimelineItem) -> Option<MediaRef> {
     let MessageKind::Image(info) = &message.kind else {
         return None;
     };
+    if info.is_animated == Some(false) {
+        return None;
+    }
     let mime_animated = info.mimetype.as_deref().is_some_and(|mime| {
         matches!(
             mime.to_ascii_lowercase().as_str(),

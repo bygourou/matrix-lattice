@@ -97,6 +97,8 @@ pub struct ImageInfo {
     pub blurhash: Option<String>,
     /// MIME type, if known.
     pub mimetype: Option<String>,
+    /// Whether the sender says the image is animated (MSC4230), `None` when it does not say.
+    pub is_animated: Option<bool>,
 }
 
 /// A file or audio message.

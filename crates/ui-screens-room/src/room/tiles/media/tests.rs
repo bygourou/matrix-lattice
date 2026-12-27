@@ -134,6 +134,7 @@ fn image_item(id: &str) -> TimelineItem {
                 height: Some(4),
                 blurhash: None,
                 mimetype: None,
+                is_animated: None,
             }),
         }),
     )
@@ -458,6 +459,7 @@ fn gif_item(id: &str) -> TimelineItem {
                 height: Some(4),
                 blurhash: None,
                 mimetype: Some("image/gif".to_owned()),
+                is_animated: None,
             }),
         }),
     )
@@ -523,6 +525,7 @@ fn image_item_of_mime(id: &str, name: &str, mime: Option<&str>) -> TimelineItem 
                 height: Some(4),
                 blurhash: None,
                 mimetype: mime.map(str::to_owned),
+                is_animated: None,
             }),
         }),
     )
@@ -554,6 +557,30 @@ fn animated_webp_and_apng_ask_for_their_full_file_like_a_gif() {
         };
         assert_eq!(source.uri, MxcUri::from("mxc://h/loop"));
         assert_eq!(*thumbnail, None, "{id}: the full file, not a thumbnail");
+    }
+}
+
+#[test]
+fn only_a_sender_who_says_still_takes_the_badge_away() {
+    for mime in ["image/png", "image/webp", "image/gif"] {
+        for (flag, animated) in [(Some(false), false), (Some(true), true), (None, true)] {
+            let mut item = image_item_of_mime("p", "picture", Some(mime));
+            if let TimelineItemKind::Event(event) = &mut item.kind
+                && let TimelineContent::Message(message) = &mut event.content
+                && let MessageKind::Image(info) = &mut message.kind
+            {
+                info.is_animated = flag;
+            }
+            let mut media = Media::default();
+            media.sync(std::slice::from_ref(&item));
+            assert_eq!(
+                media.shows_gif_badge(&item.id, None),
+                animated,
+                "{mime} {flag:?}"
+            );
+            let full = media.set_motion(Some(&item.id));
+            assert_eq!(full.len(), usize::from(animated), "{mime} {flag:?}");
+        }
     }
 }
 

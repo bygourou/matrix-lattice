@@ -241,6 +241,7 @@ fn messages() -> Vec<TimelineItem> {
                 height: Some(480),
                 blurhash: Some(BLURHASH.to_owned()),
                 mimetype: Some("image/png".to_owned()),
+                is_animated: None,
             }),
         ),
         message_kind(
@@ -463,6 +464,7 @@ fn blur_media() -> Vec<TimelineItem> {
                 height: Some(480),
                 blurhash: Some(BLURHASH.to_owned()),
                 mimetype: Some("image/png".to_owned()),
+                is_animated: None,
             }),
         ),
         event(
@@ -1285,6 +1287,7 @@ fn apng_image() -> Vec<TimelineItem> {
                 height: Some(120),
                 blurhash: Some(BLURHASH.to_owned()),
                 mimetype: Some("image/png".to_owned()),
+                is_animated: None,
             }),
         }),
     )]
@@ -1314,6 +1317,7 @@ fn gif_image() -> Vec<TimelineItem> {
                 height: Some(120),
                 blurhash: Some(BLURHASH.to_owned()),
                 mimetype: Some("image/gif".to_owned()),
+                is_animated: None,
             }),
         }),
     )]

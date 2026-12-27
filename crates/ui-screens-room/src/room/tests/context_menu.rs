@@ -146,6 +146,7 @@ fn image_item(id: &str) -> TimelineItem {
                 height: Some(480),
                 blurhash: None,
                 mimetype: None,
+                is_animated: None,
             }),
         });
     }
