@@ -429,7 +429,7 @@ fn turning_the_feature_off_keeps_the_room_and_its_history() {
 
 #[test]
 fn each_account_keeps_its_tabs_and_a_logout_forgets_them() {
-    let (mut app, mut endpoint_a, _endpoint_b, key_a, key_b) = two_accounts(Host::default());
+    let (mut app, mut endpoint_a, mut endpoint_b, key_a, key_b) = two_accounts(Host::default());
     let _ = app.update(room_list_diff(reset(&[A, B])));
     let _ = app.update(features(vec![FeatureId::RoomTabs]));
     answer_read(&mut app, &mut endpoint_a, SavedTabs::default());
@@ -437,7 +437,19 @@ fn each_account_keeps_its_tabs_and_a_logout_forgets_them() {
     new_tab(&mut app, B);
     let _ = app.update(Message::SwitchAccount(key_b));
     assert_eq!(app.accounts.active, Some(key_b));
-    assert!(app.tab_strip().is_none());
+    let request = super::dialogs::restore_request(&mut endpoint_b);
+    let _ = app.update(Message::Core(
+        key_b,
+        Event::Session(SessionEvt::Restored {
+            request,
+            account: super::accounts::bob(),
+        }),
+    ));
+    assert_eq!(app.screen, Screen::Shell);
+    assert!(
+        app.tab_strip().is_none(),
+        "nothing says that the other account has the feature on"
+    );
     assert_eq!(app.tabs[&key_a].to_save(), saved(&[A, B], Some(A)));
 
     let _ = app.update(Message::Core(

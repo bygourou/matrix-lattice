@@ -151,7 +151,7 @@ impl State {
             .iter()
             .enumerate()
             .filter(|(other, _)| *other != index)
-            .fold(0, |sum, (_, chip)| {
+            .fold(0usize, |sum, (_, chip)| {
                 sum.saturating_add(chip.attachment.size())
             });
         let chip = &mut self.attachments[index];

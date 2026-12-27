@@ -22,7 +22,7 @@ use crate::screens::call::IncomingCall;
 use crate::screens::dialogs::invite_unknown;
 
 /// A second account, as its core restores it.
-fn bob() -> Account {
+pub(super) fn bob() -> Account {
     Account {
         user_id: UserId::from("@bob:example.org"),
         device_id: DeviceId::from("BOB"),

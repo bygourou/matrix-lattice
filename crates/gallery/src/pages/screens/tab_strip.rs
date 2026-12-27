@@ -171,9 +171,8 @@ mod tests {
 
     fn dump(fixture: &str) -> String {
         let mut page = build(fixture);
-        let out = harness::transcript(page.as_mut(), None).expect("dump");
-        avatar::set_streamer_mode(false);
-        out
+        // It turns the streamer mode off at its end, while no other render runs.
+        harness::transcript(page.as_mut(), None).expect("dump")
     }
 
     #[test]
