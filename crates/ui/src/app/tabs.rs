@@ -476,8 +476,12 @@ impl App {
                 };
             }
         }
+        let shown = self.tabs.get(&key).is_some_and(|tabs| tabs.shown.is_some());
+        if shown && self.room.current().is_some() {
+            return Task::none();
+        }
         let current = self.room.current().cloned();
-        let info = current.as_ref().map(|room| self.tab_info(room));
+        let info = current.map(|room| self.tab_info(&room));
         let waiting = self.pending_open.is_some();
         let Some(tabs) = self
             .tabs

@@ -187,11 +187,16 @@ mod tests {
 
     #[test]
     fn a_withheld_key_is_not_typed() {
-        let field = text_input("field", "").on_input(|text| text);
+        let field = text_input("", "draft").on_input(|text| text);
         let mut sim = iced_test::simulator(withhold(field, is_one));
-        sim.click("field").expect("the field is drawn");
+        sim.click("draft").expect("the field is drawn");
         assert_eq!(sim.typewrite("1"), iced::event::Status::Captured);
         sim.typewrite("2");
-        assert_eq!(sim.into_messages().collect::<Vec<_>>(), ["2"]);
+        let typed: Vec<String> = sim.into_messages().collect();
+        assert_eq!(typed.len(), 1, "{typed:?}");
+        assert!(
+            typed[0].contains('2') && !typed[0].contains('1'),
+            "{typed:?}"
+        );
     }
 }

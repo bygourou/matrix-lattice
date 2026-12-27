@@ -2,10 +2,10 @@
 //! open goes through ([`App::go`]).
 //!
 //! Each account keeps its own stack, or each room tab its own while there are tabs (17.13): a step
-//! stays in the tab, and skips the rooms that are open in another one. An entry is recorded where a room really opens (the room
-//! view takes it: `open_selected_room` and the answer to a waiting summary), so every way of
-//! opening a room lands in it, including the room-list rows. Going back or forward opens the
-//! entry through the same funnel without recording it.
+//! stays in the tab, and skips the rooms that are open in another one. An entry is recorded where a
+//! room really opens ([`App::show_room`]), so every way of opening a room lands in it, including the
+//! room-list rows. Going back or forward opens the entry through the same funnel without recording
+//! it.
 
 use super::*;
 
