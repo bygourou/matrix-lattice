@@ -33,12 +33,14 @@ const CARD_WIDTH: f32 = 420.0;
 /// Side of the lock icon, in logical pixels.
 const ICON_SIZE: f32 = 40.0;
 
-/// A call this device is in, as the lock screen shows it: whether the microphone is on, and
+/// A call this device is in or joining, as the lock screen shows it: whether the microphone is on, and
 /// nothing of the room or the people in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActiveCall {
-    /// Whether the microphone is muted.
+    /// Whether the microphone is muted. While connecting, whether it will be.
     pub mic_muted: bool,
+    /// Whether the call is still being joined.
+    pub connecting: bool,
 }
 
 /// Why the app is covered.
@@ -502,15 +504,16 @@ fn ringing_row<'a>(tokens: &Tokens) -> Element<'a, Message> {
 
 /// The controls of a call in progress. It names no room and no person: it says whether the
 /// microphone is on, with Mute while it is, and Hang up. A muted microphone offers no way to turn
-/// it back on from the lock screen.
+/// it back on from the lock screen, and one of a call being joined cannot be muted yet.
 fn call_section<'a>(tokens: &Tokens, call: ActiveCall) -> Element<'a, Message> {
-    let line = if call.mic_muted {
-        t!("w11-lock-call-muted")
-    } else {
-        t!("w11-lock-call-active")
+    let line = match (call.connecting, call.mic_muted) {
+        (true, true) => t!("w11-lock-call-connecting-muted"),
+        (true, false) => t!("w11-lock-call-connecting"),
+        (false, true) => t!("w11-lock-call-muted"),
+        (false, false) => t!("w11-lock-call-active"),
     };
     let mut buttons: Vec<Element<'a, Message>> = Vec::new();
-    if !call.mic_muted {
+    if !call.mic_muted && !call.connecting {
         let mute = t!("w11-lock-call-mute");
         buttons.push(focusable(
             button::secondary(&mute, Some(Message::MuteMic)),

@@ -376,7 +376,10 @@ impl App {
         }
         let mut custom = None;
         let mut missing = false;
+        // While the lock hides the notifications, a sound chosen for a room, for the mentions or in
+        // one account would tell what it hides: the system sound plays.
         if parts.noisy
+            && !self.lock.hides_notifications()
             && let Some(slot) = self.accounts.slots.get(&key)
             && let Some(sound) = slot
                 .notification_sounds
@@ -512,9 +515,9 @@ impl App {
 
     /// Asks the core of the next saved account to restore its session, once the shown account has
     /// answered its own and no other restore is in flight: one keyring read at a time. Called after
-    /// each update.
+    /// each update. Nothing is restored before the app lock is known.
     pub(super) fn restore_next(&mut self) {
-        if self.accounts.adding.is_some() || self.lock.erases() {
+        if self.accounts.adding.is_some() || !self.lock.lets_restore() {
             return;
         }
         let shown_restoring = self

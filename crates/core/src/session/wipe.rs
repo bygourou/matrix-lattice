@@ -4,15 +4,18 @@
 //! takes part: [`request_erase_all`] writes a marker, the app restarts, and [`finish_erase_all`]
 //! erases before any store is opened (an open store cannot be removed on Windows). The marker goes
 //! last, so an erase that was interrupted, or that the keyring refused, is done again at the next
-//! start.
+//! start. One that is finished never runs again, because it would take the accounts signed in since:
+//! a marker that cannot be removed is emptied, and failing that the keyring says it is done.
 //!
 //! The settings of the device stay (theme, language), without the rooms they name.
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
 
 use crate::api::settings::SettingLevel;
 use crate::ports::SecretStore;
@@ -20,16 +23,46 @@ use crate::settings::SettingsStore;
 
 use super::store::{ACCOUNTS_DIR, INDEX_FILE, PENDING_ERASE_FILE, saved_accounts};
 
-/// The marker of an erase to do, in the data dir: the user IDs of the accounts, as JSON.
+/// The marker of an erase to do, in the data dir: a [`Request`], as JSON. An empty file is an erase
+/// that is done.
 const MARKER_FILE: &str = "erase-all.json";
+
+/// An erase to do.
+#[derive(Default, Serialize, Deserialize)]
+struct Request {
+    /// Tells this erase from the others: when it was asked, in nanoseconds since the Unix epoch.
+    id: String,
+    /// The user IDs of the accounts.
+    users: BTreeSet<String>,
+}
+
+impl Request {
+    /// The keyring entry that says this erase is done, when the marker can be neither removed nor
+    /// emptied.
+    fn done_key(&self) -> String {
+        format!("erase-all-done/{}", self.id)
+    }
+}
+
 /// The device setting holding the rooms last opened from the quick switcher.
 const RECENT_ROOMS_KEY: &str = "SpotlightSearch.recentSearches";
 
 /// Asks for every account of `data_dir` to be erased at the next start. Blocking.
 pub fn request_erase_all(data_dir: &Path) -> io::Result<()> {
-    let users = known_users(data_dir);
+    let request = Request {
+        id: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+            .to_string(),
+        users: known_users(data_dir),
+    };
     let tmp = data_dir.join(format!("{MARKER_FILE}.tmp"));
-    fs::write(&tmp, serde_json::to_vec(&users).map_err(io::Error::from)?)?;
+    let mut file = fs::File::create(&tmp)?;
+    file.write_all(&serde_json::to_vec(&request).map_err(io::Error::from)?)?;
+    // A power cut must not leave an empty marker: it would stand for an erase that is done.
+    file.sync_all()?;
+    drop(file);
     fs::rename(&tmp, data_dir.join(MARKER_FILE))
 }
 
@@ -43,8 +76,9 @@ const RETRIES: [Duration; 4] = [
 ];
 
 /// Does the erase [`request_erase_all`] asked for, if any. Call it before any core starts.
-/// `forget_lock` turns the app lock off and tells whether it did: it runs only once no session is
-/// left to open. Blocking.
+/// `forget_lock` turns the app lock off and tells whether it is off: it runs only once no session
+/// is left to open. Once it is off, the erase is finished whatever files stay, since the user can
+/// sign in again. Blocking.
 pub fn finish_erase_all(
     data_dir: &Path,
     cache_dir: &Path,
@@ -52,16 +86,44 @@ pub fn finish_erase_all(
     forget_lock: impl FnOnce() -> bool,
 ) {
     let marker = data_dir.join(MARKER_FILE);
-    let users = match fs::read(&marker) {
+    let request = match fs::read(&marker) {
+        Ok(bytes) if bytes.is_empty() => {
+            // Done by an earlier start.
+            let _ = fs::remove_file(&marker);
+            return;
+        }
         // A marker that cannot be parsed still asks for the erase.
-        Ok(bytes) => serde_json::from_slice::<BTreeSet<String>>(&bytes).unwrap_or_default(),
+        Ok(bytes) => serde_json::from_slice::<Request>(&bytes).unwrap_or_default(),
         Err(err) if err.kind() == io::ErrorKind::NotFound => return,
         Err(err) => {
             tracing::warn!(error = %err, "the erase marker cannot be read");
-            BTreeSet::new()
+            // Nothing tells whether it was done: it is done now if that is the last time.
+            if !gone(&marker, fs::remove_file(&marker)) {
+                return;
+            }
+            Request::default()
         }
     };
-    let users: BTreeSet<String> = users.into_iter().chain(known_users(data_dir)).collect();
+    let done_key = request.done_key();
+    // A keyring that cannot be read could not be erased either: the next start looks again.
+    match secrets.get(&done_key) {
+        Ok(None) => {}
+        Ok(Some(_)) => {
+            if gone(&marker, fs::remove_file(&marker)) {
+                let _ = secrets.delete(&done_key);
+            }
+            return;
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "the erase waits for the keyring");
+            return;
+        }
+    }
+    let users: BTreeSet<String> = request
+        .users
+        .into_iter()
+        .chain(known_users(data_dir))
+        .collect();
     tracing::info!(accounts = users.len(), "erasing every account");
 
     let secrets_gone = erase_secrets(data_dir, secrets, &users);
@@ -75,10 +137,14 @@ pub fn finish_erase_all(
         // a request that stays would erase the account signed in next.
         remove_dir(&dir);
     }
-    let mut index_gone = true;
     for file in [INDEX_FILE, PENDING_ERASE_FILE] {
         let file = data_dir.join(file);
-        index_gone &= gone(&file, fs::remove_file(&file));
+        // Both are lists: an empty one names no account and no directory.
+        if !gone(&file, fs::remove_file(&file))
+            && let Err(err) = fs::write(&file, b"[]")
+        {
+            tracing::warn!(error = %err, path = %file.display(), "not emptied");
+        }
     }
     let settings = SettingsStore::open(data_dir.join(crate::settings::FILE_NAME))
         .and_then(|store| store.unset(&SettingLevel::Device, RECENT_ROOMS_KEY));
@@ -86,12 +152,24 @@ pub fn finish_erase_all(
         tracing::warn!(error = %err, "the recent rooms were not erased");
     }
 
-    if !secrets_gone || !forget_lock() || !index_gone {
+    if !secrets_gone || !forget_lock() {
         tracing::warn!("some account data was not erased: the next start tries again");
         return;
     }
-    if let Err(err) = fs::remove_file(&marker) {
-        tracing::warn!(error = %err, "the erase marker cannot be removed");
+    end_request(&marker, secrets, &done_key);
+}
+
+/// Makes sure that the erase of `marker`, now done, never runs again.
+fn end_request(marker: &Path, secrets: &dyn SecretStore, done_key: &str) {
+    if gone(marker, fs::remove_file(marker)) {
+        return;
+    }
+    // Emptied in place: this needs neither a new file nor space.
+    if let Err(err) = fs::write(marker, b"") {
+        tracing::warn!(error = %err, "the erase marker cannot be emptied");
+        if let Err(err) = secrets.set(done_key, "done") {
+            tracing::error!(error = %err, "nothing says that the erase is done");
+        }
     }
 }
 
@@ -246,6 +324,66 @@ mod tests {
         let settings = fs::read_to_string(data.join(crate::settings::FILE_NAME)).unwrap();
         assert!(settings.contains("dark"), "{settings}");
         assert!(!settings.contains("Secret room"), "{settings}");
+    }
+
+    /// A marker that can be neither removed, read nor written: a directory with a file in it.
+    fn block(path: &Path) {
+        let _ = fs::remove_file(path);
+        fs::create_dir_all(path.join("x")).unwrap();
+    }
+
+    #[test]
+    fn an_emptied_marker_erases_nothing() {
+        let secrets = MemorySecrets::default();
+        let dir = data(&secrets);
+        fs::write(dir.path().join(MARKER_FILE), b"").unwrap();
+        finish_erase_all(dir.path(), dir.path(), &secrets, || panic!("it is done"));
+        assert!(has_saved_session(dir.path(), &secrets));
+        assert!(!dir.path().join(MARKER_FILE).exists());
+    }
+
+    #[test]
+    fn an_erase_the_keyring_says_is_done_does_not_run_again() {
+        let secrets = MemorySecrets::default();
+        let dir = data(&secrets);
+        let marker = dir.path().join(MARKER_FILE);
+        request_erase_all(dir.path()).unwrap();
+        let request: Request = serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
+        // What the erase does when the marker resists.
+        let blocked = dir.path().join("blocked");
+        block(&blocked);
+        end_request(&blocked, &secrets, &request.done_key());
+        // Alice signed in again since.
+        finish_erase_all(dir.path(), dir.path(), &secrets, || panic!("it is done"));
+        assert!(has_saved_session(dir.path(), &secrets));
+        assert!(!marker.exists());
+        assert_eq!(secrets.get(&request.done_key()).unwrap(), None);
+        // Another erase is not taken for that one.
+        request_erase_all(dir.path()).unwrap();
+        finish_erase_all(dir.path(), dir.path(), &secrets, || true);
+        assert!(!has_saved_session(dir.path(), &secrets));
+    }
+
+    #[test]
+    fn a_marker_that_cannot_be_read_nor_removed_erases_nothing() {
+        let secrets = MemorySecrets::default();
+        let dir = data(&secrets);
+        block(&dir.path().join(MARKER_FILE));
+        finish_erase_all(dir.path(), dir.path(), &secrets, || panic!("unknown"));
+        assert!(has_saved_session(dir.path(), &secrets));
+    }
+
+    #[test]
+    fn an_index_that_stays_does_not_keep_the_request() {
+        let secrets = MemorySecrets::default();
+        let dir = data(&secrets);
+        request_erase_all(dir.path()).unwrap();
+        block(&dir.path().join(INDEX_FILE));
+        finish_erase_all(dir.path(), dir.path(), &secrets, || true);
+        assert!(!dir.path().join(MARKER_FILE).exists());
+        for key in ["session", "store-passphrase"] {
+            assert_eq!(secrets.get(&format!("{ALICE}/{key}")).unwrap(), None);
+        }
     }
 
     #[test]

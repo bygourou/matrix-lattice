@@ -1492,3 +1492,158 @@ fn legacy_ring_says_voice_or_video_by_its_invite() {
     let video = super::incoming::legacy_toast(2, name, true, (), ());
     assert!(video.text.contains("Incoming video call"), "{}", video.text);
 }
+
+/// Whether `commands` are one command that turns the camera off.
+fn is_camera_off(commands: &[Command]) -> bool {
+    matches!(
+        commands,
+        [Command::Calls(CallsCmd::SetCameraOn { on: false, .. })]
+    )
+}
+
+fn camera_media() -> LocalMediaVm {
+    LocalMediaVm {
+        camera_on: true,
+        ..local(false)
+    }
+}
+
+fn media_event(media: LocalMediaVm) -> Event {
+    Event::Calls(CallsEvt::LocalMedia {
+        room: room(),
+        media,
+    })
+}
+
+#[test]
+fn covered_while_joining_turns_the_camera_off_once_joined() {
+    for uncovered_first in [false, true] {
+        let (mut state, _) = video_lobby();
+        let _ = state.update(CallMessage::Join(CallIntent::Video));
+        let request = join_request(&mut state);
+        state.set_covered(true);
+        assert!(state.take_outbox().is_empty());
+        assert!(state.connecting() && !state.mic_muted());
+        if uncovered_first {
+            state.set_covered(false);
+        }
+        state.on_event(&Event::Calls(CallsEvt::Joined {
+            request,
+            room: room(),
+        }));
+        state.on_event(&media_event(camera_media()));
+        assert!(is_camera_off(&state.take_outbox()));
+    }
+}
+
+#[test]
+fn covered_join_that_fails_opens_its_lobby_without_the_camera() {
+    let (mut state, _) = video_lobby();
+    let _ = state.update(CallMessage::Join(CallIntent::Video));
+    let request = join_request(&mut state);
+    state.set_covered(true);
+    state.on_event(&network_error(request));
+    assert!(state.in_lobby() && !state.lobby_wants_camera());
+    assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn covered_lobby_has_no_camera() {
+    let (mut state, _) = video_lobby();
+    state.set_covered(true);
+    assert!(is_camera_off(&state.take_outbox()));
+    let mut state = CallScreen::new(room());
+    state.set_covered(true);
+    let _ = state.update(CallMessage::OpenLobby(CallIntent::Video));
+    assert!(state.in_lobby() && !state.lobby_wants_camera());
+}
+
+#[test]
+fn covered_call_stops_its_camera_and_its_share_even_late() {
+    let mut state = joined(LocalMediaVm {
+        screen_sharing: true,
+        ..camera_media()
+    });
+    state.set_covered(true);
+    let commands = state.take_outbox();
+    assert!(
+        matches!(
+            commands.as_slice(),
+            [
+                Command::Calls(CallsCmd::SetCameraOn { on: false, .. }),
+                Command::Calls(CallsCmd::SetScreenShare { source: None, .. }),
+            ]
+        ),
+        "{commands:?}"
+    );
+    state.on_event(&media_event(local(false)));
+    state.set_covered(true);
+    assert!(state.take_outbox().is_empty(), "nothing is on any more");
+    // A share asked for before the lock starts now.
+    state.on_event(&media_event(sharing()));
+    let commands = state.take_outbox();
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Calls(CallsCmd::SetScreenShare {
+            source: None,
+            ..
+        })]
+    ));
+    // After the unlock the camera is the user's again.
+    state.set_covered(false);
+    state.on_event(&media_event(camera_media()));
+    assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn hanging_up_a_pending_join_leaves_once_joined() {
+    let mut state = CallScreen::new(room());
+    let _ = state.update(CallMessage::Join(CallIntent::Audio));
+    let request = join_request(&mut state);
+    let _ = state.update(CallMessage::Leave);
+    assert!(!state.connecting() && state.holds_call());
+    assert!(state.take_outbox().is_empty());
+    state.on_event(&Event::Calls(CallsEvt::Joined {
+        request,
+        room: room(),
+    }));
+    assert!(matches!(
+        state.take_outbox().as_slice(),
+        [Command::Calls(CallsCmd::Leave { .. })]
+    ));
+}
+
+#[test]
+fn hanging_up_a_join_that_fails_reports_nothing() {
+    let (mut state, _) = video_lobby();
+    let _ = state.update(CallMessage::Join(CallIntent::Video));
+    let request = join_request(&mut state);
+    let _ = state.update(CallMessage::Leave);
+    state.on_event(&network_error(request));
+    assert!(state.is_idle());
+}
+
+#[test]
+fn the_microphone_is_told_as_it_is() {
+    let (mut state, _) = video_lobby();
+    let _ = state.update(CallMessage::ToggleMic);
+    let _ = state.update(CallMessage::Join(CallIntent::Video));
+    let request = join_request(&mut state);
+    assert!(state.mic_muted(), "the join starts muted");
+    state.on_event(&Event::Calls(CallsEvt::Joined {
+        request,
+        room: room(),
+    }));
+    assert!(state.mic_muted());
+    state.on_event(&media_event(local(false)));
+    assert!(!state.mic_muted());
+    state.on_event(&media_event(LocalMediaVm {
+        audio_available: false,
+        ..local(false)
+    }));
+    assert!(state.mic_muted(), "without a microphone nothing is sent");
+
+    let mut state = CallScreen::new(room());
+    state.on_event(&legacy_event(&room(), LegacyCallState::Connecting));
+    assert!(!state.mic_muted(), "unknown counts as on");
+}

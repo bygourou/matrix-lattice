@@ -13,7 +13,7 @@ use std::time::Duration;
 use lattice_core::Core;
 use lattice_core::CoreShutdown;
 use lattice_core::api::CoreHandle;
-use lattice_core::api::app_lock::AppLock;
+use lattice_core::api::app_lock::{AppLock, LockLoad};
 use lattice_core::ports::{AccountSlot, CoreConfig, SecretStore};
 
 use platform::app_lock::SecretAppLock;
@@ -376,7 +376,9 @@ pub fn app_lock(
         move || lattice_core::session::has_saved_session(&data_dir, secrets.as_ref())
     });
     lattice_core::session::finish_erase_all(data_dir, cache_dir, secrets.as_ref(), || {
-        lock.forget().is_ok()
+        // A file of the lock may stay without a lock: the user can sign in then, so the erase must
+        // not run again.
+        lock.forget().is_ok() || matches!(lock.load(), LockLoad::Off)
     });
     let data_dir = data_dir.to_owned();
     let erase =

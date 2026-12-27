@@ -12,7 +12,7 @@ use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `locked` (default), `wrong` (a wrong passcode), `wait` (too many wrong
 /// ones), `ringing` (a call comes in), `call_mic_on` and `call_mic_off` (a call in progress with
-/// its microphone on or off), `picture` (a theme with a background), `forgot` (the confirmation),
+/// its microphone on or off), `call_connecting` (a call being joined), `picture` (a theme with a background), `forgot` (the confirmation),
 /// `forgot_failed` (the erase could not start), `keyring` (the keyring cannot be read), `damaged`
 /// (the verifier is gone), `checking` and `erasing`.
 pub fn page() -> Page {
@@ -25,6 +25,7 @@ pub fn page() -> Page {
             "ringing",
             "call_mic_on",
             "call_mic_off",
+            "call_connecting",
             "picture",
             "forgot",
             "forgot_failed",
@@ -64,8 +65,18 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         _ => Cover::Locked,
     };
     let call = match fixture {
-        "call_mic_on" => Some(ActiveCall { mic_muted: false }),
-        "call_mic_off" => Some(ActiveCall { mic_muted: true }),
+        "call_mic_on" => Some(ActiveCall {
+            mic_muted: false,
+            connecting: false,
+        }),
+        "call_mic_off" => Some(ActiveCall {
+            mic_muted: true,
+            connecting: false,
+        }),
+        "call_connecting" => Some(ActiveCall {
+            mic_muted: false,
+            connecting: true,
+        }),
         _ => None,
     };
     Box::new(AppLockPage {

@@ -126,7 +126,8 @@ impl CallScreen {
         self.outbox.push(Command::Calls(CallsCmd::ListAudioDevices {
             request: devices_request,
         }));
-        let camera_on = matches!(intent, CallIntent::Video);
+        // Behind the app lock the camera does not start (see `CallScreen::set_covered`).
+        let camera_on = matches!(intent, CallIntent::Video) && !self.covered;
         let preview = camera_on.then(|| self.preview_request(true));
         self.lobby = Some(Lobby {
             intent,

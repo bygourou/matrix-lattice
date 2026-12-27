@@ -109,10 +109,20 @@ pub struct CallScreen {
     joining: Option<RequestId>,
     /// The lobby the pending join was sent from: it is open again if the join fails.
     joining_lobby: Option<lobby::Lobby>,
+    /// Whether the pending join publishes the microphone muted.
+    joining_muted: bool,
+    /// The user hung up while the join was pending: the call is left as soon as it is joined.
+    joining_dropped: bool,
+    /// The app was locked while the join was pending: its camera goes off once the call has it.
+    joining_dark: bool,
+    /// Whether the app lock covers the window (see [`Self::set_covered`]).
+    covered: bool,
     /// The leave waiting for its answer.
     leaving: Option<RequestId>,
     /// The local media of this device in the call.
     local: LocalMediaVm,
+    /// Whether the core has said what the local media of the running call is.
+    local_known: bool,
     /// The remote participants, by LiveKit identity.
     participants: BTreeMap<String, CallParticipantVm>,
     /// The LiveKit identities of the active speakers.
@@ -199,8 +209,13 @@ impl CallScreen {
             joined: false,
             joining: None,
             joining_lobby: None,
+            joining_muted: false,
+            joining_dropped: false,
+            joining_dark: false,
+            covered: false,
             leaving: None,
             local: no_media(),
+            local_known: false,
             participants: BTreeMap::new(),
             speakers: BTreeSet::new(),
             layout: CallLayout::Grid,
@@ -248,9 +263,60 @@ impl CallScreen {
         self.joined || self.legacy_in_call()
     }
 
-    /// Whether this device's microphone is muted in the call.
+    /// Whether this device is joining the call, and the user did not hang up since.
+    pub fn connecting(&self) -> bool {
+        self.joining.is_some() && !self.joining_dropped
+    }
+
+    /// Whether nothing of this device's microphone goes to the call: it is muted, or there is none.
+    /// While the join is pending, whether it starts muted. A call whose media is not known yet
+    /// counts as one with the microphone on.
     pub fn mic_muted(&self) -> bool {
-        self.local.mic_muted
+        if self.joining.is_some() {
+            self.joining_muted
+        } else {
+            self.local.mic_muted || (self.local_known && !self.local.audio_available)
+        }
+    }
+
+    /// Tells the screen whether the app lock covers the window. Behind it a call goes on with its
+    /// sound only: the camera and the screen share are turned off, those that start later too, and
+    /// they stay off after the unlock. Queues commands.
+    pub fn set_covered(&mut self, covered: bool) {
+        if covered == self.covered {
+            return;
+        }
+        self.covered = covered;
+        if !covered {
+            return;
+        }
+        if self.lobby_wants_camera() {
+            self.toggle_lobby_camera();
+        }
+        // The camera of a pending join is not on in a call yet: it goes off once it is.
+        self.joining_dark = self.joining.is_some();
+        if let Some(lobby) = &mut self.joining_lobby {
+            lobby.camera_on = false;
+        }
+        self.stop_video();
+    }
+
+    /// Queues the end of the camera and of the screen share, those that are on.
+    fn stop_video(&mut self) {
+        if self.local.camera_on {
+            self.outbox.push(Command::Calls(CallsCmd::SetCameraOn {
+                request: RequestId::next(),
+                room: self.room.clone(),
+                on: false,
+            }));
+        }
+        if self.local.screen_sharing {
+            self.outbox.push(Command::Calls(CallsCmd::SetScreenShare {
+                request: RequestId::next(),
+                room: self.room.clone(),
+                source: None,
+            }));
+        }
     }
 
     /// Whether this device is in the call or joining it: the screen must outlive a room switch. A
@@ -375,6 +441,9 @@ impl CallScreen {
             camera_on,
         }));
         self.joining = Some(request);
+        self.joining_muted = mic_muted;
+        self.joining_dropped = false;
+        self.joining_dark = false;
         self.error = None;
     }
 
@@ -418,10 +487,15 @@ impl CallScreen {
     }
 
     /// Queues the leave, when this device is in the call. A 1:1 call that rings is declined, one in
-    /// progress is hung up.
+    /// progress is hung up. A join that is pending is left once it is answered: a leave sent now
+    /// could be handled before it.
     fn leave(&mut self) {
         if self.legacy_live() {
             self.hang_up_legacy();
+            return;
+        }
+        if self.joining.is_some() {
+            self.joining_dropped = true;
             return;
         }
         if !self.can_act() {
@@ -546,10 +620,20 @@ impl CallScreen {
                 self.joined = true;
                 self.joining = None;
                 self.joining_lobby = None;
+                // The microphone starts as the join asked, until the core says more.
+                self.local.mic_muted = self.joining_muted;
+                if std::mem::take(&mut self.joining_dropped) {
+                    self.leave();
+                }
             }
             CallsEvt::Left { room, .. } if self.is_ours(room) => self.left(),
             CallsEvt::LocalMedia { room, media } if self.is_ours(room) => {
                 self.local = media.clone();
+                self.local_known = true;
+                let dark = std::mem::take(&mut self.joining_dark);
+                if self.covered || dark {
+                    self.stop_video();
+                }
                 // Only the answer to the share itself settles it: another media change is not one.
                 if self
                     .sharing
@@ -620,14 +704,25 @@ impl CallScreen {
             self.connected_since = Some(Instant::now());
         }
         self.legacy = call;
+        // The media of a call that ended says nothing of the next one.
+        if !self.legacy_live() && !self.joined {
+            self.local = no_media();
+            self.local_known = false;
+        }
     }
 
     /// The error answering the pending join, leave or lobby request, if it is one.
     fn on_error(&mut self, request: RequestId) {
         if self.joining == Some(request) {
             self.joining = None;
+            self.joining_dark = false;
+            let lobby = self.joining_lobby.take();
+            // The user gave the call up meanwhile: there is nothing to try again.
+            if std::mem::take(&mut self.joining_dropped) {
+                return;
+            }
             self.error = Some(t!("w8-call-join-failed"));
-            if let Some(lobby) = self.joining_lobby.take() {
+            if let Some(lobby) = lobby {
                 self.restore_lobby(lobby);
             }
         } else if self.leaving == Some(request) {
@@ -660,6 +755,8 @@ impl CallScreen {
         self.listing = None;
         self.sharing = None;
         self.local = no_media();
+        self.local_known = false;
+        self.joining_dark = false;
     }
 
     /// A remote participant left: its speaking state and its video go too.

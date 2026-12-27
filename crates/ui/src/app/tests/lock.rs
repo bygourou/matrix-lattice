@@ -10,8 +10,10 @@ use super::*;
 use crate::screens::app_lock::{Cover, Message as LockScreen};
 use crate::screens::call::{CallMessage, CallScreen};
 
-/// A store that answers nothing by itself: the tests feed the answers as messages.
-struct NoStore;
+/// A store that answers nothing by itself: the tests feed the answers as messages. It counts the
+/// notes that the app locks.
+#[derive(Default)]
+struct NoStore(Arc<Mutex<u32>>);
 
 impl AppLock for NoStore {
     fn load(&self) -> LockLoad {
@@ -29,6 +31,9 @@ impl AppLock for NoStore {
     fn set_policy(&self, _: LockPolicy) -> Result<(), LockError> {
         Err(LockError::Keyring)
     }
+    fn note_locked(&self) {
+        *self.0.lock().unwrap() += 1;
+    }
     fn mark_locked(&self) -> Result<(), LockError> {
         Ok(())
     }
@@ -41,7 +46,7 @@ const ROOM: &str = "!design:lattice.test";
 
 fn lockable(host: Host) -> Host {
     Host {
-        app_lock: Some(Arc::new(NoStore)),
+        app_lock: Some(Arc::new(NoStore::default())),
         ..host
     }
 }
@@ -505,7 +510,7 @@ async fn a_forgotten_passcode_signs_every_account_out_then_restarts() {
         ..Host::default()
     };
     let (mut app, mut a, mut b, key_a, key_b) = two_accounts(host);
-    app.host.app_lock = Some(Arc::new(NoStore));
+    app.host.app_lock = Some(Arc::new(NoStore::default()));
     loaded(&mut app, LockPolicy::default(), true);
     tell(&mut app, LockMessage::EraseAsked(Err("full".to_owned())));
     assert_eq!(app.lock.cover(), Some(Cover::Locked));
@@ -537,7 +542,7 @@ async fn a_server_that_does_not_answer_does_not_stop_the_erase() {
         ..Host::default()
     };
     let (mut app, _a, _b, ..) = two_accounts(host);
-    app.host.app_lock = Some(Arc::new(NoStore));
+    app.host.app_lock = Some(Arc::new(NoStore::default()));
     loaded(&mut app, LockPolicy::default(), true);
     tell(&mut app, LockMessage::EraseAsked(Ok(())));
     tell(&mut app, LockMessage::EraseDeadline);
@@ -558,4 +563,357 @@ async fn a_lock_removed_while_the_app_locks_opens_it() {
     assert!(!app.lock.covers(), "no passcode could open it any more");
     tell(&mut app, LockMessage::Now);
     assert!(!app.lock.covers(), "the lock is off");
+}
+
+#[tokio::test]
+async fn locking_while_a_video_call_connects_leaves_the_camera_off() {
+    let (mut app, mut endpoint) = open_app_with_core();
+    let room = RoomId::from(ROOM);
+    let mut screen = CallScreen::new(room.clone());
+    let _ = screen.update(CallMessage::Join(CallIntent::Video));
+    let request = match screen.take_outbox().as_slice() {
+        [Command::Calls(CallsCmd::Join { request, .. })] => *request,
+        other => panic!("expected one join, got {other:?}"),
+    };
+    app.call_screens.insert(room.clone(), screen);
+    tell(&mut app, LockMessage::Now);
+    assert!(shows(&app, &crate::t!("w11-lock-call-connecting")));
+    assert!(shows(&app, &crate::t!("w11-lock-call-hang-up")));
+    assert!(!shows(&app, &crate::t!("w11-lock-call-mute")));
+    let _ = sent(&mut endpoint);
+
+    let _ = app.update(core_event(Event::Calls(CallsEvt::Joined {
+        request,
+        room: room.clone(),
+    })));
+    let _ = app.update(core_event(Event::Calls(CallsEvt::LocalMedia {
+        room,
+        media: LocalMediaVm {
+            camera_on: true,
+            ..local_media(false)
+        },
+    })));
+    let commands = sent(&mut endpoint);
+    assert!(
+        commands
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Calls(CallsCmd::SetCameraOn { on: false, .. }))),
+        "{commands:?}"
+    );
+    assert!(shows(&app, &crate::t!("w11-lock-call-active")));
+}
+
+#[tokio::test]
+async fn hanging_up_from_the_lock_screen_ends_a_call_that_connects() {
+    let (mut app, _endpoint) = open_app_with_core();
+    let room = RoomId::from(ROOM);
+    let mut screen = CallScreen::new(room.clone());
+    let _ = screen.update(CallMessage::Join(CallIntent::Audio));
+    let _ = screen.take_outbox();
+    app.call_screens.insert(room.clone(), screen);
+    tell(&mut app, LockMessage::Now);
+    tell(&mut app, LockMessage::Screen(LockScreen::HangUp));
+    assert!(!shows(&app, &crate::t!("w11-lock-call-hang-up")));
+    assert!(!app.call_screens[&room].connecting());
+}
+
+#[tokio::test]
+async fn a_sound_that_tells_who_writes_does_not_play_while_locked() {
+    use core_api::extras::{
+        MessageRemindersEvt, NotificationSound, NotificationSoundSettings, Reminder, ReminderText,
+        RoomNotificationSound,
+    };
+
+    // Any file that is there will do: nothing plays it.
+    let sound = NotificationSound {
+        name: "carol.ogg".to_owned(),
+        path: concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into(),
+    };
+    for hide_notifications in [true, false] {
+        let (host, reports) = host_with_notifications();
+        let mut app = open_app(
+            host,
+            LockPolicy {
+                hide_notifications,
+                ..LockPolicy::default()
+            },
+        );
+        let _ = app.update(core_event(Event::Extras(ExtrasEvt::NotificationSounds {
+            request: None,
+            settings: NotificationSoundSettings {
+                enabled: true,
+                volume: 60,
+                default: Some(sound.clone()),
+                mention: Some(sound.clone()),
+                rooms: vec![RoomNotificationSound {
+                    room: RoomId::from(ROOM),
+                    sound: sound.clone(),
+                }],
+            },
+        })));
+        tell(&mut app, LockMessage::Now);
+        let before = app.sound_generation;
+        let _ = app.update(core_event(notification_event(ROOM, true)));
+        let _ = app.update(core_event(
+            MessageRemindersEvt::Due {
+                reminder: Reminder {
+                    room: RoomId::from(ROOM),
+                    event: EventId::from("$plan:lattice.test"),
+                    room_name: ReminderText("Design".to_owned()),
+                    sender_name: ReminderText("Alice".to_owned()),
+                    preview: None,
+                    gone: false,
+                    due_ms: 1,
+                    fired_ms: Some(1),
+                },
+                missed: false,
+                silent: false,
+                notify_open_room: true,
+            }
+            .into(),
+        ));
+        // One sound each: the system one, or the custom one with a silent notification.
+        let reports = reports.lock().unwrap();
+        let silent: Vec<bool> = reports.iter().map(|report| report.silent).collect();
+        assert_eq!(silent, [!hide_notifications; 2]);
+        let played = app.sound_generation.wrapping_sub(before);
+        assert_eq!(played, if hide_notifications { 0 } else { 2 });
+    }
+}
+
+#[tokio::test]
+async fn no_background_account_is_restored_before_the_lock_is_known() {
+    let (handle_a, mut a) = CoreHandle::channel();
+    let (handle_b, mut b) = CoreHandle::channel();
+    let mut app = App::with_cores(vec![handle_a, handle_b], lockable(Host::default()));
+    // The core of the shown account stops: nothing of it is waited for any more.
+    let _ = app.update(Message::CoreStopped(AccountKey::FIRST));
+    assert!(!restores(sent(&mut a)) && !restores(sent(&mut b)));
+    tell(
+        &mut app,
+        LockMessage::Loaded(LockLoad::Unreadable { known: true }),
+    );
+    let _ = app.update(Message::Host(HostEvent::ShowWindow));
+    assert!(!restores(sent(&mut b)), "a known lock cannot be read yet");
+    loaded(&mut app, LockPolicy::default(), true);
+    assert!(restores(sent(&mut b)));
+}
+
+#[tokio::test]
+async fn notifications_say_nothing_until_the_lock_is_known() {
+    let (host, reports) = host_with_notifications();
+    let mut app = shell_with_room(lockable(host), ROOM);
+    app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+        request: None,
+        enabled: Vec::new(),
+    }));
+    let _ = app.update(core_event(notification_event(ROOM, true)));
+    tell(
+        &mut app,
+        LockMessage::Loaded(LockLoad::Unreadable { known: false }),
+    );
+    let _ = app.update(core_event(notification_event(ROOM, true)));
+    let reports = reports.lock().unwrap();
+    assert_eq!(reports.len(), 2);
+    for report in reports.iter() {
+        let text = format!("{report:?}");
+        assert!(
+            !text.contains("Alice") && !text.contains("Design"),
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn locking_before_the_lock_is_read_is_not_forgotten() {
+    let mut app = App::with_host(None, lockable(Host::default()));
+    let _ = app.update(Message::Host(HostEvent::Lock));
+    let open = LockPolicy {
+        at_start: false,
+        ..LockPolicy::default()
+    };
+    loaded(&mut app, open, false);
+    assert_eq!(app.lock.cover(), Some(Cover::Locked));
+}
+
+#[tokio::test]
+async fn an_ended_session_does_not_show_its_account_before_the_lock_is_read() {
+    let mut app = shell_with_room(lockable(Host::default()), ROOM);
+    tell(
+        &mut app,
+        LockMessage::Loaded(LockLoad::Unreadable { known: false }),
+    );
+    let _ = app.update(core_event(Event::Session(SessionEvt::SoftLogout {
+        request: None,
+        account: account(),
+        oidc: false,
+    })));
+    assert_eq!(app.lock.cover(), Some(Cover::Checking));
+}
+
+#[tokio::test]
+async fn locking_is_noted_before_the_window_is_covered() {
+    let notes = Arc::new(Mutex::new(0));
+    let mut app = open_app(Host::default(), LockPolicy::default());
+    app.host.app_lock = Some(Arc::new(NoStore(Arc::clone(&notes))));
+    let _ = app.lock_now();
+    assert_eq!(*notes.lock().unwrap(), 1, "without waiting for a job");
+    let _ = app.lock_now();
+    assert_eq!(*notes.lock().unwrap(), 1, "once");
+}
+
+#[tokio::test]
+async fn a_lock_that_cannot_be_read_ends_on_a_screen_that_tries_again() {
+    // What `load_lock` answers when its job panics.
+    let job = tokio::task::spawn_blocking(|| -> LockLoad { panic!("the keyring library") });
+    let answer = crate::app::lock::lock_answer(
+        job,
+        LockMessage::Loaded,
+        LockMessage::Loaded(LockLoad::Unreadable { known: true }),
+    )
+    .await;
+    let mut app = shell_with_room(lockable(Host::default()), ROOM);
+    tell(&mut app, answer);
+    assert_eq!(app.lock.cover(), Some(Cover::Keyring));
+    assert!(shows(&app, &crate::t!("w11-lock-retry")));
+    tell(&mut app, LockMessage::Screen(LockScreen::Retry));
+    assert_eq!(app.lock.cover(), Some(Cover::Checking));
+}
+
+#[tokio::test]
+async fn an_erase_is_not_undone_by_a_late_answer() {
+    let (mut app, _a, _b, ..) = two_accounts(Host::default());
+    app.host.app_lock = Some(Arc::new(NoStore::default()));
+    loaded(&mut app, LockPolicy::default(), true);
+    tell(&mut app, LockMessage::EraseAsked(Ok(())));
+    tell(&mut app, LockMessage::Unlocked(Ok(())));
+    loaded(&mut app, LockPolicy::default(), false);
+    assert_eq!(app.lock.cover(), Some(Cover::Erasing));
+}
+
+/// An open app in `ROOM`, recording a voice message, and the calls its recorder gets.
+fn recording_app() -> (App, core_api::CoreEndpoint, Calls) {
+    let (mut app, mut endpoint) = open_app_with_core();
+    app.room.open(room_summary(ROOM, Membership::Joined));
+    let _ = app.flush();
+    let (recorder, calls) = recorder_logged(1500, false);
+    let _ = app.update(Message::RecordingStarted(RoomId::from(ROOM), Ok(recorder)));
+    assert!(app.records());
+    let _ = sent(&mut endpoint);
+    (app, endpoint, calls)
+}
+
+fn recorded(app: &App, result: Result<RecordedVoice, String>) -> LockMessage {
+    LockMessage::Recorded {
+        room: RoomId::from(ROOM),
+        generation: app.recording_generation,
+        result,
+    }
+}
+
+#[tokio::test]
+async fn a_voice_recording_ended_by_the_lock_can_be_sent_after_the_unlock() {
+    let (mut app, mut endpoint, calls) = recording_app();
+    tell(&mut app, LockMessage::Now);
+    assert!(!app.records());
+    assert!(wait_for_call(&calls, "stop"), "the microphone is off");
+    let answer = recorded(
+        &app,
+        Ok(RecordedVoice {
+            ogg: vec![1, 2, 3],
+            duration_ms: 1500,
+            waveform: vec![0.5],
+        }),
+    );
+    let toasts = app.next_toast_id;
+    tell(&mut app, answer);
+    assert_eq!(app.next_toast_id, toasts, "told after the unlock");
+    tell(&mut app, LockMessage::Unlocked(Ok(())));
+    assert_eq!(app.next_toast_id, toasts + 1);
+    assert!(shows(&app, &crate::t!("w11-lock-recording-kept")));
+    assert!(app.composer.is_recording());
+
+    // It does not keep the app from locking by itself, and outlives a second lock.
+    assert!(!app.records());
+    app.lock.age(Duration::from_secs(10 * 60));
+    tell(&mut app, LockMessage::Check);
+    assert!(app.lock.covers());
+    tell(&mut app, LockMessage::Unlocked(Ok(())));
+    assert_eq!(app.next_toast_id, toasts + 1, "told once");
+
+    let _ = sent(&mut endpoint);
+    let Some((room, in_reply_to, recorder)) = app.take_recording() else {
+        panic!("the recording is kept");
+    };
+    let generation = app.recording_generation;
+    let _ = app.update(Message::VoiceRecorded {
+        room,
+        in_reply_to,
+        generation,
+        result: recorder.stop(),
+    });
+    assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
+        cmd,
+        Command::Timeline(TimelineCmd::SendVoice {
+            duration_ms: 1500,
+            ..
+        })
+    )));
+}
+
+#[tokio::test]
+async fn a_voice_recording_lost_by_the_lock_is_told_after_the_unlock() {
+    let (mut app, _endpoint, _calls) = recording_app();
+    tell(&mut app, LockMessage::Now);
+    // The unlock may come before the recorder answers.
+    let toasts = app.next_toast_id;
+    tell(&mut app, LockMessage::Unlocked(Ok(())));
+    assert_eq!(app.next_toast_id, toasts);
+    let answer = recorded(&app, Err("no space".to_owned()));
+    tell(&mut app, answer);
+    assert_eq!(app.next_toast_id, toasts + 1);
+    assert!(!app.composer.is_recording());
+}
+
+#[tokio::test]
+async fn a_new_recording_is_not_taken_for_the_one_the_lock_ended() {
+    let (mut app, _endpoint, _calls) = recording_app();
+    tell(&mut app, LockMessage::Now);
+    tell(&mut app, LockMessage::Unlocked(Ok(())));
+    let (recorder, _new) = recorder_logged(10, false);
+    let _ = app.update(Message::RecordingStarted(RoomId::from(ROOM), Ok(recorder)));
+    let answer = recorded(
+        &app,
+        Ok(RecordedVoice {
+            ogg: vec![1],
+            duration_ms: 1500,
+            waveform: Vec::new(),
+        }),
+    );
+    tell(&mut app, answer);
+    assert!(app.records(), "the new one goes on");
+    assert!(shows(&app, &crate::t!("w11-lock-recording-lost")));
+}
+
+#[tokio::test]
+async fn a_voice_message_sent_just_before_the_lock_is_sent() {
+    let (mut app, mut endpoint, _calls) = recording_app();
+    let generation = app.recording_generation;
+    let _ = app.send_recording();
+    tell(&mut app, LockMessage::Now);
+    let _ = app.update(Message::VoiceRecorded {
+        room: RoomId::from(ROOM),
+        in_reply_to: None,
+        generation,
+        result: Ok(RecordedVoice {
+            ogg: vec![1],
+            duration_ms: 900,
+            waveform: Vec::new(),
+        }),
+    });
+    assert!(
+        sent(&mut endpoint)
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Timeline(TimelineCmd::SendVoice { .. })))
+    );
 }
