@@ -772,12 +772,13 @@ fn call_line(event: &EventItem, notice: CallNotice) -> String {
         .sender_name
         .clone()
         .unwrap_or_else(|| event.sender.as_str().to_owned());
+    let name = streamer::name(&name);
     match notice {
         CallNotice::Started | CallNotice::GroupStarted => {
-            t!("w16-call-started", name = name.as_str())
+            t!("w16-call-started", name = name.as_ref())
         }
-        CallNotice::Answered => t!("w16-call-answered", name = name.as_str()),
-        CallNotice::Declined => t!("w16-call-declined", name = name.as_str()),
+        CallNotice::Answered => t!("w16-call-answered", name = name.as_ref()),
+        CallNotice::Declined => t!("w16-call-declined", name = name.as_ref()),
         // Element: only the other side's events make a call missed; our own call nobody took is
         // "No answer".
         CallNotice::Missed if event.is_own => t!("rel-call-no-answer"),
@@ -829,13 +830,14 @@ fn redacted_line(event: &EventItem, names: &HashMap<String, String>) -> String {
                 .as_deref()
                 .or_else(|| names.get(redaction.by.as_str()).map(String::as_str))
                 .unwrap_or(redaction.by.as_str());
+            let who = streamer::name(who);
             match reason {
                 Some(reason) => t!(
                     "w16-redacted-by-reason",
-                    name = who,
+                    name = who.as_ref(),
                     reason = reason.as_str()
                 ),
-                None => t!("w16-redacted-by", name = who),
+                None => t!("w16-redacted-by", name = who.as_ref()),
             }
         }
     }

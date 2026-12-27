@@ -22,6 +22,7 @@ use iced::widget::{Row, container, row};
 use iced::{Element, alignment::Vertical};
 
 use super::state;
+use crate::screens::extras::streamer;
 use crate::screens::room;
 use crate::t;
 use crate::theme::Tokens;
@@ -345,7 +346,10 @@ fn shown_name(change: &Change, known: &HashMap<String, String>) -> String {
 /// kind of change.
 pub fn text(run: &Run, names: &HashMap<String, String>) -> String {
     if let Kind::Creation { name } = &run.kind {
-        return t!("w11-timeline-created-and-configured", name = name.as_str());
+        return t!(
+            "w11-timeline-created-and-configured",
+            name = streamer::name(name).as_ref()
+        );
     }
     let mut buckets: Vec<(Bucket, Vec<&Change>)> = Vec::new();
     for change in &run.changes {
@@ -684,6 +688,18 @@ mod tests {
     fn creation_summary_names_the_creator() {
         let items = vec![created(), state_of("@alice:x", StateChange::Encryption)];
         assert_eq!(summary_of(&items), "Alice created and configured the room.");
+    }
+
+    #[test]
+    fn creation_summary_is_masked_in_streamer_mode() {
+        let items = vec![created(), state_of("@alice:x", StateChange::Encryption)];
+        crate::widgets::avatar::set_streamer_mode(true);
+        let line = summary_of(&items);
+        crate::widgets::avatar::set_streamer_mode(false);
+        assert_eq!(
+            line,
+            format!("{} created and configured the room.", streamer::MASK)
+        );
     }
 
     #[test]

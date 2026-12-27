@@ -458,6 +458,19 @@ fn removed(sender: &str, by: Option<(&str, Option<&str>, Option<&str>)>) -> Time
 }
 
 #[test]
+fn redaction_and_call_lines_hide_the_names_in_streamer_mode() {
+    let answered = item("@a:x", Some("Alice"), TimelineContent::Redacted);
+    let row = removed("@a:x", Some(("@mod:x", Some("Mod"), None)));
+    crate::widgets::avatar::set_streamer_mode(true);
+    let line = notice_text(event_of(&row), &HashMap::new());
+    let call = call_line(event_of(&answered), CallNotice::Answered);
+    crate::widgets::avatar::set_streamer_mode(false);
+    assert_eq!(call, t!("w16-call-answered", name = streamer::MASK));
+    let expected = format!("Message removed by {}", streamer::MASK);
+    assert_eq!(line, Some((expected, None)));
+}
+
+#[test]
 fn redacted_line_follows_element_wording() {
     let line = |row: &TimelineItem| notice_text(event_of(row), &HashMap::new());
     let deleted = Some(("Message deleted".to_owned(), None));
