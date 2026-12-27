@@ -582,6 +582,24 @@ impl State {
     /// edit still runs stays behind (see [`State::drop_unsent`]).
     pub fn send_all_waiting(&mut self) {
         for split in std::mem::take(&mut self.splits) {
+            // Each part is a text of its own from now on (see [`State::take_unanswered`]).
+            let waiting = split.waiting.iter().filter_map(|command| match command {
+                Command::Timeline(cmd) => Self::timeline_part(cmd),
+                _ => None,
+            });
+            let waiting = waiting.map(|(request, body)| (request, body.to_owned()));
+            let in_flight = split.in_flight.map(|part| (part.request, part.body));
+            for (request, text) in in_flight.into_iter().chain(waiting) {
+                self.sent_texts.insert(
+                    request,
+                    SentText {
+                        room: split.room.clone(),
+                        thread: split.thread.clone(),
+                        text,
+                        edit: false,
+                    },
+                );
+            }
             self.outbox.extend(split.waiting);
             let files = split.files.into_iter();
             let files = files.map(HeldAttachment::into_attachment).collect();
@@ -810,6 +828,31 @@ impl State {
                 thread: unsent.thread.clone(),
             }));
         }
+    }
+
+    /// Hands over what the core did not answer yet: the account is being left, and this does not see
+    /// the answers of its core any more.
+    pub fn take_unanswered(&mut self) -> Vec<Unanswered> {
+        let texts = self.sent_texts.drain().map(|(request, sent)| Unanswered {
+            request,
+            what: Sent::Text {
+                room: sent.room,
+                thread: sent.thread,
+                text: sent.text,
+            },
+        });
+        let files = self.attachment_requests.drain();
+        let files = files.map(|(request, name)| Unanswered {
+            request,
+            what: Sent::File(name),
+        });
+        texts.chain(files).collect()
+    }
+
+    /// Takes back a text that failed to go out from the account shown: it goes to the composer, or
+    /// to the stored draft of its room or thread when another one is shown.
+    pub fn take_back(&mut self, room: RoomId, thread: Option<EventId>, text: String) {
+        self.give_back(room, thread, text, Vec::new());
     }
 
     /// Hands over the texts that wait for their stored draft: the account is being left, and this
@@ -1082,7 +1125,59 @@ impl State {
     }
 }
 
+impl Unanswered {
+    /// Whether `event` is the answer to this.
+    pub fn answered_by(&self, event: &Event) -> bool {
+        match event {
+            Event::Timeline(
+                TimelineEvt::Queued { request, .. } | TimelineEvt::Done { request },
+            )
+            | Event::Error {
+                request: Some(request),
+                ..
+            } => *request == self.request,
+            _ => false,
+        }
+    }
+
+    /// What was sent.
+    pub fn into_sent(self) -> Sent {
+        self.what
+    }
+}
+
 impl UnsentText {
+    /// `text`, to add to the stored draft of `room` and `thread`, and the command that loads this.
+    pub fn new(room: RoomId, thread: Option<EventId>, text: String) -> (Self, Command) {
+        let request = RequestId::next();
+        let load = Command::Timeline(TimelineCmd::LoadDraft {
+            request,
+            room: room.clone(),
+            thread: thread.clone(),
+        });
+        let unsent = Self {
+            request,
+            room,
+            thread,
+            text,
+        };
+        (unsent, load)
+    }
+
+    /// Adds `text` when it goes to the same draft. Returns whether it does.
+    pub fn joins(&mut self, room: &RoomId, thread: Option<&EventId>, text: &str) -> bool {
+        let same = self.room == *room && self.thread.as_ref() == thread;
+        if same {
+            append_text(&mut self.text, text);
+        }
+        same
+    }
+
+    /// The room, the thread and the text.
+    pub fn into_parts(self) -> (RoomId, Option<EventId>, String) {
+        (self.room, self.thread, self.text)
+    }
+
     /// Whether `event` is the answer this waits for.
     pub fn awaits(&self, event: &Event) -> bool {
         match event {

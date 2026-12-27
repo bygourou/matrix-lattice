@@ -443,6 +443,7 @@ w11-sessions-verify = 認証
 w11-search-quick-heading = メッセージ
 w11-auth-soft-logout-intro-sso = サインインして、アカウントへのアクセスを回復しましょう。
 w11-split-save = 保存
+w11-unsent-account = { $account }：{ $notice }
 w11-custom-commands-edit = 編集
 w11-custom-commands-delete = 削除
 w11-custom-commands-add = 追加

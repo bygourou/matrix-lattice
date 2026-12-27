@@ -459,6 +459,7 @@ w11-sessions-verify = Apliecināt
 w11-search-quick-heading = Ziņas
 w11-auth-soft-logout-intro-sso = Pierakstieties un atgūstiet piekļuvi savam kontam.
 w11-split-save = Saglabāt
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Labot
 w11-custom-commands-delete = Izdzēst
 w11-custom-commands-add = Pievienot

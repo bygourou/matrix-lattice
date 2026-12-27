@@ -352,15 +352,7 @@ impl State {
                         .push(Intent::Notify(commands::failure_text(kind)));
                 }
                 if let Some(name) = self.attachment_requests.remove(request) {
-                    let reason = match kind {
-                        ErrorKind::Other(text) => text.clone(),
-                        _ => t!("w11-composer-attachment-refused-generic"),
-                    };
-                    self.intents.push(Intent::Notify(t!(
-                        "w11-composer-attachment-refused",
-                        name = name.as_str(),
-                        reason = reason.as_str()
-                    )));
+                    self.intents.push(Intent::Notify(file_refused(&name, kind)));
                 }
                 Task::none()
             }
@@ -464,4 +456,17 @@ impl State {
         self.editor.apply_rich(action);
         true
     }
+}
+
+/// The notice of the file `name` the core refused.
+pub fn file_refused(name: &str, kind: &ErrorKind) -> String {
+    let reason = match kind {
+        ErrorKind::Other(text) => text.clone(),
+        _ => t!("w11-composer-attachment-refused-generic"),
+    };
+    t!(
+        "w11-composer-attachment-refused",
+        name = name,
+        reason = reason.as_str()
+    )
 }

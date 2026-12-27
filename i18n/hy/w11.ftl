@@ -491,6 +491,7 @@ w11-sessions-verify = Ստուգել
 w11-search-quick-heading = Հաղորդագրություններ
 w11-auth-soft-logout-intro-sso = Մուտք գործեք և վերականգնեք մուտքը ձեր հաշվին:
 w11-split-save = Պահպանել
+w11-unsent-account = { $account }․ { $notice }
 w11-custom-commands-edit = Խմբագրել
 w11-custom-commands-delete = Ջնջել
 w11-custom-commands-add = Ավելացնել

@@ -486,6 +486,7 @@ w11-sessions-verify = Verificar
 w11-search-quick-heading = Mensagens
 w11-auth-soft-logout-intro-sso = Inicia sessão e recupera o acesso à tua conta.
 w11-split-save = Salvar
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Editar
 w11-custom-commands-delete = Apagar
 w11-custom-commands-add = Adicionar

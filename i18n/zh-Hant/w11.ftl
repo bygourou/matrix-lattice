@@ -465,6 +465,7 @@ w11-sessions-verify = 驗證
 w11-search-quick-heading = 訊息
 w11-auth-soft-logout-intro-sso = 登入並取回對您帳號的存取權。
 w11-split-save = 儲存
+w11-unsent-account = { $account }：{ $notice }
 w11-custom-commands-edit = 編輯
 w11-custom-commands-delete = 刪除
 w11-custom-commands-add = 新增

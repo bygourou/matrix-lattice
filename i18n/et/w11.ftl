@@ -499,6 +499,7 @@ w11-sessions-verify = Verifitseeri
 w11-search-quick-heading = Sõnumid
 w11-auth-soft-logout-intro-sso = Logi sisse ja pääse tagasi oma kasutajakonto juurde.
 w11-split-save = Salvesta
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Muuda
 w11-custom-commands-delete = Kustuta
 w11-custom-commands-add = Lisa

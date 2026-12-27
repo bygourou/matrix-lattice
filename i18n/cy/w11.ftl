@@ -478,6 +478,7 @@ w11-sessions-verify = Gwirio
 w11-search-quick-heading = Negeseuon
 w11-auth-soft-logout-intro-sso = Mewngofnodwch ac adennill mynediad i'ch cyfrif.
 w11-split-save = Cadw
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Golygu
 w11-custom-commands-delete = Dileu
 w11-custom-commands-add = Ychwanegu

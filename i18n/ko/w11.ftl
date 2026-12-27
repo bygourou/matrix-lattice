@@ -494,6 +494,7 @@ w11-sessions-verify = 확인
 w11-search-quick-heading = 메시지
 w11-auth-soft-logout-intro-sso = 로그인하고 계정에 다시 접근하기.
 w11-split-save = 저장
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = 편집
 w11-custom-commands-delete = 삭제
 w11-custom-commands-add = 추가

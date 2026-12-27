@@ -455,6 +455,7 @@ w11-sessions-verify = Επαλήθευση
 w11-search-quick-heading = Μηνύματα
 w11-auth-soft-logout-intro-sso = Συνδεθείτε και αποκτήστε ξανά πρόσβαση στον λογαριασμό σας.
 w11-split-save = Αποθήκευση
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Επεξεργασία
 w11-custom-commands-delete = Διαγραφή
 w11-custom-commands-add = Προσθήκη

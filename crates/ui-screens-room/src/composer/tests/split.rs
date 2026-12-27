@@ -448,6 +448,36 @@ fn what_failed_to_go_out_is_not_put_in_an_edit() {
 }
 
 #[test]
+fn every_part_and_file_not_answered_is_handed_over_with_the_account() {
+    let mut state = open();
+    let _ = state.add_attachment(Attachment::new("a.txt", "text/plain", vec![1]));
+    let first = send_split(&mut state);
+    state.send_all_waiting();
+    state.set_room(None);
+    let parts = messages(&mut state)
+        .iter()
+        .filter_map(State::timeline_part)
+        .count();
+    let unanswered = state.take_unanswered();
+    // The first part was sent before.
+    assert_eq!(unanswered.len(), parts + 2);
+    let refused = Event::Error {
+        area: Area::Timeline,
+        request: Some(first),
+        kind: ErrorKind::Other("no".to_owned()),
+    };
+    let first = unanswered
+        .into_iter()
+        .find(|sent| sent.answered_by(&refused));
+    let Some(Sent::Text { room: of, text, .. }) = first.map(Unanswered::into_sent) else {
+        panic!("the first part");
+    };
+    assert_eq!(of, room());
+    assert!(text.starts_with("one"), "{text}");
+    assert!(state.take_unanswered().is_empty());
+}
+
+#[test]
 fn leaving_the_account_sends_all_that_waits() {
     let mut state = open();
     let _ = state.add_attachment(Attachment::new("a.txt", "text/plain", vec![1]));

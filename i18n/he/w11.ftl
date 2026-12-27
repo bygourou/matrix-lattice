@@ -361,6 +361,7 @@ w11-sessions-verify = אימות
 w11-search-quick-heading = הודעות
 w11-auth-soft-logout-intro-sso = היכנס וקבל שוב גישה לחשבונך.
 w11-split-save = שמירה
+w11-unsent-account = { $account } :{ $notice }
 w11-custom-commands-edit = ערוך
 w11-custom-commands-delete = מחק
 w11-custom-commands-add = הוספה

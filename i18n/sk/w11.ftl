@@ -500,6 +500,7 @@ w11-sessions-verify = Overiť
 w11-search-quick-heading = Správy
 w11-auth-soft-logout-intro-sso = Prihláste sa a znovuzískajte prístup k vášmu účtu.
 w11-split-save = Uložiť
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Upraviť
 w11-custom-commands-delete = Vymazať
 w11-custom-commands-add = Pridať

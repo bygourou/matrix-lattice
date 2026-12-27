@@ -487,6 +487,7 @@ w11-sessions-verify = Ellenőrzés
 w11-search-quick-heading = Üzenetek
 w11-auth-soft-logout-intro-sso = Jelentkezzen be, és szerezze vissza a hozzáférését a fiókjához.
 w11-split-save = Mentés
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Szerkesztés
 w11-custom-commands-delete = Törlés
 w11-custom-commands-add = Hozzáadás

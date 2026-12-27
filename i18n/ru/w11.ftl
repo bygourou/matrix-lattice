@@ -491,6 +491,7 @@ w11-sessions-verify = Заверить
 w11-search-quick-heading = Сообщения
 w11-auth-soft-logout-intro-sso = Войти и восстановить доступ к учётной записи.
 w11-split-save = Сохранить
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Изменить
 w11-custom-commands-delete = Удалить
 w11-custom-commands-add = Добавить

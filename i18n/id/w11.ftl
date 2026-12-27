@@ -494,6 +494,7 @@ w11-sessions-verify = Lakukan verifikasi
 w11-search-quick-heading = Pesan
 w11-auth-soft-logout-intro-sso = Masuk dan dapatkan kembali akses ke akun Anda.
 w11-split-save = Simpan
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Edit
 w11-custom-commands-delete = Hapus
 w11-custom-commands-add = Tambahkan

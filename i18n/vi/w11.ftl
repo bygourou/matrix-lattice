@@ -451,6 +451,7 @@ w11-sessions-verify = Xác thực
 w11-search-quick-heading = Tin nhắn
 w11-auth-soft-logout-intro-sso = Đăng nhập và lấy lại quyền truy cập vào tài khoản của bạn.
 w11-split-save = Lưu
+w11-unsent-account = { $account }: { $notice }
 w11-custom-commands-edit = Sửa
 w11-custom-commands-delete = Xoá
 w11-custom-commands-add = Thêm

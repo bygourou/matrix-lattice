@@ -655,6 +655,8 @@ w11-split-in-progress = Attendez l’envoi des parties du message précédent.
 w11-split-send-failed = Impossible d’envoyer toutes les parties du message. Le texte non envoyé est revenu dans le compositeur.
 w11-composer-text-refused = Impossible d’envoyer le message. Son texte est revenu dans le compositeur.
 w11-composer-edit-refused = Impossible d’enregistrer la modification. Son texte est revenu dans le compositeur, comme nouveau message.
+w11-unsent-text = Impossible d’envoyer un message dans { $room }. Son texte est revenu dans le brouillon de ce salon.
+w11-unsent-account = { $account } : { $notice }
 w11-split-html-hint = Les messages en texte enrichi et HTML sont découpés en parties en texte simple, pour ne couper aucune balise.
 
 ## Commandes personnalisées
