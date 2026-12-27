@@ -36,4 +36,4 @@ editor, app lock before tabs. Wave-1 lanes may each append "migration 16": the l
 - [x] 17.10 Room folders & labels (local) — lane H. L
 - [x] 17.11 Image editor before send — lane I. L
 - [x] 17.12 App lock (all accounts, Settings › Security) — lane J, after 17.14. L
-- [ ] 17.13 Room tabs — lane J, after 17.12. L
+- [x] 17.13 Room tabs — lane J, after 17.12. L
