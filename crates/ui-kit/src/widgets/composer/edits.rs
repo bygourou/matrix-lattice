@@ -109,13 +109,6 @@ impl State {
         ))
     }
 
-    /// Whether an attachment waits for its edited file.
-    pub fn is_rendering(&self) -> bool {
-        self.attachments
-            .iter()
-            .any(|chip| chip.attachment.waiting.is_some())
-    }
-
     /// Whether an edit failed: the message cannot be sent with it.
     pub(super) fn refuse_failed_edit(&mut self) -> bool {
         let failed = self
