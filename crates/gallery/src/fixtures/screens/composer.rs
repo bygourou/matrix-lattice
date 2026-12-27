@@ -16,6 +16,7 @@ pub fn recording() -> RecordingView {
     RecordingView {
         duration_ms: 12_000,
         level: 0.6,
+        stopped: false,
     }
 }
 

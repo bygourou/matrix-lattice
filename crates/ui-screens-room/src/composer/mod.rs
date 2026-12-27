@@ -123,6 +123,9 @@ pub struct RecordingView {
     pub duration_ms: u64,
     /// The input level, from 0 (silence) to 1 (the loudest level), for the meter.
     pub level: f32,
+    /// The microphone is off (the app lock ended the recording): what was recorded waits to be sent
+    /// or dropped.
+    pub stopped: bool,
 }
 
 /// A split message being sent: its parts go out one after another, then its files. It keeps where it

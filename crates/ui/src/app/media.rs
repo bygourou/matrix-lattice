@@ -158,6 +158,7 @@ impl App {
             .set_recording(Some(screens::composer::RecordingView {
                 duration_ms: voice.duration_ms,
                 level: 0.0,
+                stopped: true,
             }));
         self.recording = Some(ActiveRecording {
             recorder: Shared::new(Box::new(HeldRecording(voice))),
@@ -204,10 +205,12 @@ impl App {
             .as_ref()
             .and_then(|active| active.recorder.with(|recorder| recorder.progress()));
         if let Some(progress) = recording {
+            let stopped = !self.records();
             self.composer
                 .set_recording(Some(screens::composer::RecordingView {
                     duration_ms: progress.duration_ms,
                     level: progress.level,
+                    stopped,
                 }));
             if progress.full {
                 return self.send_recording();

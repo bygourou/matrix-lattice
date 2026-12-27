@@ -689,7 +689,8 @@ impl State {
 
     /// The recording bar, in place of the text field while a voice message is recorded (Element's
     /// recording tile): a red dot with the accessible name "Recording", the elapsed time, a level
-    /// meter, then Cancel and Send.
+    /// meter, then Cancel and Send. Once the microphone is off, "Recording stopped" takes the place
+    /// of the dot and the meter.
     pub(super) fn recording_bar(
         &self,
         recording: &RecordingView,
@@ -749,12 +750,16 @@ impl State {
 
         let cancel = button::tertiary(&t!("w10-voice-cancel"), Some(Message::CancelRecording));
         let send = button::primary(&t!("w10-voice-send"), Some(Message::SendRecording));
-        let row = Row::new()
-            .spacing(space)
-            .align_y(Alignment::Center)
-            .push(dot)
-            .push(time)
-            .push(meter)
+        let row = Row::new().spacing(space).align_y(Alignment::Center);
+        let row = if recording.stopped {
+            let stopped = text(t!("w11-voice-recording-stopped"))
+                .size(tokens.font.size_body_sm)
+                .color(colors.text_secondary);
+            row.push(stopped).push(time)
+        } else {
+            row.push(dot).push(time).push(meter)
+        };
+        let row = row
             .push(Space::new().width(Length::Fill))
             .push(cancel)
             .push(send);

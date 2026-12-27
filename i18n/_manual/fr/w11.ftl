@@ -387,6 +387,11 @@ w11-keyboard-close-escape = Fermer la boîte de dialogue ou la recherche
 w11-alias-not-found = Impossible de trouver { $alias }
 w11-alias-preview-busy = Fermez la boîte de dialogue ouverte, puis ouvrez de nouveau le lien vers { $alias }
 
+# Liens ouverts depuis une autre application, et liens vers un salon que le compte n’a pas.
+w11-link-room-not-found = Impossible d’ouvrir ce lien : le salon n’existe pas ou vous n’en êtes pas membre.
+w11-link-alias-unsupported = Les liens vers une adresse de salon ne peuvent pas encore être ouverts depuis une autre application : { $alias }
+w11-link-user-unsupported = Les liens vers une personne ne peuvent pas encore être ouverts depuis une autre application : { $user }
+
 # Aperçu de salon (F41a) : un lien d’alias vers un salon dont on n’est pas membre ouvre son aperçu, avec Rejoindre
 # si tout le monde peut y entrer. La ligne réseau signale l’échec d’une adhésion qui n’a pas atteint le cœur.
 w11-room-preview-title = Aperçu du salon
@@ -712,6 +717,7 @@ w11-lock-call-connecting = Connexion à un appel. Le microphone sera allumé.
 w11-lock-call-connecting-muted = Connexion à un appel. Le microphone sera coupé.
 w11-lock-call-mute = Couper le micro
 w11-lock-call-hang-up = Raccrocher
+w11-voice-recording-stopped = Enregistrement arrêté
 w11-lock-recording-kept = Votre enregistrement vocal s’est arrêté au verrouillage de l’application. Vous pouvez encore l’envoyer.
 w11-lock-recording-lost = Votre enregistrement vocal s’est arrêté au verrouillage de l’application et n’a pas pu être conservé.
 w11-lock-checking-title = Lecture du verrouillage…
