@@ -127,6 +127,8 @@ impl State {
     pub(super) fn draft_after_edit(&mut self) {
         if std::mem::take(&mut self.draft_waits) {
             self.load_draft();
+            // The files added to an edit that is cancelled stay, and the draft joins them.
+            self.save_after_load = !self.editor.attachments().is_empty();
         }
     }
 
@@ -153,7 +155,7 @@ impl State {
     }
 
     /// Applies the answer to a draft load. The text and the files fill the composer only while it
-    /// still shows that pair, it is empty and no edit is in progress. A reply draft keeps its reply
+    /// still shows that pair, it has no text and no edit is in progress. A reply draft keeps its reply
     /// as pending, unless the user started another one meanwhile. Any other answer just ends the
     /// wait. The task decodes the thumbnails of the files restored.
     pub(super) fn draft_loaded(
@@ -180,11 +182,7 @@ impl State {
             return Task::none();
         };
         let shown = self.room.as_ref() == Some(room) && self.thread == *thread;
-        if !shown
-            || !self.editor.is_empty()
-            || (!parked_files && !self.editor.attachments().is_empty())
-            || matches!(self.mode, Mode::Edit { .. })
-        {
+        if !shown || !self.editor.is_empty() || matches!(self.mode, Mode::Edit { .. }) {
             return Task::none();
         }
         self.clear_pills();

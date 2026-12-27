@@ -88,9 +88,9 @@ impl State {
         if self.room.is_none() {
             return Task::none();
         }
+        let has_files = !parked.files.is_empty();
+        let thumbnails = self.editor.restore_attachments(parked.files);
         let Some(edit) = parked.edit else {
-            let has_files = !parked.files.is_empty();
-            let thumbnails = self.editor.restore_attachments(parked.files);
             // The text comes with the draft, which fills only a composer that does nothing yet.
             if self.draft_request.is_some() {
                 self.parked_files = has_files;
@@ -121,6 +121,6 @@ impl State {
         self.format_pending = true;
         self.text_replaced();
         self.recheck_spelling();
-        Task::none()
+        thumbnails.map(Message::Editor)
     }
 }
