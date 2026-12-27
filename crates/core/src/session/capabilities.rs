@@ -57,6 +57,18 @@ pub(super) fn from_parts(
     }
 }
 
+/// The URL of the LiveKit JWT service of the first transport in `transports` that names one. Servers
+/// advertise it as `livekit_service_url`, under the type `livekit` or, since MSC4195 was merged,
+/// `m.livekit`, whose `url` is the SFU: no grant can be asked there.
+#[allow(deprecated)] // the deprecated type and field are the ones deployed servers use
+pub(crate) fn livekit_service_url(transports: &[RtcTransport]) -> Option<String> {
+    transports.iter().find_map(|transport| match transport {
+        RtcTransport::LegacyLiveKit(livekit) => livekit.service_url.clone(),
+        RtcTransport::LiveKit(livekit) => livekit.service_url.clone(),
+        _ => None,
+    })
+}
+
 /// Probes `client`'s server. `None` when even `/versions` could not be read: the UI then
 /// keeps assuming support instead of being told a guess. The other probes never fail the
 /// probe: a metadata failure reads as "not offered" (OIDC, QR — see the module doc), a
@@ -83,11 +95,7 @@ pub(super) async fn probe(client: &Client) -> Option<ServerCapabilities> {
     // present list without a LiveKit transport is a definitive absence.
     let livekit_focus =
         match tokio::time::timeout(PROBE_TIMEOUT, client.discover_rtc_transports()).await {
-            Ok(Ok(Some(transports))) => Some(
-                transports
-                    .iter()
-                    .any(|transport| matches!(transport, RtcTransport::LiveKit(_))),
-            ),
+            Ok(Ok(Some(transports))) => Some(livekit_service_url(&transports).is_some()),
             Ok(Ok(None)) => None,
             Ok(Err(err)) => {
                 tracing::debug!(error = %err, "server capabilities: RTC discovery failed");
@@ -211,6 +219,49 @@ mod tests {
                 oidc: false,
             }
         );
+    }
+
+    #[test]
+    fn the_livekit_service_is_found_under_both_transport_types() {
+        let service = |transport: serde_json::Value| {
+            livekit_service_url(&[serde_json::from_value(transport).unwrap()])
+        };
+        let jwt = "https://livekit.example/jwt";
+
+        for kind in ["livekit", "m.livekit"] {
+            let found = service(serde_json::json!({
+                "type": kind,
+                "url": "wss://sfu.example",
+                "livekit_service_url": jwt,
+            }));
+            assert_eq!(found.as_deref(), Some(jwt), "{kind}");
+        }
+        let well_known = serde_json::json!({"type": "livekit", "livekit_service_url": jwt});
+        assert_eq!(service(well_known).as_deref(), Some(jwt));
+        // The address of the SFU gives no grant.
+        let sfu = serde_json::json!({"type": "m.livekit", "url": "wss://sfu.example"});
+        assert_eq!(service(sfu), None);
+        assert_eq!(service(serde_json::json!({"type": "other"})), None);
+    }
+
+    #[tokio::test]
+    async fn probe_finds_the_livekit_focus_of_a_server() {
+        let server = MatrixMockServer::new().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path_regex("rtc/transports"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "rtc_transports": [{
+                        "type": "livekit",
+                        "livekit_service_url": "https://livekit.example/jwt",
+                    }],
+                })),
+            )
+            .mount(server.server())
+            .await;
+        let client = probe_client(&server, &[]).await;
+
+        assert!(probe(&client).await.unwrap().livekit_focus);
     }
 
     #[test]

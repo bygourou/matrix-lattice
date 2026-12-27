@@ -128,7 +128,7 @@ pub fn build(
     let notifications = Arc::clone(&fakes.notifications);
     let picks = Arc::clone(&fakes.picks);
     let save_picks = Arc::clone(&fakes.picks);
-    let host = Host {
+    let mut host = Host {
         accounts: Some(accounts),
         window: WindowInit {
             width: size.width,
@@ -144,7 +144,13 @@ pub fn build(
             notifications
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .push(format!("{} / {}: {}", n.room_name, n.sender_name, n.body));
+                .push(format!(
+                    "{} / {}: {}{}",
+                    n.room_name,
+                    n.sender_name,
+                    n.body,
+                    if n.silent { " (silent)" } else { "" }
+                ));
         }),
         pick_files: Arc::new(move |_title| {
             let next = picks
@@ -174,8 +180,45 @@ pub fn build(
             }),
         ..Host::default()
     };
+    fake_audio(&mut host, &fakes.notifications);
     Built { host, cores }
 }
+
+/// Gives `host` a microphone and a speaker that use no device (see [`super::audio`]).
+#[cfg(feature = "audio")]
+fn fake_audio(host: &mut Host, notes: &Arc<Mutex<Vec<String>>>) {
+    use ui::host::{HostPlayback, HostRecording};
+
+    use super::audio::{Playback, Recording};
+
+    host.audio_supported = true;
+    host.start_recording = {
+        let notes = Arc::clone(notes);
+        Arc::new(move || -> Result<Box<dyn HostRecording>, String> {
+            Ok(Box::new(Recording::start(Arc::clone(&notes))))
+        })
+    };
+    host.play_audio = {
+        let notes = Arc::clone(notes);
+        Arc::new(move |_| -> Result<Box<dyn HostPlayback>, String> {
+            Ok(Box::new(Playback::start(
+                &notes,
+                "a voice message or a ringtone",
+            )))
+        })
+    };
+    host.play_sound = {
+        let notes = Arc::clone(notes);
+        Arc::new(move |_, _| -> Result<Box<dyn HostPlayback>, String> {
+            Ok(Box::new(Playback::start(&notes, "a custom sound")))
+        })
+    };
+    host.validate_audio = Arc::new(|_: &[u8]| Ok(std::time::Duration::from_secs(1)));
+}
+
+/// Without the `audio` feature, voice messages stay unsupported.
+#[cfg(not(feature = "audio"))]
+fn fake_audio(_host: &mut Host, _notes: &Arc<Mutex<Vec<String>>>) {}
 
 /// The device position the drive host gives now, from the environment (see [`POSITION_VAR`] and
 /// [`POSITION_FILE_VAR`]).

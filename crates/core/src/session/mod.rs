@@ -2,7 +2,7 @@
 
 mod account;
 mod browser_login;
-mod capabilities;
+pub(crate) mod capabilities;
 mod devices;
 mod error;
 mod links;
