@@ -790,3 +790,110 @@ async fn an_erase_is_not_undone_by_a_late_answer() {
     loaded(&mut app, LockPolicy::default(), false);
     assert_eq!(app.lock.cover(), Some(Cover::Erasing));
 }
+
+/// An open app in `ROOM`, recording a voice message, and the calls its recorder gets.
+fn recording_app() -> (App, core_api::CoreEndpoint, Calls) {
+    let (mut app, mut endpoint) = open_app_with_core();
+    app.room.open(room_summary(ROOM, Membership::Joined));
+    let _ = app.flush();
+    let (recorder, calls) = recorder_logged(1500, false);
+    let _ = app.update(Message::RecordingStarted(RoomId::from(ROOM), Ok(recorder)));
+    assert!(app.records());
+    let _ = sent(&mut endpoint);
+    (app, endpoint, calls)
+}
+
+fn recorded(app: &App, result: Result<RecordedVoice, String>) -> LockMessage {
+    LockMessage::Recorded {
+        room: RoomId::from(ROOM),
+        generation: app.recording_generation,
+        result,
+    }
+}
+
+#[tokio::test]
+async fn a_voice_recording_ended_by_the_lock_can_be_sent_after_the_unlock() {
+    let (mut app, mut endpoint, calls) = recording_app();
+    tell(&mut app, LockMessage::Now);
+    assert!(!app.records());
+    assert!(wait_for_call(&calls, "stop"), "the microphone is off");
+    let answer = recorded(
+        &app,
+        Ok(RecordedVoice {
+            ogg: vec![1, 2, 3],
+            duration_ms: 1500,
+            waveform: vec![0.5],
+        }),
+    );
+    let toasts = app.next_toast_id;
+    tell(&mut app, answer);
+    assert_eq!(app.next_toast_id, toasts, "told after the unlock");
+    tell(&mut app, LockMessage::Unlocked(Ok(())));
+    assert_eq!(app.next_toast_id, toasts + 1);
+    assert!(shows(&app, &crate::t!("w11-lock-recording-kept")));
+    assert!(app.composer.is_recording());
+
+    // It does not keep the app from locking by itself, and outlives a second lock.
+    assert!(!app.records());
+    app.lock.age(Duration::from_secs(10 * 60));
+    tell(&mut app, LockMessage::Check);
+    assert!(app.lock.covers());
+    tell(&mut app, LockMessage::Unlocked(Ok(())));
+    assert_eq!(app.next_toast_id, toasts + 1, "told once");
+
+    let _ = sent(&mut endpoint);
+    let Some((room, in_reply_to, recorder)) = app.take_recording() else {
+        panic!("the recording is kept");
+    };
+    let generation = app.recording_generation;
+    let _ = app.update(Message::VoiceRecorded {
+        room,
+        in_reply_to,
+        generation,
+        result: recorder.stop(),
+    });
+    assert!(sent(&mut endpoint).iter().any(|cmd| matches!(
+        cmd,
+        Command::Timeline(TimelineCmd::SendVoice {
+            duration_ms: 1500,
+            ..
+        })
+    )));
+}
+
+#[tokio::test]
+async fn a_voice_recording_lost_by_the_lock_is_told_after_the_unlock() {
+    let (mut app, _endpoint, _calls) = recording_app();
+    tell(&mut app, LockMessage::Now);
+    // The unlock may come before the recorder answers.
+    let toasts = app.next_toast_id;
+    tell(&mut app, LockMessage::Unlocked(Ok(())));
+    assert_eq!(app.next_toast_id, toasts);
+    let answer = recorded(&app, Err("no space".to_owned()));
+    tell(&mut app, answer);
+    assert_eq!(app.next_toast_id, toasts + 1);
+    assert!(!app.composer.is_recording());
+}
+
+#[tokio::test]
+async fn a_voice_message_sent_just_before_the_lock_is_sent() {
+    let (mut app, mut endpoint, _calls) = recording_app();
+    let generation = app.recording_generation;
+    let _ = app.send_recording();
+    tell(&mut app, LockMessage::Now);
+    let _ = app.update(Message::VoiceRecorded {
+        room: RoomId::from(ROOM),
+        in_reply_to: None,
+        generation,
+        result: Ok(RecordedVoice {
+            ogg: vec![1],
+            duration_ms: 900,
+            waveform: Vec::new(),
+        }),
+    });
+    assert!(
+        sent(&mut endpoint)
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Timeline(TimelineCmd::SendVoice { .. })))
+    );
+}

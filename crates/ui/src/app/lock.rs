@@ -70,6 +70,10 @@ pub(super) struct Lock {
     read: bool,
     /// The user asked to lock before the lock was read.
     asked: bool,
+    /// The lock ended a voice recording, and the user is not told yet.
+    ended_recording: bool,
+    /// What that recording holds is not known yet.
+    ending_recording: bool,
     /// The accounts whose sign-out is awaited before the restart (the forgotten passcode).
     erasing: BTreeSet<AccountKey>,
 }
@@ -101,6 +105,15 @@ pub enum LockMessage {
     Marked(bool),
     /// Records the lock again.
     Mark,
+    /// The voice recording the lock ended.
+    Recorded {
+        /// The room it was recorded for.
+        room: RoomId,
+        /// The recording generation it belongs to.
+        generation: u64,
+        /// What was recorded, or why it is lost.
+        result: Result<RecordedVoice, String>,
+    },
 }
 
 /// The answer of a job on the store of the lock; `failed` when it panicked or was dropped, so that
@@ -285,6 +298,16 @@ impl App {
             }
             LockMessage::Mark if self.lock.cover() == Some(Cover::Locked) => self.mark_locked(),
             LockMessage::Marked(_) | LockMessage::Mark => Task::none(),
+            LockMessage::Recorded {
+                room,
+                generation,
+                result,
+            } => {
+                self.show_held_recording(room, generation, result);
+                self.lock.ending_recording = false;
+                self.tell_ended_recording();
+                Task::none()
+            }
         }
     }
 
@@ -410,14 +433,22 @@ impl App {
             lock.note_locked();
         }
         self.lock.phase = Phase::Covered(Cover::Locked);
-        // The microphone does not stay open behind the lock, and nothing is read out loud.
-        self.stop_voice();
+        // The microphone does not stay open behind the lock, and nothing is read out loud. What
+        // was recorded is there after the unlock.
+        let recorded = self.hold_recording();
+        self.lock.ended_recording |= recorded.is_some();
+        self.lock.ending_recording |= recorded.is_some();
+        self.stop_sounds();
         if let Some(video) = &mut self.video {
             video.pause();
         }
         // A call goes on with its sound only: `sync_call_screens` tells the call screens, which turn
         // the camera and the screen share off.
-        Task::batch([self.mark_locked(), self.cover_window()])
+        Task::batch([
+            self.mark_locked(),
+            recorded.unwrap_or_else(Task::none),
+            self.cover_window(),
+        ])
     }
 
     /// Puts the cursor in the passcode field, when the window is covered.
@@ -454,7 +485,22 @@ impl App {
         self.lock.screen.set_wait(Duration::ZERO);
         self.hold_read_markers(false);
         let waiting = std::mem::take(&mut self.lock.waiting);
-        Task::batch(waiting.into_iter().map(|event| self.host_event(event)))
+        let opened = Task::batch(waiting.into_iter().map(|event| self.host_event(event)));
+        self.tell_ended_recording();
+        opened
+    }
+
+    /// Tells the user, once the app is open, what became of the voice recording the lock ended.
+    fn tell_ended_recording(&mut self) {
+        if !self.lock.ended_recording || self.lock.ending_recording || self.lock.covers() {
+            return;
+        }
+        self.lock.ended_recording = false;
+        if self.recording.is_some() {
+            self.info_toast(t!("w11-lock-recording-kept"));
+        } else {
+            self.error_toast(t!("w11-lock-recording-lost"));
+        }
     }
 
     /// Nothing is read while the window is covered: the open room and thread keep their messages
@@ -481,7 +527,7 @@ impl App {
 
     /// Whether a call or a recording keeps the app from locking by itself.
     fn keeps_open(&self) -> bool {
-        self.recording.is_some()
+        self.records()
             || self.recording_pending
             || self.call_screens.values().any(CallScreen::holds_call)
     }

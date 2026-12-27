@@ -1,4 +1,5 @@
 use super::*;
+use crate::host::RecordingProgress;
 
 impl App {
     /// Opens the microphone for a voice message to the open room. The recorder opens off the
@@ -35,7 +36,11 @@ impl App {
             {
                 self.composer
                     .set_recording(Some(screens::composer::RecordingView::default()));
-                self.recording = Some(ActiveRecording { recorder, room });
+                self.recording = Some(ActiveRecording {
+                    recorder,
+                    room,
+                    live: true,
+                });
             }
             Ok(recorder) => cancel_host_recorder(&recorder),
             Err(text) => self.error_toast(text),
@@ -101,6 +106,69 @@ impl App {
             Err(text) => self.error_toast(text),
         }
         Task::none()
+    }
+
+    /// Ends the microphone of the recording in progress, for the app lock, and keeps what it
+    /// recorded: [`LockMessage::Recorded`] brings it back to the bar, to be sent or dropped after
+    /// the unlock. `None` when the microphone is not open.
+    pub(super) fn hold_recording(&mut self) -> Option<Task<Message>> {
+        // One being opened is cancelled when it answers.
+        self.recording_pending = false;
+        if !self.records() {
+            return None;
+        }
+        let active = self.recording.take()?;
+        self.composer.set_recording(None);
+        let recorder = active.recorder.take()?;
+        let (room, generation) = (active.room, self.recording_generation);
+        let job = tokio::task::spawn_blocking(move || recorder.stop());
+        Some(Task::perform(
+            async move { job.await.unwrap_or_else(|err| Err(err.to_string())) },
+            move |result| {
+                Message::Lock(LockMessage::Recorded {
+                    room,
+                    generation,
+                    result,
+                })
+            },
+        ))
+    }
+
+    /// Shows a recording the app lock ended in the bar again, when its room is still open.
+    pub(super) fn show_held_recording(
+        &mut self,
+        room: RoomId,
+        generation: u64,
+        result: Result<RecordedVoice, String>,
+    ) {
+        let voice = match result {
+            Ok(voice) => voice,
+            Err(err) => {
+                tracing::warn!(%err, "the recording the app lock ended is lost");
+                return;
+            }
+        };
+        if generation != self.recording_generation
+            || self.recording.is_some()
+            || self.room.timeline_room() != Some(&room)
+        {
+            return;
+        }
+        self.composer
+            .set_recording(Some(screens::composer::RecordingView {
+                duration_ms: voice.duration_ms,
+                level: 0.0,
+            }));
+        self.recording = Some(ActiveRecording {
+            recorder: Shared::new(Box::new(HeldRecording(voice))),
+            room,
+            live: false,
+        });
+    }
+
+    /// Whether the microphone is open for a voice message.
+    pub(super) fn records(&self) -> bool {
+        self.recording.as_ref().is_some_and(|active| active.live)
     }
 
     /// Discards the recording in progress and hides the bar.
@@ -331,9 +399,14 @@ impl App {
     /// generations move on, so a stop or an answer still in flight is dropped.
     pub(super) fn stop_voice(&mut self) {
         self.recording_generation += 1;
-        self.voice_generation += 1;
         self.recording_pending = false;
         self.cancel_recording();
+        self.stop_sounds();
+    }
+
+    /// Stops what plays (a voice message, a notification sound) or is about to.
+    pub(super) fn stop_sounds(&mut self) {
+        self.voice_generation += 1;
         self.stop_playback();
         self.stop_sound_playback();
         self.pending_sounds.clear();
@@ -691,6 +764,27 @@ impl App {
 pub(super) struct ActiveRecording {
     pub(super) recorder: Shared<dyn HostRecording>,
     pub(super) room: RoomId,
+    /// Whether the microphone is open: not once the app lock ended it.
+    pub(super) live: bool,
+}
+
+/// A recording the app lock ended, for the bar: it is sent and dropped as one in progress.
+struct HeldRecording(RecordedVoice);
+
+impl HostRecording for HeldRecording {
+    fn progress(&self) -> RecordingProgress {
+        RecordingProgress {
+            duration_ms: self.0.duration_ms,
+            level: 0.0,
+            full: false,
+        }
+    }
+
+    fn stop(self: Box<Self>) -> Result<RecordedVoice, String> {
+        Ok(self.0)
+    }
+
+    fn cancel(self: Box<Self>) {}
 }
 
 /// The voice message playing, and its player.
