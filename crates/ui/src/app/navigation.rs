@@ -352,13 +352,7 @@ impl App {
         let _ = self.take_pending_jump(room);
         let id = summary.id.clone();
         let _ = self.room_list.update(screens::room_list::Message::Open(id));
-        self.close_explore();
-        self.extras.close_gif_picker();
-        self.room.open(summary.clone());
-        self.search.close();
-        self.record_viewed(summary);
-        self.record_switcher_opening(summary);
-        self.record_history(&summary.id, None);
+        self.show_room(summary);
     }
 
     /// Records `summary` as the newest room opened (the quick switcher's "Recently viewed")

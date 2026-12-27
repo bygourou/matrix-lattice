@@ -144,8 +144,14 @@ impl State {
         }
     }
 
-    /// The end of the glance that runs, if one does.
-    pub(super) fn glance_end(&self) -> Subscription<Message> {
+    /// Whether the room was just shown by a change of tab, and was not looked at yet.
+    pub fn glancing(&self) -> bool {
+        self.glance.is_some()
+    }
+
+    /// The end of the glance that runs, if one does. Apart from [`State::subscription`]: the app
+    /// lets it run only while the user can see the room.
+    pub fn glance_end(&self) -> Subscription<Message> {
         match self.glance {
             // The number is part of the identity: each glance has a clock of its own.
             Some(glance) => iced::time::every(GLANCE)

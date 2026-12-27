@@ -79,10 +79,11 @@ impl App {
                 .room_list
                 .view(&self.extensions, &ctx, self.room_list_title())
                 .map(Message::from),
+            tabs: self.tab_strip(),
             room,
             right_panel: self.shell.right_panel_shown().then(|| self.right_side()),
         };
-        let base = self.shell.view(panes);
+        let base = self.without_tab_keys(self.shell.view(panes));
         // One root stack with fixed slots: a slot never disappears, so the base keeps its
         // widget tree (and the timeline its scroll offset) when a background, PiP card,
         // dialog or overlay opens or closes. Fill Space placeholders keep every slot: a void
@@ -570,6 +571,10 @@ impl App {
         subs.push(self.shell.subscription().map(Message::from));
         subs.push(self.room_list.subscription().map(Message::from));
         subs.push(self.room.subscription().map(Message::Room));
+        // A room counts as looked at only in a window that has the focus.
+        if self.window_focused {
+            subs.push(self.room.glance_end().map(Message::Room));
+        }
         subs.push(self.thread.subscription().map(Message::Thread));
         subs.push(self.composer.subscription().map(Message::Composer));
         // The GIF picker is a popover of the composer, not an overlay: its frame clock runs
@@ -580,6 +585,9 @@ impl App {
         // modal leave confirmation owns the keys.
         if self.base_shortcuts_active() {
             subs.push(iced::event::listen_with(global_shortcut));
+            if self.tabs_on() {
+                subs.push(iced::event::listen_with(tabs::tab_shortcut));
+            }
             subs.push(iced::event::listen_with(focus_shortcut));
         }
         if matches!(

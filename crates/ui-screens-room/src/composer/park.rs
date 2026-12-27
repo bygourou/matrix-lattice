@@ -23,7 +23,13 @@ impl State {
     /// again. `None` for a new message.
     pub fn park(&self) -> Option<Parked> {
         let edit = match &self.mode {
-            Mode::Normal => return None,
+            // Left again before its draft came: the reply is still the one kept.
+            Mode::Normal => {
+                return self
+                    .parked_reply
+                    .clone()
+                    .map(|mode| Parked { mode, edit: None });
+            }
             Mode::Reply { .. } => None,
             Mode::Edit { .. } => Some(EditText {
                 text: self.editor.plain_text(),

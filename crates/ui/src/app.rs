@@ -107,6 +107,7 @@ mod room;
 mod route;
 mod session;
 mod subscriptions;
+mod tabs;
 mod types;
 mod view;
 pub use types::{Message, Overlay, Screen};
@@ -247,6 +248,8 @@ pub struct App {
     pending_summary: Option<(RequestId, RoomId)>,
     /// The back/forward history of each account (17.14).
     histories: HashMap<AccountKey, history::NavHistory>,
+    /// The room tabs of each account, while the Room tabs mod is on (17.13).
+    tabs: HashMap<AccountKey, tabs::Tabs>,
     /// The event an open through the funnel asked for, until its room is shown and recorded.
     nav_event: Option<(RoomId, EventId)>,
     /// The history entry a back/forward step is opening: its arrival is not recorded again.

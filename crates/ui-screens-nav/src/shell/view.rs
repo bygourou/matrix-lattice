@@ -62,7 +62,12 @@ pub fn layout<'a, M: From<Message> + 'a>(state: &'a State, panes: Panes<'a, M>) 
         right_panel,
     } = panes;
     // The toasts stay under the header of the room, which the strip pushes down.
-    let toast_top = TOAST_TOP + if tabs.is_some() { tab_strip::HEIGHT } else { 0.0 };
+    let toast_top = TOAST_TOP
+        + if tabs.is_some() {
+            tab_strip::HEIGHT
+        } else {
+            0.0
+        };
     // The place of the strip is always there (not a void element, which `Column` skips): the room
     // keeps its widget tree, and its scroll offset, when the strip comes or goes.
     let tabs = tabs.unwrap_or_else(|| Space::new().width(Length::Fill).into());

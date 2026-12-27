@@ -279,6 +279,8 @@ pub enum Message {
     /// Alt+Left / Alt+Right (Cmd+[ / Cmd+] on macOS) or the mouse back/forward buttons: a step
     /// in the history of visited rooms (17.14).
     History(super::history::NavStep),
+    /// A message of the tab strip, or a shortcut of the room tabs (17.13).
+    Tabs(screens::tab_strip::Message),
     /// The user gave input: a key press, a mouse button press, a wheel scroll, or the window
     /// gained focus. Sets the presence back to Online (see [`crate::presence`]).
     UserActivity,
