@@ -483,6 +483,11 @@ impl State {
         *self = Self::default();
     }
 
+    /// Whether the first sync of the account is still awaited: rooms may be missing from the list.
+    pub fn is_syncing(&self) -> bool {
+        self.syncing
+    }
+
     /// Queues the commands that start the list (its first query) and clears the selection and
     /// the load-more mark. The app calls it when the shell is entered, again for each session.
     pub fn init(&mut self) {

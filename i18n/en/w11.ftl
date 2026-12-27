@@ -730,6 +730,11 @@ w11-keyboard-close-escape = Close dialog or search
 w11-alias-not-found = Could not find { $alias }
 w11-alias-preview-busy = Close the open dialog, then open the link to { $alias } again
 
+# Links opened from another app, and links to a room the account does not have.
+w11-link-room-not-found = Can't open this link: the room doesn't exist or you're not in it.
+w11-link-alias-unsupported = Links to a room address can't be opened from another app yet: { $alias }
+w11-link-user-unsupported = Links to a person can't be opened from another app yet: { $user }
+
 # Room preview (F41a): an alias link to a room we are not in opens its preview, with Join when
 # anyone can join it. The network line is the failure of a join that never reached the core.
 w11-room-preview-title = Room preview
@@ -1184,6 +1189,7 @@ w11-lock-call-connecting = Joining a call. The microphone will be on.
 w11-lock-call-connecting-muted = Joining a call. The microphone will be off.
 w11-lock-call-mute = Mute microphone
 w11-lock-call-hang-up = Hang up
+w11-voice-recording-stopped = Recording stopped
 w11-lock-recording-kept = Your voice recording stopped when the app was locked. You can still send it.
 w11-lock-recording-lost = Your voice recording stopped when the app was locked, and it couldn't be kept.
 w11-lock-checking-title = Checking the app lock…

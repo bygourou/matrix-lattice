@@ -306,6 +306,7 @@ fn record_voice_ignored_while_recording() {
     state.set_recording(Some(RecordingView {
         duration_ms: 1_000,
         level: 0.2,
+        stopped: false,
     }));
     let _ = state.update(Message::RecordVoice);
     assert!(
@@ -324,6 +325,7 @@ fn cancel_and_send_only_while_recording() {
     state.set_recording(Some(RecordingView {
         duration_ms: 3_000,
         level: 0.5,
+        stopped: false,
     }));
     let _ = state.update(Message::CancelRecording);
     let _ = state.update(Message::SendRecording);
@@ -358,6 +360,7 @@ fn set_recording_toggles_is_recording() {
     state.set_recording(Some(RecordingView {
         duration_ms: 0,
         level: 0.0,
+        stopped: false,
     }));
     assert!(state.is_recording());
     state.set_recording(None);
@@ -374,6 +377,7 @@ fn starting_a_recording_closes_the_emoji_picker() {
     state.set_recording(Some(RecordingView {
         duration_ms: 0,
         level: 0.0,
+        stopped: false,
     }));
     assert!(state.picker.is_none(), "no popover is left while recording");
     assert!(

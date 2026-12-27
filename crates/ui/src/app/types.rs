@@ -124,6 +124,8 @@ pub enum Message {
     Host(HostEvent),
     /// A message of the app lock.
     Lock(super::LockMessage),
+    /// Time to look for the room of a link again: the account did not have it yet.
+    LinkRoomLook(RoomId),
     /// An event of the window, with its id: moved, resized, close requested.
     WindowEvent(window::Id, window::Event),
     /// A resize of the main window, with whether it is maximised (asked before recording, so a

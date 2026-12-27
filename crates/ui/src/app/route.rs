@@ -252,6 +252,7 @@ impl App {
                 self.report_geometry();
                 Task::none()
             }
+            Message::LinkRoomLook(room) => self.look_for_link_room(room),
             Message::ClipboardImage(Some(png)) => {
                 let before = self.composer.last_editable();
                 let added = self

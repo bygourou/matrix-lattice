@@ -832,6 +832,10 @@ async fn a_voice_recording_ended_by_the_lock_can_be_sent_after_the_unlock() {
     assert_eq!(app.next_toast_id, toasts + 1);
     assert!(shows(&app, &crate::t!("w11-lock-recording-kept")));
     assert!(app.composer.is_recording());
+    // The bar does not say that the microphone is on, now or at the next tick.
+    assert!(shows(&app, &crate::t!("w11-voice-recording-stopped")));
+    let _ = app.update(Message::AudioTick);
+    assert!(shows(&app, &crate::t!("w11-voice-recording-stopped")));
 
     // It does not keep the app from locking by itself, and outlives a second lock.
     assert!(!app.records());

@@ -668,6 +668,7 @@ impl App {
         self.pending_open = None;
         self.pending_event = None;
         self.pending_summary = None;
+        self.pending_link_room = None;
         self.nav_event = None;
         self.nav_replay = None;
         self.switcher_room = None;
