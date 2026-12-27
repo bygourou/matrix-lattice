@@ -26,7 +26,7 @@
     { "token": "cpd-color-text-action-accent", "value": "rgb(72, 222, 233)" },
     { "token": "cpd-color-text-link-external", "value": "rgb(72, 222, 233)" },
     { "token": "cpd-color-text-on-solid-primary", "value": "rgb(0, 0, 0)" },
-    { "token": "cpd-color-text-action-primary", "value": "rgb(0, 0, 0)" },
+    { "token": "cpd-color-text-action-primary", "value": "rgb(255, 255, 255)" },
     { "token": "cpd-color-icon-primary", "value": "rgb(255, 255, 255)" },
     { "token": "cpd-color-icon-secondary", "value": "rgb(204, 204, 204)" },
     { "token": "cpd-color-icon-accent-primary", "value": "rgb(72, 222, 233)" },

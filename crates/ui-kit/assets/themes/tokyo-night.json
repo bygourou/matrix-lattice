@@ -31,7 +31,7 @@
     { "token": "cpd-color-bg-action-primary-rest", "value": "#7aa2f7" },
     { "token": "cpd-color-bg-action-primary-hovered", "value": "#8fb0ff" },
     { "token": "cpd-color-bg-action-primary-pressed", "value": "#668cee" },
-    { "token": "cpd-color-text-action-primary", "value": "#1a1b26" },
+    { "token": "cpd-color-text-action-primary", "value": "#c0caf5" },
     { "token": "cpd-color-text-on-solid-primary", "value": "#1a1b26" },
     { "token": "cpd-color-icon-on-solid-primary", "value": "#1a1b26" }
   ],
