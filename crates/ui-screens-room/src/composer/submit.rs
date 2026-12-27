@@ -220,8 +220,9 @@ impl State {
         }
         if !attachments.is_empty() {
             if split_sent || !self.parts_waiting.is_empty() || self.part_in_flight.is_some() {
+                let held = self.editor.held_attachments();
                 self.deferred_attachments =
-                    Some((room.clone(), attachments, reply_to, self.thread.clone()));
+                    Some((room.clone(), held, reply_to, self.thread.clone()));
             } else {
                 self.send_attachments(&room, attachments, reply_to, self.thread.clone());
             }
@@ -482,13 +483,14 @@ impl State {
     pub(super) fn edit_done(&mut self, ticket: EditTicket, attachment: Option<Attachment>) {
         // Held behind the parts of a split message.
         if let Some((_, files, ..)) = &mut self.deferred_attachments
-            && let Some(at) = files.iter().position(|file| file.waiting == Some(ticket))
+            && let Some(at) = files.iter().position(|file| file.waiting() == Some(ticket))
         {
             match attachment {
-                Some(attachment) => files[at] = attachment,
+                Some(attachment) => files[at].set_rendered(attachment),
                 None => {
                     let file = files.remove(at);
-                    self.edited_not_sent(&file.name);
+                    let name = file.attachment().name.clone();
+                    self.edited_not_sent(&name);
                 }
             }
             return;
@@ -538,13 +540,22 @@ impl State {
             .push(Intent::Notify(t!("mod-image-editor-not-sent", name = name)));
     }
 
-    /// Whether an attached picture has an edit that is not done: it runs, or failed.
+    /// Whether an attached picture has an edit that is not done: it runs, or failed, in the
+    /// composer or among the files held for a split message.
     pub(super) fn unfinished_edit(&self) -> bool {
         // Any other attachment has bytes: an empty file is refused.
+        let unfinished =
+            |attachment: &Attachment| attachment.size() == 0 || attachment.waiting.is_some();
         self.editor
             .attachments()
             .iter()
-            .any(|attachment| attachment.size() == 0)
+            .any(|attachment| unfinished(attachment))
+            || self
+                .deferred_attachments
+                .as_ref()
+                .is_some_and(|(_, files, ..)| {
+                    files.iter().any(|file| unfinished(file.attachment()))
+                })
     }
 
     /// The session ended: the files not given to the core yet are dropped. They would go out from
@@ -630,7 +641,11 @@ impl State {
         }
         let Some(command) = self.parts_waiting.pop_front() else {
             if let Some((room, attachments, reply_to, thread)) = self.deferred_attachments.take() {
-                self.send_attachments(&room, attachments, reply_to, thread);
+                let files = attachments
+                    .into_iter()
+                    .map(HeldAttachment::into_attachment)
+                    .collect();
+                self.send_attachments(&room, files, reply_to, thread);
             }
             return;
         };
@@ -684,9 +699,9 @@ impl State {
         }
         self.part_tasks.clear();
         if let Some((_, attachments, _, _)) = self.deferred_attachments.take() {
-            for attachment in attachments {
-                let _ = self.add_attachment(attachment);
-            }
+            let restore = self.editor.restore_attachments(attachments);
+            self.text_edited = self.room.is_some();
+            self.part_tasks.push(restore);
         }
         if !unsent.is_empty() {
             let text = if self.editor.text().trim().is_empty() {

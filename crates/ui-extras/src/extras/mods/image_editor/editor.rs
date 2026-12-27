@@ -456,6 +456,9 @@ impl Editor {
             }
             *last = Arc::new(self.fitted(mark));
         }
+        if edit == self.edit {
+            return;
+        }
         if self.nudging {
             self.edit = edit;
         } else {

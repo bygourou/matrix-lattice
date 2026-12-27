@@ -1,5 +1,6 @@
 //! The image editor over the app: how it opens, who has the keys, how it closes.
 
+use core_api::app_lock::{AppLock, LockError, LockLoad, LockPolicy, Passcode};
 use core_api::extras::{ImageEditorEvt, ImageEditorSettings};
 
 use super::*;
@@ -153,4 +154,74 @@ fn switching_the_mod_off_closes_the_editor() {
     let _ = app.update(features(Vec::new()));
     assert_eq!(app.overlay, None);
     assert_eq!(app.composer.last_editable(), None);
+}
+
+struct LockStore;
+
+impl AppLock for LockStore {
+    fn load(&self) -> LockLoad {
+        LockLoad::Off
+    }
+    fn unlock(&self, _: &Passcode) -> Result<(), LockError> {
+        Err(LockError::Keyring)
+    }
+    fn set(&self, _: &Passcode, _: &Passcode) -> Result<LockPolicy, LockError> {
+        Err(LockError::Keyring)
+    }
+    fn clear(&self, _: &Passcode) -> Result<(), LockError> {
+        Err(LockError::Keyring)
+    }
+    fn set_policy(&self, _: LockPolicy) -> Result<(), LockError> {
+        Err(LockError::Keyring)
+    }
+    fn mark_locked(&self) -> Result<(), LockError> {
+        Ok(())
+    }
+    fn forget(&self) -> Result<(), LockError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn closing_the_editor_when_its_room_is_gone_focuses_the_composer() {
+    let (mut app, _endpoint) = app(true, true);
+    paste(&mut app);
+    app.composer
+        .set_room(Some(RoomId::from("!other:lattice.test")));
+    let task = app.sync_image_editor();
+    assert_eq!(app.overlay, None);
+    assert_eq!(app.extras.mods().image_editor.target(), None);
+    assert!(task.units() > 0, "the composer gets the focus back");
+}
+
+#[test]
+fn closing_the_editor_does_not_steal_the_focus_from_another_overlay() {
+    let (mut app, _endpoint) = app(true, true);
+    paste(&mut app);
+    app.composer
+        .set_room(Some(RoomId::from("!other:lattice.test")));
+    app.overlay = Some(Overlay::UserSettings);
+    let task = app.sync_image_editor();
+    assert_eq!(app.overlay, Some(Overlay::UserSettings));
+    assert_eq!(app.extras.mods().image_editor.target(), None);
+    assert_eq!(task.units(), 0, "another overlay keeps the focus");
+}
+
+#[test]
+fn closing_the_editor_does_not_steal_the_focus_behind_the_lock() {
+    let (mut app, _endpoint) = app(true, true);
+    paste(&mut app);
+    app.host.app_lock = Some(std::sync::Arc::new(LockStore));
+    let _ = app.update(Message::Lock(LockMessage::Loaded(LockLoad::Set {
+        policy: LockPolicy::default(),
+        locked: true,
+        wait: std::time::Duration::ZERO,
+    })));
+    assert!(app.lock.covers());
+    app.composer
+        .set_room(Some(RoomId::from("!other:lattice.test")));
+    let task = app.sync_image_editor();
+    assert_eq!(app.overlay, None);
+    assert_eq!(app.extras.mods().image_editor.target(), None);
+    assert_eq!(task.units(), 0, "the lock screen keeps the focus");
 }

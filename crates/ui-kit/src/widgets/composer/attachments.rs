@@ -154,6 +154,12 @@ pub enum AttachError {
     /// The edit of a picture failed: the message waits until it is edited again or removed.
     #[error("the edit of a picture failed")]
     EditFailed,
+    /// The edited picture is larger than [`MAX_ATTACHMENT_BYTES`].
+    #[error("the edited picture {name} is larger than the {max} bytes allowed")]
+    EditTooLarge { name: String, max: usize },
+    /// The edited picture makes the attachments total more than [`MAX_TOTAL_BYTES`].
+    #[error("the edited picture would make the attachments total more than {max} bytes")]
+    EditTotalTooLarge { max: usize },
 }
 
 impl AttachError {
@@ -172,6 +178,15 @@ impl AttachError {
                 t!("w5-composer-attach-total-too-large", max = size_label(*max))
             }
             Self::EditFailed => t!("mod-image-editor-failed-send"),
+            Self::EditTooLarge { name, max } => t!(
+                "mod-image-editor-too-large-send",
+                name = name.as_str(),
+                max = size_label(*max)
+            ),
+            Self::EditTotalTooLarge { max } => t!(
+                "mod-image-editor-total-too-large-send",
+                max = size_label(*max)
+            ),
         }
     }
 }
@@ -202,6 +217,8 @@ pub(super) struct Chip {
     pub(super) attachment: Attachment,
     /// `None` until the thumbnail is decoded, and for a file or an image with no thumbnail.
     pub(super) thumbnail: Option<Handle>,
+    /// Counts the changes of the file: a thumbnail answer made from another file is dropped.
+    pub(super) thumbnail_generation: u64,
     /// The name, shortened by [`display_name`].
     pub(super) name_label: String,
     /// The size, as [`size_label`] writes it.
@@ -223,6 +240,7 @@ impl Chip {
             id,
             attachment,
             thumbnail: None,
+            thumbnail_generation: 0,
             name_label,
             size_label,
             editable,
@@ -237,15 +255,17 @@ pub(super) fn wants_thumbnail(attachment: &Attachment) -> bool {
     attachment.kind() == AttachmentKind::Image && attachment.size() <= THUMBNAIL_MAX_SOURCE_BYTES
 }
 
-/// The task that decodes the thumbnail of attachment `id` on the blocking pool, and answers
-/// with [`Message::ThumbnailReady`]. A task with nothing to decode is [`Task::none`].
-pub(super) fn thumbnail_task(id: u64, attachment: &Attachment) -> Task<Message> {
+/// The task that decodes the thumbnail of the file `generation` of attachment `id` on the
+/// blocking pool, and answers with [`Message::ThumbnailReady`]. A task with nothing to decode is
+/// [`Task::none`].
+pub(super) fn thumbnail_task(id: u64, generation: u64, attachment: &Attachment) -> Task<Message> {
     if !wants_thumbnail(attachment) {
         return Task::none();
     }
     let data = Arc::clone(&attachment.data);
     Task::perform(decode(data), move |thumbnail| Message::ThumbnailReady {
         id,
+        generation,
         thumbnail,
     })
 }

@@ -136,7 +136,7 @@ impl App {
         for intent in self.extras.take_intents() {
             tasks.push(self.extras_intent(intent));
         }
-        self.sync_image_editor();
+        tasks.push(self.sync_image_editor());
         for intent in self.extras.take_intents() {
             tasks.push(self.extras_intent(intent));
         }

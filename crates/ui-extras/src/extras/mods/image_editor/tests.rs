@@ -220,6 +220,22 @@ fn the_keyboard_places_moves_and_sizes_a_box() {
 }
 
 #[test]
+fn a_nudge_that_changes_nothing_does_not_swallow_the_next_undo() {
+    // A box already against the right edge cannot move further right.
+    let edge = area(180.0, 80.0, 20.0, 20.0);
+    let mut state = open(Edit {
+        marks: vec![Arc::new(cover(edge))],
+        ..Edit::default()
+    });
+    nudge(&mut state, 1.0, 0.0, false);
+    assert_eq!(last(&state), edge);
+    nudge(&mut state, -1.0, 0.0, false);
+    assert!(last(&state).x < edge.x);
+    say(&mut state, Message::Undo);
+    assert_eq!(last(&state), edge, "the real nudge is undoable on its own");
+}
+
+#[test]
 fn the_arrows_follow_what_is_shown_on_a_turned_picture() {
     let mut state = open(Edit::default());
     say(&mut state, Message::RotateRight);

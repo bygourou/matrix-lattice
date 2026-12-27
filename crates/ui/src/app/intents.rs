@@ -344,14 +344,7 @@ impl App {
                     return Task::none();
                 }
                 self.overlay = None;
-                let focus = screens::composer::Message::FocusEditor;
-                match slot {
-                    ComposerSlot::Room => self.composer.update(focus).map(Message::Composer),
-                    ComposerSlot::Thread => self
-                        .thread_composer
-                        .update(focus)
-                        .map(Message::ThreadComposer),
-                }
+                self.focus_composer_if_free(slot)
             }
             screens::extras::Intent::ApplyImageEdit { slot, id, edit } => match slot {
                 ComposerSlot::Room => self
@@ -438,12 +431,14 @@ impl App {
 
     /// Shows the Edit buttons while the Image editor mod is on, and closes its editor when the
     /// picture is no longer in its composer (the room changed) or something else took the window.
-    pub(super) fn sync_image_editor(&mut self) {
+    /// When the picture is gone and no other overlay is open, the composer gets the focus back
+    /// (unless the app lock covers it).
+    pub(super) fn sync_image_editor(&mut self) -> Task<Message> {
         let on = self.extras.mods().image_editor.is_on();
         self.composer.set_image_editing(on);
         self.thread_composer.set_image_editing(on);
         let Some((slot, id)) = self.extras.mods().image_editor.target() else {
-            return;
+            return Task::none();
         };
         let composer = match slot {
             ComposerSlot::Room => &self.composer,
@@ -451,7 +446,7 @@ impl App {
         };
         let here = composer.image_to_edit(id).is_some();
         if here && self.overlay == Some(Overlay::ImageEditor) {
-            return;
+            return Task::none();
         }
         let lost = self.extras.mods().image_editor.has_changes();
         self.extras.image_editor_mut().close();
@@ -460,6 +455,24 @@ impl App {
         }
         if !here && self.overlay == Some(Overlay::ImageEditor) {
             self.overlay = None;
+            return self.focus_composer_if_free(slot);
+        }
+        Task::none()
+    }
+
+    /// Focuses the composer of `slot` again, unless another overlay is open or the app lock
+    /// covers it.
+    fn focus_composer_if_free(&mut self, slot: ComposerSlot) -> Task<Message> {
+        if self.overlay.is_some() || self.lock.covers() {
+            return Task::none();
+        }
+        let focus = screens::composer::Message::FocusEditor;
+        match slot {
+            ComposerSlot::Room => self.composer.update(focus).map(Message::Composer),
+            ComposerSlot::Thread => self
+                .thread_composer
+                .update(focus)
+                .map(Message::ThreadComposer),
         }
     }
 

@@ -76,6 +76,7 @@ pub use attachments::{
 pub use decorations::{CAP as MAX_DECORATIONS, Decoration, DecorationError, Severity, Stroke};
 pub use view::{attachment_remove_id, rule, send_button, toolbar_button, view};
 
+pub use attach::HeldAttachment;
 use attachments::{Chip, NAME_MAX_CHARS, display_name, thumbnail_task, validate};
 use decorations::{Change, Decorations, change_between};
 use editor::Content;
@@ -196,9 +197,14 @@ pub enum Message {
     PasteRequested,
     /// The app read an attachment (from the clipboard or a file dialog): add it.
     AttachmentAdded(Attachment),
-    /// The thumbnail of attachment `id` is decoded, or failed (`None`). Sent by the task that
-    /// [`State::add_attachment`] returns; ignored if the attachment was removed meanwhile.
-    ThumbnailReady { id: u64, thumbnail: Option<Handle> },
+    /// The thumbnail of the file `generation` of attachment `id` is decoded, or failed (`None`).
+    /// Sent by the task that [`State::add_attachment`] or [`State::apply_edit`] returns; ignored
+    /// if the attachment is gone or its file changed meanwhile.
+    ThumbnailReady {
+        id: u64,
+        generation: u64,
+        thumbnail: Option<Handle>,
+    },
     /// Remove the attachment at this index (its × button).
     RemoveAttachment(usize),
     /// Remove every attachment (the Cancel button of the attachments).

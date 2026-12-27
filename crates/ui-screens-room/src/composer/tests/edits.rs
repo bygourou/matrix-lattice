@@ -333,3 +333,130 @@ fn off_there_is_nothing_to_edit() {
         [Intent::EditImage(edited)] if *edited == id
     ));
 }
+
+/// Starts a split send of a long text and refuses its first part.
+fn split_send_fails(state: &mut State) {
+    state.set_split_settings(Some(SplitSettings {
+        max_chars: 100,
+        ..SplitSettings::default()
+    }));
+    type_text(state, &"word ".repeat(60));
+    send(state);
+    let request = match messages(state).as_slice() {
+        [TimelineCmd::SendText { request, .. }] => *request,
+        other => panic!("one first part expected: {other:?}"),
+    };
+    let _ = state.on_event(&Event::Error {
+        area: Area::Timeline,
+        request: Some(request),
+        kind: ErrorKind::Other("refused".to_owned()),
+    });
+}
+
+#[test]
+fn a_failed_split_send_restores_a_picture_waiting_for_its_edit() {
+    let (mut state, id) = with_picture();
+    let ticket = edit(&mut state, id);
+    let _ = state.take_intents();
+    split_send_fails(&mut state);
+    let attachments = state.editor.attachments();
+    assert_eq!(attachments.len(), 1);
+    assert_eq!(attachments[0].waiting, Some(ticket));
+    assert_eq!(attachments[0].size(), 0, "never the original");
+    assert_eq!(notices(&mut state), 1, "only the split failure is told");
+    // The late render result still finds the restored attachment.
+    finish(&mut state, ticket);
+    assert_eq!(notices(&mut state), 0);
+    state.editor.set_text("");
+    send(&mut state);
+    let files = files(&mut state);
+    let [(name, bytes, ..)] = files.as_slice() else {
+        panic!("one file: {}", files.len());
+    };
+    assert_eq!(name, "private.png");
+    assert!(is_hidden(bytes));
+}
+
+#[test]
+fn a_failed_split_send_restores_an_edited_picture_with_its_edit() {
+    let (mut state, id) = with_picture();
+    let ticket = edit(&mut state, id);
+    finish(&mut state, ticket);
+    let _ = state.take_intents();
+    split_send_fails(&mut state);
+    let attachments = state.editor.attachments();
+    assert_eq!(attachments.len(), 1);
+    assert_eq!(attachments[0].waiting, None);
+    assert!(is_hidden(attachments[0].data.as_slice()));
+    assert_eq!(notices(&mut state), 1, "only the split failure is told");
+    let restored = state.last_editable().expect("still editable");
+    let source = state.image_to_edit(restored).expect("its edit is kept");
+    assert_eq!(source.edit, hides_all());
+    state.editor.set_text("");
+    send(&mut state);
+    let files = files(&mut state);
+    let [(name, bytes, ..)] = files.as_slice() else {
+        panic!("one file: {}", files.len());
+    };
+    assert_eq!(name, "private.png");
+    assert!(is_hidden(bytes));
+}
+
+#[test]
+fn a_failed_split_send_restores_a_picture_edited_while_deferred() {
+    let (mut state, id) = with_picture();
+    let ticket = edit(&mut state, id);
+    let _ = state.take_intents();
+    state.set_split_settings(Some(SplitSettings {
+        max_chars: 100,
+        ..SplitSettings::default()
+    }));
+    type_text(&mut state, &"word ".repeat(60));
+    send(&mut state);
+    let request = match messages(&mut state).as_slice() {
+        [TimelineCmd::SendText { request, .. }] => *request,
+        other => panic!("one first part expected: {other:?}"),
+    };
+    // The render ends while the files are still held behind the split parts.
+    finish(&mut state, ticket);
+    let _ = state.on_event(&Event::Error {
+        area: Area::Timeline,
+        request: Some(request),
+        kind: ErrorKind::Other("refused".to_owned()),
+    });
+    let attachments = state.editor.attachments();
+    assert_eq!(attachments.len(), 1);
+    assert_eq!(attachments[0].waiting, None);
+    assert!(is_hidden(attachments[0].data.as_slice()));
+    assert_eq!(notices(&mut state), 1, "only the split failure is told");
+    let restored = state.last_editable().expect("still editable");
+    let source = state.image_to_edit(restored).expect("its edit is kept");
+    assert_eq!(source.edit, hides_all());
+    state.editor.set_text("");
+    send(&mut state);
+    let files = files(&mut state);
+    let [(name, bytes, ..)] = files.as_slice() else {
+        panic!("one file: {}", files.len());
+    };
+    assert_eq!(name, "private.png");
+    assert!(is_hidden(bytes));
+}
+
+#[test]
+fn leaving_the_room_with_a_deferred_edit_says_the_picture_is_gone() {
+    let (mut state, id) = with_picture();
+    let ticket = edit(&mut state, id);
+    let _ = state.take_intents();
+    state.set_split_settings(Some(SplitSettings {
+        max_chars: 100,
+        ..SplitSettings::default()
+    }));
+    type_text(&mut state, &"word ".repeat(60));
+    send(&mut state);
+    assert!(state.deferred_attachments.is_some());
+    let _ = state.take_intents();
+    state.set_room(Some(RoomId::from("!other:example.org")));
+    assert_eq!(notices(&mut state), 1, "the lost picture is told");
+    finish(&mut state, ticket);
+    assert!(files(&mut state).is_empty());
+}
