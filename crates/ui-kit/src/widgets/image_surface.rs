@@ -329,6 +329,9 @@ struct State {
     /// Whether the focus came from the keyboard: only then is it shown.
     ring: bool,
     drag: Option<Drag>,
+    /// Where the last event put the pointer. The cursor iced gives is the one after all the events
+    /// of a frame: on a slow frame, a press read from it starts the box too late.
+    pointer: Option<Point>,
     /// What was shown when the drag started: it ends for nothing if that changes under it.
     dragged_on: Option<(Rectangle, Turn)>,
     /// The picture the renderer has, and what keeps it there.
@@ -799,7 +802,15 @@ impl<M> Widget<M, Theme, Renderer> for Surface<'_, M> {
         match event {
             IcedEvent::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
             | IcedEvent::Touch(touch::Event::FingerPressed { .. }) => {
-                match cursor.position_over(bounds) {
+                if let IcedEvent::Touch(touch::Event::FingerPressed { position, .. }) = event {
+                    state.pointer = Some(*position);
+                }
+                // The cursor says whether the pointer is on the picture and nothing is over it.
+                let point = match (cursor.is_levitating(), state.pointer) {
+                    (false, Some(point)) => bounds.contains(point).then_some(point),
+                    _ => cursor.position_over(bounds),
+                };
+                match point {
                     Some(point) => {
                         state.focused = true;
                         state.ring = false;
@@ -818,9 +829,9 @@ impl<M> Widget<M, Theme, Renderer> for Surface<'_, M> {
             IcedEvent::Mouse(mouse::Event::CursorMoved { position })
             | IcedEvent::Touch(touch::Event::FingerMoved { position, .. }) => {
                 let view = self.view(bounds);
+                state.pointer = Some(*position);
                 if let Some(drag) = &mut state.drag {
-                    let point = cursor.land().position().unwrap_or(*position);
-                    self.dragged(&view, drag, point);
+                    self.dragged(&view, drag, *position);
                     shell.request_redraw();
                     shell.capture_event();
                 }
@@ -938,6 +949,66 @@ mod tests {
             let out = view.picture(Point::new(-50.0, -50.0));
             assert!(PICTURE.expand(0.01).contains(out));
         }
+    }
+
+    /// All the events of a slow frame come together, with the last place of the pointer: the box
+    /// still goes from where the button was pressed to where it was released.
+    #[test]
+    fn a_drag_in_one_frame_starts_where_the_button_was_pressed() {
+        use iced::advanced::clipboard;
+        use iced::advanced::renderer::Headless;
+        use iced_test::runtime::user_interface::{Cache, UserInterface};
+
+        let window = Size::new(700.0, 500.0);
+        let surface: Element<'_, Event> = Element::new(Surface {
+            handle: image::Handle::from_rgba(1, 1, vec![0; 4]),
+            region: PICTURE,
+            turn: Turn::default(),
+            missing: Vec::new(),
+            tool: Tool::Cover(Ink([0, 0, 0])),
+            on_event: Box::new(|event| event),
+            ring: BLACK,
+            under: BLACK,
+            blocks: BLACK,
+            radius: 0.0,
+        });
+        let mut renderer = iced::futures::executor::block_on(Renderer::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        let mut ui = UserInterface::build(surface, window, Cache::new(), &mut renderer);
+        let view = View::fitted(Rectangle::with_size(window), PICTURE, Turn::default());
+        let (from, to) = (Point::new(150.0, 80.0), Point::new(300.0, 120.0));
+        let moved = |at: Point| {
+            IcedEvent::Mouse(mouse::Event::CursorMoved {
+                position: view.screen(at),
+            })
+        };
+        let events = [
+            moved(from),
+            IcedEvent::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            moved(to),
+            IcedEvent::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            // Already elsewhere when the frame is handled.
+            moved(far(PICTURE)),
+        ];
+        let mut sent = Vec::new();
+        let _ = ui.update(
+            &events,
+            mouse::Cursor::Available(view.screen(far(PICTURE))),
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut sent,
+        );
+        let [Event::Drawn(Mark::Cover { area, .. })] = sent.as_slice() else {
+            panic!("expected one box, got {sent:?}");
+        };
+        assert!(
+            near(area.position(), from) && near(far(*area), to),
+            "{area:?}"
+        );
     }
 
     #[test]
