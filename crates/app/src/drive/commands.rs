@@ -341,8 +341,11 @@ where
         let modifiers = |held| core::Event::Keyboard(keyboard::Event::ModifiersChanged(held));
         match self.locate(args, "cclick") {
             Ok((at, head)) => {
-                let mut events = vec![modifiers(Modifiers::CTRL)];
-                events.extend(click_at(at, mouse::Button::Left));
+                // The app hears of the key by a subscription: before the click, as with a hand.
+                self.emu
+                    .dispatch(&self.program, &[modifiers(Modifiers::CTRL)]);
+                self.pump(IDLE, SETTLE_CAP).await;
+                let mut events = click_at(at, mouse::Button::Left);
                 events.push(modifiers(Modifiers::default()));
                 self.act(head, events).await
             }
