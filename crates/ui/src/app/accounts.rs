@@ -798,7 +798,7 @@ impl App {
         let notice = match sent {
             Sent::File(name) => screens::composer::file_refused(&name, kind),
             Sent::Text { room, thread, text } => {
-                let name = self.room_name_of(key, &room);
+                let name = self.notice_room_name(key, &room);
                 self.return_text(key, room, thread, text);
                 t!("w11-unsent-text", room = name.as_str())
             }
@@ -844,16 +844,11 @@ impl App {
     }
 
     /// The name of `room` in account `key`, as a notice shows it.
-    fn room_name_of(&self, key: AccountKey, room: &RoomId) -> String {
+    fn notice_room_name(&self, key: AccountKey, room: &RoomId) -> String {
         if self.hides_in_notice(key) {
             return streamer::MASK.to_owned();
         }
-        let rooms = match self.accounts.slots.get(&key) {
-            Some(slot) if !self.shows_rooms(key) => slot.rooms.as_slice(),
-            _ => self.room_list.rooms(),
-        };
-        let listed = rooms.iter().find(|summary| summary.id == *room);
-        listed.map_or_else(|| room.to_string(), |summary| summary.name.clone())
+        self.room_name_of(key, room)
     }
 
     /// Puts a text that failed to go out from `key` back in the draft of its room or thread. The
