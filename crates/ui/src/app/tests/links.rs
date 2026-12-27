@@ -275,6 +275,114 @@ fn deep_link_opens_a_listed_room_without_showing_the_window() {
     assert!(!app.window_visible);
 }
 
+/// The request of the only summary asked for in `commands`.
+fn summary_request(commands: Vec<Command>) -> RequestId {
+    let asked: Vec<RequestId> = commands
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::Rooms(RoomsCmd::GetRoomSummary { request, .. }) => Some(request),
+            _ => None,
+        })
+        .collect();
+    let [request] = asked.as_slice() else {
+        panic!("one summary is asked, got {asked:?}");
+    };
+    *request
+}
+
+/// The core answers `request`: it does not have `room`.
+fn no_summary(app: &mut App, request: RequestId, room: &RoomId) {
+    let _ = app.update(core_event(Event::Rooms(RoomsEvt::RoomSummary {
+        request,
+        room: room.clone(),
+        summary: None,
+    })));
+    let _ = app.flush();
+}
+
+fn follow_link(app: &mut App, link: &str) {
+    let _ = app.update(Message::Host(HostEvent::DeepLinks(vec![link.to_owned()])));
+    let _ = app.flush();
+}
+
+#[test]
+fn deep_link_to_an_unknown_room_says_so_and_waits_no_more() {
+    let (mut app, mut endpoint) = shell_with_core();
+    let _ = sent(&mut endpoint);
+    let room = RoomId::from("!nope:lattice.test");
+    let toasts = app.next_toast_id;
+    follow_link(&mut app, "https://matrix.to/#/!nope:lattice.test");
+    // The room may be a new one: the first answer decides nothing.
+    let request = summary_request(sent(&mut endpoint));
+    no_summary(&mut app, request, &room);
+    assert_eq!(app.pending_open, Some(room.clone()));
+    assert_eq!(app.next_toast_id, toasts);
+
+    let _ = app.update(Message::LinkRoomLook(room.clone()));
+    let request = summary_request(sent(&mut endpoint));
+    no_summary(&mut app, request, &room);
+    assert_eq!(app.pending_open, None);
+    assert_eq!(app.pending_link_room, None);
+    assert_eq!(app.next_toast_id, toasts + 1);
+    // Told once.
+    let _ = app.update(Message::LinkRoomLook(room));
+    assert!(sent(&mut endpoint).is_empty());
+    assert_eq!(app.next_toast_id, toasts + 1);
+}
+
+#[test]
+fn deep_link_waits_for_the_first_sync() {
+    let (mut app, mut endpoint) = shell_with_core();
+    let room = RoomId::from("!late:lattice.test");
+    let toasts = app.next_toast_id;
+    let status = |status| core_event(Event::Rooms(RoomsEvt::SyncState(status)));
+    let _ = app.update(status(core_api::rooms::SyncStatus::Connecting));
+    follow_link(&mut app, "https://matrix.to/#/!late:lattice.test");
+    let request = summary_request(sent(&mut endpoint));
+    no_summary(&mut app, request, &room);
+    let _ = app.update(Message::LinkRoomLook(room.clone()));
+    assert!(sent(&mut endpoint).is_empty(), "nothing is decided yet");
+    assert_eq!(app.pending_open, Some(room.clone()));
+
+    // The sync brings the room: it opens, and the late look changes nothing.
+    let _ = app.update(status(core_api::rooms::SyncStatus::Running));
+    let _ = app.update(room_list_diff(ListDiff::PushBack(room_summary(
+        room.as_str(),
+        Membership::Joined,
+    ))));
+    let _ = app.flush();
+    assert_eq!(app.room.current(), Some(&room));
+    let _ = app.update(Message::LinkRoomLook(room.clone()));
+    assert_eq!(app.room.current(), Some(&room));
+    assert_eq!(app.next_toast_id, toasts);
+}
+
+#[test]
+fn an_open_that_is_not_a_link_waits_for_its_room() {
+    let (mut app, mut endpoint) = shell_with_core();
+    let _ = sent(&mut endpoint);
+    let room = RoomId::from("!upgraded:lattice.test");
+    follow_link(&mut app, "https://matrix.to/#/!upgraded:lattice.test");
+    // The room is then opened another way (it was just joined, for one).
+    let _ = app.open_room(&room);
+    let toasts = app.next_toast_id;
+    let _ = sent(&mut endpoint);
+    let _ = app.update(Message::LinkRoomLook(room.clone()));
+    assert!(sent(&mut endpoint).is_empty());
+    assert_eq!(app.pending_open, Some(room));
+    assert_eq!(app.next_toast_id, toasts);
+}
+
+#[test]
+fn deep_links_to_an_alias_and_a_user_say_they_cannot_open() {
+    let mut app = shell_with_room(Host::default(), "!design:lattice.test");
+    let toasts = app.next_toast_id;
+    follow_link(&mut app, "https://matrix.to/#/#general:lattice.test");
+    follow_link(&mut app, "matrix:u/alice:lattice.test");
+    assert_eq!(app.next_toast_id, toasts + 2);
+    assert_eq!(app.room.current(), None);
+}
+
 #[test]
 fn matrix_to_permalinks_give_rooms_aliases_and_users() {
     let room = Some(DeepLink::Room("!abc:example.org".to_owned()));

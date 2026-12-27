@@ -78,6 +78,7 @@ impl App {
             pending_open: None,
             pending_event: None,
             pending_summary: None,
+            pending_link_room: None,
             histories: HashMap::new(),
             tabs: HashMap::new(),
             nav_event: None,

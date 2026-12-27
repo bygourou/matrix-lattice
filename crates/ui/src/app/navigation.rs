@@ -1,5 +1,17 @@
 use super::*;
 
+/// How long the room of a link that the account does not have is waited for before each look: a room
+/// joined a moment ago comes with the next sync.
+const LINK_ROOM_WAIT: Duration = Duration::from_secs(3);
+
+/// Looks for the room of a link in a moment (see [`App::look_for_link_room`]).
+fn look_later(room: RoomId) -> Task<Message> {
+    Task::perform(
+        async { tokio::time::sleep(LINK_ROOM_WAIT).await },
+        move |()| Message::LinkRoomLook(room.clone()),
+    )
+}
+
 impl App {
     /// Handles what the user settings dialog asks for: the avatar picker, the clipboard, the file
     /// dialogs of the room keys.
@@ -205,17 +217,19 @@ impl App {
     }
 
     /// Handles the deep links of the command line or of a second launch. A room opens as a
-    /// notification click does. Aliases and users are not supported yet.
+    /// notification click does. Aliases and users are not supported yet: a toast says so.
     pub(super) fn deep_links(&mut self, links: &[String]) -> Task<Message> {
         let mut tasks = Vec::new();
         for link in links {
             match parse_deep_link(link) {
-                Some(DeepLink::Room(room)) => tasks.push(self.open_room(&RoomId::from(room))),
-                Some(DeepLink::Alias(_, _)) => {
+                Some(DeepLink::Room(room)) => tasks.push(self.open_link_room(RoomId::from(room))),
+                Some(DeepLink::Alias(alias, _)) => {
                     tracing::info!("alias deep link: not supported yet");
+                    self.info_toast(t!("w11-link-alias-unsupported", alias = alias.as_str()));
                 }
-                Some(DeepLink::User(_)) => {
+                Some(DeepLink::User(user)) => {
                     tracing::info!("user deep link: not supported yet");
+                    self.info_toast(t!("w11-link-user-unsupported", user = user.as_str()));
                 }
                 None => tracing::info!("deep link not recognised, ignored"),
             }
@@ -242,8 +256,44 @@ impl App {
         )
     }
 
+    /// Opens the room of a link. Unlike [`Self::open_room`] it does not wait for ever: a room the
+    /// account does not have is given up, and a toast says so.
+    fn open_link_room(&mut self, room: RoomId) -> Task<Message> {
+        let open = self.open_room(&room);
+        if self.pending_open.as_ref() != Some(&room) {
+            return open;
+        }
+        self.pending_link_room = Some((room.clone(), None));
+        Task::batch([open, look_later(room)])
+    }
+
+    /// Looks once more for the room of a link that still waits, when the account knows its rooms:
+    /// the answer decides (see [`Self::answer_room_summary`]). Before that (the session is being
+    /// restored, the first sync is not done), the wait goes on.
+    pub(super) fn look_for_link_room(&mut self, room: RoomId) -> Task<Message> {
+        let waits = matches!(&self.pending_link_room, Some((link, None)) if link == &room)
+            && self.pending_open.as_ref() == Some(&room);
+        if !waits {
+            return Task::none();
+        }
+        if self.screen != Screen::Shell || self.room_list.is_syncing() {
+            return look_later(room);
+        }
+        let request = RequestId::next();
+        if self.send(Command::Rooms(RoomsCmd::GetRoomSummary {
+            request,
+            room: room.clone(),
+        })) {
+            self.pending_summary = Some((request, room.clone()));
+            self.pending_link_room = Some((room, Some(request)));
+        }
+        Task::none()
+    }
+
     /// The body of [`Self::open_room`], called by the funnel only ([`Self::go`]).
     pub(super) fn open_room_now(&mut self, room: &RoomId) -> Task<Message> {
+        // A new open: a link says it is one after this.
+        self.pending_link_room = None;
         if self
             .switcher_room
             .as_ref()
@@ -324,7 +374,8 @@ impl App {
     }
 
     /// Applies the core's answer to the live summary of a waiting open. A summary opens the room
-    /// even while the room list hides it; an unknown room waits for the room list as before.
+    /// even while the room list hides it; an unknown room waits for the room list as before, except
+    /// the room of a link after its last look: nothing says that it will ever come.
     pub(super) fn answer_room_summary(&mut self, event: &Event) {
         let Event::Rooms(RoomsEvt::RoomSummary {
             request,
@@ -342,6 +393,15 @@ impl App {
             return;
         }
         let Some(summary) = summary else {
+            if self.pending_link_room == Some((room.clone(), Some(*request))) {
+                tracing::info!("the room of the link is not one of the account");
+                self.pending_link_room = None;
+                self.pending_open = None;
+                self.pending_event = None;
+                self.nav_event = None;
+                self.nav_replay = None;
+                self.error_toast(t!("w11-link-room-not-found"));
+            }
             return;
         };
         if self.screen != Screen::Shell {
@@ -515,7 +575,7 @@ impl App {
     /// (see [`Self::alias_answer`]). A link that is not a permalink is logged and ignored.
     pub(super) fn open_permalink(&mut self, link: &str) -> Task<Message> {
         match parse_deep_link(link) {
-            Some(DeepLink::Room(room)) => self.open_room(&RoomId::from(room)),
+            Some(DeepLink::Room(room)) => self.open_link_room(RoomId::from(room)),
             Some(DeepLink::User(user)) => self.open_right_panel_page(
                 screens::right_panel::Message::OpenMember(UserId::from(user)),
             ),

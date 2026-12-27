@@ -246,6 +246,9 @@ pub struct App {
     /// The live summary asked for `pending_open` when the room is not in the room list, with the
     /// room it is for. Its answer opens the room even when the list filter hides it.
     pending_summary: Option<(RequestId, RoomId)>,
+    /// The room of a link that waits in `pending_open`, with the last look for it: a link to a room
+    /// the account does not have is given up and says so (see [`App::look_for_link_room`]).
+    pending_link_room: Option<(RoomId, Option<RequestId>)>,
     /// The back/forward history of each account (17.14).
     histories: HashMap<AccountKey, history::NavHistory>,
     /// The room tabs of each account, while the Room tabs mod is on (17.13).
