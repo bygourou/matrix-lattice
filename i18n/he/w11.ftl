@@ -367,3 +367,7 @@ w11-custom-commands-add = הוספה
 w11-custom-commands-update = שמירה
 w11-custom-commands-cancel = ביטול
 w11-custom-commands-import = יבא
+w11-lock-retry = נסה שוב
+w11-lock-cancel = ביטול
+w11-lock-settings-save = שמירה
+w11-lock-settings-cancel = ביטול

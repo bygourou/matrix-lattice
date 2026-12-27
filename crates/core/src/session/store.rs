@@ -24,11 +24,11 @@ use super::SessionError;
 use matrix_sdk::search_index::SearchIndexStoreKind;
 
 /// The account index, in the data dir.
-const INDEX_FILE: &str = "accounts.json";
+pub(super) const INDEX_FILE: &str = "accounts.json";
 /// Directory of the per-account stores, in the data dir.
-const ACCOUNTS_DIR: &str = "accounts";
+pub(super) const ACCOUNTS_DIR: &str = "accounts";
 /// Marker of store directories that could not be erased at logout, in the data dir.
-const PENDING_ERASE_FILE: &str = "pending_erase.json";
+pub(super) const PENDING_ERASE_FILE: &str = "pending_erase.json";
 /// Delays before each retry of a failed directory erase (5 attempts in all).
 pub(super) const ERASE_BACKOFF: &[Duration] = &[
     Duration::from_millis(50),
@@ -114,12 +114,12 @@ pub(crate) fn account_dir(data_dir: &Path, user_id: &str) -> PathBuf {
 }
 
 /// Keyring key of the saved session of `user_id`.
-fn session_secret(user_id: &str) -> String {
+pub(super) fn session_secret(user_id: &str) -> String {
     format!("{user_id}/session")
 }
 
 /// Keyring key of the store passphrase of `user_id`.
-fn passphrase_secret(user_id: &str) -> String {
+pub(super) fn passphrase_secret(user_id: &str) -> String {
     format!("{user_id}/store-passphrase")
 }
 

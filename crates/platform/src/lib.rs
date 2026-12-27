@@ -1,6 +1,7 @@
 //! OS integration behind the `core` ports. The only crate with `#[cfg(target_os)]`
 //! and `unsafe`.
 
+pub mod app_lock;
 #[cfg(feature = "audio")]
 pub mod audio;
 pub mod autostart;

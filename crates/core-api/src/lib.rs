@@ -5,6 +5,7 @@
 //! [`ListStream`] of [`ListDiff`]s (D6). Each `api/<area>.rs` is owned by one
 //! workstream (`plan/ownership.txt`); additions are append-only.
 
+pub mod app_lock;
 pub mod calls;
 pub mod crypto;
 pub mod extras;

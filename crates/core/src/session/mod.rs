@@ -18,6 +18,7 @@ mod restore;
 mod server_info;
 mod sso;
 mod store;
+mod wipe;
 
 pub use error::SessionError;
 /// Finishes the erases a previous logout could not do. Call before any store is opened.
@@ -25,6 +26,8 @@ pub use store::erase_pending;
 /// The user IDs of the saved accounts, from the index only (no keyring).
 pub use store::saved_accounts;
 pub(crate) use store::{account_dir, store_dir_name};
+/// The erase of every account, for the forgotten passcode of the app lock.
+pub use wipe::{finish_erase_all, has_saved_session, request_erase_all};
 
 use std::sync::Arc;
 

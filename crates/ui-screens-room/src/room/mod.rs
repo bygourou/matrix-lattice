@@ -177,6 +177,8 @@ pub struct State {
     focus: Focus,
     /// Whether the open list is the live timeline (not a timeline focused on an event).
     list_live: bool,
+    /// Whether nothing is marked read for now (see [`State::hold_read_marker`]).
+    marker_held: bool,
     /// The newest remote event of the live timeline: its key and timestamp.
     live_tip: Option<(EventId, u64)>,
     /// Whether a "Jump to present" asked to scroll to the newest message once answered.
@@ -266,6 +268,7 @@ impl Default for State {
             focused: false,
             focus: Focus::default(),
             list_live: true,
+            marker_held: false,
             live_tip: None,
             present_scroll: false,
             fully_read: None,

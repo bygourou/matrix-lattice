@@ -447,3 +447,7 @@ w11-custom-commands-add = Shtojeni
 w11-custom-commands-update = Ruaje
 w11-custom-commands-cancel = Anuloje
 w11-custom-commands-import = Importo
+w11-lock-retry = Riprovoni
+w11-lock-cancel = Anuloje
+w11-lock-settings-save = Ruaje
+w11-lock-settings-cancel = Anuloje

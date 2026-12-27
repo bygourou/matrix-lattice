@@ -193,6 +193,9 @@ impl App {
                 if self.accounts.routes(key) {
                     self.dialogs.sign_out.core_stopped();
                 }
+                if self.lock.erases() {
+                    return self.erased(key);
+                }
                 self.core_stopped(key)
             }
             Message::Ext(message) => {
@@ -226,6 +229,7 @@ impl App {
             Message::AddAccount => self.add_account(),
             Message::CancelAddAccount => self.cancel_add_account(),
             Message::Host(event) => self.host_event(event),
+            Message::Lock(message) => self.lock_message(message),
             Message::WindowEvent(id, event) => self.window_event(id, event),
             Message::WindowResized(size, maximised) => {
                 // A minimised window reports 0x0: keep the last real size.
@@ -280,7 +284,16 @@ impl App {
             Message::FilesPicked(paths) => read_files(paths),
             Message::Lightbox(message) => self.lightbox_message(message),
             Message::Video(message) => self.video_message(message),
-            Message::VideoOpened(request, result) => self.video_opened(request, result),
+            Message::VideoOpened(request, result) => {
+                let task = self.video_opened(request, result);
+                // Opened behind the app lock: it does not play out loud.
+                if self.lock.covers()
+                    && let Some(video) = &mut self.video
+                {
+                    video.pause();
+                }
+                task
+            }
             Message::VideoTick => {
                 if let Some(video) = &mut self.video {
                     video.tick();
@@ -483,8 +496,12 @@ impl App {
                 Task::none()
             }
             Message::History(step) => self.step_history(step),
-            Message::UserActivity => self.user_activity(),
+            Message::UserActivity => {
+                self.note_activity();
+                self.user_activity()
+            }
             Message::WindowInput => {
+                self.note_activity();
                 self.window_focused = true;
                 self.user_activity()
             }

@@ -34,8 +34,8 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use super::icon::{self, IconRgba};
 use super::{
-    MENU_ID_QUIT, MENU_ID_TOGGLE, Tray, TrayCallback, TrayEvent, TrayLabels, TrayState, claim,
-    release,
+    MENU_ID_LOCK, MENU_ID_QUIT, MENU_ID_TOGGLE, Tray, TrayCallback, TrayEvent, TrayLabels,
+    TrayState, claim, release,
 };
 
 /// Side of the icon in pixels; the menu bar shows it at 22 points, so this is sharp at 2x.
@@ -157,13 +157,15 @@ fn with_tray(f: impl FnOnce(&TrayIcon) -> Result<(), PortError>) -> Result<(), P
     })
 }
 
-/// Builds the menu: the toggle item, a separator, the quit item, with the texts of `labels`.
+/// Builds the menu: the toggle and lock items, a separator, the quit item, with the texts of `labels`.
 fn build_menu(labels: &TrayLabels) -> Result<Menu, PortError> {
     let menu = Menu::new();
     let show_hide = MenuItem::with_id(MENU_ID_TOGGLE, &labels.toggle, true, None);
+    let lock = MenuItem::with_id(MENU_ID_LOCK, &labels.lock, true, None);
     let quit = MenuItem::with_id(MENU_ID_QUIT, &labels.quit, true, None);
     let separator = PredefinedMenuItem::separator();
     menu.append(&show_hide).map_err(menu_error)?;
+    menu.append(&lock).map_err(menu_error)?;
     menu.append(&separator).map_err(menu_error)?;
     menu.append(&quit).map_err(menu_error)?;
     Ok(menu)

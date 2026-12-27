@@ -29,6 +29,7 @@ mod history;
 mod host;
 mod image_editor;
 mod links;
+mod lock;
 mod media;
 mod prefs;
 mod reminders;

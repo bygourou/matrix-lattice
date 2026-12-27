@@ -471,3 +471,7 @@ w11-custom-commands-add = 新增
 w11-custom-commands-update = 儲存
 w11-custom-commands-cancel = 取消
 w11-custom-commands-import = 匯入
+w11-lock-retry = 再試一次
+w11-lock-cancel = 取消
+w11-lock-settings-save = 儲存
+w11-lock-settings-cancel = 取消

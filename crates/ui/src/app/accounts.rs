@@ -315,6 +315,12 @@ impl App {
                     .is_none_or(|slot| slot.streamer_mode.unwrap_or(true)))
     }
 
+    /// Whether what the desktop shows of account `key` says nothing of its rooms, people and
+    /// messages: as [`Self::hides_names_of`], or while the app is locked.
+    pub(super) fn desktop_hides(&self, key: AccountKey) -> bool {
+        self.lock.hides_notifications() || self.hides_names_of(key)
+    }
+
     /// The label and the user id of account `key`, for the notifications. The label is the display
     /// name, or the user id; in streamer mode the user id is not shown, and the label is then the
     /// display name (empty when unknown).
@@ -340,12 +346,12 @@ impl App {
     /// has a custom sound for the notification (and the push rules ask for a sound), that sound
     /// plays instead of the system one, at the stored volume, exactly when the system one would.
     pub(super) fn send_notification(&mut self, key: AccountKey, item: &NotificationItem) {
-        // The StreamerMode feature hides the names and the body from the desktop, too.
+        // The StreamerMode feature and the app lock hide the names and the body from the desktop, too.
         let (room_name, sender_name, body) = streamer::notification(
             &item.room_name,
             &item.sender_name,
             &item.body,
-            self.hides_names_of(key),
+            self.desktop_hides(key),
         );
         self.post_notification(
             key,
@@ -389,7 +395,11 @@ impl App {
         if let Some((path, volume)) = custom {
             self.pending_sounds.push((path, volume, key));
         }
-        let (account, account_id) = self.account_label(key);
+        let (mut account, account_id) = self.account_label(key);
+        // The lock hides the account too: in streamer mode its display name still shows.
+        if self.lock.hides_notifications() {
+            account.clear();
+        }
         (self.host.on_notification)(HostNotification {
             account,
             account_id,
@@ -503,7 +513,7 @@ impl App {
     /// answered its own and no other restore is in flight: one keyring read at a time. Called after
     /// each update.
     pub(super) fn restore_next(&mut self) {
-        if self.accounts.adding.is_some() {
+        if self.accounts.adding.is_some() || self.lock.erases() {
             return;
         }
         let shown_restoring = self
@@ -929,9 +939,12 @@ impl App {
         self.reading_room(key, &item.room)
     }
 
-    /// Whether the window has focus and shows `room` of account `key`.
+    /// Whether the window has focus and shows (not covered by the app lock) `room` of account `key`.
     pub(super) fn reading_room(&self, key: AccountKey, room: &RoomId) -> bool {
-        self.shows_rooms(key) && self.window_focused && self.room.current() == Some(room)
+        self.shows_rooms(key)
+            && self.window_focused
+            && !self.lock.covers()
+            && self.room.current() == Some(room)
     }
 
     /// Opens `room` of account `key`, at `event` if there is one, after switching to that account. The room opens once the

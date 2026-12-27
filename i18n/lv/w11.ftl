@@ -465,3 +465,7 @@ w11-custom-commands-add = Pievienot
 w11-custom-commands-update = Saglabāt
 w11-custom-commands-cancel = Atcelt
 w11-custom-commands-import = Importēt
+w11-lock-retry = Mēģiniet vēlreiz
+w11-lock-cancel = Atcelt
+w11-lock-settings-save = Saglabāt
+w11-lock-settings-cancel = Atcelt

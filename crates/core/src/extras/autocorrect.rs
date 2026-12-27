@@ -573,7 +573,7 @@ fn checked_ignored(rule: &str, text: &ComposerText) -> Result<(String, String), 
 }
 
 /// The keyring entry of the LanguageTool key, under the user ID.
-const KEY_NAME: &str = "languagetool-api-key";
+pub(super) const KEY_NAME: &str = "languagetool-api-key";
 
 /// The API key of `user_id`, read once: `None` when none is stored, when it is empty, or when the
 /// keyring cannot be read. An unreadable keyring means no key: a local server still checks. The

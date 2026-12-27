@@ -461,3 +461,7 @@ w11-custom-commands-add = Προσθήκη
 w11-custom-commands-update = Αποθήκευση
 w11-custom-commands-cancel = Ακύρωση
 w11-custom-commands-import = Εισαγωγή
+w11-lock-retry = Προσπαθήστε ξανά
+w11-lock-cancel = Ακύρωση
+w11-lock-settings-save = Αποθήκευση
+w11-lock-settings-cancel = Ακύρωση

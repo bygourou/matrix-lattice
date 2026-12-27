@@ -497,3 +497,7 @@ w11-custom-commands-add = Ավելացնել
 w11-custom-commands-update = Պահպանել
 w11-custom-commands-cancel = Չեղարկել
 w11-custom-commands-import = Ներմուծել
+w11-lock-retry = Կրկին փորձել
+w11-lock-cancel = Չեղարկել
+w11-lock-settings-save = Պահպանել
+w11-lock-settings-cancel = Չեղարկել

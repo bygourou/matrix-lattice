@@ -511,3 +511,7 @@ w11-custom-commands-add = Dodaj
 w11-custom-commands-update = Spremi
 w11-custom-commands-cancel = Otkazati
 w11-custom-commands-import = Uvezi
+w11-lock-retry = Pokušaj ponovo
+w11-lock-cancel = Otkazati
+w11-lock-settings-save = Spremi
+w11-lock-settings-cancel = Otkazati

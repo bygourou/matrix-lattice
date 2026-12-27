@@ -29,6 +29,39 @@ mod user_notes;
 pub use error::ExtrasError;
 pub use store::ExtrasStore;
 
+/// The directory of what the mods keep, with one directory per account (the hex of its user ID).
+pub(crate) fn root_dir(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join(store::EXTRAS_DIR)
+}
+
+/// The keyring keys of everything the mods may have stored for `user_id`: the API keys, the
+/// tokens, and last the passphrase of the store. For the erase of the account. Blocking.
+pub(crate) fn secret_keys(
+    data_dir: &std::path::Path,
+    secrets: &dyn crate::ports::SecretStore,
+    user_id: &str,
+) -> Vec<String> {
+    let path = store::store_path(data_dir, user_id);
+    // The store names the hosts the user added. It is opened only when it is there.
+    let store = (path.exists())
+        .then(|| store::passphrase(secrets, user_id, true))
+        .and_then(Result::ok)
+        .and_then(|key| ExtrasStore::open(&path, &key).ok());
+    let mut keys = code_previews::token_keys(store.as_ref(), user_id);
+    keys.extend(
+        crate::api::extras::GifProvider::ALL
+            .into_iter()
+            .map(gif::key_name)
+            .chain([
+                autocorrect::KEY_NAME.to_owned(),
+                mods::translate::KEY_NAME.to_owned(),
+            ])
+            .map(|name| format!("{user_id}/{name}")),
+    );
+    keys.push(store::passphrase_key(user_id));
+    keys
+}
+
 use std::sync::Arc;
 
 use crate::api::{Event, ExtrasCmd, ExtrasEvt};

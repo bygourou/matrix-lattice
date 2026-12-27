@@ -492,3 +492,7 @@ w11-custom-commands-add = Adicionar
 w11-custom-commands-update = Salvar
 w11-custom-commands-cancel = Cancelar
 w11-custom-commands-import = Importar
+w11-lock-retry = Tente novamente
+w11-lock-cancel = Cancelar
+w11-lock-settings-save = Salvar
+w11-lock-settings-cancel = Cancelar

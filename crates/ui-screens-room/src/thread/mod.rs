@@ -75,6 +75,8 @@ pub struct State {
     send_read_receipts: bool,
     /// The newest remote reply the thread was marked read up to, so it is sent once.
     marked: Option<EventId>,
+    /// Whether nothing is marked read for now (see [`State::hold_read_marker`]).
+    marker_held: bool,
     /// Commands to send to the core, taken by the app after each update.
     outbox: Vec<Command>,
     /// Requests to the app, taken by the app after each update.
@@ -101,6 +103,7 @@ impl Default for State {
             loaded: false,
             send_read_receipts: DisplayPrefs::default().send_read_receipts,
             marked: None,
+            marker_held: false,
             outbox: Vec::new(),
             intents: Vec::new(),
         }
@@ -679,13 +682,20 @@ impl State {
         task
     }
 
+    /// Holds the read marker while the window is covered by the app lock: replies that arrive are
+    /// not read, and send no receipt. Releasing it marks what is in view.
+    pub fn hold_read_marker(&mut self, held: bool) {
+        self.marker_held = held;
+        self.mark_read();
+    }
+
     /// Marks the thread read up to its newest remote reply, once per reply. A local echo has no
     /// event yet, so it is skipped; nothing is marked while the list is not at its bottom.
     fn mark_read(&mut self) {
         let (Some(room), Some(root)) = (self.room.clone(), self.root.clone()) else {
             return;
         };
-        if self.list.anchor() != Anchor::Bottom {
+        if self.marker_held || self.list.anchor() != Anchor::Bottom {
             return;
         }
         let newest = self

@@ -509,3 +509,7 @@ w11-custom-commands-add = Lägg till
 w11-custom-commands-update = Spara
 w11-custom-commands-cancel = Avbryt
 w11-custom-commands-import = Importera
+w11-lock-retry = Försök igen
+w11-lock-cancel = Avbryt
+w11-lock-settings-save = Spara
+w11-lock-settings-cancel = Avbryt

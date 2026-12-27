@@ -337,6 +337,19 @@ async fn read_token(
     .await
 }
 
+/// The keyring entries of the tokens `user_id` may have stored: those of the built-in hosts, and
+/// of the hosts of `store` when it could be opened.
+pub(super) fn token_keys(store: Option<&ExtrasStore>, user_id: &str) -> Vec<String> {
+    let added = store
+        .and_then(|store| store.code_preview_hosts().ok())
+        .unwrap_or_default();
+    BUILTIN_HOSTS
+        .iter()
+        .map(|(host, _)| token_key(user_id, host))
+        .chain(added.iter().map(|host| token_key(user_id, host)))
+        .collect()
+}
+
 /// The keyring entry of the token of `host` for `user_id`.
 fn token_key(user_id: &str, host: &str) -> String {
     format!("{user_id}/code-preview-token-{}", host.replace(':', "_"))

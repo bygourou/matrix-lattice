@@ -3,7 +3,7 @@
 //! image. Only the binary sees both sides; `ui` gets plain data and callbacks through
 //! [`ui::host`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(feature = "updater")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
@@ -13,8 +13,10 @@ use std::time::Duration;
 use lattice_core::Core;
 use lattice_core::CoreShutdown;
 use lattice_core::api::CoreHandle;
-use lattice_core::ports::{AccountSlot, CoreConfig};
+use lattice_core::api::app_lock::AppLock;
+use lattice_core::ports::{AccountSlot, CoreConfig, SecretStore};
 
+use platform::app_lock::SecretAppLock;
 use platform::autostart::{Autostart, AutostartError, SystemAutostart};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use platform::badge::Deduplicating;
@@ -346,11 +348,48 @@ fn platform_badge() -> Box<dyn UnreadBadge> {
     Box::new(NoopBadge)
 }
 
+/// The name that keeps the app lock of a launch with other directories apart: all of them share one
+/// keyring. `None` for the default directories.
+pub fn lock_profile(cli: &platform::cli::CliArgs) -> Option<String> {
+    cli.profile_dir
+        .as_ref()
+        .map(|dir| {
+            let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.clone());
+            format!("dir:{}", dir.display())
+        })
+        .or_else(|| cli.profile.clone())
+}
+
+/// Asks for the erase of every account (the forgotten passcode).
+pub type EraseAccounts = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
+/// The app lock over `secrets`, and what asks for the erase of every account. An erase the last run
+/// asked for is done first: call it before any core starts.
+pub fn app_lock(
+    data_dir: &Path,
+    cache_dir: &Path,
+    secrets: &Arc<dyn SecretStore>,
+    profile: Option<&str>,
+) -> (Arc<dyn AppLock>, EraseAccounts) {
+    let lock = SecretAppLock::new(Arc::clone(secrets), data_dir.to_owned(), profile, {
+        let (data_dir, secrets) = (data_dir.to_owned(), Arc::clone(secrets));
+        move || lattice_core::session::has_saved_session(&data_dir, secrets.as_ref())
+    });
+    lattice_core::session::finish_erase_all(data_dir, cache_dir, secrets.as_ref(), || {
+        lock.forget().is_ok()
+    });
+    let data_dir = data_dir.to_owned();
+    let erase =
+        move || lattice_core::session::request_erase_all(&data_dir).map_err(|err| err.to_string());
+    (Arc::new(lock), Arc::new(erase))
+}
+
 /// The tray event a host event stands for.
 fn tray_host_event(event: TrayEvent) -> HostEvent {
     match event {
         TrayEvent::ToggleWindow => HostEvent::ToggleWindow,
         TrayEvent::ShowWindow => HostEvent::ShowWindow,
+        TrayEvent::Lock => HostEvent::Lock,
         TrayEvent::Quit => HostEvent::Quit,
     }
 }
@@ -409,10 +448,11 @@ pub fn start_tray(events: mpsc::UnboundedSender<HostEvent>) -> Option<Arc<dyn Tr
     #[cfg(target_os = "windows")]
     use platform::tray::windows::WindowsTray as OsTray;
 
-    // English until the app has i18n of its own (platform takes translated labels).
+    // The language of the start: a change of it shows at the next one.
     let labels = TrayLabels {
-        toggle: "Show/Hide".to_owned(),
-        quit: "Quit".to_owned(),
+        toggle: ui::t!("w11-lock-tray-toggle"),
+        lock: ui::t!("w11-lock-tray-lock"),
+        quit: ui::t!("w11-lock-tray-quit"),
     };
     match OsTray::new(tray_callback(events), labels) {
         Ok(tray) => Some(Arc::new(tray)),

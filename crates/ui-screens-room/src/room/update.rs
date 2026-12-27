@@ -535,13 +535,20 @@ impl State {
         }
     }
 
+    /// Holds the read marker while the window is covered by the app lock: messages that arrive are
+    /// not read, and send no receipt. Releasing it marks what is in view.
+    pub fn hold_read_marker(&mut self, held: bool) {
+        self.marker_held = held;
+        self.mark_read();
+    }
+
     /// Marks the room read up to its newest event, while the list is at the bottom. Sends
     /// nothing when that event was already marked.
     pub(super) fn mark_read(&mut self) {
         let Some(room) = self.timeline_room().cloned() else {
             return;
         };
-        if !self.list_live || self.list.anchor() != Anchor::Bottom {
+        if self.marker_held || !self.list_live || self.list.anchor() != Anchor::Bottom {
             return;
         }
         let newest = self

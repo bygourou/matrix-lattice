@@ -43,6 +43,8 @@
 #   shot [label]                a PNG of the window, prints its path
 #   pick <path>...              answer the next file dialog with these files
 #   drop <path>                 drop a file on the window
+#   host lock|toggle|show        the tray: Lock, a click on the icon, or show the window
+#   host link <url>             a second launch with this link
 #   notifications               the desktop notifications since the last call, then cleared
 #   clipboard [text]            read the clipboard, or set it to text
 #   resize W H                  resize the window

@@ -493,3 +493,7 @@ w11-custom-commands-add = Hozzáadás
 w11-custom-commands-update = Mentés
 w11-custom-commands-cancel = Mégse
 w11-custom-commands-import = Betöltés
+w11-lock-retry = Újrapróbálkozás
+w11-lock-cancel = Mégse
+w11-lock-settings-save = Mentés
+w11-lock-settings-cancel = Mégse

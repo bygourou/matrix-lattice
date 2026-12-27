@@ -1,5 +1,5 @@
 //! Tray icon: the icon in the system tray or notification area, with a left click that
-//! toggles the window and a menu with Show/Hide and Quit. Implements the [`Tray`] port.
+//! toggles the window and a menu with Show/Hide, Lock and Quit. Implements the [`Tray`] port.
 //! Behaviour follows Element Desktop (`apps/desktop/src/tray.ts`).
 //!
 //! This file holds the plain data, the port, the close and toggle policies, the procedural
@@ -68,17 +68,21 @@ pub enum TrayEvent {
     ToggleWindow,
     /// Show the window without toggling it.
     ShowWindow,
+    /// The "Lock" menu item: closes the app lock (17.12).
+    Lock,
     /// The "Quit" menu item.
     Quit,
 }
 
 /// Texts of the tray menu items. Already translated by the app (its i18n): this module has
 /// no English literal of its own, and the menu shows these strings as given. The app passes
-/// English ("Show/Hide", "Quit") when it has no translation.
+/// English ("Show/Hide", "Lock", "Quit") when it has no translation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrayLabels {
     /// Text of the "Show/Hide" item.
     pub toggle: String,
+    /// Text of the "Lock" item.
+    pub lock: String,
     /// Text of the "Quit" item.
     pub quit: String,
 }
@@ -89,6 +93,7 @@ impl TrayLabels {
     pub(crate) fn english() -> Self {
         Self {
             toggle: "Show/Hide".to_owned(),
+            lock: "Lock".to_owned(),
             quit: "Quit".to_owned(),
         }
     }
@@ -97,6 +102,8 @@ impl TrayLabels {
 /// Menu item id of "Show/Hide" in the tray menu. The app's menu handler routes it with
 /// [`event_for_menu_id`].
 pub const MENU_ID_TOGGLE: &str = "tray.toggle";
+/// Menu item id of "Lock" in the tray menu.
+pub const MENU_ID_LOCK: &str = "tray.lock";
 /// Menu item id of "Quit" in the tray menu.
 pub const MENU_ID_QUIT: &str = "tray.quit";
 
@@ -104,6 +111,7 @@ pub const MENU_ID_QUIT: &str = "tray.quit";
 pub fn event_for_menu_id(id: &str) -> Option<TrayEvent> {
     match id {
         MENU_ID_TOGGLE => Some(TrayEvent::ToggleWindow),
+        MENU_ID_LOCK => Some(TrayEvent::Lock),
         MENU_ID_QUIT => Some(TrayEvent::Quit),
         _ => None,
     }
@@ -328,6 +336,7 @@ mod tests {
             event_for_menu_id(MENU_ID_TOGGLE),
             Some(TrayEvent::ToggleWindow)
         );
+        assert_eq!(event_for_menu_id(MENU_ID_LOCK), Some(TrayEvent::Lock));
         assert_eq!(event_for_menu_id(MENU_ID_QUIT), Some(TrayEvent::Quit));
         assert_eq!(event_for_menu_id("menu.app.quit"), None);
     }

@@ -11,7 +11,7 @@
 //! status) but keeps it, so the next [`LinuxTray::new`] shows it again.
 //!
 //! A left click on the icon (SNI `Activate`) toggles the window; the menu has the toggle item,
-//! a separator and Quit. Its texts come from the [`TrayLabels`] given to [`LinuxTray::new`];
+//! Lock, a separator and Quit. Its texts come from the [`TrayLabels`] given to [`LinuxTray::new`];
 //! every show applies them. Menu events reach the app through the menu handler of
 //! [`crate::menu`], which routes the ids with [`super::event_for_menu_id`].
 //!
@@ -37,8 +37,8 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 use super::icon::{self, IconRgba};
 use super::{
-    MENU_ID_QUIT, MENU_ID_TOGGLE, Tray, TrayCallback, TrayEvent, TrayLabels, TrayState, claim,
-    release,
+    MENU_ID_LOCK, MENU_ID_QUIT, MENU_ID_TOGGLE, Tray, TrayCallback, TrayEvent, TrayLabels,
+    TrayState, claim, release,
 };
 
 /// Side of the icon in pixels. The panel scales it.
@@ -89,6 +89,7 @@ struct BuiltTray {
 /// The menu items whose texts follow the labels of the latest show.
 struct MenuItems {
     toggle: MenuItem,
+    lock: MenuItem,
     quit: MenuItem,
 }
 
@@ -96,6 +97,7 @@ impl MenuItems {
     /// Sets the texts of the items to `labels`.
     fn set_labels(&self, labels: &TrayLabels) {
         self.toggle.set_text(&labels.toggle);
+        self.lock.set_text(&labels.lock);
         self.quit.set_text(&labels.quit);
     }
 }
@@ -331,17 +333,19 @@ fn build_tray(labels: &TrayLabels) -> Result<BuiltTray, PortError> {
     })
 }
 
-/// Builds the menu: the toggle item, a separator, the quit item, with the texts of `labels`.
+/// Builds the menu: the toggle and lock items, a separator, the quit item, with the texts of `labels`.
 /// Returns the menu and its items, which stay usable after the menu moves into the icon.
 fn build_menu(labels: &TrayLabels) -> Result<(Menu, MenuItems), PortError> {
     let menu = Menu::new();
     let toggle = MenuItem::with_id(MENU_ID_TOGGLE, &labels.toggle, true, None);
+    let lock = MenuItem::with_id(MENU_ID_LOCK, &labels.lock, true, None);
     let quit = MenuItem::with_id(MENU_ID_QUIT, &labels.quit, true, None);
     let separator = PredefinedMenuItem::separator();
     menu.append(&toggle).map_err(menu_error)?;
+    menu.append(&lock).map_err(menu_error)?;
     menu.append(&separator).map_err(menu_error)?;
     menu.append(&quit).map_err(menu_error)?;
-    Ok((menu, MenuItems { toggle, quit }))
+    Ok((menu, MenuItems { toggle, lock, quit }))
 }
 
 /// Sets the icon for `state` and the tooltip.

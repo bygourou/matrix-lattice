@@ -5,6 +5,7 @@
 //! [`State::take_intents`].
 
 pub mod account;
+pub mod app_lock;
 pub mod appearance;
 pub mod desktop;
 pub mod encryption;
@@ -24,6 +25,7 @@ use iced::alignment::Vertical;
 use iced::widget::{column, container, row};
 use std::path::PathBuf;
 
+use core_api::app_lock::LockError;
 use core_api::crypto::CryptoStatus;
 use core_api::session::ServerCapabilities;
 use core_api::{Command, Event, RoomId, SessionCmd, SessionEvt, UserId};
@@ -67,6 +69,8 @@ pub struct State {
     /// What the account's homeserver supports, as the core announced it. `None` while
     /// unknown: every entry shows. Kept across the dialog's openings.
     capabilities: Option<ServerCapabilities>,
+    /// The app lock as the app knows it. Kept across the dialog's openings.
+    app_lock: app_lock::Info,
 }
 
 /// What is open: the user, the tab shown, and the state of each tab.
@@ -84,6 +88,8 @@ struct Session {
     preferences: preferences::State,
     /// The Security & Privacy tab.
     security: security::State,
+    /// The app lock, in the Security & Privacy tab.
+    app_lock: app_lock::State,
     /// The Appearance tab.
     appearance: appearance::State,
     /// The Encryption tab.
@@ -190,6 +196,8 @@ pub enum Message {
     Preferences(preferences::Message),
     /// A message of the Security & Privacy tab.
     Security(security::Message),
+    /// A message of the app lock, in the Security & Privacy tab.
+    AppLock(app_lock::Message),
     /// A message of the Encryption tab.
     Encryption(encryption::Message),
     /// A message of the Sessions tab.
@@ -233,6 +241,8 @@ pub enum Intent {
     CheckForUpdate,
     /// Install the offered version (its version string); the app quits when it is installed.
     InstallUpdate(String),
+    /// Change the app lock; answer with [`State::app_lock_answer`].
+    AppLock(app_lock::Request),
     /// Quit so that the host starts the app again (Restart now): a setting needs a new process.
     RestartApp,
 }
@@ -242,6 +252,18 @@ impl State {
     /// logs. Kept when the dialog reopens.
     pub fn set_rageshake(&mut self, enabled: bool) {
         self.rageshake = enabled;
+    }
+
+    /// Gives the Security & Privacy tab the app lock. Kept when the dialog reopens.
+    pub fn set_app_lock(&mut self, info: app_lock::Info) {
+        self.app_lock = info;
+    }
+
+    /// Answers an [`Intent::AppLock`].
+    pub fn app_lock_answer(&mut self, result: Result<(), LockError>) {
+        if let Some(session) = self.session.as_mut() {
+            session.app_lock.answer(result);
+        }
     }
 
     /// Whether desktop notifications are shown: on, unless the Notifications tab turned them off
@@ -272,6 +294,7 @@ impl State {
             notifications: notifications::State::new(),
             preferences: preferences::State::new(),
             security: security::State::default(),
+            app_lock: app_lock::State::default(),
             appearance: appearance::State::new(),
             encryption: encryption::State::default(),
             sessions: sessions::State::default(),
@@ -464,6 +487,11 @@ impl State {
             Message::Security(message) => {
                 session.security.update(message, &mut self.outbox);
             }
+            Message::AppLock(message) => {
+                if let Some(request) = session.app_lock.update(message) {
+                    self.intents.push(Intent::AppLock(request));
+                }
+            }
             Message::Sessions(message) => {
                 if let Some(intent) = session.sessions.update(message, &mut self.outbox) {
                     self.intents.push(intent);
@@ -590,7 +618,16 @@ impl State {
                 .view_preferences()
                 .map(Message::Preferences),
             Section::Sidebar => session.preferences.view_sidebar().map(Message::Preferences),
-            Section::Security => session.security.view().map(Message::Security),
+            // The app lock first: it is about the whole app, and the lists below can be long.
+            Section::Security => column![
+                session
+                    .app_lock
+                    .view(&tokens, self.app_lock)
+                    .map(Message::AppLock),
+                session.security.view().map(Message::Security),
+            ]
+            .spacing(tokens.space.x4)
+            .into(),
             Section::Encryption => session.encryption.view().map(Message::Encryption),
             Section::Sessions => session.sessions.view().map(Message::Sessions),
             Section::Appearance => {

@@ -231,6 +231,13 @@ impl VideoView {
         }
     }
 
+    /// Pauses the video if it plays.
+    pub fn pause(&mut self) {
+        if matches!(&self.phase, Phase::Ready { status, .. } if status.playing) {
+            self.update(VideoViewMessage::Control(ControlMessage::TogglePlay));
+        }
+    }
+
     /// Applies a message of the view. A control goes to the player, then the status is read again.
     /// Close and Save are the app's: they change nothing here.
     pub fn update(&mut self, message: VideoViewMessage) {

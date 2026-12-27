@@ -498,3 +498,7 @@ w11-custom-commands-add = Додати
 w11-custom-commands-update = Зберегти
 w11-custom-commands-cancel = Скасувати
 w11-custom-commands-import = Імпорт
+w11-lock-retry = Спробувати ще раз
+w11-lock-cancel = Скасувати
+w11-lock-settings-save = Зберегти
+w11-lock-settings-cancel = Скасувати

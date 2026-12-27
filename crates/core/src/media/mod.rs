@@ -12,6 +12,7 @@ mod save;
 mod test_support;
 mod url_preview;
 
+pub(crate) use cache::dir as cache_dir;
 pub use error::MediaError;
 pub(crate) use fetch::{fetch_bytes, fetch_bytes_uncached};
 

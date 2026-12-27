@@ -322,3 +322,7 @@ w11-custom-commands-add = افزودن
 w11-custom-commands-update = ذخیره
 w11-custom-commands-cancel = لغو
 w11-custom-commands-import = واردکردن (Import)
+w11-lock-retry = دوباره امتحان کنید
+w11-lock-cancel = لغو
+w11-lock-settings-save = ذخیره
+w11-lock-settings-cancel = لغو
