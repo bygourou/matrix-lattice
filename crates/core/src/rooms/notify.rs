@@ -1,13 +1,17 @@
 //! 9.1n: desktop notifications from sync. The watcher registers one handler per client. The
 //! handler keeps the events the push rules say should notify, drops the account's own events
 //! and the history that a sync replays, and sends what is left to the watcher, which emits it.
+//! The server sends the last events of a room again when the room is opened: what was notified, or
+//! read since, is not notified again.
 
-use std::sync::Arc;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedTimelineEvent;
 use matrix_sdk::ruma::UserId;
+use matrix_sdk::ruma::events::receipt::{ReceiptThread, ReceiptType};
 use matrix_sdk::ruma::events::room::encrypted::OriginalSyncRoomEncryptedEvent;
 use matrix_sdk::ruma::events::{
     AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
@@ -29,6 +33,30 @@ const CALL_BODY: &str = "Incoming call";
 /// Body of a listed event with no readable text (the notifications panel keeps every entry).
 pub(super) const OTHER_BODY: &str = "Sent an event";
 
+/// How many notified events are remembered, for all the rooms of a client.
+const REMEMBERED: usize = 1000;
+/// How much older than our read receipt an event must be to count as read by its time alone: the
+/// clocks of two servers differ, and a new message must not pass for an old one.
+const READ_MARGIN_MS: u64 = 60_000;
+
+/// The last events notified, oldest first.
+#[derive(Default)]
+struct Notified(VecDeque<EventId>);
+
+impl Notified {
+    /// Notes `event`. `false` when it was noted before.
+    fn first_time(&mut self, event: &EventId) -> bool {
+        if self.0.contains(event) {
+            return false;
+        }
+        if self.0.len() == REMEMBERED {
+            self.0.pop_front();
+        }
+        self.0.push_back(event.clone());
+        true
+    }
+}
+
 /// What a handler needs from the watcher: the generation it belongs to, the time from which
 /// events are new, and where to send the items.
 #[derive(Clone)]
@@ -39,6 +67,8 @@ struct Sink {
     current: u64,
     /// Events older than this (milliseconds since the Unix epoch) are history, not new.
     since: u64,
+    /// What this handler notified already.
+    notified: Arc<Mutex<Notified>>,
     items: mpsc::UnboundedSender<NotificationItem>,
 }
 
@@ -57,18 +87,24 @@ pub(super) async fn watch_clients(ctx: &CoreCtx, mut changes: watch::Receiver<Op
                 generation: Arc::clone(&generation),
                 current,
                 since: now_ms(),
+                notified: Arc::default(),
                 items: items.clone(),
             };
             register(&client, sink).await;
         }
-        tokio::select! {
-            changed = changes.changed() => {
-                if changed.is_err() {
-                    return;
+        // The handler stays until the client changes: one registered again at each item would drop
+        // the rest of a burst, which is older than it.
+        loop {
+            tokio::select! {
+                changed = changes.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    break;
                 }
-            }
-            Some(item) = received.recv() => {
-                ctx.emit(Event::Rooms(RoomsEvt::Notification(item)));
+                Some(item) = received.recv() => {
+                    ctx.emit(Event::Rooms(RoomsEvt::Notification(item)));
+                }
             }
         }
     }
@@ -87,7 +123,13 @@ async fn register(client: &Client, sink: Sink) {
                     let Some(own) = client.user_id() else {
                         return;
                     };
-                    if let Some(item) = to_item(&notification, &room, own, sink.since).await {
+                    if let Some(item) = to_item(&notification, &room, own, sink.since).await
+                        && sink
+                            .notified
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .first_time(&item.event)
+                    {
                         // The receiver is gone only when the watcher is: nothing is left to tell.
                         let _ = sink.items.send(item);
                     }
@@ -113,7 +155,8 @@ async fn to_item(
     };
     let event = raw.deserialize().ok()?;
     let sender = event.sender();
-    if sender == own || u64::from(event.origin_server_ts().0) < since {
+    let sent = u64::from(event.origin_server_ts().0);
+    if sender == own || sent < since || was_read(room, own, sent, in_thread(raw)).await {
         return None;
     }
     let sender = sender.to_owned();
@@ -140,6 +183,38 @@ async fn to_item(
             .any(|action| action.sound().is_some()),
         is_highlight: notification.actions.iter().any(Action::is_highlight),
     })
+}
+
+/// Whether the event is a reply in a thread. An encrypted event says so in clear.
+fn in_thread(raw: &Raw<AnySyncTimelineEvent>) -> bool {
+    raw.get_field::<serde_json::Value>("content")
+        .ok()
+        .flatten()
+        .is_some_and(|content| content["m.relates_to"]["rel_type"] == "m.thread")
+}
+
+/// Whether `own` read `room` well after `sent` (milliseconds since the Unix epoch), going by the
+/// receipts known locally. A receipt of the main timeline says nothing of a reply `in_thread`. No
+/// request is made.
+async fn was_read(room: &Room, own: &UserId, sent: u64, in_thread: bool) -> bool {
+    for kind in [ReceiptType::Read, ReceiptType::ReadPrivate] {
+        for thread in [ReceiptThread::Unthreaded, ReceiptThread::Main] {
+            if in_thread && thread == ReceiptThread::Main {
+                continue;
+            }
+            let Ok(Some((_, receipt))) = room.load_user_receipt(kind.clone(), &thread, own).await
+            else {
+                continue;
+            };
+            if receipt
+                .ts
+                .is_some_and(|read| u64::from(read.0) > sent.saturating_add(READ_MARGIN_MS))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// The sender's display name in `room` from the local state, or the user ID when it has none.
@@ -304,6 +379,7 @@ mod tests {
             generation: Arc::new(AtomicU64::new(1)),
             current: 1,
             since,
+            notified: Arc::default(),
             items,
         };
         register(&client, sink).await;
@@ -343,6 +419,125 @@ mod tests {
         assert!(items.is_empty(), "{items:?}");
     }
 
+    /// Mounts the answer of one sync: `timeline` and the receipts `ephemeral` in the test room.
+    async fn mount_one_sync(
+        server: &MatrixMockServer,
+        timeline: Vec<Value>,
+        ephemeral: Vec<Value>,
+    ) {
+        let body = json!({
+            "next_batch": "s1",
+            "rooms": {"join": {ROOM: {
+                "timeline": {"events": timeline},
+                "state": {"events": [own_membership()]},
+                "ephemeral": {"events": ephemeral}
+            }}}
+        });
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .up_to_n_times(1)
+            .mount(server.server())
+            .await;
+    }
+
+    /// The notifications `rx` holds after a moment.
+    async fn told(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> Vec<String> {
+        // The watcher emits from its own task.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|event| match event {
+                Event::Rooms(RoomsEvt::Notification(item)) => Some(item.body),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn every_message_of_a_burst_is_notified_once() {
+        let server = MatrixMockServer::new().await;
+        let client = server
+            .client_builder_for_crypto_end_to_end(user_id!("@me:localhost"), device_id!("DEVICE"))
+            .build()
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let (events, mut rx) = tokio::sync::broadcast::channel(64);
+        let ctx = CoreCtx::new(crate::test_util::test_config(dir.path()), events);
+        ctx.set_client(Some(client.clone()));
+        let (task_ctx, changes) = (ctx.clone(), ctx.client_changes());
+        let task = tokio::spawn(async move { watch_clients(&task_ctx, changes).await });
+        assert!(told(&mut rx).await.is_empty());
+
+        let sent = now_ms();
+        let message = |id: &str| text(&format!("${id}:localhost"), ALICE, sent, id);
+        mount_one_sync(&server, vec![message("one"), message("two")], Vec::new()).await;
+        client.sync_once(SyncSettings::default()).await.unwrap();
+        assert_eq!(told(&mut rx).await, ["one", "two"]);
+
+        // Sent with the others, it comes after they were notified. The server sends one again.
+        mount_one_sync(&server, vec![message("two"), message("three")], Vec::new()).await;
+        client.sync_once(SyncSettings::default()).await.unwrap();
+        assert_eq!(told(&mut rx).await, ["three"]);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn message_read_before_it_came_is_not_notified() {
+        let server = MatrixMockServer::new().await;
+        let client = server
+            .client_builder_for_crypto_end_to_end(user_id!("@me:localhost"), device_id!("DEVICE"))
+            .build()
+            .await;
+        let (items, mut received) = mpsc::unbounded_channel();
+        let sink = Sink {
+            generation: Arc::new(AtomicU64::new(1)),
+            current: 1,
+            since: 0,
+            notified: Arc::default(),
+            items,
+        };
+        register(&client, sink).await;
+        let read = now_ms();
+        let receipt = json!({
+            "type": "m.receipt",
+            "content": {"$later:localhost": {"m.read": {ME: {"ts": read, "thread_id": "main"}}}}
+        });
+        let mut reply = text(
+            "$reply:localhost",
+            ALICE,
+            read - 10 * READ_MARGIN_MS,
+            "reply",
+        );
+        reply["content"]["m.relates_to"] =
+            json!({"rel_type": "m.thread", "event_id": "$root:localhost"});
+        let timeline = vec![
+            // The receipt is for the main timeline: the thread is not read.
+            reply,
+            text("$read:localhost", ALICE, read - 10 * READ_MARGIN_MS, "read"),
+            // Sent just before the receipt: the clocks may differ, so it is shown.
+            text("$new:localhost", ALICE, read - 1000, "new"),
+        ];
+        mount_one_sync(&server, timeline, vec![receipt]).await;
+        client.sync_once(SyncSettings::default()).await.unwrap();
+
+        let shown: Vec<String> = std::iter::from_fn(|| received.try_recv().ok())
+            .map(|item| item.body)
+            .collect();
+        assert_eq!(shown, ["reply", "new"]);
+    }
+
+    #[test]
+    fn notified_events_are_remembered_up_to_a_limit() {
+        let mut notified = Notified::default();
+        let event = |n: usize| EventId::from(format!("${n}").as_str());
+        for n in 0..=REMEMBERED {
+            assert!(notified.first_time(&event(n)));
+        }
+        assert!(!notified.first_time(&event(REMEMBERED)));
+        assert_eq!(notified.0.len(), REMEMBERED);
+        assert!(notified.first_time(&event(0)), "the oldest is forgotten");
+    }
+
     #[tokio::test]
     async fn undecryptable_event_has_placeholder_body() {
         let items = notified(vec![encrypted("$enc:localhost", ALICE, now_ms())], 0).await;
@@ -368,6 +563,7 @@ mod tests {
                 generation: Arc::clone(&generation),
                 current,
                 since: 0,
+                notified: Arc::default(),
                 items: items.clone(),
             };
             register(&client, sink).await;
