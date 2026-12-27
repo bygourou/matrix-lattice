@@ -158,6 +158,8 @@ where
             "tree" => self.tree(rest.first().and_then(|n| n.parse().ok()).unwrap_or(60)),
             "click" => self.press(rest, mouse::Button::Left, "click").await,
             "rclick" => self.press(rest, mouse::Button::Right, "rclick").await,
+            "mclick" => self.press(rest, mouse::Button::Middle, "mclick").await,
+            "cclick" => self.ctrl_click(rest).await,
             "hover" => self.hover(rest).await,
             "drag" => self.drag(rest).await,
             "type" => match rest.first() {
@@ -187,7 +189,7 @@ where
                 "OK bye".to_owned()
             }
             other => format!(
-                "ERR unknown command {other:?} (tree find click rclick hover drag type key wait gone scroll shot pick drop host notifications clipboard resize sleep quit)"
+                "ERR unknown command {other:?} (tree find click rclick mclick cclick hover drag type key wait gone scroll shot pick drop host notifications clipboard resize sleep quit)"
             ),
         }
     }
@@ -334,7 +336,21 @@ where
         out
     }
 
-    /// `click` (left) and `rclick` (right): the press, then the settle.
+    /// `cclick`: a left click with Ctrl held.
+    async fn ctrl_click(&mut self, args: &[String]) -> String {
+        let modifiers = |held| core::Event::Keyboard(keyboard::Event::ModifiersChanged(held));
+        match self.locate(args, "cclick") {
+            Ok((at, head)) => {
+                let mut events = vec![modifiers(Modifiers::CTRL)];
+                events.extend(click_at(at, mouse::Button::Left));
+                events.push(modifiers(Modifiers::default()));
+                self.act(head, events).await
+            }
+            Err(err) => err,
+        }
+    }
+
+    /// `click` (left), `rclick` (right) and `mclick` (middle): the press, then the settle.
     async fn press(&mut self, args: &[String], button: mouse::Button, verb: &str) -> String {
         match self.locate(args, verb) {
             Ok((at, head)) => self.act(head, click_at(at, button)).await,

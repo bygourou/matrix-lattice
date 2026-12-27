@@ -139,7 +139,16 @@ struct SplitSend {
     reply_to: Option<EventId>,
 }
 
-/// What a split message that failed did not send. It goes back to the composer once this shows the
+/// A text sent in one piece, or an edit, that the core did not answer yet. It keeps what the user
+/// typed, to give it back when the core refuses it.
+struct SentText {
+    room: RoomId,
+    thread: Option<EventId>,
+    text: String,
+    edit: bool,
+}
+
+/// What a message that failed did not send. It goes back to the composer once this shows the
 /// room and the thread it was written in.
 struct Unsent {
     room: RoomId,
@@ -290,7 +299,9 @@ pub struct State {
     splits: Vec<SplitSend>,
     /// The timeout tasks of the split parts in flight, for the app to run.
     part_tasks: Vec<Task<Message>>,
-    /// What the split messages that failed did not send, until it is back in the composer.
+    /// The texts and edits sent and not answered yet, by request. Split parts are in `splits`.
+    sent_texts: HashMap<RequestId, SentText>,
+    /// What the messages that failed did not send, until it is back in the composer.
     unsent: Vec<Unsent>,
     /// The file name of each `SendAttachment` not answered yet, by its request. A refused one
     /// gets a notice naming the file (see [`State::on_event`]).
@@ -562,6 +573,7 @@ impl State {
             split_exceeds: false,
             splits: Vec::new(),
             part_tasks: Vec::new(),
+            sent_texts: HashMap::new(),
             unsent: Vec::new(),
             attachment_requests: HashMap::new(),
             attachment_waiting: VecDeque::new(),

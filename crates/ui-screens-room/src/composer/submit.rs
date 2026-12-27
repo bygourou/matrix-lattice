@@ -215,6 +215,18 @@ impl State {
                 let mentions_room = self.editor.mentions_room();
                 let command =
                     self.message(room.clone(), body, format, kind, emoticons, mentions_room);
+                if let Some(request) = Self::text_request(&command) {
+                    self.sent_texts.insert(
+                        request,
+                        SentText {
+                            room: room.clone(),
+                            thread: self.thread.clone(),
+                            // As typed: with its command, before the send-time steps.
+                            text: self.editor.plain_text(),
+                            edit: matches!(self.mode, Mode::Edit { .. }),
+                        },
+                    );
+                }
                 self.outbox.push(Command::Timeline(command));
             }
         }
@@ -594,6 +606,7 @@ impl State {
             || self.unsent.iter().any(|unsent| held(&unsent.files));
         self.attachment_waiting.clear();
         self.splits.clear();
+        self.sent_texts.clear();
         self.unsent.clear();
         if files {
             self.intents
@@ -735,25 +748,49 @@ impl State {
                 append_text(&mut text, body);
             }
         }
+        self.give_back(split.room, split.thread, text, split.files);
+        self.intents
+            .push(Intent::Notify(t!("w11-split-send-failed")));
+    }
+
+    /// The core refused `request`: when it is a text sent in one piece or an edit, the user is told
+    /// and the text goes back to the composer, as for a split message.
+    pub(super) fn text_failed(&mut self, request: &RequestId) {
+        let Some(sent) = self.sent_texts.remove(request) else {
+            return;
+        };
+        self.give_back(sent.room, sent.thread, sent.text, Vec::new());
+        self.intents.push(Intent::Notify(if sent.edit {
+            t!("w11-composer-edit-refused")
+        } else {
+            t!("w11-composer-text-refused")
+        }));
+    }
+
+    /// Keeps what a message did not send until it is back in the composer or in the stored draft.
+    fn give_back(
+        &mut self,
+        room: RoomId,
+        thread: Option<EventId>,
+        text: String,
+        files: Vec<HeldAttachment>,
+    ) {
         // One per room and thread: two would each add to the same stored draft, and the second
         // would overwrite the first.
-        let same =
-            |unsent: &&mut Unsent| unsent.room == split.room && unsent.thread == split.thread;
+        let same = |unsent: &&mut Unsent| unsent.room == room && unsent.thread == thread;
         if let Some(unsent) = self.unsent.iter_mut().find(same) {
             append_text(&mut unsent.text, &text);
-            unsent.files.extend(split.files);
+            unsent.files.extend(files);
         } else {
             self.unsent.push(Unsent {
-                room: split.room,
-                thread: split.thread,
+                room,
+                thread,
                 text,
-                files: split.files,
+                files,
                 load: None,
             });
         }
         self.load_for_unsent();
-        self.intents
-            .push(Intent::Notify(t!("w11-split-send-failed")));
     }
 
     /// Loads the stored draft of each room or thread, but the one shown, where a text failed to go
@@ -955,6 +992,14 @@ impl State {
             | TimelineCmd::Reply { request, body, .. }
             | TimelineCmd::SendThreadText { request, body, .. } => Some((*request, body)),
             _ => None,
+        }
+    }
+
+    /// The request of a command that sends a text or an edit, `None` for the others.
+    fn text_request(cmd: &TimelineCmd) -> Option<RequestId> {
+        match cmd {
+            TimelineCmd::Edit { request, .. } => Some(*request),
+            cmd => Self::timeline_part(cmd).map(|(request, _)| request),
         }
     }
 
