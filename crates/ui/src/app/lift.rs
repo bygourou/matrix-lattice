@@ -60,6 +60,7 @@ impl From<screens::room_list::Message> for Message {
         match message {
             screens::room_list::Message::App(request) => Message::from(request),
             screens::room_list::Message::Ext(message) => Message::from(message),
+            screens::room_list::Message::ToExtras(message) => Message::Extras(message),
             message => Message::RoomList(message),
         }
     }

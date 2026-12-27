@@ -117,6 +117,8 @@ feature_table! {
     SearchFilters = "search-filters", off;
     /// Crop, rotate, draw on and hide parts of a picture before it is sent.
     ImageEditor = "image-editor", off;
+    /// Group the rooms into the user's own folders, and put labels on them.
+    RoomFolders = "room-folders", off;
 }
 
 impl FeatureId {

@@ -476,7 +476,7 @@ impl Extension<SpaceBarTarget> for SubscriptionButtons {
 }
 
 /// The Latest chip at the end of the room list's chips, with the RoomListSections feature on and
-/// Latest not hidden. It shows every room, newest first; it is selected while the query is that.
+/// Latest not hidden. It shows every room, newest first; it is selected while the query is that, with no folder shown.
 struct LatestChip;
 
 impl Extension<RoomListTarget> for LatestChip {
@@ -496,6 +496,7 @@ impl Extension<RoomListTarget> for LatestChip {
         let query = &target.query;
         let selected = query.filter == RoomListFilter::All
             && query.sort == RoomSort::Activity
+            && query.folder.is_none()
             && query.text.trim().is_empty();
         Some(room_list::chip(
             &t!("w10-section-latest"),

@@ -55,6 +55,8 @@ pub enum Action {
     SelectPrevUnreadRoom,
     SelectNextRoom,
     SelectPrevRoom,
+    NextFolder,
+    PrevFolder,
     OpenUserSettings,
     SwitchToSpaceByNumber,
     PreviousVisitedRoomOrSpace,
@@ -130,6 +132,8 @@ impl Action {
             | Action::SelectPrevUnreadRoom
             | Action::SelectNextRoom
             | Action::SelectPrevRoom
+            | Action::NextFolder
+            | Action::PrevFolder
             | Action::OpenUserSettings
             | Action::SwitchToSpaceByNumber
             | Action::PreviousVisitedRoomOrSpace
@@ -359,6 +363,9 @@ const DEFAULTS: &[Binding] = &[
     ),
     bind(Action::SelectNextRoom, alt(named(Named::ArrowDown)), true),
     bind(Action::SelectPrevRoom, alt(named(Named::ArrowUp)), true),
+    // Not in Element: the Room folders & labels mod.
+    bind(Action::NextFolder, alt(named(Named::PageDown)), true),
+    bind(Action::PrevFolder, alt(named(Named::PageUp)), true),
     bind(Action::OpenUserSettings, ctrl(KeyName::Char(',')), false),
     bind(Action::SwitchToSpaceByNumber, ctrl(KeyName::Digits), false),
     bind(Action::PreviousVisitedRoomOrSpace, HISTORY_BACK, true),
@@ -501,6 +508,8 @@ pub fn label(action: Action) -> String {
         Action::SelectPrevUnreadRoom => t!("w11-keyboard-action-prev-unread-room"),
         Action::SelectNextRoom => t!("w11-keyboard-action-next-room"),
         Action::SelectPrevRoom => t!("w11-keyboard-action-prev-room"),
+        Action::NextFolder => t!("mod-room-folders-next"),
+        Action::PrevFolder => t!("mod-room-folders-previous"),
         Action::OpenUserSettings => t!("w11-keyboard-action-open-user-settings"),
         Action::SwitchToSpaceByNumber => t!("w11-keyboard-action-switch-to-space"),
         Action::PreviousVisitedRoomOrSpace => t!("w11-keyboard-action-previous-visited"),

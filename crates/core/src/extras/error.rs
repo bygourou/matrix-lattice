@@ -147,6 +147,13 @@ pub enum ExtrasError {
     /// A user note or the whole notes account data content exceeds its byte budget.
     #[error("user notes too large")]
     UserNotesTooLarge,
+    /// A folder or a label is not allowed (its name, or too many of them). The reason is a fixed
+    /// text: it never contains the name.
+    #[error("invalid folder or label: {0}")]
+    InvalidFolder(&'static str),
+    /// The folder or the label is unknown to the account (deleted, or never created).
+    #[error("folder or label not found")]
+    FolderNotFound,
     /// A code host name is not allowed, is built in, or is already in the list. The reason is a
     /// fixed text: it never contains the host.
     #[error("invalid code host: {0}")]
@@ -168,7 +175,9 @@ impl ExtrasError {
             | Self::TextRuleNotFound
             | Self::CodeHostNotFound
             | Self::CustomCommandNotFound
-            | Self::RoomNotFound => ErrorKind::NotFound,
+            | Self::RoomNotFound
+            | Self::FolderNotFound => ErrorKind::NotFound,
+            Self::InvalidFolder(_) => ErrorKind::Forbidden,
             Self::Sdk(err) => sdk_kind(err),
             Self::Http(status) => status_kind(*status),
             Self::UserNotesTooLarge => ErrorKind::Other(USER_NOTES_TOO_LARGE.to_owned()),

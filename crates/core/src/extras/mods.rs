@@ -18,6 +18,7 @@ use super::{choices, gif};
 
 mod image_editor;
 mod message_reminders;
+mod room_folders;
 mod text_replace;
 mod translate;
 
@@ -141,6 +142,7 @@ mod_table! {
     message_reminders: MessageReminders;
     translate: Translate;
     image_editor: ImageEditor;
+    room_folders: RoomFolders;
 }
 
 #[cfg(test)]

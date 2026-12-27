@@ -272,6 +272,8 @@ pub enum Message {
     /// Alt+Shift+Down (`true`) or Alt+Shift+Up (`false`): opens the next or previous room with
     /// unread messages.
     UnreadRoom(bool),
+    /// Alt+PageDown (`true`) / Alt+PageUp: the room list shows the next or the previous folder.
+    StepFolder(bool),
     /// Alt+Left / Alt+Right (Cmd+[ / Cmd+] on macOS) or the mouse back/forward buttons: a step
     /// in the history of visited rooms (17.14).
     History(super::history::NavStep),

@@ -12,7 +12,7 @@ use iced::widget::button::{self, Status};
 use iced::widget::{Space, button as button_widget, column, container, row};
 use iced::{Background, Border, Element, Length, Padding};
 
-use super::{Intent, Message};
+use super::{Intent, MenuItem, Message};
 use crate::keymap::{self, Action};
 use crate::model::AppRequest;
 use crate::screens::extras::streamer;
@@ -105,18 +105,31 @@ pub fn shown_filters(
         .collect()
 }
 
+/// What the mods add to the header.
+#[derive(Default)]
+pub struct Added<'a> {
+    /// The chips after the filter chips.
+    pub(super) chips: Vec<Element<'a, Message>>,
+    /// The row of the folders, above the chips.
+    pub(super) folders: Option<Element<'a, Message>>,
+    /// The last entry of the options menu.
+    pub(super) edit: Option<MenuItem>,
+    /// The last entry of the compose menu.
+    pub(super) new: Option<MenuItem>,
+}
+
 /// Renders the header for `query`. `sort_open` and `compose_open` say which menus are shown.
 /// `hidden` filters are not drawn (see [`visible_filters`]); `expanded` says whether all the
 /// chips are drawn (see [`shown_filters`]), and when the row can collapse a chevron button
-/// toggles it. `extra_chips` join the chip row after the filter chips. `title` is the name of the
-/// selected space, "Home" when none is.
+/// toggles it. `added` is what the mods add. `title` is the name of the selected space, "Home"
+/// when none is, or the folder shown.
 pub fn view<'a>(
     query: &RoomListQuery,
     sort_open: bool,
     compose_open: bool,
     hidden: &[RoomListFilter],
     expanded: bool,
-    extra_chips: Vec<Element<'a, room_list::Message>>,
+    added: Added<'a>,
     title: String,
 ) -> Element<'a, room_list::Message> {
     let tokens = theme::active();
@@ -132,7 +145,7 @@ pub fn view<'a>(
             )
         })
         .collect();
-    chips.extend(extra_chips);
+    chips.extend(added.chips);
     if collapsible(query, hidden) {
         let (icon, label) = if expanded {
             (Icon::ChevronUp, t!("w11-room-list-filters-hide"))
@@ -180,7 +193,7 @@ pub fn view<'a>(
                 IconButtonSize::Medium,
                 Some(Message::SortMenu(!sort_open)),
             ),
-            sort_menu(query.sort),
+            sort_menu(query.sort, added.edit),
             sort_open,
             true,
             Message::SortMenu,
@@ -201,7 +214,7 @@ pub fn view<'a>(
                 IconButtonSize::Medium,
                 Some(Message::ComposeMenu(!compose_open)),
             ),
-            compose_menu(),
+            compose_menu(added.new),
             compose_open,
             true,
             Message::ComposeMenu,
@@ -238,7 +251,10 @@ pub fn view<'a>(
         })
         .width(Length::Fill);
 
-    column![search, title_row, chips].into()
+    column![search, title_row]
+        .push(added.folders)
+        .push(chips)
+        .into()
 }
 
 /// The search row's button: a field-looking button with the shortcut of the quick switcher
@@ -300,6 +316,21 @@ pub fn chip<'a, M: Clone + 'a>(label: &str, selected: bool, on_press: M) -> Elem
     } else {
         colors.text_primary
     };
+    let label = text(label.to_owned())
+        .size(tokens.font.size_body_sm)
+        .font(fonts::weight(tokens.font.weight_medium))
+        .color(ink);
+    pill(label, selected, on_press)
+}
+
+/// The shape of [`chip`], around any content.
+pub(super) fn pill<'a, M: Clone + 'a>(
+    content: impl Into<Element<'a, M>>,
+    selected: bool,
+    on_press: M,
+) -> Element<'a, M> {
+    let tokens = theme::active();
+    let colors = &tokens.colors;
     let outline = if selected {
         colors.transparent
     } else {
@@ -309,11 +340,7 @@ pub fn chip<'a, M: Clone + 'a>(label: &str, selected: bool, on_press: M) -> Elem
     let hovered = colors.bg_action_tertiary_hovered;
     let pressed = colors.bg_action_tertiary_selected;
     let radius = tokens.radius.full;
-    let label = text(label.to_owned())
-        .size(tokens.font.size_body_sm)
-        .font(fonts::weight(tokens.font.weight_medium))
-        .color(ink);
-    button_widget(label)
+    button_widget(content)
         .padding([tokens.space.x1, tokens.space.x3])
         .on_press(on_press)
         .style(move |_, status: Status| {
@@ -328,7 +355,6 @@ pub fn chip<'a, M: Clone + 'a>(label: &str, selected: bool, on_press: M) -> Elem
             };
             button::Style {
                 background: background.map(Background::Color),
-                text_color: ink,
                 border: Border {
                     color: outline,
                     width: 1.0,
@@ -341,32 +367,38 @@ pub fn chip<'a, M: Clone + 'a>(label: &str, selected: bool, on_press: M) -> Elem
 }
 
 /// The entries of the sort menu. The current sort is marked with a check.
-fn sort_menu(current: RoomSort) -> Menu<Message> {
+fn sort_menu(current: RoomSort, edit_folder: Option<MenuItem>) -> Menu<Message> {
     let entry = |label: String, sort: RoomSort| Item::Action {
         label,
         icon: (current == sort).then_some(Icon::Check),
         on_select: Some(Message::Sort(sort)),
         destructive: false,
     };
-    Menu::new(vec![
+    let mut items = vec![
         entry(t!("w6-room-list-sort-activity"), RoomSort::Activity),
         entry(t!("w6-room-list-sort-name"), RoomSort::Name),
-    ])
+    ];
+    if let Some(edit_folder) = edit_folder {
+        items.extend([Item::Separator, edit_folder]);
+    }
+    Menu::new(items)
 }
 
 /// The entries of the compose menu.
-fn compose_menu() -> Menu<Message> {
+fn compose_menu(new_folder: Option<MenuItem>) -> Menu<Message> {
     let entry = |label: String, intent: Intent| Item::Action {
         label,
         icon: None,
         on_select: Some(Message::Compose(intent)),
         destructive: false,
     };
-    Menu::new(vec![
+    let mut items = vec![
         entry(t!("w6-room-list-compose-start-chat"), Intent::StartChat),
         entry(t!("w6-room-list-compose-new-room"), Intent::NewRoom),
         entry(t!("w6-room-list-compose-explore"), Intent::ExploreRooms),
-    ])
+    ];
+    items.extend(new_folder);
+    Menu::new(items)
 }
 
 #[cfg(test)]

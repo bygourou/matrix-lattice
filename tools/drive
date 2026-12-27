@@ -151,9 +151,9 @@ case "${1:-}" in
     [ "$password_login" = 1 ] && check_hs=${hs_typed:-$hs}
     if ! curl -fsS "$check_hs/_matrix/client/versions" >/dev/null 2>&1; then
       if [ "$password_login" = 1 ] && [ "$check_hs" = http://localhost:8018 ]; then
-        (cd testing && ./setup-legacy.sh >/dev/null 2>&1)
+        (cd "$(testing/up.sh --where)" && ./setup-legacy.sh >/dev/null 2>&1) || true
       elif [ "$password_login" = 0 ]; then
-        (cd testing && ./setup.sh >/dev/null 2>&1 && docker compose up -d >/dev/null 2>&1)
+        testing/up.sh >/dev/null || die "the test homeserver did not start (testing/up.sh)"
       fi  # a custom --hs password server that is down: the wait below dies with its url
       for _ in $(seq 1 90); do curl -fsS "$check_hs/_matrix/client/versions" >/dev/null 2>&1 && break; sleep 1; done
       curl -fsS "$check_hs/_matrix/client/versions" >/dev/null 2>&1 || die "homeserver not up at $check_hs"
@@ -163,7 +163,7 @@ case "${1:-}" in
     # homeserver the legacy seed runs instead (once #general:legacy.localhost is missing).
     if [ "$password_login" = 1 ]; then
       if [ "$check_hs" = http://localhost:8018 ] && ! curl -fsS "$check_hs/_matrix/client/v3/directory/room/%23general%3Alegacy.localhost" >/dev/null 2>&1; then
-        (cd testing && ./setup-legacy.sh >/dev/null 2>&1 && ./seed-legacy.sh) >/dev/null 2>&1 || die "seeding the legacy homeserver failed (testing/seed-legacy.sh)"
+        (cd "$(testing/up.sh --where)" && ./setup-legacy.sh >/dev/null 2>&1 && ./seed-legacy.sh) >/dev/null 2>&1 || die "seeding the legacy homeserver failed (testing/seed-legacy.sh)"
       fi
     elif ! curl -fsS "$hs/_matrix/client/v3/directory/room/%23general%3Alocalhost" >/dev/null 2>&1; then
       (cd testing && ./seed.sh) >/dev/null 2>&1 || die "seeding the test homeserver failed (testing/seed.sh)"

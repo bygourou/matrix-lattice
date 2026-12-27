@@ -5,11 +5,13 @@ use super::*;
 
 mod image_editor;
 mod message_reminders;
+mod room_folders;
 mod text_replace;
 mod translate;
 
 pub use image_editor::*;
 pub use message_reminders::*;
+pub use room_folders::*;
 pub use text_replace::*;
 pub use translate::*;
 
@@ -57,4 +59,5 @@ mod_table! {
     MessageReminders(MessageRemindersCmd, MessageRemindersEvt);
     Translate(TranslateCmd, TranslateEvt);
     ImageEditor(ImageEditorCmd, ImageEditorEvt);
+    RoomFolders(RoomFoldersCmd, RoomFoldersEvt);
 }

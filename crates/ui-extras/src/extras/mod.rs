@@ -35,7 +35,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
 use core_api::extras::{
-    ComposerText, DeletedMessage, GifProvider, HiddenRoom, LOGGER_DEFAULT_BODY,
+    ComposerText, DeletedMessage, FolderId, GifProvider, HiddenRoom, LOGGER_DEFAULT_BODY,
     LOGGER_DEFAULT_ENTRIES, LOGGER_LIMIT_MAX, LOGGER_LIMIT_MIN, ModChoice, MuteDuration,
     PinnedRoom, PreloadAggressiveness, RoomListSection, SUBSCRIPTION_DEFAULT_DAYS,
     SUBSCRIPTION_WORD_MAX_CHARS, SavedMessage, Secret, StatusMode, Subscription, SubscriptionMatch,
@@ -545,6 +545,8 @@ pub enum Message {
 /// What the mods ask the app to do (drained by the app after each update).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Intent {
+    /// Shows a folder in the room list, once it is created.
+    ShowFolder(FolderId),
     /// Forces the presence (the status and its message), or gives the presence back to the idle
     /// logic with `None`.
     ApplyPresence(Option<(PresenceState, Option<String>)>),

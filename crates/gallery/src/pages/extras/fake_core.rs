@@ -58,6 +58,12 @@ impl FakeExtrasCore {
         self.apply(Message::SelectPage(SettingsPage::Mod(page)));
     }
 
+    /// Gives an event the core pushes without a command, then answers what it queued.
+    pub fn push(&mut self, event: &Event) {
+        self.state.on_event(event);
+        self.settle();
+    }
+
     /// Applies a message of the screen or of a mod, then answers what it queued.
     pub fn apply(&mut self, message: impl Into<Message>) {
         let _ = self.state.update(message.into());
