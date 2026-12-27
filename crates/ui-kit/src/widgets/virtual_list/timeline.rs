@@ -7,6 +7,8 @@
 //! - Load-more [`Edge`] requests are raised when the viewport is within
 //!   [`LOAD_MORE_MARGIN`] of an end that has more items. Each edge asks once until it is
 //!   answered ([`State::finish_edge`]) or the list changes.
+//! - A new widget (another view took the place of the list, then went) starts at the top: the
+//!   list is put back where it was ([`Message::Shown`]).
 //! - A list shorter than the viewport is bottom-aligned with a spacer above the rows.
 
 use core_api::ListDiff;
@@ -59,6 +61,11 @@ pub(super) struct Timeline {
     pub(super) end: EdgeState,
     /// Requests raised and not taken yet.
     requests: Vec<Edge>,
+    /// The widget is new, and its scrollable did not report its offset yet.
+    fresh: bool,
+    /// Where the next row goes of a page of older items inserted below the first row, while that
+    /// row is at the top of the viewport.
+    filling: Option<usize>,
 }
 
 impl Timeline {
@@ -174,6 +181,41 @@ impl<T> State<T> {
         self.raise_edges();
     }
 
+    /// The widget of the timeline is new: moves its scrollable to where the list is.
+    pub(super) fn shown(&mut self) -> Task<Message> {
+        if self.mode != Mode::Timeline || self.items.is_empty() {
+            return Task::none();
+        }
+        self.timeline.fresh = true;
+        self.place()
+    }
+
+    /// Records a viewport report like [`State::scrolled`], unless it is the first one of a new
+    /// widget, at its top: nobody scrolled there, so the list stays where it was.
+    pub(super) fn reported(&mut self, offset: f32, height: f32, content: f32) -> Task<Message> {
+        let fresh = std::mem::take(&mut self.timeline.fresh);
+        if fresh && offset <= 0.0 && self.offset > 0.0 {
+            self.viewport_height = height;
+            return self.place();
+        }
+        self.scrolled(offset, height, content);
+        Task::none()
+    }
+
+    /// Moves the scrollable to where the list is.
+    fn place(&mut self) -> Task<Message> {
+        if self.timeline.anchor == Anchor::Bottom {
+            return self.follow_bottom();
+        }
+        operation::scroll_to(
+            self.id.clone(),
+            AbsoluteOffset {
+                x: None,
+                y: Some(self.offset),
+            },
+        )
+    }
+
     /// Scrolls to the bottom and sets the offset model to match.
     pub(super) fn follow_bottom(&mut self) -> Task<Message> {
         self.offset = self.bottom_offset();
@@ -194,6 +236,19 @@ impl<T> State<T> {
         let top = self.heights.index_at(self.offset);
         let inset = self.offset - self.heights.offset_of(top);
         let next_top = top_row_after(&diff, top);
+        // A page of older messages comes under the day divider they share with the first message.
+        // With that divider at the top of the viewport, the rows below it are those to keep in
+        // place: else the list stays at its start, and asks for page after page.
+        let filled = match &diff {
+            ListDiff::Insert { index, .. }
+                if *index < self.items.len()
+                    && (self.timeline.filling == Some(*index) || (*index == 1 && top == 0)) =>
+            {
+                Some((*index, self.offset - self.heights.offset_of(*index)))
+            }
+            _ => None,
+        };
+        self.timeline.filling = filled.map(|(index, _)| index + 1);
         let (touches_start, touches_end) = edges_touched(&diff);
         if !self.apply_items(diff) {
             return Task::none();
@@ -211,6 +266,8 @@ impl<T> State<T> {
             self.follow_bottom()
         } else if self.timeline.anchor == Anchor::Bottom {
             self.follow_bottom()
+        } else if let Some((index, inset)) = filled {
+            self.keep_row_at_top(index + 1, inset)
         } else {
             let row = next_top.min(self.items.len().saturating_sub(1));
             self.keep_row_at_top(row, inset)
@@ -219,7 +276,8 @@ impl<T> State<T> {
         task
     }
 
-    /// Scrolls so that `row` starts `inset` pixels above the top of the viewport.
+    /// Scrolls so that `row` starts `inset` pixels above the top of the viewport (below it when
+    /// `inset` is negative).
     fn keep_row_at_top(&mut self, row: usize, inset: f32) -> Task<Message> {
         let offset = (self.heights.offset_of(row) + inset)
             .min(self.bottom_offset())
@@ -309,6 +367,72 @@ mod tests {
         assert_eq!(state.items()[state.heights.index_at(state.offset)], 20);
         assert_eq!(state.offset, 420.0);
         assert_eq!(state.anchor(), Anchor::Free);
+    }
+
+    #[test]
+    fn a_page_under_the_first_row_leaves_the_rows_on_screen_in_place() {
+        let mut state = timeline(50, 20.0);
+        state.set_has_more(true, false);
+        state.scrolled(0.0, 200.0, 1000.0);
+        assert_eq!(state.take_edge_request(), Some(Edge::Start));
+        // The day divider (row 0) stays the first row: 40 older messages come under it.
+        for index in 0..40 {
+            let _task = state.apply_diff_task(ListDiff::Insert {
+                index: 1 + index,
+                value: 100 + index as u32,
+            });
+        }
+        // Item 1 was 20 px under the top of the viewport, and still is.
+        let row = state.items().iter().position(|item| *item == 1);
+        assert_eq!(row, Some(41));
+        assert_eq!(state.heights.offset_of(41) - state.offset, 20.0);
+        // Far from the start now: no other page is asked.
+        state.finish_edge(Edge::Start);
+        state.scrolled(state.offset, 200.0, 1800.0);
+        assert_eq!(state.take_edge_request(), None);
+    }
+
+    #[test]
+    fn an_insert_elsewhere_keeps_the_top_row() {
+        let mut state = timeline(50, 20.0);
+        state.scrolled(0.0, 200.0, 1000.0);
+        let _task = state.apply_diff_task(ListDiff::Insert {
+            index: 3,
+            value: 100,
+        });
+        assert_eq!(state.offset, 0.0);
+        // A page ends with the first diff that does not go on with it.
+        let _task = state.apply_diff_task(ListDiff::Insert {
+            index: 1,
+            value: 101,
+        });
+        assert_eq!(state.offset, 20.0);
+        let _task = state.apply_diff_task(ListDiff::PushBack(102));
+        let _task = state.apply_diff_task(ListDiff::Insert {
+            index: 2,
+            value: 103,
+        });
+        assert_eq!(state.offset, 20.0);
+    }
+
+    #[test]
+    fn a_new_widget_does_not_move_the_list_to_its_top() {
+        let mut state = timeline(50, 20.0);
+        state.set_has_more(true, false);
+        state.scrolled(700.0, 200.0, 1000.0);
+        let _task = state.update(Message::Shown);
+        let _task = state.reported(0.0, 180.0, 1000.0);
+        assert_eq!((state.offset, state.anchor()), (700.0, Anchor::Free));
+        assert_eq!(state.viewport_height, 180.0);
+        assert_eq!(state.take_edge_request(), None);
+        // The next one is a move of the user.
+        let _task = state.reported(0.0, 180.0, 1000.0);
+        assert_eq!(state.offset, 0.0);
+        // At the newest item, it stays there.
+        let _task = state.scroll_to_end();
+        let _task = state.update(Message::Shown);
+        let _task = state.reported(0.0, 200.0, 1000.0);
+        assert_eq!((state.offset, state.anchor()), (800.0, Anchor::Bottom));
     }
 
     #[test]
