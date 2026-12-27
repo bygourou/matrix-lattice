@@ -543,3 +543,75 @@ fn a_tab_keeps_its_files_and_a_replaced_one_does_not() {
     show(&mut app, B);
     assert_eq!(held(&mut app), 0);
 }
+
+#[test]
+fn a_room_not_loaded_yet_keeps_its_name_only() {
+    let (mut app, mut endpoint) = connected(&[A, B]);
+    answer_read(&mut app, &mut endpoint, SavedTabs::default());
+    click(&mut app, A);
+    new_tab(&mut app, B);
+    let _ = app.update(pushed(&[B], &[]));
+    let room = TabRoom {
+        room: RoomId::from(B),
+        name: "".into(),
+        avatar: None,
+        unread_count: 4,
+        highlight_count: 1,
+        marked_unread: false,
+        gone: false,
+    };
+    let _ = app.update(core_event(RoomTabsEvt::Rooms { rooms: vec![room] }.into()));
+    let key = app.shown_key();
+    let info = app.tabs[&key].info(&RoomId::from(B)).expect("its tab");
+    assert_eq!(info.name, "Pushed".into());
+    assert_eq!((info.unread_count, info.highlight_count), (4, 1));
+}
+
+#[test]
+fn tabs_that_could_not_be_stored_are_stored_later() {
+    let (mut app, mut endpoint) = connected(&[A, B]);
+    answer_read(&mut app, &mut endpoint, SavedTabs::default());
+    click(&mut app, A);
+    let stored = tab_commands(&mut endpoint);
+    let Some(RoomTabsCmd::Save { request, .. }) = stored.last() else {
+        panic!("a save: {stored:?}");
+    };
+    let _ = app.update(core_event(Event::Error {
+        request: Some(*request),
+        area: core_api::Area::Extras,
+        kind: core_api::ErrorKind::Other("disk".to_owned()),
+    }));
+    let _ = app.flush();
+    assert!(tab_commands(&mut endpoint).is_empty(), "not at once");
+    let key = app.shown_key();
+    app.tabs.get_mut(&key).expect("tabs").retry_now();
+    let _ = app.flush();
+    let stored = tab_commands(&mut endpoint);
+    assert!(
+        matches!(stored.as_slice(), [RoomTabsCmd::Save { tabs, .. }]
+            if *tabs == saved(&[A], Some(A))),
+        "{stored:?}"
+    );
+}
+
+#[test]
+fn the_shown_tab_comes_back_after_an_expired_session() {
+    let (mut app, mut endpoint_a, _endpoint_b, key_a, _) = two_accounts(Host::default());
+    let _ = app.update(room_list_diff(reset(&[A, B])));
+    let _ = app.update(features(vec![FeatureId::RoomTabs]));
+    answer_read(&mut app, &mut endpoint_a, SavedTabs::default());
+    click(&mut app, A);
+    new_tab(&mut app, B);
+    show(&mut app, B);
+    let account = super::dialogs::account();
+    let _ = app.update(Message::Core(
+        key_a,
+        Event::Session(SessionEvt::SoftLogout {
+            request: None,
+            account,
+            oidc: false,
+        }),
+    ));
+    assert_eq!(app.screen, Screen::Auth);
+    assert_eq!(app.tabs[&key_a].to_save(), saved(&[A, B], Some(B)));
+}

@@ -8,6 +8,8 @@ impl App {
             Some(AuthOutcome::SignedIn(_)) => self.enter_shell(),
             Some(AuthOutcome::CancelAdd) => self.cancel_add_account(),
             Some(AuthOutcome::ShowAuth) => {
+                // The session may only have expired: the same user signs in again.
+                self.leave_tabs();
                 self.screen = Screen::Auth;
                 self.overlay = None;
                 self.extras.overlay_closed();

@@ -24,6 +24,9 @@ use crate::widgets::composer::{EditTicket, MAX_TOTAL_BYTES};
 /// stored draft does.
 const PARKED_FILES_MAX: usize = MAX_TOTAL_BYTES;
 
+/// How long after a failure the tabs are stored again, at the next update of the app.
+const SAVE_RETRY: Duration = Duration::from_secs(5);
+
 /// The open tabs of an account.
 #[derive(Default)]
 pub(super) struct Tabs {
@@ -36,6 +39,10 @@ pub(super) struct Tabs {
     stored: Stored,
     /// The tabs as they were last read or stored.
     saved: SavedTabs,
+    /// The last request that stores them.
+    saving: Option<RequestId>,
+    /// They could not be stored: tried again from then on.
+    retry_at: Option<Instant>,
 }
 
 /// Where the read of the stored tabs is.
@@ -90,6 +97,12 @@ impl Tabs {
         self.list.iter().position(|tab| &tab.info.room == room)
     }
 
+    /// What the tab of `room` shows.
+    #[cfg(test)]
+    pub(super) fn info(&self, room: &RoomId) -> Option<&TabRoom> {
+        self.index_of(room).map(|index| &self.list[index].info)
+    }
+
     /// The history of the tab shown.
     pub(super) fn history(&self) -> Option<&NavHistory> {
         self.list.get(self.shown?).map(|tab| &tab.history)
@@ -98,6 +111,12 @@ impl Tabs {
     /// The history of the tab shown, for writing.
     pub(super) fn history_mut(&mut self) -> Option<&mut NavHistory> {
         self.list.get_mut(self.shown?).map(|tab| &mut tab.history)
+    }
+
+    /// Ends the wait before the tabs are stored again.
+    #[cfg(test)]
+    pub(super) fn retry_now(&mut self) {
+        self.retry_at = self.retry_at.map(|_| Instant::now());
     }
 
     /// The memory held by the files the tabs keep.
@@ -479,14 +498,21 @@ impl App {
                 request: Some(request),
                 ..
             } if tabs.stored == Stored::Asked(*request) => tabs.stored = Stored::Read,
+            Event::Error {
+                request: Some(request),
+                ..
+            } if tabs.saving == Some(*request) => {
+                tabs.saving = None;
+                tabs.retry_at = Some(Instant::now() + SAVE_RETRY);
+            }
             Event::Extras(ExtrasEvt::Mod(ModEvt::RoomTabs(RoomTabsEvt::Rooms { rooms }))) => {
                 for info in rooms {
                     if let Some(index) = tabs.index_of(&info.room) {
                         let tab = &mut tabs.list[index];
+                        let known = std::mem::replace(&mut tab.info, info.clone());
                         // A name once known stays: the room may not be loaded again yet.
-                        let known = !info.name.0.is_empty() || tab.info.name.0.is_empty();
-                        if known || info.gone {
-                            tab.info = info.clone();
+                        if tab.info.name.0.is_empty() {
+                            tab.info.name = known.name;
                         }
                     }
                 }
@@ -585,17 +611,16 @@ impl App {
             return;
         };
         let now = tabs.to_save();
-        if now == tabs.saved {
-            return;
+        match tabs.retry_at {
+            Some(at) if Instant::now() < at => return,
+            None if now == tabs.saved => return,
+            _ => {}
         }
+        let request = RequestId::next();
         tabs.saved = now.clone();
-        self.send(
-            RoomTabsCmd::Save {
-                request: RequestId::next(),
-                tabs: now,
-            }
-            .into(),
-        );
+        tabs.saving = Some(request);
+        tabs.retry_at = None;
+        self.send(RoomTabsCmd::Save { request, tabs: now }.into());
     }
 
     /// Handles the strip and the shortcuts. Like the other shortcuts, does nothing while a dialog
