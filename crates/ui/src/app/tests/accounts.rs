@@ -175,16 +175,16 @@ fn the_drafts_of_an_account_stay_with_it_at_a_switch() {
 
     let _ = app.update(Message::SwitchAccount(key_b));
 
-    assert_eq!(
-        drafts(&sent(&mut endpoint_a)),
-        ["for the room", "for the thread"]
+    let of_a = sent(&mut endpoint_a);
+    assert_eq!(drafts(&of_a), ["for the room", "for the thread"]);
+    assert!(
+        of_a.iter()
+            .any(|cmd| matches!(cmd, Command::Timeline(TimelineCmd::Close { .. }))),
+        "its timeline is closed: {of_a:?}"
     );
     let of_b = sent(&mut endpoint_b);
     assert!(
-        !of_b.iter().any(|cmd| matches!(
-            cmd,
-            Command::Timeline(TimelineCmd::SaveDraft { .. } | TimelineCmd::SetTyping { .. })
-        )),
+        !of_b.iter().any(|cmd| matches!(cmd, Command::Timeline(_))),
         "{of_b:?}"
     );
 }

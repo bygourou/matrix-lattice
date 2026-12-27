@@ -715,6 +715,15 @@ impl App {
         // The screens the sign-out of the auth flow closes too (see `App::auth_outcome`).
         self.room.reset_account();
         self.thread.reset_account();
+        // They close the timelines on the core of the account left, not on the next one.
+        if let Some(key) = self.accounts.active {
+            for cmd in self.room.take_outbox() {
+                self.send_to(key, cmd);
+            }
+            for cmd in self.thread.take_outbox() {
+                self.send_to(key, cmd);
+            }
+        }
         self.dialogs.quick_switcher.close();
         self.dialogs.create_room.close();
         self.dialogs.start_dm.close();
