@@ -523,3 +523,79 @@ fn a_text_that_waited_for_an_edit_goes_to_the_draft_with_the_account() {
     assert_eq!(of, room());
     assert!(draft.text.starts_with("before\n\none"), "{draft:?}");
 }
+
+/// Whether the composer asked to tell the user something.
+fn told(state: &mut State) -> bool {
+    state
+        .take_intents()
+        .iter()
+        .any(|intent| matches!(intent, Intent::Notify(_)))
+}
+
+/// Types and sends `text` in one piece, and gives the request.
+fn send_whole(state: &mut State, text: &str) -> RequestId {
+    type_text(state, text);
+    send(state);
+    let cmds = messages(state);
+    State::timeline_part(cmds.first().expect("a text"))
+        .expect("a text")
+        .0
+}
+
+#[test]
+fn a_refused_text_is_back_as_typed_and_told() {
+    let mut state = open();
+    let request = send_whole(&mut state, "/me waves");
+    assert!(state.editor.is_empty());
+    refuse(&mut state, request);
+    assert_eq!(state.editor.text(), "/me waves");
+    assert!(told(&mut state));
+}
+
+#[test]
+fn a_queued_text_is_forgotten() {
+    let mut state = open();
+    let request = send_whole(&mut state, "hello");
+    answer(&mut state, request, room());
+    refuse(&mut state, request);
+    assert!(state.editor.is_empty());
+    assert!(state.sent_texts.is_empty() && !told(&mut state));
+}
+
+#[test]
+fn a_text_refused_after_the_room_was_left_goes_to_its_draft() {
+    let mut state = open();
+    let request = send_whole(&mut state, "hello");
+    state.set_room(Some(other()));
+    refuse(&mut state, request);
+    assert!(state.editor.is_empty(), "never in another room");
+    let load = load_request(&mut state);
+    let _ = state.on_event(&draft_answer(load, &room(), None, None));
+    let draft = saved_draft(&mut state).expect("the draft of the room");
+    assert_eq!(draft.text, "hello");
+}
+
+#[test]
+fn a_refused_edit_is_back_and_told() {
+    let mut state = open();
+    let _ = state.edit(&event("$own", "@em:example.org", "Fine", true));
+    state.editor.set_text("Finer");
+    state.text_replaced();
+    send(&mut state);
+    let cmds = timeline(&mut state);
+    let edit = cmds.iter().find_map(|cmd| match cmd {
+        TimelineCmd::Edit { request, .. } => Some(*request),
+        _ => None,
+    });
+    // The draft of the room comes back first, and is kept.
+    let load = cmds.iter().find_map(|cmd| match cmd {
+        TimelineCmd::LoadDraft { request, .. } => Some(*request),
+        _ => None,
+    });
+    refuse(&mut state, edit.expect("an edit"));
+    let stored = Some(new_message("before"));
+    let answer = draft_answer(load.expect("a load"), &room(), None, stored);
+    let _ = state.on_event(&answer);
+    assert_eq!(state.editor.text(), "before\n\nFiner");
+    assert!(told(&mut state));
+}

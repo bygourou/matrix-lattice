@@ -653,6 +653,8 @@ w11-split-save-failed = Impossible d’enregistrer les réglages. Réessayez.
 w11-split-edit-hint = Cette modification dépasse la limite de découpage. Les modifications ne sont pas découpées en plusieurs messages.
 w11-split-in-progress = Attendez l’envoi des parties du message précédent.
 w11-split-send-failed = Impossible d’envoyer toutes les parties du message. Le texte non envoyé est revenu dans le compositeur.
+w11-composer-text-refused = Impossible d’envoyer le message. Son texte est revenu dans le compositeur.
+w11-composer-edit-refused = Impossible d’enregistrer la modification. Son texte est revenu dans le compositeur, comme nouveau message.
 w11-split-html-hint = Les messages en texte enrichi et HTML sont découpés en parties en texte simple, pour ne couper aucune balise.
 
 ## Commandes personnalisées

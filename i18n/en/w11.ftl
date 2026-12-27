@@ -1122,6 +1122,8 @@ w11-split-save-failed = Couldn't save the settings. Try again.
 w11-split-edit-hint = This edit is longer than the split limit. Edits are not split into several messages.
 w11-split-in-progress = Wait for the parts of the previous message to be sent.
 w11-split-send-failed = Couldn't send all parts of the message. The unsent text is back in the composer.
+w11-composer-text-refused = Couldn't send the message. Its text is back in the composer.
+w11-composer-edit-refused = Couldn't save the edit. Its text is back in the composer, as a new message.
 w11-split-html-hint = Rich text and HTML messages are split as plain text parts, so no markup is cut.
 
 ## Custom commands
