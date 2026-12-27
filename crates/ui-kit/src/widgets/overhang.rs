@@ -6,7 +6,7 @@
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
-use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector};
+use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector, window};
 
 /// Space between the bar and the right edge of the base, in logical pixels.
 const RIGHT_INSET: f32 = 8.0;
@@ -47,6 +47,8 @@ struct Overhang<'a, M> {
 struct State {
     over_base: bool,
     over_bar: bool,
+    /// The wheel turned over the bar since the last frame: the list below takes it.
+    wheel: bool,
 }
 
 impl State {
@@ -134,7 +136,10 @@ impl<'a, M: 'a> Widget<M, Theme, Renderer> for Overhang<'a, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
-        if let Event::Mouse(_) = event {
+        // The wheel passes through the bar: the pointer is on it still, not on the base.
+        if let Event::Mouse(event) = event
+            && !matches!(event, mouse::Event::WheelScrolled { .. })
+        {
             let state = tree.state.downcast_mut::<State>();
             let before = state.shown(self.pinned);
             // The cursor is unavailable here while it is on the bar (the overlay takes it).
@@ -274,6 +279,14 @@ impl<M> overlay::Overlay<M, Theme, Renderer> for BarOverlay<'_, '_, M> {
                 shell.request_redraw();
             }
         }
+        match event {
+            Event::Mouse(mouse::Event::WheelScrolled { .. }) => {
+                self.state.wheel = cursor.is_over(layout.bounds());
+            }
+            // A frame comes on its own, after the events before it.
+            Event::Window(window::Event::RedrawRequested(_)) => self.state.wheel = false,
+            _ => {}
+        }
         self.bar.as_widget_mut().update(
             self.tree,
             event,
@@ -292,7 +305,9 @@ impl<M> overlay::Overlay<M, Theme, Renderer> for BarOverlay<'_, '_, M> {
         cursor: mouse::Cursor,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        if !cursor.is_over(layout.bounds()) {
+        // The runtime asks after the overlays saw the events, and gives the widgets below no pointer
+        // unless this is `None`: a scrollable ignores the wheel without one.
+        if self.state.wheel || !cursor.is_over(layout.bounds()) {
             return mouse::Interaction::None;
         }
         // Not `None` over the bar: the runtime then hides the cursor from the rows below it.
@@ -349,6 +364,35 @@ mod tests {
         let base = Rectangle::new(iced::Point::new(0.0, 300.0), Size::new(100.0, 26.0));
         let at = place(base, Size::new(300.0, 40.0), viewport(), WINDOW);
         assert_eq!(at.x, 0.0);
+    }
+
+    #[test]
+    fn the_wheel_over_the_bar_scrolls_the_list_below() {
+        use iced::widget::{button, column, scrollable, space};
+
+        // A row at 100..126 px, its bar over it at 80..120 px.
+        let bar = button(space().width(100.0).height(40.0))
+            .padding(0)
+            .on_press(None);
+        let row = overhang(space().width(Length::Fill).height(26.0), bar, false);
+        let list = scrollable(column![space().height(100.0), row, space().height(3000.0)])
+            .height(400.0)
+            .on_scroll(|viewport| Some(viewport.absolute_offset().y));
+        let mut sim: iced_test::Simulator<'_, Option<f32>> = iced_test::simulator(list);
+        for position in [
+            iced::Point::new(950.0, 122.0),
+            iced::Point::new(950.0, 90.0),
+        ] {
+            sim.point_at(position);
+            let _ = sim.simulate([Event::Mouse(mouse::Event::CursorMoved { position })]);
+        }
+        // A click there is the bar's.
+        let _ = sim.simulate(iced_test::simulator::click());
+        let _ = sim.simulate([Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -10.0 },
+        })]);
+        let messages: Vec<_> = sim.into_messages().collect();
+        assert_eq!(messages, [None, Some(10.0)]);
     }
 
     #[test]
