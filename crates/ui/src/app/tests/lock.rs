@@ -319,3 +319,19 @@ async fn a_server_that_does_not_answer_does_not_stop_the_erase() {
     tell(&mut app, LockMessage::EraseDeadline);
     assert_eq!(*restarts.lock().unwrap(), 1);
 }
+
+#[tokio::test]
+async fn a_lock_removed_while_the_app_locks_opens_it() {
+    let mut app = open_app(Host::default(), LockPolicy::default());
+    tell(&mut app, LockMessage::Now);
+    // Another change of the settings does not open it.
+    tell(
+        &mut app,
+        LockMessage::Changed(Ok(Some(LockPolicy::default()))),
+    );
+    assert!(app.lock.covers());
+    tell(&mut app, LockMessage::Changed(Ok(None)));
+    assert!(!app.lock.covers(), "no passcode could open it any more");
+    tell(&mut app, LockMessage::Now);
+    assert!(!app.lock.covers(), "the lock is off");
+}

@@ -20,7 +20,7 @@ impl App {
     }
 
     /// Shows the bar once the recorder is open, when its room is still open and nothing else
-    /// records. A recorder that comes too late is cancelled.
+    /// records. A recorder that comes too late, or behind the app lock, is cancelled.
     pub(super) fn recording_started(
         &mut self,
         room: RoomId,
@@ -29,7 +29,9 @@ impl App {
         self.recording_pending = false;
         match result {
             Ok(recorder)
-                if self.recording.is_none() && self.room.timeline_room() == Some(&room) =>
+                if self.recording.is_none()
+                    && !self.lock.covers()
+                    && self.room.timeline_room() == Some(&room) =>
             {
                 self.composer
                     .set_recording(Some(screens::composer::RecordingView::default()));

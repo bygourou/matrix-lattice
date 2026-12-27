@@ -17,6 +17,11 @@ use iced::advanced::widget::tree::Tree;
 use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
 use iced::{Element, Event, Length, Rectangle, Size, Theme, Vector, keyboard, window};
 
+/// How far back the wall clock may go when it is only being adjusted.
+const CLOCK_DRIFT: Duration = Duration::from_secs(60);
+/// Longer than every idle limit, and shorter than "never" (`Duration::MAX`).
+const FAR: Duration = Duration::from_secs(u32::MAX as u64);
+
 /// When the user last gave input. Shared by the app and its view.
 #[derive(Clone, Debug)]
 pub struct Activity(Arc<Mutex<(Instant, SystemTime)>>);
@@ -36,10 +41,16 @@ impl Activity {
 
     /// How long ago the last input was. The monotonic clock stops while the machine sleeps on
     /// Linux and macOS, so the wall clock is read too; the longer of the two counts, so setting
-    /// the wall clock back does not make the idle time shorter than what the other one saw.
+    /// the wall clock back does not make the idle time shorter than what the other one saw. A wall
+    /// clock that went far back may hide a sleep: it counts as a very long time.
     pub fn idle(&self) -> Duration {
         let (at, wall) = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        at.elapsed().max(wall.elapsed().unwrap_or_default())
+        let wall = match wall.elapsed() {
+            Ok(elapsed) => elapsed,
+            Err(back) if back.duration() > CLOCK_DRIFT => FAR,
+            Err(_) => Duration::ZERO,
+        };
+        at.elapsed().max(wall)
     }
 
     /// Moves the last input back by `by`.
@@ -311,6 +322,16 @@ mod tests {
                 .downcast_ref::<text_input::State<<iced::Renderer as iced::advanced::text::Renderer>::Paragraph>>()
                 .is_focused()
         );
+    }
+
+    #[test]
+    fn a_wall_clock_set_far_back_does_not_hide_a_sleep() {
+        let activity = Activity::default();
+        activity.0.lock().unwrap().1 += Duration::from_secs(10);
+        assert!(activity.idle() < Duration::from_secs(5), "a small drift");
+        activity.0.lock().unwrap().1 += Duration::from_secs(3600);
+        assert!(activity.idle() > Duration::from_secs(3600));
+        assert!(activity.idle() < Duration::MAX, "never stays never");
     }
 
     #[test]

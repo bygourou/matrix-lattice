@@ -166,12 +166,14 @@ impl SecretAppLock {
         }
     }
 
-    fn remove_marker(&self) {
+    /// Whether the marker is gone.
+    fn remove_marker(&self) -> bool {
         match std::fs::remove_file(&self.marker) {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
                 tracing::warn!(%err, "cannot remove the app lock marker");
+                false
             }
-            _ => {}
+            _ => true,
         }
     }
 
@@ -361,9 +363,15 @@ impl AppLock for SecretAppLock {
 
     fn forget(&self) -> Result<(), LockError> {
         let mut state = self.state();
-        // The record goes first: a marker alone would close the app for good.
-        self.secrets.delete(&self.entry).map_err(keyring)?;
-        self.remove_marker();
+        // The marker goes first: a marker alone would close the app for good, while a record alone
+        // still locks it and writes the marker again.
+        if !self.remove_marker() {
+            return Err(LockError::Keyring);
+        }
+        if let Err(err) = self.secrets.delete(&self.entry) {
+            self.write_marker();
+            return Err(keyring(err));
+        }
         *state = State::default();
         Ok(())
     }

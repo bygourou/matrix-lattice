@@ -208,7 +208,13 @@ impl App {
                     }
                 }
                 self.sync_lock_settings();
+                let removed = matches!(result, Ok(None));
                 self.user_settings.app_lock_answer(result.map(|_| ()));
+                // Locked while the passcode was being removed: nothing could open that lock any
+                // more. The right passcode was given to remove it.
+                if removed && self.lock.phase == Phase::Covered(Cover::Locked) {
+                    return self.unlocked();
+                }
                 Task::none()
             }
             LockMessage::EraseAsked(Ok(())) => self.sign_out_everywhere(),
@@ -301,6 +307,12 @@ impl App {
         if let Some(video) = &mut self.video {
             video.pause();
         }
+        // A call goes on, but the camera of one that is not joined yet does not stay on.
+        for screen in self.call_screens.values_mut() {
+            if screen.lobby_wants_camera() {
+                let _ = screen.update(CallMessage::ToggleCamera);
+            }
+        }
         let marked = self.on_lock(
             |lock| {
                 // Logged by the host; the app is locked all the same.
@@ -330,7 +342,11 @@ impl App {
     /// The passcode was right: the window shows the app again, then opens what waited.
     fn unlocked(&mut self) -> Task<Message> {
         tracing::info!("the app is unlocked");
-        self.lock.phase = Phase::Open;
+        self.lock.phase = if self.lock.policy.is_some() {
+            Phase::Open
+        } else {
+            Phase::Off
+        };
         self.lock.minimised = false;
         self.lock.activity.touch();
         self.uncover_window()
