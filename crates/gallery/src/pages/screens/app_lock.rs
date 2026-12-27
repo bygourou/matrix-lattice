@@ -6,15 +6,15 @@ use std::time::Duration;
 use core_api::app_lock::{LockError, Passcode};
 use iced::widget::{Space, container};
 use iced::{Background, Element, Length, Radians, gradient};
-use ui::screens::app_lock::{Cover, Intent, Message, State};
+use ui::screens::app_lock::{ActiveCall, Cover, Intent, Message, State};
 
 use crate::registry::{Page, PageMsg, PageView};
 
 /// The page, with fixtures `locked` (default), `wrong` (a wrong passcode), `wait` (too many wrong
-/// ones), `ringing` (a call comes in), `picture` (a theme
-/// with a background), `forgot` (the confirmation), `forgot_failed` (the erase could
-/// not start), `keyring` (the keyring cannot be read), `damaged` (the verifier is gone), `checking`
-/// and `erasing`.
+/// ones), `ringing` (a call comes in), `call_mic_on` and `call_mic_off` (a call in progress with
+/// its microphone on or off), `picture` (a theme with a background), `forgot` (the confirmation),
+/// `forgot_failed` (the erase could not start), `keyring` (the keyring cannot be read), `damaged`
+/// (the verifier is gone), `checking` and `erasing`.
 pub fn page() -> Page {
     Page {
         name: "app_lock",
@@ -23,6 +23,8 @@ pub fn page() -> Page {
             "wrong",
             "wait",
             "ringing",
+            "call_mic_on",
+            "call_mic_off",
             "picture",
             "forgot",
             "forgot_failed",
@@ -61,10 +63,16 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         "erasing" => Cover::Erasing,
         _ => Cover::Locked,
     };
+    let call = match fixture {
+        "call_mic_on" => Some(ActiveCall { mic_muted: false }),
+        "call_mic_off" => Some(ActiveCall { mic_muted: true }),
+        _ => None,
+    };
     Box::new(AppLockPage {
         state,
         cover,
         ringing: fixture == "ringing",
+        call,
         picture: fixture == "picture",
         log: Vec::new(),
     })
@@ -74,6 +82,7 @@ struct AppLockPage {
     state: State,
     cover: Cover,
     ringing: bool,
+    call: Option<ActiveCall>,
     picture: bool,
     /// What the screen asked for since the last [`PageView::take_log`].
     log: Vec<String>,
@@ -99,7 +108,7 @@ impl PageView for AppLockPage {
         let picture = self.picture.then(backdrop);
         container(
             self.state
-                .view(self.cover, self.ringing, picture)
+                .view(self.cover, self.ringing, self.call, picture)
                 .map(PageMsg::new),
         )
         .height(640.0)
@@ -121,6 +130,12 @@ impl PageView for AppLockPage {
             }),
             Intent::Erase => self.cover = Cover::Erasing,
             Intent::Silence => self.ringing = false,
+            Intent::MuteMic => {
+                if let Some(call) = &mut self.call {
+                    call.mic_muted = true;
+                }
+            }
+            Intent::HangUp => self.call = None,
             Intent::Reload => {}
         }
     }

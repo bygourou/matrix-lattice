@@ -184,6 +184,19 @@ mod tests {
     }
 
     #[test]
+    fn opaque_room_id_without_a_server_has_a_link() {
+        let room = RoomId::from("!S9HXabc123");
+        assert_eq!(
+            room_link(&room, None, &["example.org".to_owned()]),
+            "https://matrix.to/#/!S9HXabc123?via=example.org"
+        );
+        assert_eq!(
+            event_link(&room, &EventId::from("$event")),
+            "https://matrix.to/#/!S9HXabc123/$event"
+        );
+    }
+
+    #[test]
     fn event_link_names_the_room_and_the_event() {
         assert_eq!(
             event_link(

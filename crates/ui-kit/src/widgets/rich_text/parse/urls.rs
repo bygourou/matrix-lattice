@@ -129,14 +129,25 @@ pub(in crate::widgets::rich_text) fn matrix_to_target(href: &str) -> Option<(Pil
         None => false,
         Some(part) => percent_decode(part)?.starts_with('$'),
     };
+    let body = id.get(1..)?;
+    if body.is_empty() || id.contains('/') {
+        return None;
+    }
+    // A user and an alias are `sigil localpart:server`; a room id may lack the server part
+    // (the opaque ids of room version 12).
+    let server_parts = body
+        .split_once(':')
+        .is_some_and(|(local, server)| !local.is_empty() && !server.is_empty());
+    let has_server = body.contains(':');
     let kind = match id.chars().next()? {
-        '@' if !event => PillKind::User,
-        '#' | '!' if event => PillKind::Event,
-        '#' | '!' => PillKind::Room,
+        '@' if !event && server_parts => PillKind::User,
+        '#' if server_parts && event => PillKind::Event,
+        '#' if server_parts => PillKind::Room,
+        '!' if (!has_server || server_parts) && event => PillKind::Event,
+        '!' if !has_server || server_parts => PillKind::Room,
         _ => return None,
     };
-    // A matrix id is `sigil localpart:server`, and has no `/` of its own.
-    (id.contains(':') && !id.contains('/')).then_some((kind, id))
+    Some((kind, id))
 }
 
 /// `text` with its `%XX` escapes decoded. `None` for an escape that is not two hex digits

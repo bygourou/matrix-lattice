@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use core_api::app_lock::{AppLock, LockError, LockLoad, LockPolicy, Passcode};
 
 use super::*;
-use crate::screens::app_lock::{self as screen, Cover, Intent};
+use crate::screens::app_lock::{self as screen, ActiveCall, Cover, Intent};
 use crate::screens::user_settings::app_lock::{Info, Request};
 use crate::widgets::cover::{Activity, Watch};
 
@@ -253,7 +253,35 @@ impl App {
                 self.silence_rings();
                 Task::none()
             }
+            Intent::MuteMic => {
+                // The lock screen never turns the microphone on: only a call whose microphone
+                // is on can be muted from here.
+                let muted = self
+                    .lock_call()
+                    .is_some_and(|(_, screen)| screen.mic_muted());
+                if muted {
+                    Task::none()
+                } else {
+                    self.lock_call_message(CallMessage::ToggleMic)
+                }
+            }
+            Intent::HangUp => self.lock_call_message(CallMessage::Leave),
         }
+    }
+
+    /// The call the lock screen controls: the first call this device is in, in room order.
+    fn lock_call(&self) -> Option<(&RoomId, &CallScreen)> {
+        self.call_screens
+            .iter()
+            .find(|(_, screen)| screen.in_call())
+    }
+
+    /// Sends a message of the active call's screen to the core, from the lock screen.
+    fn lock_call_message(&mut self, message: CallMessage) -> Task<Message> {
+        let Some(room) = self.lock_call().map(|(room, _)| room.clone()) else {
+            return Task::none();
+        };
+        self.call_view_message(room, message)
     }
 
     /// The lock was read. The sessions are restored once it is known, whether it is closed or not.
@@ -554,9 +582,12 @@ impl App {
     ) -> Element<'a, Message> {
         let over = self.lock.cover().map(|cover| {
             let ringing = !self.incoming.is_empty() || self.legacy_ring.is_some();
+            let call = self.lock_call().map(|(_, screen)| ActiveCall {
+                mic_muted: screen.mic_muted(),
+            });
             self.lock
                 .screen
-                .view(cover, ringing, self.extras.theme_background())
+                .view(cover, ringing, call, self.extras.theme_background())
                 .map(lock_screen_message)
         });
         let watch = match self.lock.phase {
