@@ -11,7 +11,7 @@ use iced::widget::button::{self, Status};
 use iced::widget::{Space, button as button_widget, column, container, stack};
 use iced::{Background, Border, Element, Length};
 
-use super::{Message, State};
+use super::{Message, State, streamer};
 use crate::theme;
 use crate::widgets::avatar::{self, Avatar};
 use crate::widgets::badge::{self, Kind};
@@ -92,8 +92,9 @@ fn room_button(room: &PinnedRoom) -> Element<'_, Message> {
                 ..button::Style::default()
             }
         });
-    let button = action::labelled(button, &room.name);
-    tooltip::tooltip(button, &room.name, Position::Right)
+    let name = streamer::name(&room.name);
+    let button = action::labelled(button, &name);
+    tooltip::tooltip(button, &name, Position::Right)
 }
 
 /// The badge of a pinned room: the highlight count when there are mentions, else the unread
