@@ -36,6 +36,7 @@ pub mod shell;
 pub mod sign_out_dialog;
 pub mod spaces;
 pub mod start_dm;
+pub mod tab_strip;
 pub mod thread;
 pub mod user_settings;
 pub mod verification;
@@ -78,5 +79,6 @@ pub fn all() -> Vec<Page> {
         spaces::page(),
         room_settings::page(),
         user_settings::page(),
+        tab_strip::page(),
     ]
 }

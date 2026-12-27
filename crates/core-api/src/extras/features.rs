@@ -119,6 +119,8 @@ feature_table! {
     ImageEditor = "image-editor", off;
     /// Group the rooms into the user's own folders, and put labels on them.
     RoomFolders = "room-folders", off;
+    /// Keep several rooms open in tabs above the room.
+    RoomTabs = "room-tabs", off;
 }
 
 impl FeatureId {

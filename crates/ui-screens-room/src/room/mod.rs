@@ -13,10 +13,13 @@ pub mod actions;
 mod events;
 pub mod jump;
 pub mod live_share;
+mod position;
 pub mod tiles;
 mod update;
 mod view;
 
+pub use position::Position;
+use position::Resume;
 use view::*;
 
 use std::collections::HashSet;
@@ -79,6 +82,9 @@ struct LayoutAnchor {
     row: usize,
     inset: f32,
     restored: bool,
+    /// The event of the row, when a tab came back to it: the row follows it as older messages load
+    /// above.
+    event: Option<EventId>,
 }
 
 /// A jump to an event, pending until the timeline shows it.
@@ -173,6 +179,15 @@ pub struct State {
     /// Whether the core timeline is focused on an event rather than the live end (after a
     /// jump's `Focused`): the "Jump to present" button shows while it is.
     focused: bool,
+    /// The event the core timeline is focused on, while `focused`.
+    focused_at: Option<EventId>,
+    /// The reading position a tab comes back to, until the list shows it.
+    resume: Option<Resume>,
+    /// The room was just shown by a change of tab: nothing is marked read until it was looked at
+    /// for a moment. The number is the one of [`Message::Looked`].
+    glance: Option<u64>,
+    /// How many glances there were.
+    glances: u64,
     /// The focus requests to the core: one in flight, and the latest target waiting after it.
     focus: Focus,
     /// Whether the open list is the live timeline (not a timeline focused on an event).
@@ -266,6 +281,10 @@ impl Default for State {
             highlighted: None,
             highlight_generation: 0,
             focused: false,
+            focused_at: None,
+            resume: None,
+            glance: None,
+            glances: 0,
             focus: Focus::default(),
             list_live: true,
             marker_held: false,
@@ -314,6 +333,8 @@ pub enum Message {
     /// The highlight's timeout ran out. Clears the highlight only when the generation is the
     /// current one (a newer highlight keeps its own timeout).
     HighlightExpired(u64),
+    /// The room shown by a change of tab stayed long enough to be read (see [`State::resume`]).
+    Looked(u64),
     /// Scroll to the newest message.
     JumpToBottom,
     /// Return from a jump to the live end: the core timeline is re-opened without focus.
@@ -546,6 +567,7 @@ impl State {
             self.jump = None;
             return Task::none();
         }
+        self.resume = None;
         match self.event_index(&event) {
             Some(index) => {
                 // The loaded event is highlighted now and the timeline stays where it is: no
@@ -578,6 +600,7 @@ impl State {
             return Task::none();
         };
         self.jump = None;
+        self.resume = None;
         if !self.focused && self.focus.in_flight.is_none() && self.focus.queued.is_none() {
             if self.list.at_bottom() {
                 return Task::none();
@@ -667,6 +690,7 @@ impl State {
         let task = match (target, failure) {
             (Target::Event(event), None) => {
                 self.focused = true;
+                self.focused_at = Some(event.clone());
                 if superseded {
                     Task::none()
                 } else {
@@ -678,13 +702,17 @@ impl State {
                 if !superseded && !is_superseded(kind) {
                     self.jump = None;
                     self.highlighted = None;
-                    self.intents.push(Intent::JumpNotice(jump_failure(kind)));
+                    // The user asked for a room, not for this message: the newest ones do.
+                    if self.resume.take().is_none() {
+                        self.intents.push(Intent::JumpNotice(jump_failure(kind)));
+                    }
                 }
                 Task::none()
             }
             (Target::Present { keep_highlight }, None) => {
                 let at_live_end = self.focused_at_live_end();
                 self.focused = false;
+                self.focused_at = None;
                 if at_live_end {
                     self.list_live = true;
                 }
@@ -707,6 +735,7 @@ impl State {
                 Task::none()
             }
         };
+        let task = task.chain(self.settle_resume(false));
         let task = self.after_list_change(task);
         if let Some(target) = self.focus.queued.take()
             && let Some(room) = self.timeline_room().cloned()
@@ -889,6 +918,7 @@ impl State {
                 row,
                 inset,
                 restored: false,
+                event: None,
             });
         }
         self.prefs = prefs;
@@ -950,6 +980,7 @@ impl State {
         let mut tombstoned = false;
         let mut pins_changed = false;
         let mut levels_changed = false;
+        let mut was_reset = false;
         let mut tasks = Vec::with_capacity(diffs.len() * 2);
         // The rows only grew at the end when every diff is an append: the tiles then read the new
         // rows only, which keeps the cost of a new message independent of the size of the room.
@@ -959,6 +990,7 @@ impl State {
             .then(|| self.list.items().len());
         for diff in diffs {
             let reset = matches!(diff, ListDiff::Reset(_));
+            was_reset |= reset;
             tombstoned |= carries_tombstone(&diff);
             pins_changed |=
                 carries_state(&diff, |change| matches!(change, StateChange::PinnedEvents));
@@ -998,7 +1030,10 @@ impl State {
         }
         self.refresh_derived();
         self.refresh_list_kind();
-        Task::batch([self.after_list_change(Task::batch(tasks)), tiles])
+        self.follow_resumed_row();
+        // After the scroll of the diffs, which goes to the newest message on a Reset.
+        let list = Task::batch(tasks).chain(self.settle_resume(was_reset));
+        Task::batch([self.after_list_change(list), tiles])
     }
 
     /// Asks the core which room replaced `room`, answered by [`RoomsEvt::Successor`].
@@ -1194,6 +1229,7 @@ impl State {
                 if self.current() == Some(room) =>
             {
                 self.focused = false;
+                self.focused_at = None;
                 self.list_live = true;
                 if let Some(tip) = self.newest_remote_event() {
                     self.live_tip = Some(tip);

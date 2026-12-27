@@ -9,9 +9,10 @@ pub mod right_panel;
 pub mod room_list;
 pub mod shell;
 pub mod spaces;
+pub mod tab_strip;
 
 pub mod screens {
-    pub use crate::{right_panel, room_list, shell, spaces};
+    pub use crate::{right_panel, room_list, shell, spaces, tab_strip};
     pub use ui_extras::extras;
     pub use ui_screens_settings::user_settings;
 }

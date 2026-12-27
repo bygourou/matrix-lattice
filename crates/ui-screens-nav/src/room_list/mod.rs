@@ -21,7 +21,7 @@ mod space_picker;
 use std::time::{Duration, Instant};
 
 use crate::theme::fonts::text;
-use core_api::extras::{FolderId, PreloadAggressiveness};
+use core_api::extras::{FeatureId, FolderId, PreloadAggressiveness};
 use core_api::rooms::{
     Membership, NotifyMode, RoomListFilter, RoomListQuery, RoomSort, RoomSummary, RoomsCmd,
     SyncStatus, UnreadThreadRoom,
@@ -31,7 +31,7 @@ use core_api::{
 };
 use iced::alignment::{Horizontal, Vertical};
 use iced::keyboard::{self, Key, Modifiers, key::Named};
-use iced::widget::{Row, column, container};
+use iced::widget::{Row, column, container, mouse_area};
 use iced::{Element, Length, Point, Subscription, Task};
 
 use crate::model::AppRequest;
@@ -134,6 +134,10 @@ pub struct State {
     open_room: Option<RoomId>,
     /// The row the pointer rests on, while its preload dwell runs.
     hover: Option<Hover>,
+    /// Whether the Room tabs mod is on (set by the app).
+    tabs: bool,
+    /// Ctrl (Cmd on macOS) is held, followed while `tabs`: a click then opens a new tab.
+    new_tab_key: bool,
 }
 
 impl Default for State {
@@ -164,6 +168,8 @@ impl Default for State {
             preload_aggressiveness: PreloadAggressiveness::Balanced,
             open_room: None,
             hover: None,
+            tabs: false,
+            new_tab_key: false,
         }
     }
 }
@@ -181,6 +187,10 @@ pub enum Message {
     List(virtual_list::Message),
     /// A row was clicked: selects its room.
     Open(RoomId),
+    /// A row was clicked with the middle button, or with Ctrl held: opens its room in a new tab.
+    OpenInNewTab(RoomId),
+    /// The modifier keys held changed.
+    Modifiers(Modifiers),
     /// The pointer entered a room row: its preload dwell starts.
     HoverEnter(RoomId),
     /// The pointer left a room row: its preload dwell is cancelled.
@@ -247,6 +257,8 @@ pub enum Intent {
     ExploreRooms,
     /// The room's "Settings" entry: the app opens the room settings dialog.
     OpenSettings(RoomId),
+    /// Open the room in a new tab.
+    OpenInNewTab(RoomId),
     /// The room's "Copy room link" entry: the app copies the link of the room (F54).
     CopyLink(RoomId),
     /// The room's "Report room" entry: the app opens the report dialog of the room (F59b).
@@ -272,6 +284,17 @@ impl State {
         if !on {
             self.hover = None;
         }
+    }
+
+    /// Sets whether the Room tabs mod is on.
+    pub fn set_tabs(&mut self, on: bool) {
+        self.tabs = on;
+        self.new_tab_key &= on;
+    }
+
+    /// Selects nothing: the last tab was closed, no room is open.
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
     }
 
     /// Sets how eagerly the PreloadOnHover mod preloads (its aggressiveness level).
@@ -304,6 +327,14 @@ impl State {
             }
             Message::Open(room) => {
                 self.selected = Some(room);
+                Task::none()
+            }
+            Message::OpenInNewTab(room) => {
+                self.intents.push(Intent::OpenInNewTab(room));
+                Task::none()
+            }
+            Message::Modifiers(modifiers) => {
+                self.new_tab_key = modifiers.command();
                 Task::none()
             }
             Message::HoverEnter(room) => {
@@ -552,6 +583,7 @@ impl State {
     /// Does the context-menu entry `action` on `room`. Leave asks for a confirmation first.
     fn room_action(&mut self, room: RoomId, action: RoomAction) {
         match action {
+            RoomAction::OpenInNewTab => self.intents.push(Intent::OpenInNewTab(room)),
             RoomAction::SetUnread(unread) => {
                 self.outbox.push(Command::Rooms(RoomsCmd::SetUnread {
                     request: RequestId::next(),
@@ -674,15 +706,14 @@ impl State {
     /// Keyboard shortcuts of the list, and the dwell clock while a row is hovered. The app
     /// subscribes to it while the shell is shown.
     pub fn subscription(&self) -> Subscription<Message> {
-        let keys = iced::event::listen_with(shortcut);
+        let mut subs = vec![iced::event::listen_with(shortcut)];
         if self.hover.is_some() {
-            Subscription::batch([
-                keys,
-                iced::time::every(PRELOAD_TICK).map(Message::DwellTick),
-            ])
-        } else {
-            keys
+            subs.push(iced::time::every(PRELOAD_TICK).map(Message::DwellTick));
         }
+        if self.tabs {
+            subs.push(iced::event::listen_with(modifiers_changed));
+        }
+        Subscription::batch(subs)
     }
 
     /// Applies one diff of the room list stream. A reset or a clear starts the list again, so
@@ -873,10 +904,15 @@ impl State {
             })
             .unwrap_or_default();
         let threads = &self.unread_threads;
+        let (tabs, new_tab_key) = (self.tabs, self.new_tab_key);
         let rows = virtual_list::virtual_list(
             &self.list,
             move |room| {
-                let on_press = Message::Open(room.id.clone());
+                let on_press = if new_tab_key {
+                    Message::OpenInNewTab(room.id.clone())
+                } else {
+                    Message::Open(room.id.clone())
+                };
                 let threads_unread = has_thread(threads, &room.id);
                 let row = row::view(
                     room,
@@ -887,6 +923,13 @@ impl State {
                     Some(Message::HoverEnter(room.id.clone())),
                     Some(Message::HoverExit(room.id.clone())),
                 );
+                let row = if tabs {
+                    mouse_area(row)
+                        .on_middle_press(Message::OpenInNewTab(room.id.clone()))
+                        .into()
+                } else {
+                    row
+                };
                 if !context_menu::offers_menu(room) {
                     return row;
                 }
@@ -1056,11 +1099,24 @@ fn menu_entries(
             }
         )
     });
-    let mods = ctx.get::<extras::State>().map(extras::State::mods);
+    let extras = ctx.get::<extras::State>();
+    let mods = extras.map(extras::State::mods);
     if let Some(at) = at
         && mods.is_some_and(|mods| mods.room_folders.ready())
     {
         entries.insert(at, folders::room_entry(room.id.clone()));
+    }
+    if extras.is_some_and(|extras| extras.is_enabled(FeatureId::RoomTabs)) {
+        let open = Item::Action {
+            label: t!("mod-room-tabs-open"),
+            icon: None,
+            on_select: Some(Message::MenuAction(
+                room.id.clone(),
+                RoomAction::OpenInNewTab,
+            )),
+            destructive: false,
+        };
+        entries.insert(0, open);
     }
     let extra = ext.room_menu.menu_items(
         ctx,
@@ -1147,6 +1203,21 @@ fn shortcut(
     match event {
         iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
             shortcut_message(&key, modifiers)
+        }
+        _ => None,
+    }
+}
+
+/// The modifier keys held, while the Room tabs mod is on. A widget that takes the key does not
+/// matter: a click on a row is what counts.
+fn modifiers_changed(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+            Some(Message::Modifiers(modifiers))
         }
         _ => None,
     }

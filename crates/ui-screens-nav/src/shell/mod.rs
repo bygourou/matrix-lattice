@@ -208,6 +208,8 @@ pub struct Panes<'a, M> {
     pub space_bar_slots: Vec<Element<'a, M>>,
     /// The room list.
     pub room_list: Element<'a, M>,
+    /// The strip of the open rooms above the room (`screens::tab_strip`), when there is one.
+    pub tabs: Option<Element<'a, M>>,
     /// The room timeline.
     pub room: Element<'a, M>,
     /// The right panel, `None` while it is closed (the app does not build it then).

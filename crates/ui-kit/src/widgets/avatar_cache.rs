@@ -322,7 +322,7 @@ pub fn list_avatars<T: HasAvatar>(diff: &ListDiff<T>) -> Vec<MxcUri> {
 /// The avatars an event brings in: our own, the previews of rooms and invites, the directory and
 /// the user search, the pinned rooms and the saved messages.
 pub fn event_avatars(event: &Event) -> Vec<MxcUri> {
-    use core_api::extras::ExtrasEvt;
+    use core_api::extras::{ExtrasEvt, ModEvt, RoomTabsEvt};
     use core_api::rooms::RoomsEvt;
     use core_api::session::SessionEvt;
 
@@ -346,6 +346,9 @@ pub fn event_avatars(event: &Event) -> Vec<MxcUri> {
             uris.extend(users.iter().map(|user| user.avatar.clone()));
         }
         Event::Extras(ExtrasEvt::PinnedRooms { rooms, .. }) => {
+            uris.extend(rooms.iter().map(|room| room.avatar.clone()));
+        }
+        Event::Extras(ExtrasEvt::Mod(ModEvt::RoomTabs(RoomTabsEvt::Rooms { rooms }))) => {
             uris.extend(rooms.iter().map(|room| room.avatar.clone()));
         }
         Event::Extras(ExtrasEvt::SavedMessages { messages, .. }) => {

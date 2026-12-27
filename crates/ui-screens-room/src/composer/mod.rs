@@ -7,12 +7,14 @@ mod banner;
 pub mod commands;
 mod drafts;
 mod emoticons;
+mod park;
 mod popups;
 mod submit;
 pub(crate) mod suggest;
 mod update;
 mod view;
 
+pub use park::Parked;
 use view::*;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -186,6 +188,8 @@ pub struct State {
     draft_request: Option<RequestId>,
     /// The reply a loaded draft was for, until the app takes it (see [`State::take_pending_reply`]).
     pending_reply: Option<EventId>,
+    /// The reply a tab comes back to, until its draft is loaded (see [`State::unpark`]).
+    parked_reply: Option<Mode>,
     /// Counts the draft saves scheduled so far: a [`Message::DraftTick`] saves only while it is
     /// the current one. Bumped by a change of the text, a switch and a send.
     draft_generation: u64,
@@ -484,6 +488,7 @@ impl State {
             format_pending: false,
             draft_request: None,
             pending_reply: None,
+            parked_reply: None,
             draft_generation: 0,
             draft_files_notified: false,
             text_edited: false,
@@ -762,6 +767,7 @@ impl State {
         self.part_tasks.clear();
         self.deferred_attachments = None;
         self.pending_reply = None;
+        self.parked_reply = None;
         self.command_error = None;
         // The popup, the picker and the attach menu belong to the old room's draft.
         self.autocomplete = autocomplete::State::default();

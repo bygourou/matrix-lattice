@@ -8,7 +8,7 @@
 //! does not look at them: the widget takes them. The keyboard settings tab is generated from
 //! [`defaults`]: its unsupported entries are hidden.
 
-use iced::keyboard::key::Named;
+use iced::keyboard::key::{Code, Named, Physical};
 use iced::keyboard::{Key, Modifiers};
 
 use crate::t;
@@ -64,6 +64,10 @@ pub enum Action {
     NextLandmark,
     PreviousLandmark,
     LockApp,
+    NextTab,
+    PrevTab,
+    CloseTab,
+    SwitchToTab,
     // Room
     SearchInRoom,
     UploadFile,
@@ -141,7 +145,11 @@ impl Action {
             | Action::NextVisitedRoomOrSpace
             | Action::NextLandmark
             | Action::PreviousLandmark
-            | Action::LockApp => Category::Navigation,
+            | Action::LockApp
+            | Action::NextTab
+            | Action::PrevTab
+            | Action::CloseTab
+            | Action::SwitchToTab => Category::Navigation,
             Action::SearchInRoom
             | Action::UploadFile
             | Action::DismissReadMarker
@@ -212,6 +220,8 @@ pub enum KeyName {
     Named(Named),
     /// Any of the digits 0 to 9.
     Digits,
+    /// Any of the digits 1 to 9: a room tab (see [`tab_digit`]).
+    TabDigits,
 }
 
 impl KeyName {
@@ -223,6 +233,9 @@ impl KeyName {
             }
             (Self::Digits, Key::Character(got)) => {
                 got.len() == 1 && got.chars().all(|c| c.is_ascii_digit())
+            }
+            (Self::TabDigits, Key::Character(got)) => {
+                got.len() == 1 && got.chars().all(|c| matches!(c, '1'..='9'))
             }
             (Self::Named(want), Key::Named(got)) => want == *got,
             _ => false,
@@ -337,6 +350,46 @@ const HISTORY_FORWARD: KeyCombo = if cfg!(target_os = "macos") {
     alt(named(Named::ArrowRight))
 };
 
+/// The keys that go through the room tabs. macOS switches apps with Cmd+Tab, so there they are
+/// Cmd+Shift+] and Cmd+Shift+[, as in the browsers.
+const NEXT_TAB: KeyCombo = if cfg!(target_os = "macos") {
+    ctrl_shift(KeyName::Char(']'))
+} else {
+    ctrl(named(Named::Tab))
+};
+const PREV_TAB: KeyCombo = if cfg!(target_os = "macos") {
+    ctrl_shift(KeyName::Char('['))
+} else {
+    ctrl_shift(named(Named::Tab))
+};
+
+/// The room tab that Ctrl (Cmd on macOS) and a digit key ask for, from 1 to 9. The digit is the one
+/// printed on the key: some layouts (French) type it only with Shift.
+pub fn tab_digit(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<usize> {
+    if !modifiers.command() || modifiers.alt() || modifiers.shift() {
+        return None;
+    }
+    let digits = [
+        Code::Digit1,
+        Code::Digit2,
+        Code::Digit3,
+        Code::Digit4,
+        Code::Digit5,
+        Code::Digit6,
+        Code::Digit7,
+        Code::Digit8,
+        Code::Digit9,
+    ];
+    if let Some(index) = digits.into_iter().position(|code| physical == code) {
+        return Some(index + 1);
+    }
+    match key {
+        // The number pad.
+        Key::Character(typed) => typed.parse().ok().filter(|digit| (1..=9).contains(digit)),
+        _ => None,
+    }
+}
+
 /// The default bindings, in the order of the settings tab within a category. The keys are those
 /// of Linux and Windows, except the history keys (see [`HISTORY_BACK`]). Element's macOS-only
 /// defaults (open user settings, go home) are listed with the Ctrl key, which is not their key on
@@ -381,6 +434,11 @@ const DEFAULTS: &[Binding] = &[
     // Not in Element: the app lock. Ctrl+Shift+L is its link format, and Ctrl+Alt+L locks some
     // desktops (and is AltGr+L on Windows).
     bind(Action::LockApp, ctrl(KeyName::Char('l')), true),
+    // Not in Element: the Room tabs mod, with the keys of the browsers.
+    bind(Action::NextTab, NEXT_TAB, true),
+    bind(Action::PrevTab, PREV_TAB, true),
+    bind(Action::CloseTab, ctrl(KeyName::Char('w')), true),
+    bind(Action::SwitchToTab, ctrl(KeyName::TabDigits), true),
     // Room
     bind(Action::SearchInRoom, ctrl(KeyName::Char('f')), true),
     bind(Action::UploadFile, ctrl_shift(KeyName::Char('u')), true),
@@ -522,6 +580,10 @@ pub fn label(action: Action) -> String {
         Action::NextLandmark => t!("w11-keyboard-action-next-landmark"),
         Action::PreviousLandmark => t!("w11-keyboard-action-previous-landmark"),
         Action::LockApp => t!("w11-lock-shortcut"),
+        Action::NextTab => t!("mod-room-tabs-next"),
+        Action::PrevTab => t!("mod-room-tabs-previous"),
+        Action::CloseTab => t!("mod-room-tabs-close"),
+        Action::SwitchToTab => t!("mod-room-tabs-switch"),
         Action::SearchInRoom => t!("w11-keyboard-action-search-in-room"),
         Action::UploadFile => t!("w11-keyboard-action-upload-file"),
         Action::DismissReadMarker => t!("w11-keyboard-action-dismiss-read-marker"),
@@ -620,6 +682,7 @@ fn key_text(key: KeyName) -> String {
     match key {
         KeyName::Char(c) => c.to_ascii_uppercase().to_string(),
         KeyName::Digits => t!("w11-keyboard-key-digits"),
+        KeyName::TabDigits => t!("mod-room-tabs-key-digits"),
         KeyName::Named(named) => match named {
             Named::ArrowUp => "↑".to_owned(),
             Named::ArrowDown => "↓".to_owned(),
@@ -648,6 +711,7 @@ mod tests {
         match name {
             KeyName::Char(c) => Key::Character(c.to_string().into()),
             KeyName::Digits => Key::Character("0".into()),
+            KeyName::TabDigits => Key::Character("1".into()),
             KeyName::Named(named) => Key::Named(named),
         }
     }
@@ -753,6 +817,29 @@ mod tests {
         let alt_down = alt(named(Named::ArrowDown));
         assert_eq!(combo_text(alt_down), if mac { "⌥ ↓" } else { "Alt + ↓" });
         assert_eq!(combo_text(plain(named(Named::Escape))), "Esc");
+    }
+
+    #[test]
+    fn a_digit_key_names_a_tab_on_any_layout() {
+        let unknown = Physical::Unidentified(iced::keyboard::key::NativeCode::Unidentified);
+        let digit = |typed: &str, physical, modifiers| {
+            tab_digit(&Key::Character(typed.into()), physical, modifiers)
+        };
+        let ctrl = Modifiers::COMMAND;
+        assert_eq!(digit("3", Physical::Code(Code::Digit3), ctrl), Some(3));
+        // French: the key types "&" without Shift.
+        assert_eq!(digit("&", Physical::Code(Code::Digit1), ctrl), Some(1));
+        // The number pad.
+        assert_eq!(digit("9", unknown, ctrl), Some(9));
+        assert_eq!(digit("0", Physical::Code(Code::Digit0), ctrl), None);
+        assert_eq!(digit("&", unknown, ctrl), None);
+        for other in [
+            Modifiers::empty(),
+            ctrl | Modifiers::SHIFT,
+            ctrl | Modifiers::ALT,
+        ] {
+            assert_eq!(digit("1", Physical::Code(Code::Digit1), other), None);
+        }
     }
 
     #[test]

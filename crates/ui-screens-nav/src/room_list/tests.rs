@@ -1367,3 +1367,24 @@ fn notification_entry_queues_set_room_notification_mode() {
             if room.as_str() == "!a:x"
     ));
 }
+
+#[test]
+fn a_new_tab_is_asked_from_the_row_and_the_menu() {
+    let room = RoomId::from("!a:x");
+    let mut state = with_rooms(&["!a:x"]);
+    let _task = state.update(Message::OpenInNewTab(room.clone()));
+    let _task = state.update(Message::MenuAction(room.clone(), RoomAction::OpenInNewTab));
+    let asked = Intent::OpenInNewTab(room);
+    assert_eq!(state.take_intents(), [asked.clone(), asked]);
+    assert_eq!(selected(&state), None, "nothing opens here");
+}
+
+#[test]
+fn ctrl_counts_only_while_there_are_tabs() {
+    let mut state = with_rooms(&["!a:x"]);
+    state.set_tabs(true);
+    let _task = state.update(Message::Modifiers(Modifiers::COMMAND));
+    assert!(state.new_tab_key);
+    state.set_tabs(false);
+    assert!(!state.new_tab_key, "a click opens the room as before");
+}

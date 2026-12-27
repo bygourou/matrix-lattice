@@ -79,6 +79,7 @@ impl App {
             pending_event: None,
             pending_summary: None,
             histories: HashMap::new(),
+            tabs: HashMap::new(),
             nav_event: None,
             nav_replay: None,
             switcher_room: None,

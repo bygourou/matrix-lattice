@@ -5,6 +5,8 @@
 //! widget method, so wrapping does not change where the content sits in the tree. The content
 //! sees each event first (its buttons, scroll areas and canvas keep working); only the events it
 //! leaves uncaptured are captured when the pointer is over the wrapper's bounds.
+//!
+//! [`withhold`] is the other way round: it keeps some events from its content.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::Operation;
@@ -17,11 +19,30 @@ use iced::{Element, Event, Length, Rectangle, Size, Theme, Vector};
 pub fn shield<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
     Element::new(Shield {
         content: content.into(),
+        pointer: true,
+        withheld: |_| false,
+    })
+}
+
+/// `content` without the events `withheld` picks: they are captured and `content` does not see
+/// them. For the shortcuts a text field would type (iced's fields type Ctrl and a digit).
+pub fn withhold<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    withheld: fn(&Event) -> bool,
+) -> Element<'a, M> {
+    Element::new(Shield {
+        content: content.into(),
+        pointer: false,
+        withheld,
     })
 }
 
 struct Shield<'a, M> {
     content: Element<'a, M>,
+    /// Captures the mouse and touch events `content` leaves.
+    pointer: bool,
+    /// The events `content` does not see.
+    withheld: fn(&Event) -> bool,
 }
 
 impl<M> Widget<M, Theme, iced::Renderer> for Shield<'_, M> {
@@ -96,6 +117,10 @@ impl<M> Widget<M, Theme, iced::Renderer> for Shield<'_, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
+        if (self.withheld)(event) {
+            shell.capture_event();
+            return;
+        }
         self.content.as_widget_mut().update(
             tree, event, layout, cursor, renderer, clipboard, shell, viewport,
         );
@@ -104,7 +129,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for Shield<'_, M> {
             Event::Touch(_) => true,
             _ => false,
         };
-        if pointer && !shell.is_event_captured() {
+        if self.pointer && pointer && !shell.is_event_captured() {
             shell.capture_event();
         }
     }
@@ -121,7 +146,10 @@ impl<M> Widget<M, Theme, iced::Renderer> for Shield<'_, M> {
             .content
             .as_widget()
             .mouse_interaction(tree, layout, cursor, viewport, renderer);
-        if interaction == mouse::Interaction::None && cursor.is_over(layout.bounds()) {
+        if self.pointer
+            && interaction == mouse::Interaction::None
+            && cursor.is_over(layout.bounds())
+        {
             mouse::Interaction::Idle
         } else {
             interaction
@@ -139,5 +167,36 @@ impl<M> Widget<M, Theme, iced::Renderer> for Shield<'_, M> {
         self.content
             .as_widget_mut()
             .overlay(tree, layout, renderer, viewport, translation)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::keyboard::{self, Key};
+    use iced::widget::text_input;
+
+    use super::*;
+
+    fn is_one(event: &Event) -> bool {
+        matches!(
+            event,
+            Event::Keyboard(keyboard::Event::KeyPressed { key: Key::Character(key), .. })
+                if key == "1"
+        )
+    }
+
+    #[test]
+    fn a_withheld_key_is_not_typed() {
+        let field = text_input("", "draft").on_input(|text| text);
+        let mut sim = iced_test::simulator(withhold(field, is_one));
+        sim.click("draft").expect("the field is drawn");
+        assert_eq!(sim.typewrite("1"), iced::event::Status::Captured);
+        sim.typewrite("2");
+        let typed: Vec<String> = sim.into_messages().collect();
+        assert_eq!(typed.len(), 1, "{typed:?}");
+        assert!(
+            typed[0].contains('2') && !typed[0].contains('1'),
+            "{typed:?}"
+        );
     }
 }

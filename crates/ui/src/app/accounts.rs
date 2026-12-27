@@ -479,6 +479,7 @@ impl App {
                 }
                 Event::Session(SessionEvt::LoggedOut { .. }) => {
                     self.histories.remove(&key);
+                    self.tabs.remove(&key);
                     slot.state = SlotState::SignedOut;
                     slot.user = None;
                     slot.device = None;
@@ -639,6 +640,7 @@ impl App {
     /// view state, every screen's state), and the screens get the sign-out. The auth screen is not
     /// one of them: the caller drives it.
     pub(super) fn clear_account_view(&mut self) -> Task<Message> {
+        self.leave_tabs();
         if let Some(key) = self.accounts.active.filter(|key| self.shows_rooms(*key)) {
             let rooms = self.room_list.rooms().to_vec();
             if let Some(slot) = self.accounts.slots.get_mut(&key) {
@@ -804,6 +806,7 @@ impl App {
     pub(super) fn drop_slot(&mut self, key: AccountKey) -> Task<Message> {
         let dropped = self.drop_incoming_of(key);
         self.histories.remove(&key);
+        self.tabs.remove(&key);
         if let Some(slot) = self.accounts.remove(key)
             && let (Some(core), false, Some(port)) =
                 (slot.core, slot.core_stopped, self.host.accounts.as_ref())

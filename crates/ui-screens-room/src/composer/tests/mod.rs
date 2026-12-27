@@ -13,6 +13,7 @@ mod drafts;
 mod edits;
 mod emoticons;
 mod mentions;
+mod park;
 mod plain_format;
 mod rich;
 mod schedule;

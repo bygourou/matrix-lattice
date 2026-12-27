@@ -88,11 +88,15 @@ impl App {
         for intent in self.user_settings.take_intents() {
             tasks.push(self.user_settings_intent(intent));
         }
+        tasks.push(self.sync_tabs());
+        self.open_selected_room();
+        self.sync_right_panel();
         let open = self.room.timeline_room().cloned();
         if self.composer.room() != open.as_ref() {
             self.composer.set_room(open);
         }
         self.sync_thread();
+        self.unpark_tab();
         // A reply draft becomes the banner once its message is loaded; otherwise the room's is
         // dropped. The thread's waits for its message: the thread page may still be loading.
         if let Some(id) = self.composer.take_pending_reply()
@@ -212,6 +216,7 @@ impl App {
         for cmd in self.extras.take_outbox() {
             self.send(cmd);
         }
+        self.save_tabs();
         if let Some(room) = self.room.take_pins_requested() {
             self.right_panel.pins_changed(&room);
         }
@@ -347,19 +352,8 @@ impl App {
         else {
             return;
         };
-        // However the room was chosen (list, switcher, notification, link), it replaces the
-        // space home in the room pane.
         let summary = summary.clone();
-        self.close_explore();
-        // The GIF picker is a popover of the composer of the room it was opened in: it closes
-        // with that room, so that an invisible picker does not take the Escape of the new one.
-        self.extras.close_gif_picker();
-        self.room.open(summary.clone());
-        // The search looks in the room it was opened in: another room closes it.
-        self.search.close();
-        self.record_viewed(&summary);
-        self.record_switcher_opening(&summary);
-        self.record_history(&summary.id, None);
+        self.show_room(&summary);
     }
 
     /// Refreshes the open room's summary from the room list, when the list holds it.
@@ -482,6 +476,7 @@ impl App {
                 self.open_room_settings(room, is_space);
                 Task::none()
             }
+            Intent::OpenInNewTab(room) => self.open_in_new_tab(room),
             Intent::CopyLink(room) => self.copy_room_link(room),
             Intent::ReportRoom(room) => {
                 self.report_room(room);

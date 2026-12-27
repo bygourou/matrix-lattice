@@ -143,6 +143,13 @@ impl State {
                 let task = self.timeline_message(m);
                 self.after_list_change(task)
             }
+            Message::Looked(glance) => {
+                if self.glance == Some(glance) {
+                    self.glance = None;
+                    self.mark_read();
+                }
+                Task::none()
+            }
             Message::Invite(m) => {
                 if let Some(room) = self.room.as_ref()
                     && let Some(command) = self.invite.command(m, room)
@@ -152,6 +159,7 @@ impl State {
                 Task::none()
             }
             Message::JumpToUnread if self.first_unread.is_some() => {
+                self.resume = None;
                 let event = self.first_unread.take();
                 let index = self.first_unread_index.take();
                 match (index, event, self.timeline_room().cloned()) {
@@ -177,6 +185,7 @@ impl State {
                 Task::none()
             }
             Message::JumpToBottom => {
+                self.resume = None;
                 let task = self.list.scroll_to_end().map(Message::Timeline);
                 self.after_list_change(task)
             }
@@ -347,6 +356,9 @@ impl State {
         self.date_entry = None;
         self.highlighted = None;
         self.focused = false;
+        self.focused_at = None;
+        self.resume = None;
+        self.glance = None;
         self.focus = Focus::default();
         self.list_live = true;
         self.live_tip = None;
@@ -548,7 +560,12 @@ impl State {
         let Some(room) = self.timeline_room().cloned() else {
             return;
         };
-        if self.marker_held || !self.list_live || self.list.anchor() != Anchor::Bottom {
+        if self.marker_held
+            || self.glance.is_some()
+            || self.resume.is_some()
+            || !self.list_live
+            || self.list.anchor() != Anchor::Bottom
+        {
             return;
         }
         let newest = self

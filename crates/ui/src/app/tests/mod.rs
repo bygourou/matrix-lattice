@@ -36,6 +36,7 @@ mod reminders;
 mod rooms;
 mod session;
 mod shortcuts;
+mod tabs;
 mod threads;
 mod update;
 

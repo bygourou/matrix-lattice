@@ -31,6 +31,7 @@ impl App {
                 self.save_answer(&event);
                 self.upgrade_invites_answer(&event);
                 self.answer_room_summary(&event);
+                self.tabs_event(&event);
                 self.apply_recent_searches(&event);
                 self.apply_breadcrumbs(&event);
                 let alias = self.alias_answer(&event);
@@ -496,6 +497,7 @@ impl App {
                 Task::none()
             }
             Message::History(step) => self.step_history(step),
+            Message::Tabs(message) => self.tabs_message(message),
             Message::UserActivity => {
                 self.note_activity();
                 self.user_activity()

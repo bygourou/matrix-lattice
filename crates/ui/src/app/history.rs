@@ -1,10 +1,11 @@
 //! Back/forward history of the rooms and events the user visited (17.14), and the one funnel every
 //! open goes through ([`App::go`]).
 //!
-//! Each account keeps its own stack. An entry is recorded where a room really opens (the room
-//! view takes it: `open_selected_room` and the answer to a waiting summary), so every way of
-//! opening a room lands in it, including the room-list rows. Going back or forward opens the
-//! entry through the same funnel without recording it.
+//! Each account keeps its own stack, or each room tab its own while there are tabs (17.13): a step
+//! stays in the tab, and skips the rooms that are open in another one. An entry is recorded where a
+//! room really opens ([`App::show_room`]), so every way of opening a room lands in it, including the
+//! room-list rows. Going back or forward opens the entry through the same funnel without recording
+//! it.
 
 use super::*;
 
@@ -38,8 +39,8 @@ impl NavTarget {
     }
 }
 
-/// How an open happens. Room tabs (17.13) will add "open in a new tab" here; without tabs every
-/// open replaces the room shown.
+/// How an open happens. Which room tab the room goes to does not depend on it (see
+/// [`App::show_room`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenHow {
     /// A new navigation: replaces the room shown and is recorded in the history.
@@ -135,6 +136,11 @@ impl NavHistory {
         self.cursor = cursor.min(self.entries.len().saturating_sub(1));
     }
 
+    /// The entry the user is at.
+    pub fn current(&self) -> Option<&NavEntry> {
+        self.entries.get(self.cursor)
+    }
+
     #[cfg(test)]
     pub fn entries(&self) -> &[NavEntry] {
         &self.entries
@@ -209,7 +215,7 @@ impl App {
             return;
         }
         let key = self.shown_key();
-        self.histories.entry(key).or_default().push(entry);
+        self.nav_history(key).push(entry);
     }
 
     /// Steps back or forward in the shown account's history, skipping rooms left since. Ignored
@@ -224,14 +230,14 @@ impl App {
             !rooms
                 .iter()
                 .any(|room| room.id == entry.room && room.membership == Membership::Left)
+                && !self.in_another_tab(&entry.room)
         };
-        let Some(entry) = self
-            .histories
-            .get_mut(&key)
-            .and_then(|history| history.step(step, usable))
-        else {
+        // Stepped on a copy: what is usable reads the tabs.
+        let mut history = self.nav_history_ref(key).cloned().unwrap_or_default();
+        let Some(entry) = history.step(step, usable) else {
             return Task::none();
         };
+        *self.nav_history(key) = history;
         self.close_explore();
         let target = NavTarget {
             room: entry.room,
@@ -240,12 +246,29 @@ impl App {
         self.go(target, OpenHow::History)
     }
 
-    /// Drops `room` from the shown account's history: it was left or forgotten.
+    /// The history of the tab shown, else the one of account `key`.
+    fn nav_history(&mut self, key: AccountKey) -> &mut NavHistory {
+        match self.tabs.get_mut(&key).and_then(tabs::Tabs::history_mut) {
+            Some(history) => history,
+            None => self.histories.entry(key).or_default(),
+        }
+    }
+
+    /// [`Self::nav_history`], `None` when nothing was visited.
+    fn nav_history_ref(&self, key: AccountKey) -> Option<&NavHistory> {
+        self.tabs
+            .get(&key)
+            .and_then(tabs::Tabs::history)
+            .or_else(|| self.histories.get(&key))
+    }
+
+    /// Drops `room` from the shown account's histories, and its tab: it was left or forgotten.
     pub(super) fn forget_history_room(&mut self, room: &RoomId) {
         let key = self.shown_key();
         if let Some(history) = self.histories.get_mut(&key) {
             history.remove_room(room);
         }
+        self.forget_tab_room(room);
     }
 }
 
