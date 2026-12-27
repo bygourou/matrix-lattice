@@ -1,7 +1,7 @@
 /// A Matrix link the app understands. An alias is resolved through a room preview first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum DeepLink {
-    /// A room ID, `!id:server`. An event in the link is dropped: the room opens, not the event.
+    /// A room ID, `!id:server` or `!id`. An event in the link is dropped: the room opens, not the event.
     Room(String),
     /// A room alias, `#alias:server`, with the servers of the link (`via`).
     Alias(String, Vec<String>),
@@ -49,13 +49,13 @@ pub(super) fn query_via(link: &str) -> Vec<String> {
 }
 
 /// The kind of a Matrix identifier, from its sigil. A user and an alias need a local part and a
-/// server name; a room ID may have no server part (the opaque IDs of room version 12). No id may
-/// hold whitespace or a `/`.
+/// server name; a room ID may have no server part (the opaque IDs of room version 12). No ID holds
+/// whitespace, and an opaque one no `/` (an alias may).
 pub(super) fn classify_id(id: &str, via: Vec<String>) -> Option<DeepLink> {
     let mut chars = id.chars();
     let sigil = chars.next()?;
     let rest = chars.as_str();
-    if rest.is_empty() || rest.chars().any(|ch| ch.is_whitespace() || ch == '/') {
+    if rest.is_empty() || rest.chars().any(char::is_whitespace) {
         return None;
     }
     let server_parts = |rest: &str| {
@@ -63,7 +63,9 @@ pub(super) fn classify_id(id: &str, via: Vec<String>) -> Option<DeepLink> {
             .is_some_and(|(local, server)| !local.is_empty() && !server.is_empty())
     };
     match sigil {
-        '!' if !rest.contains(':') || server_parts(rest) => Some(DeepLink::Room(id.to_owned())),
+        '!' if !rest.contains([':', '/']) || server_parts(rest) => {
+            Some(DeepLink::Room(id.to_owned()))
+        }
         '#' if server_parts(rest) => Some(DeepLink::Alias(id.to_owned(), via)),
         '@' if server_parts(rest) => Some(DeepLink::User(id.to_owned())),
         _ => None,
