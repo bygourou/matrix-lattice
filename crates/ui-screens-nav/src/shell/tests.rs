@@ -787,3 +787,59 @@ fn extension_items_precede_the_sign_out_separator() {
         }
     ));
 }
+
+/// The bounds of the room pane, with `tabs` above it.
+fn room_pane(tabs: Option<Element<'static, Message>>) -> iced::Rectangle {
+    use iced::widget::{Space, container, text};
+    use iced::{Length, Size};
+    let state = State::default();
+    let empty = || Element::from(Space::new());
+    // The end of the pane: its place gives the size of the pane.
+    let room = container(text("room"))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_right(Length::Fill)
+        .align_bottom(Length::Fill);
+    let panes = Panes {
+        user_menu: empty(),
+        space_bar_slots: Vec::new(),
+        room_list: empty(),
+        tabs,
+        room: room.into(),
+        right_panel: None,
+    };
+    let mut sim = iced_test::Simulator::with_size(
+        iced::Settings::default(),
+        Size::new(1200.0, 800.0),
+        state.view(panes),
+    );
+    sim.find("room").expect("the room is drawn").bounds()
+}
+
+#[test]
+fn the_room_fills_its_pane_with_and_without_tabs() {
+    use crate::screens::tab_strip::{self, Tab};
+    let off = room_pane(None);
+    assert!(
+        off.x + off.width > 1199.0 && off.y + off.height > 799.0,
+        "{off:?}"
+    );
+    let empty = tab_strip::view(Vec::new(), None);
+    assert_eq!(room_pane(Some(empty.map(|_| unreachable!()))), off);
+    let room: &'static core_api::RoomId =
+        Box::leak(Box::new(core_api::RoomId::from("!a:example.org")));
+    let tab = Tab {
+        room,
+        name: Some("Alpha"),
+        avatar: None,
+        unread: 0,
+        highlights: 0,
+        marked_unread: false,
+    };
+    let one = tab_strip::view(vec![tab], Some(0));
+    assert_eq!(
+        room_pane(Some(one.map(|_| unreachable!()))),
+        off,
+        "the strip takes its height from the top"
+    );
+}

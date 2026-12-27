@@ -212,17 +212,14 @@ impl App {
         self.extras.is_enabled(FeatureId::RoomTabs)
     }
 
-    /// The strip of the open rooms, when there is one. No tab is marked as shown while the home of
+    /// The strip of the open rooms, `None` while the mod is off. No tab is marked as shown while the home of
     /// a space takes the place of the room.
     pub(super) fn tab_strip(&self) -> Option<Element<'_, Message>> {
         if !self.tabs_on() {
             return None;
         }
-        let tabs = self.tabs.get(&self.shown_key())?;
-        if tabs.list.is_empty() {
-            return None;
-        }
-        let list = tabs.list.iter().map(|tab| {
+        let tabs = self.tabs.get(&self.shown_key());
+        let list = tabs.iter().flat_map(|tabs| &tabs.list).map(|tab| {
             let name = tab.info.name.0.as_str();
             tab_strip::Tab {
                 room: &tab.info.room,
@@ -233,7 +230,9 @@ impl App {
                 marked_unread: tab.info.marked_unread,
             }
         });
-        let shown = tabs.shown.filter(|_| !self.spaces.main_page_open());
+        let shown = tabs
+            .and_then(|tabs| tabs.shown)
+            .filter(|_| !self.spaces.main_page_open());
         Some(tab_strip::view(list.collect(), shown).map(Message::Tabs))
     }
 
