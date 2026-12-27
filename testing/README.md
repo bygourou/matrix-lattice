@@ -5,7 +5,7 @@ Synapse (simplified sliding sync, built in) with authentication delegated to MAS
 manual runs. Needs Docker with Compose v2, `python3` with PyYAML, `curl` and `jq`.
 
 ```bash
-cd testing && ./setup.sh && docker compose up -d && ./seed.sh
+testing/up.sh && testing/seed.sh
 ```
 
 | What | Where |
@@ -23,6 +23,9 @@ cd testing && ./setup.sh && docker compose up -d && ./seed.sh
 - Synapse delegates auth to MAS (`matrix_authentication_service` in its config) and
   advertises it through `/_matrix/client/unstable/org.matrix.msc2965/auth_metadata`, so
   OIDC login with dynamic client registration works (W1.5).
+- One server per machine, shared by every worktree. Always start it with `testing/up.sh`: it runs
+  in the worktree that owns the containers. A bare `docker compose up` from another worktree
+  recreates them on that worktree's empty `data/`.
 - `setup.sh` generates the keys and secrets once into `data/` (git-ignored), then
   applies the overrides: `mas-overrides.yaml` is merged into `data/mas/config.yaml` on
   every run, Synapse's `homeserver.yaml` is patched once (MAS, public URL, relaxed rate
