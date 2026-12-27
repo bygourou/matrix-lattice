@@ -5,12 +5,12 @@ use std::future::Future;
 use std::time::Duration;
 
 use matrix_sdk::Client;
-use matrix_sdk::ruma::api::client::rtc::RtcTransport;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::CallsError;
 use crate::api::settings::{ProxyError, check_proxy_url};
+use crate::session::capabilities::livekit_service_url;
 
 /// The slot of a room call, as the LiveKit JWT service expects it.
 const SLOT_ID: &str = "m.call#ROOM";
@@ -102,15 +102,7 @@ pub async fn service_url(client: &Client) -> Result<String, CallsError> {
     )
     .await??
     .unwrap_or_default();
-    livekit_url(&transports).ok_or(CallsError::NoLiveKitTransport)
-}
-
-/// The URL of the first LiveKit transport in `transports`.
-fn livekit_url(transports: &[RtcTransport]) -> Option<String> {
-    transports.iter().find_map(|transport| match transport {
-        RtcTransport::LiveKit(livekit) => Some(livekit.url.clone()),
-        _ => None,
-    })
+    livekit_service_url(&transports).ok_or(CallsError::NoLiveKitTransport)
 }
 
 /// Asks the LiveKit JWT service at `service_url` for a grant to join the room of `request`.
@@ -258,7 +250,6 @@ fn parse_grant(text: &str) -> Result<LiveKitGrant, CallsError> {
 
 #[cfg(test)]
 mod tests {
-    use matrix_sdk::ruma::api::client::rtc::LiveKitRtcTransport;
     use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use wiremock::matchers::{body_partial_json, method, path, path_regex};
@@ -346,23 +337,6 @@ mod tests {
 
         assert!(!shown.contains("secret-access"), "{shown}");
         assert!(shown.contains("localhost"), "{shown}");
-    }
-
-    #[test]
-    fn livekit_url_picks_the_livekit_transport() {
-        let transports = [RtcTransport::LiveKit(LiveKitRtcTransport::new(
-            "https://livekit.example".to_owned(),
-        ))];
-
-        assert_eq!(
-            livekit_url(&transports).as_deref(),
-            Some("https://livekit.example")
-        );
-    }
-
-    #[test]
-    fn livekit_url_is_none_without_transport() {
-        assert_eq!(livekit_url(&[]), None);
     }
 
     /// A client logged in as `@alice:localhost`, against the mock homeserver.
