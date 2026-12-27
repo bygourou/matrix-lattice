@@ -160,7 +160,10 @@ fn gone(path: &Path, removed: io::Result<()>) -> bool {
 
 /// The text of a directory name made of the hex of its bytes.
 fn from_hex(name: &str) -> Option<String> {
-    if name.is_empty() || name.len() % 2 != 0 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if name.is_empty()
+        || !name.len().is_multiple_of(2)
+        || !name.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         return None;
     }
     let bytes = (0..name.len())

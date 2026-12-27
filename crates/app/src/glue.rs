@@ -379,9 +379,8 @@ pub fn app_lock(
         lock.forget().is_ok()
     });
     let data_dir = data_dir.to_owned();
-    let erase = move || {
-        lattice_core::session::request_erase_all(&data_dir).map_err(|err| err.to_string())
-    };
+    let erase =
+        move || lattice_core::session::request_erase_all(&data_dir).map_err(|err| err.to_string());
     (Arc::new(lock), Arc::new(erase))
 }
 

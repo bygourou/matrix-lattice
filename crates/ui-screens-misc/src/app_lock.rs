@@ -328,10 +328,7 @@ impl State {
         }
     }
 
-    fn passcode_form<'a>(
-        &'a self,
-        items: Column<'a, Message>,
-    ) -> Element<'a, Message> {
+    fn passcode_form<'a>(&'a self, items: Column<'a, Message>) -> Element<'a, Message> {
         let label = t!("w11-lock-passcode");
         let mut field = text_field(Some(label.as_str()), self.passcode.as_str(), "", |text| {
             Message::Typed(Passcode::new(text))
