@@ -15,6 +15,7 @@ use lattice_core::CoreShutdown;
 use lattice_core::api::CoreHandle;
 use lattice_core::api::app_lock::{AppLock, LockLoad};
 use lattice_core::ports::{AccountSlot, CoreConfig, SecretStore};
+use lattice_core::session::ErasingLock;
 
 use platform::app_lock::SecretAppLock;
 use platform::autostart::{Autostart, AutostartError, SystemAutostart};
@@ -381,8 +382,14 @@ pub fn app_lock(
         lock.forget().is_ok() || matches!(lock.load(), LockLoad::Off)
     });
     let data_dir = data_dir.to_owned();
-    let erase =
-        move || lattice_core::session::request_erase_all(&data_dir).map_err(|err| err.to_string());
+    let erase = {
+        let (data_dir, secrets) = (data_dir.clone(), Arc::clone(secrets));
+        move || {
+            lattice_core::session::request_erase_all(&data_dir, secrets.as_ref())
+                .map_err(|err| err.to_string())
+        }
+    };
+    let lock = ErasingLock::new(Arc::new(lock), data_dir, Arc::clone(secrets));
     (Arc::new(lock), Arc::new(erase))
 }
 

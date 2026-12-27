@@ -517,8 +517,8 @@ pub enum SessionEvt {
         request: RequestId,
     },
     /// The session ended and its local data (keyring entries, store) is gone. Without a request,
-    /// the server rejected the session for good (hard logout): the UI says why and offers the
-    /// sign-in.
+    /// the server rejected the session for good (hard logout), or a restore found that a saved
+    /// account is gone (after its `LoginRequired`): the UI says why and offers the sign-in.
     LoggedOut {
         /// The logout request, if the user asked for it.
         request: Option<RequestId>,

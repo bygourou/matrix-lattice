@@ -27,15 +27,24 @@ const WATCH_TASK: &str = "session-changes";
 enum Answer {
     Restored(Account),
     LoginRequired,
+    /// A saved account that can no longer be used: the server ended its session for good, or its
+    /// keys or its store are gone.
+    Ended,
     /// The account to sign in again, and whether that takes the browser (OAuth account).
     SoftLogout(Account, bool),
 }
 
 /// Handles `SessionCmd::RestoreSession`: answers `Restored`, `LoginRequired` or `SoftLogout`.
+/// `LoginRequired` is followed by a `LoggedOut` when a saved account is gone, so the
+/// UI says it and shows another one.
 pub(super) async fn restore(request: RequestId, ctx: &CoreCtx, lock: &SessionLock) {
     let event = match restore_session(ctx, lock).await {
         Ok(Answer::Restored(account)) => SessionEvt::Restored { request, account },
         Ok(Answer::LoginRequired) => SessionEvt::LoginRequired { request },
+        Ok(Answer::Ended) => {
+            ctx.emit(Event::Session(SessionEvt::LoginRequired { request }));
+            SessionEvt::LoggedOut { request: None }
+        }
         Ok(Answer::SoftLogout(account, oidc)) => SessionEvt::SoftLogout {
             request: Some(request),
             account,
@@ -64,7 +73,11 @@ async fn restore_session(ctx: &CoreCtx, lock: &SessionLock) -> Result<Answer, Se
     // client check above comes first: a live store is never erased.)
     store::erase_pending(&ctx.config().data_dir).await;
     let Some((saved, passphrase, store_dir)) = slot_saved(ctx).await? else {
-        return Ok(Answer::LoginRequired);
+        // The app starts one core per account of the index: this one was there.
+        return Ok(match ctx.config().account {
+            AccountSlot::Saved(_) => Answer::Ended,
+            _ => Answer::LoginRequired,
+        });
     };
     // Claimed before the store is opened or erased: refused while another core has the account.
     let claim = login::claim_account(ctx, &saved.user_id)?;
@@ -73,7 +86,7 @@ async fn restore_session(ctx: &CoreCtx, lock: &SessionLock) -> Result<Answer, Se
     if !store_dir.is_dir() {
         tracing::warn!("saved store directory is missing, the account is erased");
         erase_account(ctx, &saved.user_id).await;
-        return Ok(Answer::LoginRequired);
+        return Ok(Answer::Ended);
     }
 
     let client = open_client(ctx, &saved, &passphrase, &store_dir).await?;
@@ -119,7 +132,7 @@ async fn reject(
         ));
     }
     erase_account(ctx, &saved.user_id).await;
-    Ok(Answer::LoginRequired)
+    Ok(Answer::Ended)
 }
 
 /// Erases the local data of an account that can no longer be used. A failure is logged only:

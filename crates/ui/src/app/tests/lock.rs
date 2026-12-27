@@ -917,3 +917,48 @@ async fn a_voice_message_sent_just_before_the_lock_is_sent() {
             .any(|cmd| matches!(cmd, Command::Timeline(TimelineCmd::SendVoice { .. })))
     );
 }
+
+#[tokio::test]
+async fn a_right_passcode_finishes_an_erase_that_started() {
+    let restarts = Arc::new(Mutex::new(0));
+    let host = Host {
+        restart: {
+            let restarts = Arc::clone(&restarts);
+            Arc::new(move || *restarts.lock().unwrap() += 1)
+        },
+        ..Host::default()
+    };
+    let (mut app, _a, _b, key_a, key_b) = two_accounts(host);
+    app.host.app_lock = Some(Arc::new(NoStore::default()));
+    loaded(&mut app, LockPolicy::default(), true);
+    tell(&mut app, LockMessage::Unlocked(Err(LockError::Erasing)));
+    assert_eq!(app.lock.cover(), Some(Cover::Erasing));
+    for key in [key_a, key_b] {
+        let _ = app.update(Message::CoreStopped(key));
+    }
+    assert_eq!(*restarts.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn an_account_signed_out_by_the_server_says_so_after_the_unlock() {
+    let (handle, mut endpoint) = CoreHandle::channel();
+    let mut app = App::with_host(Some(handle), lockable(Host::default()));
+    loaded(&mut app, LockPolicy::default(), true);
+    let request = sent(&mut endpoint)
+        .into_iter()
+        .find_map(|cmd| match cmd {
+            Command::Session(SessionCmd::RestoreSession { request }) => Some(request),
+            _ => None,
+        })
+        .unwrap();
+    for event in [
+        SessionEvt::LoginRequired { request },
+        SessionEvt::LoggedOut { request: None },
+    ] {
+        let _ = app.update(core_event(Event::Session(event)));
+    }
+    tell(&mut app, LockMessage::Unlocked(Ok(())));
+    assert!(app.lock.cover().is_none());
+    assert_eq!(app.screen, Screen::Auth);
+    assert!(shows(&app, &crate::t!("w11-auth-signed-out")));
+}

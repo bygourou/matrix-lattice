@@ -132,6 +132,10 @@ pub enum LockError {
     /// The keyring is missing, locked or failing.
     #[error("the system keyring cannot be used")]
     Keyring,
+    /// The passcode is right, but an erase of every account has started: the app restarts to finish
+    /// it, and does not open before.
+    #[error("the accounts are being erased")]
+    Erasing,
 }
 
 /// The store of the app lock. Every call may block (keyring, key derivation): the UI makes them on
