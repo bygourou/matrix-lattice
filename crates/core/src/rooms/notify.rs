@@ -2,13 +2,14 @@
 //! handler keeps the events the push rules say should notify, drops the account's own events
 //! and the history that a sync replays, and sends what is left to the watcher, which emits it.
 //! The server sends the last events of a room again when the room is opened: what was notified, or
-//! read since, is not notified again.
+//! read since, is not notified again. What a sync skipped is asked for (see [`gaps`]).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use futures_util::FutureExt as _;
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedTimelineEvent;
 use matrix_sdk::ruma::UserId;
 use matrix_sdk::ruma::events::receipt::{ReceiptThread, ReceiptType};
@@ -25,6 +26,8 @@ use tokio::sync::{mpsc, watch};
 use crate::api::rooms::NotificationItem;
 use crate::api::{Event, EventId, RoomId, RoomsEvt};
 use crate::ctx::CoreCtx;
+
+mod gaps;
 
 /// Body of an event that sync could not decrypt.
 const ENCRYPTED_BODY: &str = "Encrypted message";
@@ -72,6 +75,21 @@ struct Sink {
     items: mpsc::UnboundedSender<NotificationItem>,
 }
 
+impl Sink {
+    /// Sends `item` to the watcher, unless its event was notified before.
+    fn tell(&self, item: NotificationItem) {
+        if self
+            .notified
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .first_time(&item.event)
+        {
+            // The receiver is gone only when the watcher is: nothing is left to tell.
+            let _ = self.items.send(item);
+        }
+    }
+}
+
 /// Registers a notification handler on each client that the watcher sees, and emits the items
 /// the handlers send. Runs until the client watch channel closes.
 pub(super) async fn watch_clients(ctx: &CoreCtx, mut changes: watch::Receiver<Option<Client>>) {
@@ -81,7 +99,7 @@ pub(super) async fn watch_clients(ctx: &CoreCtx, mut changes: watch::Receiver<Op
         let client = changes.borrow_and_update().clone();
         // Every change retires the handlers of the previous client, even when it is `None`.
         let current = generation.fetch_add(1, Ordering::SeqCst) + 1;
-        if let Some(client) = client {
+        let skipped = if let Some(client) = client {
             // Handlers cannot be removed from a client: older ones stay registered and go silent.
             let sink = Sink {
                 generation: Arc::clone(&generation),
@@ -90,8 +108,14 @@ pub(super) async fn watch_clients(ctx: &CoreCtx, mut changes: watch::Receiver<Op
                 notified: Arc::default(),
                 items: items.clone(),
             };
-            register(&client, sink).await;
-        }
+            let updates = client.subscribe_to_all_room_updates();
+            register(&client, sink.clone()).await;
+            gaps::follow(client, sink, updates).left_future()
+        } else {
+            std::future::pending::<()>().right_future()
+        };
+        // Dropped with its requests when the client changes.
+        tokio::pin!(skipped);
         // The handler stays until the client changes: one registered again at each item would drop
         // the rest of a burst, which is older than it.
         loop {
@@ -105,6 +129,7 @@ pub(super) async fn watch_clients(ctx: &CoreCtx, mut changes: watch::Receiver<Op
                 Some(item) = received.recv() => {
                     ctx.emit(Event::Rooms(RoomsEvt::Notification(item)));
                 }
+                () = &mut skipped => {}
             }
         }
     }
@@ -123,15 +148,8 @@ async fn register(client: &Client, sink: Sink) {
                     let Some(own) = client.user_id() else {
                         return;
                     };
-                    if let Some(item) = to_item(&notification, &room, own, sink.since).await
-                        && sink
-                            .notified
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .first_time(&item.event)
-                    {
-                        // The receiver is gone only when the watcher is: nothing is left to tell.
-                        let _ = sink.items.send(item);
+                    if let Some(item) = to_item(&notification, &room, own, sink.since).await {
+                        sink.tell(item);
                     }
                 }
             },
