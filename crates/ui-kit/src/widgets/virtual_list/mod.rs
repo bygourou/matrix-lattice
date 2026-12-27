@@ -59,8 +59,8 @@ pub enum Message {
         /// Laid-out height of the row.
         height: f32,
     },
-    /// The widget of a timeline was built anew: its scrollable starts at the top, wherever the
-    /// list was. Sent when it is first shown, and again each time another view took its place.
+    /// A timeline was given a widget: a new one, at its top, or the one of another list, where that
+    /// list was. Sent when the list is first shown, and again when another view took its place.
     Shown,
 }
 
@@ -475,7 +475,10 @@ where
     match state.mode {
         Mode::Plain => list.into(),
         // Shown again each time its widget is built anew, before the scrollable reports its top.
+        // The key is the list's: a list that takes the widget of another one finds the offset that
+        // one had.
         Mode::Timeline => sensor(list)
+            .key(state.id.clone())
             .anticipate(MEASURE_MARGIN)
             .on_show(move |_| (*wrap)(Message::Shown))
             .into(),

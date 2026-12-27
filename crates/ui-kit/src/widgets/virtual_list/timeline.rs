@@ -61,7 +61,7 @@ pub(super) struct Timeline {
     pub(super) end: EdgeState,
     /// Requests raised and not taken yet.
     requests: Vec<Edge>,
-    /// The widget is new, and its scrollable did not report its offset yet.
+    /// The widget was just given to the list, and its scrollable did not report its offset yet.
     fresh: bool,
     /// Where the next row goes of a page of older items inserted below the first row, while that
     /// row is at the top of the viewport.
@@ -183,18 +183,26 @@ impl<T> State<T> {
 
     /// The widget of the timeline is new: moves its scrollable to where the list is.
     pub(super) fn shown(&mut self) -> Task<Message> {
-        if self.mode != Mode::Timeline || self.items.is_empty() {
+        if self.mode != Mode::Timeline {
             return Task::none();
         }
         self.timeline.fresh = true;
+        if self.items.is_empty() {
+            // Its rows are still to come: the scrollable reports once there are.
+            return Task::none();
+        }
         self.place()
     }
 
-    /// Records a viewport report like [`State::scrolled`], unless it is the first one of a new
-    /// widget, at its top: nobody scrolled there, so the list stays where it was.
+    /// Records a viewport report like [`State::scrolled`], unless it is the first one of a widget
+    /// that is not where the list is: nobody scrolled there, so the list stays where it was.
     pub(super) fn reported(&mut self, offset: f32, height: f32, content: f32) -> Task<Message> {
         let fresh = std::mem::take(&mut self.timeline.fresh);
-        if fresh && offset <= 0.0 && self.offset > 0.0 {
+        let place = match self.timeline.anchor {
+            Anchor::Bottom => (content - height).max(0.0),
+            Anchor::Free => self.offset,
+        };
+        if fresh && (offset - place).abs() > STICK_THRESHOLD {
             self.viewport_height = height;
             return self.place();
         }
@@ -433,6 +441,19 @@ mod tests {
         let _task = state.update(Message::Shown);
         let _task = state.reported(0.0, 200.0, 1000.0);
         assert_eq!((state.offset, state.anchor()), (800.0, Anchor::Bottom));
+    }
+
+    #[test]
+    fn a_list_opens_at_its_end_whatever_its_widget_reports_first() {
+        // Shown before its rows are there, in a widget another list left at 300 px.
+        let mut state = State::timeline(Vec::<u32>::new());
+        let _task = state.update(Message::Shown);
+        let _task = state.apply_diff_task(ListDiff::Reset((0..50).collect()));
+        let _task = state.reported(300.0, 200.0, 2400.0);
+        assert_eq!((state.offset, state.anchor()), (2200.0, Anchor::Bottom));
+        // From then on a report is a move.
+        let _task = state.reported(300.0, 200.0, 2400.0);
+        assert_eq!((state.offset, state.anchor()), (300.0, Anchor::Free));
     }
 
     #[test]
