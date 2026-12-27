@@ -298,16 +298,22 @@ impl State {
             .height(body_height);
         let mut content = Column::new().width(Length::Fill).height(Length::Fill);
         content = content.push(header);
-        if let Some(call) = call {
-            content = content.push(call);
-        }
-        if let (true, Some(banner)) = (joined, self.live_share) {
-            content = content.push(live_share_bar(banner).map(M::from));
-        }
-        if self.successor.is_some() {
-            content = content.push(replaced_banner().map(M::from));
-        }
-        content = content.push(body);
+        // Each bar has its slot, empty or not: the timeline and the composer keep theirs, and with
+        // it their scroll offset and their focus. (An empty `space` is kept by `push`: only a size
+        // of zero that is `Fixed` is skipped.)
+        let live = self.live_share.filter(|_| joined);
+        content = content
+            .push(call.unwrap_or_else(|| iced::widget::space().into()))
+            .push(match live {
+                Some(banner) => live_share_bar(banner).map(M::from),
+                None => iced::widget::space().into(),
+            })
+            .push(if self.successor.is_some() {
+                replaced_banner().map(M::from)
+            } else {
+                iced::widget::space().into()
+            })
+            .push(body);
         if joined {
             content = content.push(composer);
         }
@@ -455,6 +461,7 @@ impl State {
             return self.list.update(message).map(Message::Timeline);
         };
         match message {
+            virtual_list::Message::Shown => self.list.update(message).map(Message::Timeline),
             virtual_list::Message::Scrolled(viewport)
                 if anchor.event.is_some() && !anchor.touched =>
             {

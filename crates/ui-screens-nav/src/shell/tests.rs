@@ -843,3 +843,27 @@ fn the_room_fills_its_pane_with_and_without_tabs() {
         "the strip takes its height from the top"
     );
 }
+
+#[test]
+fn the_offline_bar_leaves_the_panes_where_they_are_in_the_widget_tree() {
+    let slots = |state: &State| {
+        let empty = || iced::widget::space().into();
+        let shell: iced::Element<'_, Message> = state.view(Panes {
+            user_menu: empty(),
+            space_bar_slots: Vec::new(),
+            room_list: empty(),
+            tabs: None,
+            room: empty(),
+            right_panel: None,
+        });
+        shell.as_widget().children().len()
+    };
+    let mut state = State::default();
+    let online = slots(&state);
+    state.on_event(&Event::Rooms(RoomsEvt::SyncState(SyncStatus::Error {
+        message: "boom".to_owned(),
+        retry_in_ms: None,
+    })));
+    assert_eq!(state.banners(), vec![Banner::Offline]);
+    assert_eq!(slots(&state), online);
+}

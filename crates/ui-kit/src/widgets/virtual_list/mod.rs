@@ -59,6 +59,9 @@ pub enum Message {
         /// Laid-out height of the row.
         height: f32,
     },
+    /// The widget of a timeline was built anew: its scrollable starts at the top, wherever the
+    /// list was. Sent when it is first shown, and again each time another view took its place.
+    Shown,
 }
 
 /// How the list follows its viewport.
@@ -296,14 +299,12 @@ impl<T> State<T> {
     /// Handles a message from the list's view.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Scrolled(viewport) => {
-                self.scrolled(
-                    viewport.absolute_offset().y,
-                    viewport.bounds().height,
-                    viewport.content_bounds().height,
-                );
-                Task::none()
-            }
+            Message::Scrolled(viewport) => self.reported(
+                viewport.absolute_offset().y,
+                viewport.bounds().height,
+                viewport.content_bounds().height,
+            ),
+            Message::Shown => self.shown(),
             Message::Measured {
                 generation,
                 index,
@@ -456,6 +457,7 @@ where
     }
     rows = rows.push(space().height(bottom));
 
+    let on_scroll = Rc::clone(&wrap);
     // The scrollbar is embedded: it takes its own gutter beside the rows (only while the
     // list overflows), so trailing buttons of a row are never drawn under it.
     let tokens = crate::theme::active();
@@ -464,13 +466,20 @@ where
         .scroller_width(SCROLLBAR_WIDTH)
         .spacing(tokens.space.x1);
 
-    scrollable::Scrollable::new(rows)
+    let list = scrollable::Scrollable::new(rows)
         .id(state.id.clone())
         .direction(scrollable::Direction::Vertical(scrollbar))
         .width(Length::Fill)
         .height(Length::Fill)
-        .on_scroll(move |viewport| (*wrap)(Message::Scrolled(viewport)))
-        .into()
+        .on_scroll(move |viewport| (*on_scroll)(Message::Scrolled(viewport)));
+    match state.mode {
+        Mode::Plain => list.into(),
+        // Shown again each time its widget is built anew, before the scrollable reports its top.
+        Mode::Timeline => sensor(list)
+            .anticipate(MEASURE_MARGIN)
+            .on_show(move |_| (*wrap)(Message::Shown))
+            .into(),
+    }
 }
 
 #[cfg(test)]

@@ -120,12 +120,14 @@ pub fn layout<'a, M: From<Message> + 'a>(state: &'a State, panes: Panes<'a, M>) 
         .into()
     };
     let body = stack([body, layer]).into();
-    let mut column_items: Vec<Element<'a, M>> = Vec::new();
-    if offline {
-        column_items.push(offline_bar(&tokens).map(M::from));
-    }
-    column_items.push(body);
-    column(column_items).height(Length::Fill).into()
+    // The offline bar has its slot, empty or not: the panes keep their widget tree, and with it
+    // their scroll offsets and the focus, when the connection drops and comes back.
+    let bar: Element<'a, M> = if offline {
+        offline_bar(&tokens).map(M::from)
+    } else {
+        Space::new().into()
+    };
+    column([bar, body]).height(Length::Fill).into()
 }
 
 /// A pane of the body: its content on the canvas colour, as the space bar is. A glass theme makes

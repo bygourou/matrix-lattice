@@ -276,3 +276,23 @@ fn a_glance_reads_nothing() {
     let _ = state.update(Message::Looked(state.glances));
     assert_eq!(marks(&mut state), 1);
 }
+
+#[test]
+fn a_bar_above_the_timeline_leaves_it_where_it_is_in_the_widget_tree() {
+    let mut state = opened(None);
+    let _ = state.on_diff(rows(&["$one"]));
+    let extras = crate::screens::extras::State::default();
+    let ext = Extensions::default();
+    let slots = |state: &State, call: bool| {
+        let ctx = ExtCtx::new(&extras);
+        let call = call.then(|| iced::widget::space().into());
+        let composer = super::context_menu::composer();
+        let view: Element<'_, Message> = state.view(&ext, &ctx, composer, false, call);
+        // The view is a stack of layers, the room being the first.
+        view.as_widget().children()[0].children.len()
+    };
+    let bare = slots(&state, false);
+    assert_eq!(slots(&state, true), bare);
+    state.successor = Some(RoomId::from("!next:lattice.test"));
+    assert_eq!(slots(&state, true), bare);
+}
