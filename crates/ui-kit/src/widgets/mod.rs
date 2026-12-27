@@ -10,6 +10,7 @@ pub mod checkbox;
 pub mod colour_picker;
 pub mod composer;
 pub mod copy_button;
+pub mod cover;
 pub mod dropdown;
 pub mod effects;
 pub mod ellipsis;

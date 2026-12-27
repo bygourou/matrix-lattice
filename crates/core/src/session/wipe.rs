@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use crate::api::settings::SettingLevel;
 use crate::ports::SecretStore;
@@ -31,6 +32,15 @@ pub fn request_erase_all(data_dir: &Path) -> io::Result<()> {
     fs::write(&tmp, serde_json::to_vec(&users).map_err(io::Error::from)?)?;
     fs::rename(&tmp, data_dir.join(MARKER_FILE))
 }
+
+/// Delays before each new try of a directory that cannot be removed: right after a restart, the app
+/// that asked may still have it open (Windows).
+const RETRIES: [Duration; 4] = [
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+    Duration::from_millis(800),
+];
 
 /// Does the erase [`request_erase_all`] asked for, if any. Call it before any core starts.
 /// `forget_lock` turns the app lock off and tells whether it did: it runs only once no session is
@@ -55,18 +65,20 @@ pub fn finish_erase_all(
     tracing::info!(accounts = users.len(), "erasing every account");
 
     let secrets_gone = erase_secrets(data_dir, secrets, &users);
-    let mut files_gone = true;
     for dir in [
         data_dir.join(ACCOUNTS_DIR),
         crate::extras::root_dir(data_dir),
         crate::search::root_dir(data_dir),
         crate::media::cache_dir(cache_dir),
     ] {
-        files_gone &= gone(&dir, fs::remove_dir_all(&dir));
+        // What stays after the tries does not keep the request: the keys of the stores are gone, and
+        // a request that stays would erase the account signed in next.
+        remove_dir(&dir);
     }
+    let mut index_gone = true;
     for file in [INDEX_FILE, PENDING_ERASE_FILE] {
         let file = data_dir.join(file);
-        files_gone &= gone(&file, fs::remove_file(&file));
+        index_gone &= gone(&file, fs::remove_file(&file));
     }
     let settings = SettingsStore::open(data_dir.join(crate::settings::FILE_NAME))
         .and_then(|store| store.unset(&SettingLevel::Device, RECENT_ROOMS_KEY));
@@ -74,7 +86,7 @@ pub fn finish_erase_all(
         tracing::warn!(error = %err, "the recent rooms were not erased");
     }
 
-    if !secrets_gone || !forget_lock() || !files_gone {
+    if !secrets_gone || !forget_lock() || !index_gone {
         tracing::warn!("some account data was not erased: the next start tries again");
         return;
     }
@@ -122,6 +134,17 @@ fn erase_secrets(data_dir: &Path, secrets: &dyn SecretStore, users: &BTreeSet<St
         }
     }
     all
+}
+
+/// Removes `dir`, trying again for a moment.
+fn remove_dir(dir: &Path) {
+    let mut delays = RETRIES.iter();
+    while !gone(dir, fs::remove_dir_all(dir)) {
+        let Some(delay) = delays.next() else {
+            return;
+        };
+        std::thread::sleep(*delay);
+    }
 }
 
 /// Whether `path` is gone after `removed`. What was not there counts.

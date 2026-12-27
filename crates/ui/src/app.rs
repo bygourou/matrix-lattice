@@ -99,6 +99,7 @@ mod history;
 mod intents;
 mod lifecycle;
 mod lift;
+mod lock;
 mod media;
 mod navigation;
 mod reminders;
@@ -112,6 +113,7 @@ pub use types::{Message, Overlay, Screen};
 
 use accounts::{AccountKey, Accounts, Slot};
 pub use calls::IncomingAction;
+pub use lock::LockMessage;
 use calls::*;
 use deep_link::*;
 use files::*;
@@ -203,6 +205,8 @@ pub struct App {
     host: Host,
     /// The host event receiver, taken once by the host subscription.
     host_events: HostEvents,
+    /// The app lock (17.12): whether the window is covered, and what waits for the unlock.
+    lock: lock::Lock,
     /// Whether the main window is shown, as the app last set it.
     window_visible: bool,
     /// Whether the main window has focus, from the window events.
@@ -489,7 +493,8 @@ pub fn application(
             let mut app = App::with_cores(cores.clone(), take_host(&host));
             // The defaults are applied before the first frame: a dark system starts dark.
             app.apply_theme();
-            app
+            let lock = app.load_lock();
+            (app, lock)
         },
         App::update,
         App::view,

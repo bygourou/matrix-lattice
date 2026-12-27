@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use iced::{Point, Rectangle, Size, Theme, Vector};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::UnixStream;
+use tokio::sync::mpsc::UnboundedSender;
 use ui::drive::dump::{self, Kind, Node};
 use ui::drive::emulator::{Emulator, Event};
 use ui::drive::iced_test::core::keyboard::key::{Named, NativeCode, Physical};
@@ -18,6 +19,7 @@ use ui::drive::iced_test::futures::futures::StreamExt as _;
 use ui::drive::iced_test::futures::futures::channel::mpsc;
 use ui::drive::iced_test::program::Program;
 use ui::drive::iced_test::simulator;
+use ui::host::HostEvent;
 use ui::widgets::toast::ACCESSIBLE_PREFIX;
 
 use super::host::Fakes;
@@ -50,6 +52,8 @@ pub struct Driver<P: Program> {
     program: P,
     pub events: mpsc::Receiver<Event<P>>,
     fakes: Fakes,
+    /// The events of the desktop: the tray menu, a second launch.
+    host: UnboundedSender<HostEvent>,
     shots: PathBuf,
     shot_count: usize,
     notified: usize,
@@ -67,6 +71,7 @@ where
         program: P,
         events: mpsc::Receiver<Event<P>>,
         fakes: Fakes,
+        host: UnboundedSender<HostEvent>,
         shots: PathBuf,
     ) -> Self {
         Self {
@@ -74,6 +79,7 @@ where
             program,
             events,
             fakes,
+            host,
             shot_count: last_shot_number(&shots),
             shots,
             notified: 0,
@@ -170,6 +176,7 @@ where
             "scroll" => self.scroll(rest).await,
             "pick" => self.pick(rest),
             "drop" => self.drop_file(rest).await,
+            "host" => self.host_event(rest).await,
             "notifications" => self.notifications(),
             "clipboard" => self.clipboard(rest),
             "resize" => self.resize(rest).await,
@@ -180,9 +187,25 @@ where
                 "OK bye".to_owned()
             }
             other => format!(
-                "ERR unknown command {other:?} (tree find click rclick hover drag type key wait gone scroll shot pick drop notifications clipboard resize sleep quit)"
+                "ERR unknown command {other:?} (tree find click rclick hover drag type key wait gone scroll shot pick drop host notifications clipboard resize sleep quit)"
             ),
         }
+    }
+
+    /// `host lock|toggle|show`, or `host link <url>`: an event of the tray or of a second launch.
+    async fn host_event(&mut self, args: &[String]) -> String {
+        let event = match (args.first().map(String::as_str), args.get(1)) {
+            (Some("lock"), None) => HostEvent::Lock,
+            (Some("toggle"), None) => HostEvent::ToggleWindow,
+            (Some("show"), None) => HostEvent::ShowWindow,
+            (Some("link"), Some(url)) => HostEvent::DeepLinks(vec![url.clone()]),
+            _ => return "ERR usage: host lock|toggle|show, or host link <url>".to_owned(),
+        };
+        let head = format!("OK host {}", args.join(" "));
+        if self.host.send(event).is_err() {
+            return "ERR the app does not listen".to_owned();
+        }
+        self.act(head, Vec::new()).await
     }
 
     /// The reply of `type` when nothing has the focus: the visible inputs, to pick one from.

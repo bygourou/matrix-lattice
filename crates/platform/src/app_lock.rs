@@ -148,8 +148,8 @@ impl SecretAppLock {
         }
     }
 
-    /// Whether the data directory says that a passcode is set. Cheap: for the first frame.
-    pub fn marked(&self) -> bool {
+    /// Whether the data directory says that a passcode is set.
+    fn marked(&self) -> bool {
         self.marker.exists()
     }
 

@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use core_api::CoreHandle;
+use core_api::app_lock::AppLock;
 use tokio::sync::mpsc;
 
 /// Whether the app starts at system login (the OS autostart entry).
@@ -146,6 +147,8 @@ pub enum HostEvent {
     ToggleWindow,
     /// Show the window and give it focus.
     ShowWindow,
+    /// Close the app lock (tray item).
+    Lock,
     /// Quit the app.
     Quit,
     /// Deep links received from the command line or from a second launch.
@@ -324,6 +327,13 @@ pub struct Host {
     /// it. For the few settings only a new process applies (the renderer, the network proxy,
     /// the search index deletion).
     pub restart: Arc<dyn Fn() + Send + Sync>,
+    /// The store of the app lock (17.12). `None` when the host has none (headless, tests, gallery):
+    /// the app is then never locked and the settings do not offer it. Its calls are blocking: the UI
+    /// makes them on `spawn_blocking`.
+    pub app_lock: Option<Arc<dyn AppLock>>,
+    /// Asks for every account to be erased at the next start (the forgotten passcode). The UI signs
+    /// the accounts out, then restarts the app. Blocking: the UI calls it on `spawn_blocking`.
+    pub erase_accounts: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
     /// Host events (tray, second instance). Taken once by the subscription.
     pub events: Mutex<Option<mpsc::UnboundedReceiver<HostEvent>>>,
     /// Called on every move or resize of the main window.
@@ -488,6 +498,8 @@ impl Default for Host {
             system_font: None,
             hardware_acceleration: true,
             restart: Arc::new(|| {}),
+            app_lock: None,
+            erase_accounts: Arc::new(|| Err("unsupported".to_owned())),
             events: Mutex::new(None),
             on_geometry: Arc::new(|_| {}),
             on_unread: Arc::new(|_, _| {}),

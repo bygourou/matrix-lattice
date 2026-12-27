@@ -457,3 +457,7 @@ w11-custom-commands-add = Thêm
 w11-custom-commands-update = Lưu
 w11-custom-commands-cancel = Huỷ bỏ
 w11-custom-commands-import = Nhập
+w11-lock-retry = Thử lại
+w11-lock-cancel = Huỷ bỏ
+w11-lock-settings-save = Lưu
+w11-lock-settings-cancel = Huỷ bỏ

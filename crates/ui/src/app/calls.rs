@@ -823,6 +823,19 @@ impl App {
         }
     }
 
+    /// Stops the ringtone of every incoming call. The calls stay: they can be answered.
+    pub(super) fn silence_rings(&mut self) {
+        let toasts: Vec<u64> = self
+            .incoming
+            .values()
+            .map(|ring| ring.toast)
+            .chain(self.legacy_ring.as_ref().map(|ring| ring.toast))
+            .collect();
+        for toast in toasts {
+            self.silence_toast(toast);
+        }
+    }
+
     /// The account `key` is signed out: its incoming calls go (their toasts are dismissed, their
     /// ringtones stop).
     pub(super) fn drop_incoming_of(&mut self, key: AccountKey) -> Task<Message> {

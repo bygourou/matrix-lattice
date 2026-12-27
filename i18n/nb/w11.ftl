@@ -500,3 +500,7 @@ w11-custom-commands-add = Legg til
 w11-custom-commands-update = Lagre
 w11-custom-commands-cancel = Avbryt
 w11-custom-commands-import = Importer
+w11-lock-retry = Prøv igjen
+w11-lock-cancel = Avbryt
+w11-lock-settings-save = Lagre
+w11-lock-settings-cancel = Avbryt

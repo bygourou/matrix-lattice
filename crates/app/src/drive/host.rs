@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use iced::Size;
 use lattice_core::Core;
 use lattice_core::api::CoreHandle;
-use lattice_core::ports::{AccountSlot, CoreConfig};
+use lattice_core::ports::{AccountSlot, CoreConfig, SecretStore};
 use lattice_core::session::saved_accounts;
 use lattice_core::shared::SharedStores;
 use platform::open::SystemOpener;
@@ -75,11 +75,15 @@ pub fn build(
         dir.join("secrets.enc"),
         Arc::new(FixedPassphrase(DRIVE_PASSPHRASE)),
     );
+    // As the app does: the asked erase, then the lock, before any core.
+    let secrets: Arc<dyn SecretStore> = Arc::new(secrets);
+    let (app_lock, erase_accounts) =
+        crate::glue::app_lock(&data_dir, &dir.join("cache"), &secrets, None);
     let template = CoreConfig {
         shared: SharedStores::new(&data_dir),
         data_dir: data_dir.clone(),
         cache_dir: dir.join("cache"),
-        secrets: Arc::new(secrets),
+        secrets,
         url_opener: Arc::new(SystemOpener),
         proxy: None,
         account: AccountSlot::Fresh,
@@ -133,6 +137,8 @@ pub fn build(
             maximised: false,
             start_hidden: false,
         },
+        app_lock: Some(app_lock),
+        erase_accounts,
         events: Mutex::new(Some(events)),
         on_notification: Arc::new(move |n| {
             notifications

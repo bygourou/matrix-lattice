@@ -357,8 +357,13 @@ impl App {
             || (self.thread.key().is_some() && self.thread_composer.popup_open())
     }
 
-    /// Renders the current screen.
+    /// Renders the current screen, or the lock screen over it.
     pub fn view(&self) -> Element<'_, Message> {
+        self.covered_view(self.screen_view())
+    }
+
+    /// The current screen.
+    fn screen_view(&self) -> Element<'_, Message> {
         match self.screen {
             Screen::ServerInfo => self.server_info.view().map(Message::ServerInfo),
             Screen::Auth => self.auth.view().map(Message::Auth),
@@ -431,6 +436,7 @@ impl App {
         ];
         subs.push(theme::system_theme_changes().map(Message::SystemTheme));
         subs.push(iced::event::listen_with(quit_shortcut));
+        subs.push(self.lock_subscription());
         // Each account's core events, its stop and its room list: one set per slot.
         for (&key, slot) in &self.accounts.slots {
             let Some(core) = &slot.core else {
@@ -459,26 +465,12 @@ impl App {
             return Subscription::batch(subs);
         };
         if self.screen == Screen::Shell {
-            subs.push(self.shell.subscription().map(Message::from));
-            subs.push(self.room_list.subscription().map(Message::from));
+            // The input of the user, and what moves on the screens: off behind the app lock.
+            if !self.lock.covers() {
+                self.push_user_subscriptions(&mut subs);
+            }
+            // Saves the note being written.
             subs.push(self.right_panel.subscription().map(Message::RightPanel));
-            subs.push(self.room.subscription().map(Message::Room));
-            subs.push(self.thread.subscription().map(Message::Thread));
-            subs.push(self.composer.subscription().map(Message::Composer));
-            // The GIF picker is a popover of the composer, not an overlay: its frame clock runs
-            // whatever the overlay.
-            subs.push(self.extras.subscription().map(Message::Extras));
-            subs.push(self.search.subscription().map(Message::Search));
-            // The base shortcuts and focus moves stop while an overlay, the help dialog or a
-            // modal leave confirmation owns the keys.
-            if self.base_shortcuts_active() {
-                subs.push(iced::event::listen_with(global_shortcut));
-                subs.push(iced::event::listen_with(focus_shortcut));
-            }
-            if self.overlay == Some(Overlay::ThemeEditor) {
-                subs.push(iced::event::listen_with(focus_shortcut));
-            }
-            subs.push(iced::event::listen_with(user_activity));
             subs.push(iced::time::every(PRESENCE_TICK).map(|_| Message::PresenceTick));
             // The position beacons run only while the user shares a live location.
             if self.live_shares.is_active() {
@@ -495,65 +487,6 @@ impl App {
             {
                 subs.push(iced::time::every(VOICE_TICK).map(|_| Message::AudioTick));
             }
-            // The quick switcher and the developer tools take Escape from their own subscriptions:
-            // while they are open, the press must not reach the app too, or it would also close
-            // the dialog after the screen went back.
-            if !matches!(
-                self.overlay,
-                Some(Overlay::QuickSwitcher | Overlay::Devtools)
-            ) {
-                subs.push(iced::event::listen_with(escape_shortcut));
-            }
-            if self.overlay == Some(Overlay::Devtools) {
-                subs.push(
-                    self.dialogs
-                        .devtools
-                        .subscription()
-                        .map(|m| Message::Dialogs(screens::dialogs::Message::Devtools(m))),
-                );
-            }
-            if self.message_dialogs.help_is_open() {
-                subs.push(iced::event::listen_with(help_shortcut));
-            }
-            if self.overlay == Some(Overlay::Lightbox) {
-                subs.push(iced::event::listen_with(lightbox::key_shortcut).map(Message::Lightbox));
-                // The frames drive an animation only while it moves: a still picture is drawn once.
-                if self.lightbox.as_ref().is_some_and(Lightbox::is_animated) {
-                    subs.push(
-                        window::frames().map(|now| Message::Lightbox(lightbox::Message::Tick(now))),
-                    );
-                }
-            }
-            // The video ticks while it plays, and for a moment after it is ready or sought.
-            if self.overlay == Some(Overlay::Video)
-                && self.video.as_ref().is_some_and(VideoView::needs_tick)
-            {
-                subs.push(iced::time::every(VIDEO_TICK).map(|_| Message::VideoTick));
-            }
-            subs.push(
-                self.dialogs
-                    .quick_switcher
-                    .subscription()
-                    .map(|m| Message::Dialogs(screens::dialogs::Message::QuickSwitcher(m))),
-            );
-            subs.push(
-                self.dialogs
-                    .create_room
-                    .subscription()
-                    .map(|m| Message::Dialogs(screens::dialogs::Message::CreateRoom(m))),
-            );
-            subs.push(
-                self.dialogs
-                    .start_dm
-                    .subscription()
-                    .map(|m| Message::Dialogs(screens::dialogs::Message::StartDm(m))),
-            );
-            subs.push(
-                self.dialogs
-                    .explore_rooms
-                    .subscription()
-                    .map(|m| Message::Dialogs(screens::dialogs::Message::ExploreRooms(m))),
-            );
             if let Some(room) = self.room.timeline_room() {
                 let source = TimelineSource {
                     key,
@@ -611,14 +544,99 @@ impl App {
                     root: root.clone(),
                 };
                 subs.push(Subscription::run_with(source, thread_sub));
-                subs.push(
-                    self.thread_composer
-                        .subscription()
-                        .map(Message::ThreadComposer),
-                );
+                if !self.lock.covers() {
+                    subs.push(
+                        self.thread_composer
+                            .subscription()
+                            .map(Message::ThreadComposer),
+                    );
+                }
             }
         }
         Subscription::batch(subs)
+    }
+
+    /// The subscriptions of the shell that follow the user: the shortcuts, the keys of the open
+    /// dialogs, and the timers of what the screens show.
+    fn push_user_subscriptions(&self, subs: &mut Vec<Subscription<Message>>) {
+        subs.push(self.shell.subscription().map(Message::from));
+        subs.push(self.room_list.subscription().map(Message::from));
+        subs.push(self.room.subscription().map(Message::Room));
+        subs.push(self.thread.subscription().map(Message::Thread));
+        subs.push(self.composer.subscription().map(Message::Composer));
+        // The GIF picker is a popover of the composer, not an overlay: its frame clock runs
+        // whatever the overlay.
+        subs.push(self.extras.subscription().map(Message::Extras));
+        subs.push(self.search.subscription().map(Message::Search));
+        // The base shortcuts and focus moves stop while an overlay, the help dialog or a
+        // modal leave confirmation owns the keys.
+        if self.base_shortcuts_active() {
+            subs.push(iced::event::listen_with(global_shortcut));
+            subs.push(iced::event::listen_with(focus_shortcut));
+        }
+        if self.overlay == Some(Overlay::ThemeEditor) {
+            subs.push(iced::event::listen_with(focus_shortcut));
+        }
+        subs.push(iced::event::listen_with(user_activity));
+        // The quick switcher and the developer tools take Escape from their own subscriptions:
+        // while they are open, the press must not reach the app too, or it would also close
+        // the dialog after the screen went back.
+        if !matches!(
+            self.overlay,
+            Some(Overlay::QuickSwitcher | Overlay::Devtools)
+        ) {
+            subs.push(iced::event::listen_with(escape_shortcut));
+        }
+        if self.overlay == Some(Overlay::Devtools) {
+            subs.push(
+                self.dialogs
+                    .devtools
+                    .subscription()
+                    .map(|m| Message::Dialogs(screens::dialogs::Message::Devtools(m))),
+            );
+        }
+        if self.message_dialogs.help_is_open() {
+            subs.push(iced::event::listen_with(help_shortcut));
+        }
+        if self.overlay == Some(Overlay::Lightbox) {
+            subs.push(iced::event::listen_with(lightbox::key_shortcut).map(Message::Lightbox));
+            // The frames drive an animation only while it moves: a still picture is drawn once.
+            if self.lightbox.as_ref().is_some_and(Lightbox::is_animated) {
+                subs.push(
+                    window::frames().map(|now| Message::Lightbox(lightbox::Message::Tick(now))),
+                );
+            }
+        }
+        // The video ticks while it plays, and for a moment after it is ready or sought.
+        if self.overlay == Some(Overlay::Video)
+            && self.video.as_ref().is_some_and(VideoView::needs_tick)
+        {
+            subs.push(iced::time::every(VIDEO_TICK).map(|_| Message::VideoTick));
+        }
+        subs.push(
+            self.dialogs
+                .quick_switcher
+                .subscription()
+                .map(|m| Message::Dialogs(screens::dialogs::Message::QuickSwitcher(m))),
+        );
+        subs.push(
+            self.dialogs
+                .create_room
+                .subscription()
+                .map(|m| Message::Dialogs(screens::dialogs::Message::CreateRoom(m))),
+        );
+        subs.push(
+            self.dialogs
+                .start_dm
+                .subscription()
+                .map(|m| Message::Dialogs(screens::dialogs::Message::StartDm(m))),
+        );
+        subs.push(
+            self.dialogs
+                .explore_rooms
+                .subscription()
+                .map(|m| Message::Dialogs(screens::dialogs::Message::ExploreRooms(m))),
+        );
     }
 
     /// The window title.

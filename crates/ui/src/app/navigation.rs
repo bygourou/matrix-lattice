@@ -24,6 +24,7 @@ impl App {
                 })
             }
             screens::user_settings::Intent::CheckForUpdate => self.check_for_update(true),
+            screens::user_settings::Intent::AppLock(request) => self.lock_request(request),
             screens::user_settings::Intent::RestartApp => self.restart_app(),
             screens::user_settings::Intent::InstallUpdate(version) => self.install_update(version),
             screens::user_settings::Intent::PickKeysFile => {
@@ -141,9 +142,19 @@ impl App {
 
     /// Handles an event from the OS layer.
     pub(super) fn host_event(&mut self, event: HostEvent) -> Task<Message> {
+        // A link or a notification click opens once the app is unlocked.
+        let waits = matches!(event, HostEvent::OpenRoom { .. });
+        let Some(event) = self.wait_for_unlock(event) else {
+            return if waits {
+                self.show_window()
+            } else {
+                Task::none()
+            };
+        };
         match event {
             HostEvent::ToggleWindow if self.window_visible => self.hide_window(),
             HostEvent::ToggleWindow | HostEvent::ShowWindow => self.show_window(),
+            HostEvent::Lock => self.lock_from_tray(),
             HostEvent::Quit => {
                 self.flush_drafts();
                 iced::exit()
@@ -602,15 +613,18 @@ impl App {
                 }
                 Task::none()
             }
-            window::Event::Resized(size) => window::is_maximized(id)
-                .map(move |maximised| Message::WindowResized(size, maximised)),
+            window::Event::Resized(size) => Task::batch([
+                window::is_maximized(id)
+                    .map(move |maximised| Message::WindowResized(size, maximised)),
+                self.watch_minimised(),
+            ]),
             window::Event::Focused => {
                 self.window_focused = true;
                 Task::none()
             }
             window::Event::Unfocused => {
                 self.window_focused = false;
-                Task::none()
+                self.watch_minimised()
             }
             window::Event::CloseRequested if self.host.close_to_tray => self.hide_window(),
             window::Event::CloseRequested => {
@@ -626,7 +640,7 @@ impl App {
     pub(super) fn show_window(&mut self) -> Task<Message> {
         let was_hidden = !self.window_visible;
         self.window_visible = true;
-        window::latest().and_then(move |id| {
+        let shown = window::latest().and_then(move |id| {
             if was_hidden {
                 Task::batch([
                     window::set_mode(id, window::Mode::Windowed),
@@ -635,13 +649,14 @@ impl App {
             } else {
                 window::gain_focus(id)
             }
-        })
+        });
+        Task::batch([shown, self.focus_lock()])
     }
 
     /// Hides the main window; the app keeps running.
     pub(super) fn hide_window(&mut self) -> Task<Message> {
         self.window_visible = false;
-        window::latest().and_then(|id| window::set_mode(id, window::Mode::Hidden))
+        self.hide_and_lock()
     }
 
     /// Reports the geometry of the main window to the host.

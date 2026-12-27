@@ -505,3 +505,7 @@ w11-custom-commands-add = Přidat
 w11-custom-commands-update = Uložit
 w11-custom-commands-cancel = Storno
 w11-custom-commands-import = Importovat
+w11-lock-retry = Zkuste to znovu
+w11-lock-cancel = Storno
+w11-lock-settings-save = Uložit
+w11-lock-settings-cancel = Storno

@@ -75,7 +75,14 @@ pub fn run(options: Options) -> anyhow::Result<()> {
         UnixListener::bind(&socket).context("binding the socket")?
     };
     tracing::info!(socket = %socket.display(), "drive ready");
-    let mut driver = commands::Driver::new(emulator, program, events, fakes, dir.join("shots"));
+    let mut driver = commands::Driver::new(
+        emulator,
+        program,
+        events,
+        fakes,
+        host_tx.clone(),
+        dir.join("shots"),
+    );
     runtime.block_on(serve(&mut driver, listener));
     drop(host_tx);
     runtime.block_on(registry.drain_all());

@@ -63,6 +63,7 @@ pub enum Action {
     NextVisitedRoomOrSpace,
     NextLandmark,
     PreviousLandmark,
+    LockApp,
     // Room
     SearchInRoom,
     UploadFile,
@@ -139,7 +140,8 @@ impl Action {
             | Action::PreviousVisitedRoomOrSpace
             | Action::NextVisitedRoomOrSpace
             | Action::NextLandmark
-            | Action::PreviousLandmark => Category::Navigation,
+            | Action::PreviousLandmark
+            | Action::LockApp => Category::Navigation,
             Action::SearchInRoom
             | Action::UploadFile
             | Action::DismissReadMarker
@@ -376,6 +378,9 @@ const DEFAULTS: &[Binding] = &[
         ctrl_shift(named(Named::F6)),
         false,
     ),
+    // Not in Element: the app lock. Ctrl+Shift+L is its link format, and Ctrl+Alt+L locks some
+    // desktops (and is AltGr+L on Windows).
+    bind(Action::LockApp, ctrl(KeyName::Char('l')), true),
     // Room
     bind(Action::SearchInRoom, ctrl(KeyName::Char('f')), true),
     bind(Action::UploadFile, ctrl_shift(KeyName::Char('u')), true),
@@ -516,6 +521,7 @@ pub fn label(action: Action) -> String {
         Action::NextVisitedRoomOrSpace => t!("w11-keyboard-action-next-visited"),
         Action::NextLandmark => t!("w11-keyboard-action-next-landmark"),
         Action::PreviousLandmark => t!("w11-keyboard-action-previous-landmark"),
+        Action::LockApp => t!("w11-lock-shortcut"),
         Action::SearchInRoom => t!("w11-keyboard-action-search-in-room"),
         Action::UploadFile => t!("w11-keyboard-action-upload-file"),
         Action::DismissReadMarker => t!("w11-keyboard-action-dismiss-read-marker"),

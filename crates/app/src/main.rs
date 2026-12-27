@@ -175,6 +175,15 @@ fn main() -> anyhow::Result<()> {
     // each use: read before the data dir moves into the core.
     let (audio_supported, start_recording, play_audio, play_sound, validate_audio) =
         audio::audio(paths.data_dir.clone());
+    // The forgotten passcode of the app lock: what the last run asked to erase goes before any core
+    // opens it. Then the lock, which the UI reads before it restores a session.
+    let secrets = platform::secrets::system_store();
+    let (app_lock, erase_accounts) = glue::app_lock(
+        &paths.data_dir,
+        &paths.cache_dir,
+        &secrets,
+        glue::lock_profile(&cli).as_deref(),
+    );
     // One core per saved account, in index order. The first one is restored at start and the UI
     // restores the others after it (one keyring prompt at a time). With no saved account, one fresh
     // core answers the sign-in.
@@ -184,7 +193,7 @@ fn main() -> anyhow::Result<()> {
         shared: SharedStores::new(&paths.data_dir),
         data_dir: paths.data_dir,
         cache_dir: paths.cache_dir,
-        secrets: platform::secrets::system_store(),
+        secrets,
         url_opener: Arc::new(SystemOpener),
         proxy,
         // Set per core by `glue::start_core`.
@@ -248,6 +257,8 @@ fn main() -> anyhow::Result<()> {
             let restart = Arc::clone(&restart);
             Arc::new(move || restart.store(true, std::sync::atomic::Ordering::SeqCst))
         },
+        app_lock: Some(app_lock),
+        erase_accounts,
         events: Mutex::new(Some(host_rx)),
         on_geometry: Arc::new(move |geometry| {
             state_tx.send_modify(|state| glue::apply_geometry(state, geometry));

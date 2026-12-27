@@ -55,7 +55,9 @@ impl App {
             Variant::Light
         };
         let (spell_check_enabled, spell_check_languages) = host.spell_check_init.clone();
+        let lock = lock::Lock::new(&host);
         let mut app = Self {
+            lock,
             accounts,
             host,
             host_events,
@@ -157,6 +159,7 @@ impl App {
             update_in_flight: false,
             update_manual_pending: false,
         };
+        app.sync_lock_settings();
         app.shell.set_window_width(window_size.width);
         app.user_settings.set_rageshake(app.host.rageshake_enabled);
         app.room.set_map_tiles(app.host.map_tiles.clone());
@@ -187,7 +190,10 @@ impl App {
                     level: SettingLevel::Device,
                 }));
             }
-            app.auth.init();
+            // With an app lock, no session is restored before it is read (see `App::load_lock`).
+            if app.host.app_lock.is_none() {
+                app.auth.init();
+            }
             // No intent can be queued before the first message, so the startup flush starts no task.
             let _ = app.flush();
         }
@@ -302,7 +308,16 @@ impl App {
 
     /// Handles a message and returns the follow-up work.
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        let task = self.route(message);
+        let shown = self.screen;
+        let (taken, lock) = match &message {
+            Message::Core(key, event) => self.lock_event(*key, event),
+            _ => (false, Task::none()),
+        };
+        let task = if taken {
+            lock
+        } else {
+            Task::batch([lock, self.route(message)])
+        };
         // The composer's banner counts the open room's scheduled messages.
         let scheduled = self.composer.room().map_or(0, |room| {
             self.scheduled
@@ -322,6 +337,12 @@ impl App {
         let flushed = self.flush();
         // The screens follow the open room only after the flush: a waiting lobby opens here.
         let lobby = self.open_pending_lobby();
-        Task::batch([task, outcome, opening, flushed, lobby])
+        // A screen that opens under the lock may ask for the focus: the passcode keeps it.
+        let focus = if self.screen != shown {
+            self.focus_lock()
+        } else {
+            Task::none()
+        };
+        Task::batch([task, outcome, opening, flushed, lobby, focus])
     }
 }

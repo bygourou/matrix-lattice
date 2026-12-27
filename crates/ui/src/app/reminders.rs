@@ -23,14 +23,20 @@ impl App {
         else {
             return;
         };
+        let in_window = !self.user_settings.desktop_notifications()
+            || (!notify_open_room && self.reading_room(key, &reminder.room));
+        // A notice of the window is behind the app lock: only the desktop needs the mask.
+        let hidden = if in_window {
+            self.hides_names_of(key)
+        } else {
+            self.desktop_hides(key)
+        };
         let text = due_text(
             reminder,
             *missed,
-            self.hides_names_of(key),
+            hidden,
             self.display_prefs.twelve_hour_timestamps,
         );
-        let in_window = !self.user_settings.desktop_notifications()
-            || (!notify_open_room && self.reading_room(key, &reminder.room));
         if in_window {
             self.reminder_toast(key, reminder, &format!("{}\n{}", text.title, text.body));
             return;

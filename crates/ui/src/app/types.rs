@@ -120,6 +120,8 @@ pub enum Message {
     RoomListDiff(AccountKey, ListDiff<RoomSummary>),
     /// An event from the OS layer (tray, second launch).
     Host(HostEvent),
+    /// A message of the app lock.
+    Lock(super::LockMessage),
     /// An event of the window, with its id: moved, resized, close requested.
     WindowEvent(window::Id, window::Event),
     /// A resize of the main window, with whether it is maximised (asked before recording, so a

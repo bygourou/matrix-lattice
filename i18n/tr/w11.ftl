@@ -492,3 +492,7 @@ w11-custom-commands-add = Ekle
 w11-custom-commands-update = Kaydet
 w11-custom-commands-cancel = İptal
 w11-custom-commands-import = İçe Aktar
+w11-lock-retry = Yeniden deneyin
+w11-lock-cancel = İptal
+w11-lock-settings-save = Kaydet
+w11-lock-settings-cancel = İptal
