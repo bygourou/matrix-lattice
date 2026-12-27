@@ -231,7 +231,8 @@ mod tests {
     use tokio::sync::broadcast;
 
     use super::*;
-    use crate::api::ErrorKind;
+    use crate::api::{ErrorKind, TimelineCmd};
+    use crate::ctx::AreaHandler;
     use crate::test_util::{self, await_event};
 
     const ROOM: &str = "!room:localhost";
@@ -542,5 +543,31 @@ mod tests {
         };
 
         assert_eq!(within_limit(draft), new_draft("text"));
+    }
+
+    #[tokio::test]
+    async fn a_load_waits_for_the_save_sent_before_it() {
+        let handler = crate::timeline::TimelineHandler::default();
+        let room = RoomId::from("!room:localhost");
+        let load = |thread: Option<&str>| TimelineCmd::LoadDraft {
+            request: RequestId::next(),
+            room: room.clone(),
+            thread: thread.map(EventId::from),
+        };
+        let save = handler.turn(&TimelineCmd::SaveDraft {
+            room: room.clone(),
+            thread: None,
+            draft: None,
+        });
+        let mut same = handler.turn(&load(None)).expect("a turn");
+        let mut thread = handler.turn(&load(Some("$root"))).expect("a turn");
+        let soon = Duration::from_millis(50);
+        tokio::time::timeout(soon, thread.come())
+            .await
+            .expect("another draft does not wait");
+        let mut comes = std::pin::pin!(same.come());
+        assert!(tokio::time::timeout(soon, comes.as_mut()).await.is_err());
+        drop(save);
+        assert!(tokio::time::timeout(soon, comes).await.is_ok());
     }
 }

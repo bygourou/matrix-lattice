@@ -285,8 +285,12 @@ fn spawn_command<H: AreaHandler>(
     let handler = Arc::clone(handler);
     let ctx = ctx.clone();
     let running = inflight.enter();
+    let mut turn = handler.turn(&cmd);
     tokio::spawn(async move {
         let _running = running;
+        if let Some(turn) = turn.as_mut() {
+            turn.come().await;
+        }
         handler.handle(cmd, &ctx).await;
     });
 }
@@ -392,6 +396,42 @@ mod tests {
             let got = await_event(&mut rx, Duration::from_secs(1), |evt| evt == want).await;
             assert_eq!(got.as_ref(), Some(want));
         }
+    }
+
+    /// Takes (key, name, how long it runs), and notes the names in the order they end.
+    #[derive(Default)]
+    struct Slow {
+        turns: crate::turns::Turns<u8>,
+        ended: std::sync::Mutex<Vec<&'static str>>,
+    }
+
+    impl AreaHandler for Slow {
+        type Cmd = (u8, &'static str, u64);
+
+        fn turn(&self, cmd: &Self::Cmd) -> Option<crate::ctx::Turn> {
+            Some(self.turns.take(cmd.0))
+        }
+
+        async fn handle(&self, (_, name, ms): Self::Cmd, _ctx: &CoreCtx) {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            self.ended.lock().unwrap().push(name);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_commands_of_one_key_run_in_order_and_the_others_do_not_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_handle, endpoint) = CoreHandle::channel();
+        let ctx = CoreCtx::new(test_util::test_config(dir.path()), endpoint.events.clone());
+        let handler = Arc::new(Slow::default());
+        let inflight = Arc::new(InFlight::default());
+        for cmd in [(1, "save", 200), (1, "load", 0), (2, "other", 0)] {
+            spawn_command(&handler, &ctx, &inflight, cmd);
+        }
+        tokio::time::timeout(TIMEOUT, inflight.wait_idle())
+            .await
+            .unwrap();
+        assert_eq!(*handler.ended.lock().unwrap(), ["other", "save", "load"]);
     }
 
     #[tokio::test]

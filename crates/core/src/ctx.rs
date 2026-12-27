@@ -19,6 +19,7 @@ use crate::rooms::folders::Folders;
 use crate::settings::{SettingsError, SettingsStore};
 use crate::shared::AccountClaim;
 use crate::timeline::taps::Attachment;
+pub use crate::turns::Turn;
 
 /// Capacity of the internal taps broadcast.
 pub const TAP_CAPACITY: usize = 1024;
@@ -31,6 +32,14 @@ pub trait AreaHandler: Send + Sync + 'static {
 
     /// Runs one command. Answers and failures go out through `ctx.emit`/`ctx.error`.
     fn handle(&self, cmd: Self::Cmd, ctx: &CoreCtx) -> impl Future<Output = ()> + Send;
+
+    /// The turn of `cmd`, for a command that must run after the ones of the same key sent before it
+    /// (see `turns`). Called by the dispatch loop, in the order of the commands: return at once.
+    /// The default runs the command without waiting.
+    fn turn(&self, cmd: &Self::Cmd) -> Option<Turn> {
+        let _ = cmd;
+        None
+    }
 
     /// Called once by `Core::start`, inside the runtime, before any command: start the
     /// area's background tasks here (through `ctx.replace_task`). The default does nothing.
