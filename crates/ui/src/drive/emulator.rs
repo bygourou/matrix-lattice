@@ -9,6 +9,8 @@ use iced::advanced::renderer::Headless as _;
 use iced_test::core::{self, Element, Size, clipboard, mouse, renderer, widget, window};
 use iced_test::futures::futures::StreamExt as _;
 use iced_test::futures::futures::channel::mpsc;
+use iced_test::futures::futures::stream;
+use iced_test::futures::futures::task::{Context, Poll, noop_waker_ref};
 use iced_test::futures::{Executor as _, Runtime, subscription};
 use iced_test::program::Program;
 use iced_test::runtime::{self, Task, UserInterface, task, user_interface};
@@ -75,7 +77,7 @@ impl<P: Program + 'static> Emulator<P> {
             exited: false,
         };
         emulator.resubscribe(program);
-        emulator.run_task(task);
+        emulator.run_task(program, task);
         Ok(emulator)
     }
 
@@ -108,10 +110,28 @@ impl<P: Program + 'static> Emulator<P> {
         );
     }
 
-    /// Runs `task` and feeds its output back through the event channel.
-    fn run_task(&mut self, task: Task<P::Message>) {
-        if let Some(stream) = task::into_stream(task) {
-            self.runtime.run(stream.boxed());
+    /// Runs `task` and feeds its output back through the event channel. The widget operations it
+    /// has at once (a scroll, a focus) are done before the next frame, as in a window: else a list
+    /// would draw, and report, the offset of before its scroll.
+    fn run_task(&mut self, program: &P, task: Task<P::Message>) {
+        let Some(stream) = task::into_stream(task) else {
+            return;
+        };
+        let mut stream = stream.fuse();
+        let mut context = Context::from_waker(noop_waker_ref());
+        let mut operations = Vec::new();
+        let mut others = Vec::new();
+        loop {
+            match self.runtime.enter(|| stream.poll_next_unpin(&mut context)) {
+                Poll::Ready(Some(runtime::Action::Widget(operation))) => operations.push(operation),
+                Poll::Ready(Some(action)) => others.push(action),
+                Poll::Ready(None) | Poll::Pending => break,
+            }
+        }
+        // What is left goes on in the background, after what is there already.
+        self.runtime.run(stream::iter(others).chain(stream).boxed());
+        for operation in operations {
+            self.operate(program, operation);
         }
     }
 
@@ -130,7 +150,7 @@ impl<P: Program + 'static> Emulator<P> {
             .runtime
             .enter(|| program.update(&mut self.state, message));
         self.resubscribe(program);
-        self.run_task(task);
+        self.run_task(program, task);
     }
 
     /// Performs an event of the runtime.
@@ -243,7 +263,7 @@ impl<P: Program + 'static> Emulator<P> {
             )
         });
         self.resubscribe(program);
-        self.run_task(task);
+        self.run_task(program, task);
     }
 
     /// Gives the UI frames (redraw requests) until no frame produces a message, at most
@@ -284,7 +304,7 @@ impl<P: Program + 'static> Emulator<P> {
                 )
             });
             self.resubscribe(program);
-            self.run_task(task);
+            self.run_task(program, task);
         }
         any
     }
