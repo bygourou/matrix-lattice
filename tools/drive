@@ -45,7 +45,8 @@
 #   drop <path>                 drop a file on the window
 #   host lock|toggle|show        the tray: Lock, a click on the icon, or show the window
 #   host link <url>             a second launch with this link
-#   notifications               the desktop notifications since the last call, then cleared
+#   notifications               the desktop notifications since the last call, then cleared: "(silent)" on one
+#                               without the system sound, with the sounds the app plays and the microphone
 #   clipboard [text]            read the clipboard, or set it to text
 #   resize W H                  resize the window
 #   sleep MS                    let the app run for MS milliseconds (at most 30000)
