@@ -169,3 +169,29 @@ impl<M> Widget<M, Theme, iced::Renderer> for Shield<'_, M> {
             .overlay(tree, layout, renderer, viewport, translation)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use iced::keyboard::{self, Key};
+    use iced::widget::text_input;
+
+    use super::*;
+
+    fn is_one(event: &Event) -> bool {
+        matches!(
+            event,
+            Event::Keyboard(keyboard::Event::KeyPressed { key: Key::Character(key), .. })
+                if key == "1"
+        )
+    }
+
+    #[test]
+    fn a_withheld_key_is_not_typed() {
+        let field = text_input("field", "").on_input(|text| text);
+        let mut sim = iced_test::simulator(withhold(field, is_one));
+        sim.click("field").expect("the field is drawn");
+        assert_eq!(sim.typewrite("1"), iced::event::Status::Captured);
+        sim.typewrite("2");
+        assert_eq!(sim.into_messages().collect::<Vec<_>>(), ["2"]);
+    }
+}

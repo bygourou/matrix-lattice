@@ -131,7 +131,7 @@ impl Tabs {
     }
 
     /// The tabs as they are stored.
-    fn to_save(&self) -> SavedTabs {
+    pub(super) fn to_save(&self) -> SavedTabs {
         SavedTabs {
             rooms: self.list.iter().map(|tab| tab.info.room.clone()).collect(),
             active: match self.shown {

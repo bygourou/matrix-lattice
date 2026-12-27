@@ -403,6 +403,7 @@ fn leaving_the_room_shown_shows_the_next_tab() {
     new_tab(&mut app, B);
     let request = RequestId::next();
     app.leave_sends.push((request, RoomId::from(A)));
+    let _ = app.update(room_list_diff(reset(&[B])));
     let _ = app.update(core_event(Event::Rooms(RoomsEvt::ActionDone { request })));
     assert_eq!(current(&app), Some(B));
     assert_eq!(strip(&app), saved(&[B], Some(B)));
