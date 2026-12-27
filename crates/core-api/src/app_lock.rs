@@ -153,7 +153,14 @@ pub trait AppLock: Send + Sync + 'static {
     /// Stores the settings of the lock.
     fn set_policy(&self, policy: LockPolicy) -> Result<(), LockError>;
 
-    /// Records that the app is locked, so that a restart does not open it.
+    /// Notes that the app locks now, before the window is covered: an app that ends right after it
+    /// still starts locked. The only call that is quick enough for the UI thread: it creates an
+    /// empty file. [`AppLock::mark_locked`] follows, and does it again if it failed.
+    fn note_locked(&self);
+
+    /// Records for good that the app is locked, so that a restart does not open it. Does nothing
+    /// when the app was unlocked since [`AppLock::note_locked`]. An error means that nothing says
+    /// it to the next start: try again.
     fn mark_locked(&self) -> Result<(), LockError>;
 
     /// Turns the lock off without a passcode. Only once every account is signed out.
