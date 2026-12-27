@@ -774,10 +774,32 @@ fn matrix_to_rooms_aliases_and_events_are_pills() {
 }
 
 #[test]
+fn matrix_to_room_ids_without_a_server_are_pills() {
+    let room = parse("<a href=\"https://matrix.to/#/!S9HXabc123?via=example.org\">room</a>");
+    assert!(matches!(
+        first_runs(&room),
+        [Inline::Pill {
+            kind: PillKind::Room,
+            ..
+        }]
+    ));
+    let event = parse("<a href=\"https://matrix.to/#/!S9HXabc123/%24event:example.org\">e</a>");
+    assert!(matches!(
+        first_runs(&event),
+        [Inline::Pill {
+            kind: PillKind::Event,
+            ..
+        }]
+    ));
+}
+
+#[test]
 fn other_links_are_not_pills() {
     for href in [
         "https://example.org/#/@alice:example.org",
         "https://matrix.to/#/@alice",
+        "https://matrix.to/#/#room",
+        "https://matrix.to/#/!",
         "https://matrix.to/#/x:example.org",
     ] {
         let html = format!("<a href=\"{href}\">x</a>");

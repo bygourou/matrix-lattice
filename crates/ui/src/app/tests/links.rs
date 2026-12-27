@@ -350,6 +350,37 @@ fn permalink_via_is_parsed() {
 }
 
 #[test]
+fn room_version_12_room_ids_without_a_server_are_accepted() {
+    let opaque = "!S9HXabc123";
+    let room = Some(DeepLink::Room(opaque.to_owned()));
+    assert_eq!(parse_deep_link("https://matrix.to/#/!S9HXabc123"), room);
+    assert_eq!(parse_deep_link("https://matrix.to/#/%21S9HXabc123"), room);
+    assert_eq!(
+        parse_deep_link("https://matrix.to/#/!S9HXabc123/$event:example.org"),
+        room
+    );
+    assert_eq!(
+        parse_deep_link("https://matrix.to/#/!S9HXabc123?via=example.org&via=other.org"),
+        room
+    );
+    assert_eq!(
+        parse_deep_link(
+            "https://matrix.to/#/!S9HXabc123/$event:example.org?via=example.org&via=other.org"
+        ),
+        room
+    );
+    assert_eq!(parse_deep_link("matrix:roomid/S9HXabc123"), room);
+    assert_eq!(
+        parse_deep_link("matrix:roomid/S9HXabc123?via=example.org"),
+        room
+    );
+    assert_eq!(
+        parse_deep_link("matrix:roomid/S9HXabc123/e/$ev:example.org?via=example.org"),
+        room
+    );
+}
+
+#[test]
 fn surrounding_space_is_ignored() {
     assert_eq!(
         parse_deep_link("  matrix:roomid/abc:example.org \n"),
@@ -364,19 +395,32 @@ fn other_links_are_refused() {
         "not a link",
         "https://example.org/#/!abc:example.org",
         "https://matrix.to/#/",
-        "https://matrix.to/#/!abc",
+        "https://matrix.to/#/!",
         "https://matrix.to/#/!:example.org",
         "https://matrix.to/#/!abc:",
         "https://matrix.to/#/%2",
         "https://matrix.to/#/%zz",
         "https://matrix.to/#/!ab%20c:example.org",
+        "https://matrix.to/#/!abc%2Fdef",
         "matrix:roomid/!abc:example.org",
         "matrix:roomid/",
         "matrix:roomid",
+        "matrix:roomid/abc:",
+        "matrix:roomid/abc%2Fdef",
         "matrix:x/abc:example.org",
     ] {
         assert_eq!(parse_deep_link(link), None, "{link:?}");
     }
+}
+
+#[test]
+fn deep_link_opens_a_room_without_a_server_part() {
+    let mut app = shell_with_room(Host::default(), "!S9HXabc123");
+    let _ = app.update(Message::Host(HostEvent::DeepLinks(vec![
+        "https://matrix.to/#/!S9HXabc123/$event:example.org?via=lattice.test".to_owned(),
+        "matrix:roomid/S9HXabc123".to_owned(),
+    ])));
+    assert_eq!(app.room.current().map(RoomId::as_str), Some("!S9HXabc123"));
 }
 
 #[test]
