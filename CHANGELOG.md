@@ -3,6 +3,48 @@
 All notable changes to Lattice are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.1.0] - Unreleased
+
+New features you turn on one by one in Settings › Features, an app lock, and fixes for missed notifications and missing
+group call buttons.
+
+### Added
+
+- App lock: a passcode for the whole app, with all its accounts. It locks with a shortcut, from the tray or when you are
+  away. Notifications hide their text while it is locked, and a call goes on with its sound only.
+- Room tabs: keep up to 10 rooms open above the conversation, each with its place and its draft.
+- Room folders and labels, kept on this device.
+- Image editor: crop, rotate, draw, and hide what is private before you send a picture.
+- Theme editor for everyone, with a live preview: choose a few colours, and the text stays readable.
+- Search filters: `from:`, `in:`, `has:`, `before:` and `after:`, in the search index of this device.
+- Message reminders, at a time you choose.
+- Translate messages and drafts with a service you set up (LibreTranslate, DeepL or an OpenAI-compatible one). Text is
+  sent only when you click Translate.
+- Back and forward through the rooms you visited.
+- Split long messages, and custom slash commands.
+- Private notes on people.
+- Previews of code links to GitHub and GitLab.
+- Playback speed for voice messages and audio files, and custom notification sounds.
+
+### Changed
+
+- A link opened from another app says so when Lattice can't open it.
+- A message, an edit or a file that can't be sent is always reported, also after you switch accounts. The text goes back
+  to the composer or to the draft of its room.
+
+### Fixed
+
+- Group calls were not offered: 1.0.1 no longer recognised the call service of most servers.
+- When several messages came at once, some of them, mentions included, gave no notification.
+- The timeline jumped to the oldest loaded messages when the connection dropped or when you closed the search, and a long
+  scroll up could load the whole history of a room.
+- The first room opened after a start could show older messages instead of the newest ones.
+- A draft typed just before an account switch could be lost, or go to the other account.
+- Starting an edit erased a half-written message.
+- Still pictures showed a "GIF" badge when their sender says they are not animated.
+- Streamer mode left names in a few lines of the timeline and in some tooltips.
+- Plain buttons could not be read on the OLED, Tokyo Night and Vibrant Glass themes.
+
 ## [1.0.1] - 2026-12-25
 
 The first release with Windows and macOS installers next to the Linux packages.
