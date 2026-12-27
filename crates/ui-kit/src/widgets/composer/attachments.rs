@@ -155,7 +155,7 @@ pub enum AttachError {
     #[error("the edit of a picture failed")]
     EditFailed,
     /// The edited picture is larger than [`MAX_ATTACHMENT_BYTES`].
-    #[error("the edited picture {name} is larger than the {max} bytes allowed")]
+    #[error("the edited picture is larger than the {max} bytes allowed")]
     EditTooLarge { name: String, max: usize },
     /// The edited picture makes the attachments total more than [`MAX_TOTAL_BYTES`].
     #[error("the edited picture would make the attachments total more than {max} bytes")]
