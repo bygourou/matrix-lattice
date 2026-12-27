@@ -157,6 +157,10 @@ impl App {
         use screens::composer::Intent;
         match intent {
             Intent::EditImage(id) => self.edit_image(ComposerSlot::Thread, id),
+            Intent::EditDone(ticket, attachment) => {
+                self.parked_edit_done(ticket, attachment);
+                Task::none()
+            }
             Intent::Notify(text) => {
                 self.error_toast(text);
                 Task::none()
@@ -708,6 +712,10 @@ impl App {
             },
             Intent::ReadClipboard => self.read_clipboard_image(),
             Intent::EditImage(id) => self.edit_image(ComposerSlot::Room, id),
+            Intent::EditDone(ticket, attachment) => {
+                self.parked_edit_done(ticket, attachment);
+                Task::none()
+            }
             Intent::PickFiles => self.pick_files(),
             Intent::Notify(text) => {
                 self.error_toast(text);

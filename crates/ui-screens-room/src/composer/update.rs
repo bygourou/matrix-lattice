@@ -251,7 +251,7 @@ impl State {
         let mut tasks = vec![task];
         if std::mem::take(&mut self.text_edited) {
             // The user changed the composer: a draft load still in flight must not fill it now.
-            self.draft_request = None;
+            self.cancel_load();
             tasks.push(self.schedule_draft());
         }
         tasks.append(&mut self.part_tasks);
@@ -313,7 +313,7 @@ impl State {
                 request: Some(request),
                 ..
             } if self.draft_request == Some(*request) => {
-                self.draft_request = None;
+                self.cancel_load();
                 Task::none()
             }
             Event::Timeline(TimelineEvt::ImagePacks { request, packs, .. })

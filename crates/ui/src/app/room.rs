@@ -96,7 +96,7 @@ impl App {
             self.composer.set_room(open);
         }
         self.sync_thread();
-        self.unpark_tab();
+        tasks.push(self.unpark_tab());
         // A reply draft becomes the banner once its message is loaded; otherwise the room's is
         // dropped. The thread's waits for its message: the thread page may still be loading.
         if let Some(id) = self.composer.take_pending_reply()

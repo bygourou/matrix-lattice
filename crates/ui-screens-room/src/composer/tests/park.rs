@@ -10,7 +10,7 @@ fn other() -> RoomId {
 fn a_new_message_is_only_a_draft() {
     let mut state = open();
     type_text(&mut state, "hello");
-    assert!(state.park().is_none());
+    assert!(state.park(usize::MAX).is_none());
 }
 
 #[test]
@@ -19,12 +19,12 @@ fn an_edit_comes_back_with_its_text() {
     let _ = state.edit(&event("$mine", "@em:example.org", "before", true));
     type_text(&mut state, " and after");
     let text = state.text();
-    let parked = state.park().expect("an edit is kept");
+    let parked = state.park(usize::MAX).expect("an edit is kept");
     state.set_room(Some(other()));
     assert_eq!(state.text(), "");
     state.set_room(Some(room()));
     let request = load_request(&mut state);
-    state.unpark(parked);
+    let _ = state.unpark(parked);
     assert_eq!(state.text(), text);
     assert!(matches!(state.mode, Mode::Edit { .. }));
     // The draft of a new message in the room does not take its place.
@@ -39,15 +39,15 @@ fn a_reply_comes_back_with_its_draft() {
     let _ = state.reply_to(&event("$one", "@ann:example.org", "question", false));
     type_text(&mut state, "answer");
     let mode = state.mode.clone();
-    let parked = state.park().expect("a reply is kept");
+    let parked = state.park(usize::MAX).expect("a reply is kept");
     state.set_room(Some(other()));
     let draft = saved_draft(&mut state);
     state.set_room(Some(room()));
     let request = load_request(&mut state);
-    state.unpark(parked);
+    let _ = state.unpark(parked);
     // Left again before the draft came: it is still kept.
-    let parked = state.park().expect("still kept");
-    state.unpark(parked);
+    let parked = state.park(usize::MAX).expect("still kept");
+    let _ = state.unpark(parked);
     let _ = state.on_event(&draft_answer(request, &room(), None, draft));
     assert_eq!(state.mode, mode);
     assert_eq!(state.text(), "answer");
@@ -56,4 +56,32 @@ fn a_reply_comes_back_with_its_draft() {
         None,
         "its message may not be loaded"
     );
+}
+
+#[test]
+fn the_files_come_back_once_with_the_text() {
+    let mut state = open();
+    type_text(&mut state, "see");
+    let _ = state.add_attachment(Attachment::new("a.txt", "text/plain", vec![1, 2]));
+    let parked = state.park(2).expect("files are kept");
+    assert_eq!(parked.bytes(), 2);
+    state.set_room(Some(other()));
+    let draft = saved_draft(&mut state);
+    state.set_room(Some(room()));
+    let request = load_request(&mut state);
+    let _ = state.unpark(parked);
+    assert_eq!(state.editor.attachments().len(), 1, "before the draft");
+    let _ = state.on_event(&draft_answer(request, &room(), None, draft));
+    assert_eq!(state.text(), "see");
+    assert_eq!(state.editor.attachments().len(), 1, "the draft adds none");
+}
+
+#[test]
+fn files_over_the_limit_are_left_to_the_draft() {
+    let mut state = open();
+    let _ = state.add_attachment(Attachment::new("a.txt", "text/plain", vec![1, 2]));
+    assert!(state.park(1).is_none());
+    state.set_room(Some(other()));
+    let draft = saved_draft(&mut state).expect("a draft");
+    assert_eq!(draft.attachments.len(), 1);
 }

@@ -214,6 +214,14 @@ pub struct State {
     pending_reply: Option<EventId>,
     /// The reply a tab comes back to, until its draft is loaded (see [`State::unpark`]).
     parked_reply: Option<Mode>,
+    /// The files of the draft being loaded are in the editor already: a tab kept them, with their
+    /// edits (see [`State::unpark`]).
+    parked_files: bool,
+    /// The files changed while the draft was loading: it is saved again once it is there.
+    save_after_load: bool,
+    /// A tab keeps what the composer holds: the switch that follows loses nothing (see
+    /// [`State::park`]).
+    leaves_parked: bool,
     /// Counts the draft saves scheduled so far: a [`Message::DraftTick`] saves only while it is
     /// the current one. Bumped by a change of the text, a switch and a send.
     draft_generation: u64,
@@ -511,6 +519,9 @@ impl State {
             draft_request: None,
             pending_reply: None,
             parked_reply: None,
+            parked_files: false,
+            save_after_load: false,
+            leaves_parked: false,
             draft_generation: 0,
             draft_files_notified: false,
             text_edited: false,
@@ -751,6 +762,9 @@ pub enum Intent {
     /// The Edit button of an attached picture was pressed: the app opens the image editor on
     /// [`State::image_to_edit`], and gives the result to [`State::apply_image_edit`].
     EditImage(u64),
+    /// The edited picture of this ticket is ready, or could not be made (`None`), and the composer
+    /// does not hold it: the app gives it to the tab that does (see [`Parked::edit_done`]).
+    EditDone(EditTicket, Option<Attachment>),
     /// A message or files were sent from the room composer, and the Scroll to bottom on send
     /// switch is on: the app scrolls the room timeline to its end. Not pushed for a thread.
     Sent,
@@ -772,12 +786,19 @@ impl State {
     fn switch(&mut self, room: Option<RoomId>, thread: Option<EventId>) {
         // Told while the old room is still the current one.
         self.stop_typing();
-        // The draft keeps no picture whose edit is not done: the original must not come back.
-        if self.unfinished_edit() {
-            self.intents
-                .push(Intent::Notify(t!("mod-image-editor-left-room")));
+        if std::mem::take(&mut self.leaves_parked) {
+            // Nothing to tell about the files the stored draft does not keep: the tab does.
+            let notified = std::mem::replace(&mut self.draft_files_notified, true);
+            self.save_draft();
+            self.draft_files_notified = notified;
+        } else {
+            // The draft keeps no picture whose edit is not done: the original must not come back.
+            if self.unfinished_edit() {
+                self.intents
+                    .push(Intent::Notify(t!("mod-image-editor-left-room")));
+            }
+            self.save_draft();
         }
-        self.save_draft();
         self.invalidate_draft_ticks();
         self.editor.clear();
         self.text_replaced();
@@ -786,6 +807,8 @@ impl State {
         self.mode = Mode::Normal;
         self.pending_reply = None;
         self.parked_reply = None;
+        self.parked_files = false;
+        self.save_after_load = false;
         self.command_error = None;
         // The popup, the picker and the attach menu belong to the old room's draft.
         self.autocomplete = autocomplete::State::default();

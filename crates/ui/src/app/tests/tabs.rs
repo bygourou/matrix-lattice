@@ -330,7 +330,7 @@ fn an_edit_in_progress_comes_back() {
     assert_eq!(app.composer.text(), "");
     show(&mut app, A);
     assert_eq!(app.composer.text(), "Hello");
-    assert!(app.composer.park().is_some(), "still an edit");
+    assert!(app.composer.is_editing(), "still an edit");
 }
 
 #[test]
@@ -515,4 +515,31 @@ fn the_keys_map_to_the_tabs() {
         repeat: true,
     });
     assert_eq!(shortcut(held), None);
+}
+
+fn attach(app: &mut App, name: &str) {
+    let attachment = Attachment::new(name, "text/plain", vec![1]);
+    let _ = app.composer.add_attachment(attachment);
+}
+
+#[test]
+fn a_tab_keeps_its_files_and_a_replaced_one_does_not() {
+    let mut app = app(&[A, B, C]);
+    click(&mut app, A);
+    new_tab(&mut app, B);
+    attach(&mut app, "a.txt");
+    let held = |app: &mut App| {
+        let key = app.shown_key();
+        let tabs = app.tabs.get_mut(&key).expect("tabs");
+        tabs.parked_bytes()
+    };
+    show(&mut app, B);
+    assert_eq!(held(&mut app), 1);
+    show(&mut app, A);
+    assert_eq!(held(&mut app), 0, "back in the composer");
+    // The room replaces A: only the stored draft keeps the file.
+    click(&mut app, C);
+    assert_eq!(held(&mut app), 0);
+    show(&mut app, B);
+    assert_eq!(held(&mut app), 0);
 }

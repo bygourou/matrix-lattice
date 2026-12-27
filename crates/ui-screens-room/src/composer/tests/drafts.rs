@@ -69,8 +69,10 @@ fn switching_room_saves_draft_of_old_room() {
 
 #[test]
 fn switching_room_with_empty_editor_clears_draft() {
-    let mut state = open();
-    let _ = timeline(&mut state);
+    let mut state = State::default();
+    state.set_room(Some(room()));
+    let request = load_request(&mut state);
+    let _ = state.on_event(&draft_answer(request, &room(), None, None));
     state.set_room(Some(RoomId::from("!other:example.org")));
     let cmds = drafts(&mut state);
     assert!(
@@ -78,6 +80,21 @@ fn switching_room_with_empty_editor_clears_draft() {
             cmd,
             TimelineCmd::SaveDraft { room: sent, draft: None, .. } if *sent == room()
         )),
+        "{cmds:?}"
+    );
+}
+
+#[test]
+fn a_room_left_before_its_draft_came_keeps_it() {
+    let mut state = State::default();
+    state.set_room(Some(room()));
+    let _ = timeline(&mut state);
+    state.set_room(Some(RoomId::from("!other:example.org")));
+    let cmds = drafts(&mut state);
+    assert!(
+        !cmds
+            .iter()
+            .any(|cmd| matches!(cmd, TimelineCmd::SaveDraft { .. })),
         "{cmds:?}"
     );
 }

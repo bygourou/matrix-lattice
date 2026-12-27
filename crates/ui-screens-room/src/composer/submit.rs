@@ -15,6 +15,8 @@ impl State {
             Out::EditAttachment(id) => self.intents.push(Intent::EditImage(id)),
             Out::EditDone(ticket, attachment) => self.edit_done(ticket, attachment),
             // As for a file added: the draft is saved again.
+            // But the draft still loading has the text: it must fill the composer first.
+            Out::AttachmentsChanged if self.draft_request.is_some() => self.save_after_load = true,
             Out::AttachmentsChanged => self.text_edited = self.room.is_some(),
             Out::TextChanged => self.text_changed(),
             Out::DecorationClicked { source, id, anchor } if source == SPELLING => {
@@ -508,6 +510,7 @@ impl State {
             .iter()
             .position(|file| matches!(file, WaitingFile::Rendering(file) if file.ticket == ticket));
         let Some(at) = place else {
+            self.intents.push(Intent::EditDone(ticket, attachment));
             return;
         };
         let Some(WaitingFile::Rendering(file)) = self.attachment_waiting.remove(at) else {
@@ -613,7 +616,7 @@ impl State {
         let task = self.editor.apply_edit(id, edit)?.map(Message::Editor);
         self.drain();
         let draft = if std::mem::take(&mut self.text_edited) {
-            self.draft_request = None;
+            self.cancel_load();
             self.schedule_draft()
         } else {
             Task::none()
@@ -975,7 +978,7 @@ impl State {
                 return None;
             }
             self.editor.clear_attachments();
-            self.draft_request = None;
+            self.cancel_load();
             return Some(Task::batch([self.focus_editor(), self.schedule_draft()]));
         }
         self.cancel_mode();
