@@ -1689,7 +1689,7 @@ fn an_edited_file_over_the_limits_enters_the_failed_state() {
     let _ = state.update(Message::EditReady(ticket, Ok(Box::new(made))));
     assert!(matches!(
         state.attachments[0].edited,
-        Edited::Yes { failed: true, .. }
+        edits::Edited::Yes { failed: true, .. }
     ));
     assert_eq!(
         state.attachments[0].attachment.size(),
@@ -1731,7 +1731,7 @@ fn an_edited_file_over_the_limits_enters_the_failed_state() {
     let _ = state.update(Message::EditReady(ticket, Ok(Box::new(made))));
     assert!(matches!(
         state.attachments[0].edited,
-        Edited::Yes { failed: true, .. }
+        edits::Edited::Yes { failed: true, .. }
     ));
     assert_eq!(state.attachments[0].attachment.size(), 0);
     assert!(state.take_outbox().contains(&Out::AttachmentRejected(
@@ -1754,7 +1754,7 @@ fn a_render_that_is_too_large_for_a_file_says_so_and_fails_the_edit() {
     let _ = state.update(Message::EditReady(ticket, Err(Refusal::TooLarge)));
     assert!(matches!(
         state.attachments[0].edited,
-        Edited::Yes { failed: true, .. }
+        edits::Edited::Yes { failed: true, .. }
     ));
     assert_eq!(state.attachments[0].attachment.size(), 0);
     assert!(

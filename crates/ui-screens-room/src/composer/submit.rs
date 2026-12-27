@@ -546,7 +546,10 @@ impl State {
         // Any other attachment has bytes: an empty file is refused.
         let unfinished =
             |attachment: &Attachment| attachment.size() == 0 || attachment.waiting.is_some();
-        self.editor.attachments().iter().any(unfinished)
+        self.editor
+            .attachments()
+            .iter()
+            .any(|attachment| unfinished(attachment))
             || self
                 .deferred_attachments
                 .as_ref()
