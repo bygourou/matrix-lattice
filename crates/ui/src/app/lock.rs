@@ -63,8 +63,10 @@ pub(super) struct Lock {
     minimised: bool,
     /// The links and the notification clicks that wait for the unlock.
     waiting: Vec<HostEvent>,
-    /// Whether the lock was read, and the sessions restored since.
+    /// Whether the lock was read (or there is none), and the sessions may be restored.
     read: bool,
+    /// The user asked to lock before the lock was read.
+    asked: bool,
     /// The accounts whose sign-out is awaited before the restart (the forgotten passcode).
     erasing: BTreeSet<AccountKey>,
 }
@@ -105,6 +107,7 @@ impl Lock {
             } else {
                 Phase::Off
             },
+            read: host.app_lock.is_none(),
             ..Self::default()
         }
     }
@@ -133,9 +136,19 @@ impl Lock {
         self.phase == Phase::Covered(Cover::Erasing)
     }
 
-    /// Whether the desktop notifications say nothing of who writes and what.
+    /// Whether a session may be restored: not before the lock is known.
+    pub(super) fn lets_restore(&self) -> bool {
+        self.read && !self.erases()
+    }
+
+    /// Whether the desktop notifications say nothing of who writes and what. They do not while it
+    /// is not known what the user chose.
     pub(super) fn hides_notifications(&self) -> bool {
-        self.covers() && self.policy.is_none_or(|policy| policy.hide_notifications)
+        match self.phase {
+            Phase::Off | Phase::Open => false,
+            Phase::Starting | Phase::Unknown => true,
+            Phase::Covered(_) => self.policy.is_none_or(|policy| policy.hide_notifications),
+        }
     }
 }
 
@@ -320,6 +333,9 @@ impl App {
             self.lock.read = true;
             self.auth.init();
         }
+        if std::mem::take(&mut self.lock.asked) && self.lock.phase == Phase::Open {
+            return self.lock_now();
+        }
         if self.lock.covers() {
             self.cover_window()
         } else {
@@ -327,8 +343,10 @@ impl App {
         }
     }
 
-    /// Covers the window if a passcode is set and it is not covered yet.
+    /// Covers the window if a passcode is set and it is not covered yet. Asked before the lock is
+    /// read, it is done then.
     pub(super) fn lock_now(&mut self) -> Task<Message> {
+        self.lock.asked |= self.lock.phase == Phase::Starting;
         if self.lock.phase != Phase::Open {
             return Task::none();
         }
@@ -508,7 +526,11 @@ impl App {
         if self.lock.phase == Phase::Unknown
             && matches!(
                 event,
-                Event::Session(SessionEvt::Restored { .. } | SessionEvt::LoggedIn { .. })
+                Event::Session(
+                    SessionEvt::Restored { .. }
+                        | SessionEvt::LoggedIn { .. }
+                        | SessionEvt::SoftLogout { .. }
+                )
             )
         {
             // The keyring works after all: the lock is read before the session shows.

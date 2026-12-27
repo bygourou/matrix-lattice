@@ -514,9 +514,9 @@ impl App {
 
     /// Asks the core of the next saved account to restore its session, once the shown account has
     /// answered its own and no other restore is in flight: one keyring read at a time. Called after
-    /// each update.
+    /// each update. Nothing is restored before the app lock is known.
     pub(super) fn restore_next(&mut self) {
-        if self.accounts.adding.is_some() || self.lock.erases() {
+        if self.accounts.adding.is_some() || !self.lock.lets_restore() {
             return;
         }
         let shown_restoring = self

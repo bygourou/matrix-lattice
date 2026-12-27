@@ -675,3 +675,73 @@ async fn a_sound_that_tells_who_writes_does_not_play_while_locked() {
         assert_eq!(played, if hide_notifications { 0 } else { 2 });
     }
 }
+
+#[tokio::test]
+async fn no_background_account_is_restored_before_the_lock_is_known() {
+    let (handle_a, mut a) = CoreHandle::channel();
+    let (handle_b, mut b) = CoreHandle::channel();
+    let mut app = App::with_cores(vec![handle_a, handle_b], lockable(Host::default()));
+    // The core of the shown account stops: nothing of it is waited for any more.
+    let _ = app.update(Message::CoreStopped(AccountKey::FIRST));
+    assert!(!restores(sent(&mut a)) && !restores(sent(&mut b)));
+    tell(
+        &mut app,
+        LockMessage::Loaded(LockLoad::Unreadable { known: true }),
+    );
+    let _ = app.update(Message::Host(HostEvent::ShowWindow));
+    assert!(!restores(sent(&mut b)), "a known lock cannot be read yet");
+    loaded(&mut app, LockPolicy::default(), true);
+    assert!(restores(sent(&mut b)));
+}
+
+#[tokio::test]
+async fn notifications_say_nothing_until_the_lock_is_known() {
+    let (host, reports) = host_with_notifications();
+    let mut app = shell_with_room(lockable(host), ROOM);
+    app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+        request: None,
+        enabled: Vec::new(),
+    }));
+    let _ = app.update(core_event(notification_event(ROOM, true)));
+    tell(
+        &mut app,
+        LockMessage::Loaded(LockLoad::Unreadable { known: false }),
+    );
+    let _ = app.update(core_event(notification_event(ROOM, true)));
+    let reports = reports.lock().unwrap();
+    assert_eq!(reports.len(), 2);
+    for report in reports.iter() {
+        let text = format!("{report:?}");
+        assert!(
+            !text.contains("Alice") && !text.contains("Design"),
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn locking_before_the_lock_is_read_is_not_forgotten() {
+    let mut app = App::with_host(None, lockable(Host::default()));
+    let _ = app.update(Message::Host(HostEvent::Lock));
+    let open = LockPolicy {
+        at_start: false,
+        ..LockPolicy::default()
+    };
+    loaded(&mut app, open, false);
+    assert_eq!(app.lock.cover(), Some(Cover::Locked));
+}
+
+#[tokio::test]
+async fn an_ended_session_does_not_show_its_account_before_the_lock_is_read() {
+    let mut app = shell_with_room(lockable(Host::default()), ROOM);
+    tell(
+        &mut app,
+        LockMessage::Loaded(LockLoad::Unreadable { known: false }),
+    );
+    let _ = app.update(core_event(Event::Session(SessionEvt::SoftLogout {
+        request: None,
+        account: account(),
+        oidc: false,
+    })));
+    assert_eq!(app.lock.cover(), Some(Cover::Checking));
+}
