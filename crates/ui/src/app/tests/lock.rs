@@ -876,6 +876,26 @@ async fn a_voice_recording_lost_by_the_lock_is_told_after_the_unlock() {
 }
 
 #[tokio::test]
+async fn a_new_recording_is_not_taken_for_the_one_the_lock_ended() {
+    let (mut app, _endpoint, _calls) = recording_app();
+    tell(&mut app, LockMessage::Now);
+    tell(&mut app, LockMessage::Unlocked(Ok(())));
+    let (recorder, _new) = recorder_logged(10, false);
+    let _ = app.update(Message::RecordingStarted(RoomId::from(ROOM), Ok(recorder)));
+    let answer = recorded(
+        &app,
+        Ok(RecordedVoice {
+            ogg: vec![1],
+            duration_ms: 1500,
+            waveform: Vec::new(),
+        }),
+    );
+    tell(&mut app, answer);
+    assert!(app.records(), "the new one goes on");
+    assert!(shows(&app, &crate::t!("w11-lock-recording-lost")));
+}
+
+#[tokio::test]
 async fn a_voice_message_sent_just_before_the_lock_is_sent() {
     let (mut app, mut endpoint, _calls) = recording_app();
     let generation = app.recording_generation;

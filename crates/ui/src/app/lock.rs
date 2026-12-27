@@ -496,7 +496,8 @@ impl App {
             return;
         }
         self.lock.ended_recording = false;
-        if self.recording.is_some() {
+        // One started since is not that one.
+        if self.recording.as_ref().is_some_and(|held| !held.live) {
             self.info_toast(t!("w11-lock-recording-kept"));
         } else {
             self.error_toast(t!("w11-lock-recording-lost"));
