@@ -467,3 +467,59 @@ fn leaving_the_account_sends_all_that_waits() {
             .all(|i| matches!(i, Intent::Sent))
     );
 }
+
+#[test]
+fn two_messages_that_fail_in_a_room_left_both_go_to_its_draft() {
+    let mut state = open();
+    // Split messages of one room are not sent together: the second is one that waited.
+    let first = send_split(&mut state);
+    state.set_room(Some(other()));
+    refuse(&mut state, first);
+    let load = load_request(&mut state);
+    state.splits.push(SplitSend {
+        room: room(),
+        thread: None,
+        waiting: VecDeque::new(),
+        in_flight: Some(PendingPart {
+            request: RequestId::next(),
+            body: "second".to_owned(),
+        }),
+        files: Vec::new(),
+        reply_to: None,
+    });
+    let second = state.splits[0].in_flight.clone().expect("a part").request;
+    refuse(&mut state, second);
+    assert!(drafts(&mut state).is_empty(), "one load for both");
+    let stored = Some(new_message("before"));
+    let _ = state.on_event(&draft_answer(load, &room(), None, stored));
+    let draft = saved_draft(&mut state).expect("the draft of the room");
+    assert!(draft.text.starts_with("before\n\none"), "{draft:?}");
+    assert!(draft.text.ends_with("five\n\nsecond"), "{draft:?}");
+    assert!(state.unsent.is_empty());
+}
+
+#[test]
+fn a_text_that_waited_for_an_edit_goes_to_the_draft_with_the_account() {
+    let mut state = open();
+    let first = send_split(&mut state);
+    let _ = state.edit(&event("$own", "@em:example.org", "Fine", true));
+    refuse(&mut state, first);
+    state.send_all_waiting();
+    state.set_room(None);
+    let load = load_request(&mut state);
+    let texts = state.take_unsent_texts();
+    assert!(state.unsent.is_empty());
+    let [text] = <[UnsentText; 1]>::try_from(texts).ok().expect("one text");
+    let answer = draft_answer(load, &room(), None, Some(new_message("before")));
+    assert!(text.awaits(&answer));
+    let Some(Command::Timeline(TimelineCmd::SaveDraft {
+        room: of,
+        draft: Some(draft),
+        ..
+    })) = text.added_to(&answer)
+    else {
+        panic!("a save");
+    };
+    assert_eq!(of, room());
+    assert!(draft.text.starts_with("before\n\none"), "{draft:?}");
+}

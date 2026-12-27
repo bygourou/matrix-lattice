@@ -3,6 +3,10 @@ use super::*;
 impl App {
     /// Passes a message to the screen it is for.
     pub(super) fn route(&mut self, message: Message) -> Task<Message> {
+        // Whether its account is shown again or not.
+        if let Message::Core(key, event) = &message {
+            self.unsent_answer(*key, event);
+        }
         match message {
             Message::Core(key, event) if self.accounts.adding == Some(key) => {
                 self.adding_event(key, event)

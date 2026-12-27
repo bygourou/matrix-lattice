@@ -152,6 +152,15 @@ struct Unsent {
     load: Option<RequestId>,
 }
 
+/// A text that failed to go out from an account no longer shown, to add to the stored draft of its
+/// room once this is loaded. No `Debug`: it holds what the user wrote.
+pub struct UnsentText {
+    request: RequestId,
+    room: RoomId,
+    thread: Option<EventId>,
+    text: String,
+}
+
 /// Screen state.
 pub struct State {
     /// The room the composer sends to; `None` while no joined room is open.
@@ -843,6 +852,8 @@ impl State {
         self.editor.set_enabled(self.room.is_some());
         self.settle_format();
         self.load_draft();
+        // One that waited for the end of an edit, or for the draft, in the room just left.
+        self.load_for_unsent();
     }
 
     /// Takes the reply a loaded draft was for. The app starts it as a reply once that message is
