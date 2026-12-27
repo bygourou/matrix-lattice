@@ -559,3 +559,55 @@ async fn a_lock_removed_while_the_app_locks_opens_it() {
     tell(&mut app, LockMessage::Now);
     assert!(!app.lock.covers(), "the lock is off");
 }
+
+#[tokio::test]
+async fn locking_while_a_video_call_connects_leaves_the_camera_off() {
+    let (mut app, mut endpoint) = open_app_with_core();
+    let room = RoomId::from(ROOM);
+    let mut screen = CallScreen::new(room.clone());
+    let _ = screen.update(CallMessage::Join(CallIntent::Video));
+    let request = match screen.take_outbox().as_slice() {
+        [Command::Calls(CallsCmd::Join { request, .. })] => *request,
+        other => panic!("expected one join, got {other:?}"),
+    };
+    app.call_screens.insert(room.clone(), screen);
+    tell(&mut app, LockMessage::Now);
+    assert!(shows(&app, &crate::t!("w11-lock-call-connecting")));
+    assert!(shows(&app, &crate::t!("w11-lock-call-hang-up")));
+    assert!(!shows(&app, &crate::t!("w11-lock-call-mute")));
+    let _ = sent(&mut endpoint);
+
+    let _ = app.update(core_event(Event::Calls(CallsEvt::Joined {
+        request,
+        room: room.clone(),
+    })));
+    let _ = app.update(core_event(Event::Calls(CallsEvt::LocalMedia {
+        room,
+        media: LocalMediaVm {
+            camera_on: true,
+            ..local_media(false)
+        },
+    })));
+    let commands = sent(&mut endpoint);
+    assert!(
+        commands
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Calls(CallsCmd::SetCameraOn { on: false, .. }))),
+        "{commands:?}"
+    );
+    assert!(shows(&app, &crate::t!("w11-lock-call-active")));
+}
+
+#[tokio::test]
+async fn hanging_up_from_the_lock_screen_ends_a_call_that_connects() {
+    let (mut app, _endpoint) = open_app_with_core();
+    let room = RoomId::from(ROOM);
+    let mut screen = CallScreen::new(room.clone());
+    let _ = screen.update(CallMessage::Join(CallIntent::Audio));
+    let _ = screen.take_outbox();
+    app.call_screens.insert(room.clone(), screen);
+    tell(&mut app, LockMessage::Now);
+    tell(&mut app, LockMessage::Screen(LockScreen::HangUp));
+    assert!(!shows(&app, &crate::t!("w11-lock-call-hang-up")));
+    assert!(!app.call_screens[&room].connecting());
+}

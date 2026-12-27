@@ -269,11 +269,15 @@ impl App {
         }
     }
 
-    /// The call the lock screen controls: the first call this device is in, in room order.
+    /// The call the lock screen controls: one whose microphone is on first, then any call this
+    /// device is in, then one it is joining; each in room order.
     fn lock_call(&self) -> Option<(&RoomId, &CallScreen)> {
-        self.call_screens
-            .iter()
-            .find(|(_, screen)| screen.in_call())
+        let screens = &self.call_screens;
+        let find =
+            |wanted: fn(&CallScreen) -> bool| screens.iter().find(|(_, screen)| wanted(screen));
+        find(|screen| screen.in_call() && !screen.mic_muted())
+            .or_else(|| find(CallScreen::in_call))
+            .or_else(|| find(CallScreen::connecting))
     }
 
     /// Sends a message of the active call's screen to the core, from the lock screen.
@@ -335,12 +339,8 @@ impl App {
         if let Some(video) = &mut self.video {
             video.pause();
         }
-        // A call goes on, but the camera of one that is not joined yet does not stay on.
-        for screen in self.call_screens.values_mut() {
-            if screen.lobby_wants_camera() {
-                let _ = screen.update(CallMessage::ToggleCamera);
-            }
-        }
+        // A call goes on with its sound only: `sync_call_screens` tells the call screens, which turn
+        // the camera and the screen share off.
         let marked = self.on_lock(
             |lock| {
                 // Logged by the host; the app is locked all the same.
@@ -584,6 +584,7 @@ impl App {
             let ringing = !self.incoming.is_empty() || self.legacy_ring.is_some();
             let call = self.lock_call().map(|(_, screen)| ActiveCall {
                 mic_muted: screen.mic_muted(),
+                connecting: !screen.in_call(),
             });
             self.lock
                 .screen

@@ -212,7 +212,7 @@ impl App {
     /// each update, so a room that becomes joined while open gets its screen.
     pub(super) fn sync_call_screens(&mut self) {
         let next = self.call_room_now();
-        let cmds = switch_room(
+        let mut cmds = switch_room(
             &mut self.call_screens,
             self.call_room.as_ref(),
             next.as_ref(),
@@ -251,6 +251,11 @@ impl App {
             .and_then(|room| self.call_screens.get(room))
             .and_then(CallScreen::group_call_live);
         self.room.tiles.set_group_call_live(live);
+        let covered = self.lock.covers();
+        for screen in self.call_screens.values_mut() {
+            screen.set_covered(covered);
+            cmds.extend(screen.take_outbox());
+        }
         for cmd in cmds {
             self.send(cmd);
         }
