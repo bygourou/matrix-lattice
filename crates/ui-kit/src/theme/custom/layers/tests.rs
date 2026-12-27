@@ -85,6 +85,20 @@ fn names_and_errors_read_on_every_bundled_theme_in_every_mode() {
     }
 }
 
+/// `text_action_primary` is the text of the plain buttons ("Forgot passcode?" on the lock screen), not
+/// the label of the main ones.
+#[test]
+fn the_plain_buttons_read_on_every_bundled_theme() {
+    for theme in bundled() {
+        let c = look(&Tokens::dark(), &[&theme]);
+        let canvas = over(c.bg_canvas_default, Color::BLACK);
+        for button in [c.bg_action_tertiary_rest, c.bg_action_tertiary_hovered] {
+            let ratio = contrast(c.text_action_primary, over(button, canvas));
+            assert!(ratio >= TEXT_CONTRAST, "{}: {ratio}", theme.id);
+        }
+    }
+}
+
 #[test]
 fn a_bundled_theme_looks_the_same_in_light_and_dark_mode() {
     for theme in bundled() {
