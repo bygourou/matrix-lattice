@@ -174,6 +174,7 @@ impl AppLock for LockStore {
     fn set_policy(&self, _: LockPolicy) -> Result<(), LockError> {
         Err(LockError::Keyring)
     }
+    fn note_locked(&self) {}
     fn mark_locked(&self) -> Result<(), LockError> {
         Ok(())
     }
