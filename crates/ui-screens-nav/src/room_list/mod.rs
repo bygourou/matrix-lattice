@@ -1219,6 +1219,10 @@ fn modifiers_changed(
         iced::Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
             Some(Message::Modifiers(modifiers))
         }
+        // The release of a key goes to the window that has the focus then.
+        iced::Event::Window(iced::window::Event::Unfocused) => {
+            Some(Message::Modifiers(Modifiers::empty()))
+        }
         _ => None,
     }
 }
