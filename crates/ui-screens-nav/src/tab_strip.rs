@@ -2,7 +2,8 @@
 //! keeps the tabs, and does what the messages ask.
 //!
 //! The tabs share the width. When their names would no longer read, they show only their avatar,
-//! and only the one shown keeps its close button. The strip scrolls when even that does not fit.
+//! and only the one shown keeps its close button. The strip scrolls when even that does not fit: the
+//! tab shown comes into view when it changes, then the user scrolls freely.
 
 use core_api::{MxcUri, RoomId};
 use iced::alignment::Vertical;
@@ -20,6 +21,7 @@ use crate::widgets::badge::{self, Kind};
 use crate::widgets::ellipsis::ellipsis;
 use crate::widgets::icon::{Icon, icon_button_labelled};
 use crate::widgets::motion;
+use crate::widgets::reveal::reveal;
 use crate::widgets::tooltip::user_tooltip;
 
 /// Height of the strip, in logical pixels.
@@ -76,6 +78,8 @@ pub fn view<'a>(tabs: Vec<Tab<'a>>, shown: Option<usize>) -> Element<'a, Message
     let side = tokens.space.x2;
     let strip = responsive(move |size| {
         let named = named_width(tabs.len(), size.width - 2.0 * side, gap);
+        let room = shown.and_then(|index| tabs.get(index));
+        let room = room.map(|tab| tab.room.as_str().to_owned());
         let tabs = tabs
             .iter()
             .enumerate()
@@ -88,12 +92,15 @@ pub fn view<'a>(tabs: Vec<Tab<'a>>, shown: Option<usize>) -> Element<'a, Message
         if named.is_some() {
             strip.into()
         } else {
-            scrollable(strip)
+            let strip = scrollable(strip)
                 .direction(Direction::Horizontal(
                     Scrollbar::new().width(3).scroller_width(3),
                 ))
-                .width(Length::Fill)
-                .into()
+                .width(Length::Fill);
+            // From one side space before the tab to one after.
+            let start = shown.unwrap_or(0) as f32 * (COMPACT + gap);
+            let end = start + 2.0 * side + COMPACT_SHOWN;
+            reveal(strip, room.map(|room| (room, start..end)))
         }
     });
     let background = tokens.colors.bg_canvas_default;
@@ -292,6 +299,30 @@ mod tests {
             sim.into_messages().collect::<Vec<_>>(),
             [Message::Show(rooms[1].clone())]
         );
+    }
+
+    /// The rooms of `tabs` that a middle click `x` from the left closes.
+    fn middle_click(sim: &mut iced_test::Simulator<'_, Message>, x: f32) {
+        sim.point_at(iced::Point::new(x, HEIGHT / 2.0));
+        let button = iced::mouse::Button::Middle;
+        let press = iced::mouse::Event::ButtonPressed(button);
+        let _ = sim.simulate([iced::Event::Mouse(press)]);
+    }
+
+    #[test]
+    fn the_tab_shown_is_in_view_when_the_strip_scrolls() {
+        let rooms: Vec<RoomId> = (0..10).map(|i| RoomId::from(format!("!{i}:x"))).collect();
+        for (shown, x) in [(Some(9), 270.0), (Some(0), 30.0), (None, 30.0)] {
+            let tabs = rooms.iter().map(|room| tab(room, "Room")).collect();
+            let size = iced::Size::new(300.0, 100.0);
+            let settings = iced::Settings::default();
+            let mut sim = iced_test::Simulator::with_size(settings, size, view(tabs, shown));
+            middle_click(&mut sim, x);
+            assert_eq!(
+                sim.into_messages().collect::<Vec<_>>(),
+                [Message::Close(rooms[shown.unwrap_or(0)].clone())]
+            );
+        }
     }
 
     #[test]

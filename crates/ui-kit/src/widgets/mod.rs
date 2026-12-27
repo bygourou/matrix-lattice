@@ -28,6 +28,7 @@ pub mod motion;
 pub mod overhang;
 pub mod pad;
 pub mod radio;
+pub mod reveal;
 pub mod rich_text;
 pub mod scroll;
 pub mod separator;
