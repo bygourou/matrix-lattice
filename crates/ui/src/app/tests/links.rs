@@ -381,6 +381,17 @@ fn room_version_12_room_ids_without_a_server_are_accepted() {
 }
 
 #[test]
+fn an_alias_may_hold_a_slash() {
+    assert_eq!(
+        parse_deep_link("https://matrix.to/#/%23team%2Fdev:example.org"),
+        Some(DeepLink::Alias(
+            "#team/dev:example.org".to_owned(),
+            Vec::new()
+        ))
+    );
+}
+
+#[test]
 fn surrounding_space_is_ignored() {
     assert_eq!(
         parse_deep_link("  matrix:roomid/abc:example.org \n"),
