@@ -479,6 +479,7 @@ w11-custom-commands-add = Lisää
 w11-custom-commands-update = Tallenna
 w11-custom-commands-cancel = Peruuta
 w11-custom-commands-import = Tuo
+w11-lock-call-mute = Mykistä mikrofoni
 w11-lock-retry = Yritä uudelleen
 w11-lock-cancel = Peruuta
 w11-lock-settings-save = Tallenna

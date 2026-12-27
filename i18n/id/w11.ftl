@@ -500,6 +500,7 @@ w11-custom-commands-add = Tambahkan
 w11-custom-commands-update = Simpan
 w11-custom-commands-cancel = Batalkan
 w11-custom-commands-import = Impor
+w11-lock-call-mute = Bisukan mikrofon
 w11-lock-retry = Coba lagi
 w11-lock-cancel = Batalkan
 w11-lock-settings-save = Simpan

@@ -470,6 +470,7 @@ w11-custom-commands-add = Ametraka
 w11-custom-commands-update = Hitahiry
 w11-custom-commands-cancel = Hanafoana
 w11-custom-commands-import = Manafatra
+w11-lock-call-mute = Tapaina ny mikrô finday
 w11-lock-retry = Andramo indray
 w11-lock-cancel = Hanafoana
 w11-lock-settings-save = Hitahiry

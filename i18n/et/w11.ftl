@@ -505,6 +505,7 @@ w11-custom-commands-add = Lisa
 w11-custom-commands-update = Salvesta
 w11-custom-commands-cancel = Loobu
 w11-custom-commands-import = Impordi
+w11-lock-call-mute = Summuta mikrofon
 w11-lock-retry = Proovi uuesti
 w11-lock-cancel = Loobu
 w11-lock-settings-save = Salvesta

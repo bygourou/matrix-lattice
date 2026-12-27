@@ -424,6 +424,7 @@ w11-custom-commands-add = Bæta við
 w11-custom-commands-update = Vista
 w11-custom-commands-cancel = Hætta við
 w11-custom-commands-import = Flytja inn
+w11-lock-call-mute = Þagga niður í hljóðnema
 w11-lock-retry = Reyna aftur
 w11-lock-cancel = Hætta við
 w11-lock-settings-save = Vista

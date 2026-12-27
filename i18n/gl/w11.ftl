@@ -419,6 +419,7 @@ w11-custom-commands-add = Engadir
 w11-custom-commands-update = Gardar
 w11-custom-commands-cancel = Cancelar
 w11-custom-commands-import = Importar
+w11-lock-call-mute = Acalar micrófono
 w11-lock-retry = Intentar outra vez
 w11-lock-cancel = Cancelar
 w11-lock-settings-save = Gardar

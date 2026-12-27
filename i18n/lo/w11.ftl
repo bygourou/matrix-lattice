@@ -412,6 +412,7 @@ w11-custom-commands-add = ຕື່ມ
 w11-custom-commands-update = ບັນທຶກ
 w11-custom-commands-cancel = ຍົກເລີກ
 w11-custom-commands-import = ນໍາເຂົ້າ
+w11-lock-call-mute = ປິດສຽງໄມໂຄຣໂຟນ
 w11-lock-retry = ລອງໃໝ່ອີກຄັ້ງ
 w11-lock-cancel = ຍົກເລີກ
 w11-lock-settings-save = ບັນທຶກ

@@ -506,6 +506,7 @@ w11-custom-commands-add = Pridať
 w11-custom-commands-update = Uložiť
 w11-custom-commands-cancel = Zrušiť
 w11-custom-commands-import = Importovať
+w11-lock-call-mute = Stlmiť mikrofón
 w11-lock-retry = Skúste to znova
 w11-lock-cancel = Zrušiť
 w11-lock-settings-save = Uložiť

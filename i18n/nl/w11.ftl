@@ -421,6 +421,7 @@ w11-custom-commands-add = Toevoegen
 w11-custom-commands-update = Opslaan
 w11-custom-commands-cancel = Annuleer
 w11-custom-commands-import = Inlezen
+w11-lock-call-mute = Microfoon dempen
 w11-lock-retry = Probeer opnieuw
 w11-lock-cancel = Annuleer
 w11-lock-settings-save = Opslaan

@@ -484,6 +484,7 @@ w11-custom-commands-add = Ychwanegu
 w11-custom-commands-update = Cadw
 w11-custom-commands-cancel = Canslo
 w11-custom-commands-import = Mewnforio
+w11-lock-call-mute = Tewi meicroffon
 w11-lock-retry = Ceisiwch eto
 w11-lock-cancel = Canslo
 w11-lock-settings-save = Cadw

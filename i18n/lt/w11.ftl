@@ -363,6 +363,7 @@ w11-custom-commands-add = Pridėti
 w11-custom-commands-update = Išsaugoti
 w11-custom-commands-cancel = Atšaukti
 w11-custom-commands-import = Importuoti
+w11-lock-call-mute = Išjungti mikrofoną
 w11-lock-retry = Bandykite vėl
 w11-lock-cancel = Atšaukti
 w11-lock-settings-save = Išsaugoti

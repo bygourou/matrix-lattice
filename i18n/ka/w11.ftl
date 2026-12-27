@@ -390,6 +390,7 @@ w11-custom-commands-delete = წაშლა
 w11-custom-commands-add = რჩეულებში
 w11-custom-commands-update = შენახვა
 w11-custom-commands-cancel = გაუქმება
+w11-lock-call-mute = მიკროფონის დადუმება
 w11-lock-retry = სცადეთ კიდევ ერთხელ
 w11-lock-cancel = გაუქმება
 w11-lock-settings-save = შენახვა

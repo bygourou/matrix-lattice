@@ -497,6 +497,7 @@ w11-custom-commands-add = Добавить
 w11-custom-commands-update = Сохранить
 w11-custom-commands-cancel = Отмена
 w11-custom-commands-import = Импорт
+w11-lock-call-mute = Отключить микрофон
 w11-lock-retry = Попробовать ещё раз
 w11-lock-cancel = Отмена
 w11-lock-settings-save = Сохранить

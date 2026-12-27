@@ -476,6 +476,7 @@ w11-custom-commands-add = Tilføj
 w11-custom-commands-update = Gem
 w11-custom-commands-cancel = Afbryd
 w11-custom-commands-import = Importér
+w11-lock-call-mute = Slå mikrofonen fra
 w11-lock-retry = Prøv igen
 w11-lock-cancel = Afbryd
 w11-lock-settings-save = Gem

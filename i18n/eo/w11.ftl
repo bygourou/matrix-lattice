@@ -370,6 +370,7 @@ w11-custom-commands-add = Aldoni
 w11-custom-commands-update = Konservi
 w11-custom-commands-cancel = Nuligi
 w11-custom-commands-import = Enporti
+w11-lock-call-mute = Silentigi la mikrofonon
 w11-lock-retry = Reprovu
 w11-lock-cancel = Nuligi
 w11-lock-settings-save = Konservi

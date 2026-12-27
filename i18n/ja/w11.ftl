@@ -449,6 +449,7 @@ w11-custom-commands-add = 追加
 w11-custom-commands-update = 保存
 w11-custom-commands-cancel = キャンセル
 w11-custom-commands-import = インポート
+w11-lock-call-mute = マイクをミュート
 w11-lock-retry = もう一度試す
 w11-lock-cancel = キャンセル
 w11-lock-settings-save = 保存

@@ -500,6 +500,7 @@ w11-custom-commands-add = 추가
 w11-custom-commands-update = 저장
 w11-custom-commands-cancel = 취소
 w11-custom-commands-import = 가져오기
+w11-lock-call-mute = 마이크 음소거
 w11-lock-retry = 다시 시도
 w11-lock-cancel = 취소
 w11-lock-settings-save = 저장
