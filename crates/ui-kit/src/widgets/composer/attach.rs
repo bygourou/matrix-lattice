@@ -23,6 +23,11 @@ impl HeldAttachment {
         self.0.attachment.waiting
     }
 
+    /// Whether the image editor changed it.
+    pub fn is_edited(&self) -> bool {
+        matches!(self.0.edited, Edited::Yes { .. })
+    }
+
     /// Replaces the waiting file with the rendered one, keeping the original and the edit so
     /// the picture can be edited again or put back in the composer.
     pub fn set_rendered(&mut self, attachment: Attachment) {

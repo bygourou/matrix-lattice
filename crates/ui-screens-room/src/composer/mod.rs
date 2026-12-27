@@ -797,7 +797,10 @@ impl State {
             self.draft_files_notified = notified;
         } else {
             // The draft keeps no picture whose edit is not done: the original must not come back.
-            if self.unfinished_edit() {
+            // Nor one whose edit ended in a tab, until the draft is loaded and saved again.
+            let edited = self.editor.held_attachments();
+            let edited = edited.iter().any(HeldAttachment::is_edited);
+            if self.unfinished_edit() || (self.draft_request.is_some() && edited) {
                 self.intents
                     .push(Intent::Notify(t!("mod-image-editor-left-room")));
             }

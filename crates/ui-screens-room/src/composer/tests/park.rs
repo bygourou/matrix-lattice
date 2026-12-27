@@ -145,3 +145,29 @@ fn a_draft_that_comes_after_a_quote_does_not_replace_it() {
     assert_eq!(state.text(), "> a\n\n");
     assert_eq!(state.draft_request, None);
 }
+
+#[test]
+fn files_too_big_for_the_draft_left_before_it_loads_are_told() {
+    const BIG: usize = 21 * 1024 * 1024;
+    let mut state = open();
+    let _ = state.add_attachment(Attachment::new("a.bin", "text/plain", vec![0; BIG]));
+    let parked = state.park(usize::MAX).expect("files are kept");
+    state.set_room(Some(other()));
+    assert_eq!(
+        too_big_notices(&state.take_intents()),
+        0,
+        "the tab has them"
+    );
+    state.set_room(Some(room()));
+    let _ = state.unpark(parked);
+    let _ = state.take_outbox();
+    state.set_room(Some(other()));
+    assert_eq!(too_big_notices(&state.take_intents()), 1);
+    assert!(
+        matches!(
+            drafts(&mut state).as_slice(),
+            [TimelineCmd::LoadDraft { .. }]
+        ),
+        "the stored text stays"
+    );
+}

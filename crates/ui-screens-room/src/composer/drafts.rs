@@ -11,6 +11,8 @@ impl State {
         // Not filled yet, nor changed by the user: the stored draft is the right one, whether a
         // reply was started meanwhile or not.
         if self.draft_request.is_some() && self.editor.is_empty() {
+            // The files a tab gave back are in it, but over the limit: the user is told.
+            let _ = self.draft_files();
             return;
         }
         // In rich mode the draft keeps the plain text and the HTML, so that it reopens as rich text.
