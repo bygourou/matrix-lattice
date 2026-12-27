@@ -1,11 +1,14 @@
 //! The app lock (17.12): what a locked app shows, says and does.
 
 use core_api::app_lock::{AppLock, LockError, LockLoad, LockPolicy, Passcode};
-use core_api::calls::{CallIntent, CallsEvt};
+use core_api::calls::{
+    CallIntent, CallsCmd, CallsEvt, LegacyCallState, LegacyCallVm, LegacyEndReason, LocalMediaVm,
+};
 
 use super::accounts::two_accounts;
 use super::*;
 use crate::screens::app_lock::{Cover, Message as LockScreen};
+use crate::screens::call::{CallMessage, CallScreen};
 
 /// A store that answers nothing by itself: the tests feed the answers as messages.
 struct NoStore;
@@ -80,6 +83,82 @@ fn restores(commands: Vec<Command>) -> bool {
 /// Whether `text` is on the screen.
 fn shows(app: &App, text: &str) -> bool {
     iced_test::simulator(app.view()).find(text).is_ok()
+}
+
+fn local_media(mic_muted: bool) -> LocalMediaVm {
+    LocalMediaVm {
+        audio_available: true,
+        mic_muted,
+        camera_on: false,
+        screen_sharing: false,
+        screen_share_available: true,
+    }
+}
+
+fn legacy_event(room: &RoomId, state: LegacyCallState) -> Event {
+    Event::Calls(CallsEvt::LegacyCall {
+        request: None,
+        room: room.clone(),
+        call: Some(LegacyCallVm {
+            call_id: "call-1".to_owned(),
+            peer: UserId::from("@carol:example.org"),
+            video: false,
+            outgoing: false,
+            state,
+        }),
+    })
+}
+
+/// Installs a joined group call in `ROOM` with the microphone as `mic_muted`.
+fn group_call(app: &mut App, mic_muted: bool) {
+    let room = RoomId::from(ROOM);
+    let mut screen = CallScreen::new(room.clone());
+    let _ = screen.update(CallMessage::Join(CallIntent::Audio));
+    let request = match screen.take_outbox().as_slice() {
+        [Command::Calls(CallsCmd::Join { request, .. })] => *request,
+        other => panic!("expected one join, got {other:?}"),
+    };
+    screen.on_event(&Event::Calls(CallsEvt::Joined {
+        request,
+        room: room.clone(),
+    }));
+    screen.on_event(&Event::Calls(CallsEvt::LocalMedia {
+        room: room.clone(),
+        media: local_media(mic_muted),
+    }));
+    let _ = screen.take_outbox();
+    app.call_screens.insert(room, screen);
+}
+
+/// Installs a connected 1:1 call in `ROOM` with the microphone as `mic_muted`.
+fn legacy_call(app: &mut App, mic_muted: bool) {
+    let room = RoomId::from(ROOM);
+    let mut screen = CallScreen::new(room.clone());
+    screen.on_event(&legacy_event(&room, LegacyCallState::Connected));
+    screen.on_event(&Event::Calls(CallsEvt::LocalMedia {
+        room: room.clone(),
+        media: local_media(mic_muted),
+    }));
+    let _ = screen.take_outbox();
+    app.call_screens.insert(room, screen);
+}
+
+/// An open app with a core, its passcode set.
+fn open_app_with_core() -> (App, core_api::CoreEndpoint) {
+    let (handle, mut endpoint) = CoreHandle::channel();
+    let mut app = App::with_host(Some(handle), lockable(Host::default()));
+    app.screen = Screen::Shell;
+    let _ = app.room_list.on_diff(ListDiff::Reset(vec![room_summary(
+        ROOM,
+        Membership::Joined,
+    )]));
+    app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+        request: None,
+        enabled: Vec::new(),
+    }));
+    loaded(&mut app, LockPolicy::default(), false);
+    let _ = sent(&mut endpoint);
+    (app, endpoint)
 }
 
 #[tokio::test]
@@ -270,6 +349,151 @@ async fn an_incoming_call_is_announced_without_a_name() {
     tell(&mut app, LockMessage::Screen(LockScreen::Silence));
     assert!(app.lock.covers());
     assert_eq!(app.incoming.len(), 1, "it can be answered after the unlock");
+}
+
+#[tokio::test]
+async fn a_call_on_the_lock_screen_shows_its_microphone_without_names() {
+    let mut app = open_app(Host::default(), LockPolicy::default());
+    tell(&mut app, LockMessage::Now);
+    assert!(!shows(&app, &crate::t!("w11-lock-call-active")));
+    assert!(!shows(&app, &crate::t!("w11-lock-call-hang-up")));
+    group_call(&mut app, false);
+    assert!(shows(&app, &crate::t!("w11-lock-call-active")));
+    assert!(shows(&app, &crate::t!("w11-lock-call-mute")));
+    assert!(shows(&app, &crate::t!("w11-lock-call-hang-up")));
+    assert!(!shows(&app, &crate::t!("w11-lock-call-muted")));
+    let name = room_summary(ROOM, Membership::Joined).name;
+    assert!(!shows(&app, &name));
+    assert!(!shows(&app, ROOM));
+}
+
+#[tokio::test]
+async fn a_muted_call_on_the_lock_screen_shows_only_hang_up() {
+    for legacy in [false, true] {
+        let mut app = open_app(Host::default(), LockPolicy::default());
+        if legacy {
+            legacy_call(&mut app, true);
+        } else {
+            group_call(&mut app, true);
+        }
+        tell(&mut app, LockMessage::Now);
+        assert!(shows(&app, &crate::t!("w11-lock-call-muted")));
+        assert!(!shows(&app, &crate::t!("w11-lock-call-active")));
+        assert!(shows(&app, &crate::t!("w11-lock-call-hang-up")));
+        assert!(!shows(&app, &crate::t!("w11-lock-call-mute")));
+        assert!(!shows(&app, "@carol:example.org"));
+    }
+}
+
+#[tokio::test]
+async fn a_call_on_the_lock_screen_follows_changes_while_locked() {
+    let mut app = open_app(Host::default(), LockPolicy::default());
+    group_call(&mut app, false);
+    tell(&mut app, LockMessage::Now);
+    assert!(shows(&app, &crate::t!("w11-lock-call-active")));
+    let _ = app.update(core_event(Event::Calls(CallsEvt::LocalMedia {
+        room: RoomId::from(ROOM),
+        media: local_media(true),
+    })));
+    assert!(shows(&app, &crate::t!("w11-lock-call-muted")));
+    assert!(!shows(&app, &crate::t!("w11-lock-call-active")));
+    assert!(!shows(&app, &crate::t!("w11-lock-call-mute")));
+    let _ = app.update(core_event(Event::Calls(CallsEvt::Left {
+        request: None,
+        room: RoomId::from(ROOM),
+    })));
+    assert!(!shows(&app, &crate::t!("w11-lock-call-muted")));
+    assert!(!shows(&app, &crate::t!("w11-lock-call-hang-up")));
+    assert!(app.lock.covers());
+}
+
+#[tokio::test]
+async fn a_legacy_call_on_the_lock_screen_ends_when_the_call_ends() {
+    let mut app = open_app(Host::default(), LockPolicy::default());
+    legacy_call(&mut app, false);
+    tell(&mut app, LockMessage::Now);
+    assert!(shows(&app, &crate::t!("w11-lock-call-active")));
+    let _ = app.update(core_event(legacy_event(
+        &RoomId::from(ROOM),
+        LegacyCallState::Ended(LegacyEndReason::Hangup),
+    )));
+    assert!(!shows(&app, &crate::t!("w11-lock-call-active")));
+    assert!(!shows(&app, &crate::t!("w11-lock-call-hang-up")));
+}
+
+#[tokio::test]
+async fn the_lock_screen_mutes_and_hangs_up_a_group_call() {
+    let (mut app, mut endpoint) = open_app_with_core();
+    group_call(&mut app, false);
+    tell(&mut app, LockMessage::Now);
+    let _ = sent(&mut endpoint);
+    tell(&mut app, LockMessage::Screen(LockScreen::MuteMic));
+    let commands = sent(&mut endpoint);
+    assert!(
+        matches!(
+            commands.as_slice(),
+            [Command::Calls(CallsCmd::SetMicMuted { muted: true, room, .. })]
+                if room.as_str() == ROOM
+        ),
+        "{commands:?}"
+    );
+    tell(&mut app, LockMessage::Screen(LockScreen::HangUp));
+    let commands = sent(&mut endpoint);
+    assert!(
+        matches!(
+            commands.as_slice(),
+            [Command::Calls(CallsCmd::Leave { room, .. })] if room.as_str() == ROOM
+        ),
+        "{commands:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_lock_screen_mutes_and_hangs_up_a_legacy_call() {
+    let (mut app, mut endpoint) = open_app_with_core();
+    legacy_call(&mut app, false);
+    tell(&mut app, LockMessage::Now);
+    let _ = sent(&mut endpoint);
+    tell(&mut app, LockMessage::Screen(LockScreen::MuteMic));
+    let commands = sent(&mut endpoint);
+    assert!(
+        matches!(
+            commands.as_slice(),
+            [Command::Calls(CallsCmd::SetMicMuted { muted: true, room, .. })]
+                if room.as_str() == ROOM
+        ),
+        "{commands:?}"
+    );
+    tell(&mut app, LockMessage::Screen(LockScreen::HangUp));
+    let commands = sent(&mut endpoint);
+    assert!(
+        matches!(
+            commands.as_slice(),
+            [Command::Calls(CallsCmd::HangupLegacyCall { room, .. })]
+                if room.as_str() == ROOM
+        ),
+        "{commands:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_lock_screen_never_unmutes_a_call() {
+    for legacy in [false, true] {
+        let (mut app, mut endpoint) = open_app_with_core();
+        if legacy {
+            legacy_call(&mut app, true);
+        } else {
+            group_call(&mut app, true);
+        }
+        tell(&mut app, LockMessage::Now);
+        let _ = sent(&mut endpoint);
+        tell(&mut app, LockMessage::Screen(LockScreen::MuteMic));
+        assert!(
+            sent(&mut endpoint).is_empty(),
+            "a muted call sends no command to turn the microphone on"
+        );
+        assert!(!shows(&app, &crate::t!("w11-lock-call-mute")));
+    }
 }
 
 #[tokio::test]

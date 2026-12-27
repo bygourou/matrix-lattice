@@ -248,6 +248,11 @@ impl CallScreen {
         self.joined || self.legacy_in_call()
     }
 
+    /// Whether this device's microphone is muted in the call.
+    pub fn mic_muted(&self) -> bool {
+        self.local.mic_muted
+    }
+
     /// Whether this device is in the call or joining it: the screen must outlive a room switch. A
     /// 1:1 call that rings or runs holds it too.
     pub fn holds_call(&self) -> bool {

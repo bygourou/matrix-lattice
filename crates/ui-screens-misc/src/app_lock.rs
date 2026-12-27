@@ -33,6 +33,14 @@ const CARD_WIDTH: f32 = 420.0;
 /// Side of the lock icon, in logical pixels.
 const ICON_SIZE: f32 = 40.0;
 
+/// A call this device is in, as the lock screen shows it: whether the microphone is on, and
+/// nothing of the room or the people in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActiveCall {
+    /// Whether the microphone is muted.
+    pub mic_muted: bool,
+}
+
 /// Why the app is covered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cover {
@@ -60,6 +68,10 @@ pub enum Intent {
     Erase,
     /// Stop the ringtone of the incoming calls.
     Silence,
+    /// Mutes the microphone of the call in progress.
+    MuteMic,
+    /// Hangs up the call in progress.
+    HangUp,
 }
 
 /// Screen messages.
@@ -79,6 +91,10 @@ pub enum Message {
     Erase,
     /// Stops the ringtone.
     Silence,
+    /// Mutes the microphone of the call in progress.
+    MuteMic,
+    /// Hangs up the call in progress.
+    HangUp,
     /// A second passed while the screen waits.
     Tick,
     /// Tab, or Shift+Tab: the next control.
@@ -190,6 +206,8 @@ impl State {
                 self.intent = Some(Intent::Erase);
             }
             Message::Silence => self.intent = Some(Intent::Silence),
+            Message::MuteMic => self.intent = Some(Intent::MuteMic),
+            Message::HangUp => self.intent = Some(Intent::HangUp),
             Message::Tick => {
                 if self.wait_until.is_some() && self.wait().is_none() {
                     self.wait_until = None;
@@ -214,16 +232,17 @@ impl State {
         }
     }
 
-    /// Renders the screen for `cover`. `ringing` tells whether a call comes in. `background` is
-    /// the picture of the theme, if it has one.
+    /// Renders the screen for `cover`. `ringing` tells whether a call comes in, `call` the call
+    /// this device is in. `background` is the picture of the theme, if it has one.
     pub fn view<'a>(
         &'a self,
         cover: Cover,
         ringing: bool,
+        call: Option<ActiveCall>,
         background: Option<Element<'a, Message>>,
     ) -> Element<'a, Message> {
         let tokens = theme::active();
-        let card = container(self.content(&tokens, cover, ringing))
+        let card = container(self.content(&tokens, cover, ringing, call))
             .padding(tokens.space.x8)
             .max_width(CARD_WIDTH)
             .width(Length::Fill)
@@ -263,7 +282,13 @@ impl State {
             .into()
     }
 
-    fn content(&self, tokens: &Tokens, cover: Cover, ringing: bool) -> Element<'_, Message> {
+    fn content(
+        &self,
+        tokens: &Tokens,
+        cover: Cover,
+        ringing: bool,
+        call: Option<ActiveCall>,
+    ) -> Element<'_, Message> {
         let mut items = column![].spacing(tokens.space.x4).width(Length::Fill);
         if ringing {
             items = items.push(ringing_row(tokens));
@@ -294,18 +319,16 @@ impl State {
             .align_x(Alignment::Center)
             .width(Length::Fill),
         );
-        match cover {
+        let mut body = match cover {
             Cover::Checking | Cover::Erasing => {
                 if cover == Cover::Erasing {
                     items = items.push(note(tokens, t!("w11-lock-erasing")));
                 }
-                items
-                    .push(
-                        container(spinner_static(tokens.space.x6))
-                            .width(Length::Fill)
-                            .align_x(Horizontal::Center),
-                    )
-                    .into()
+                items.push(
+                    container(spinner_static(tokens.space.x6))
+                        .width(Length::Fill)
+                        .align_x(Horizontal::Center),
+                )
             }
             Cover::Keyring => items
                 .push(note(tokens, t!("w11-lock-keyring")))
@@ -313,8 +336,7 @@ impl State {
                     &t!("w11-lock-retry"),
                     button::Kind::Primary,
                     Some(Message::Retry),
-                ))
-                .into(),
+                )),
             Cover::Locked | Cover::Damaged if self.forgot => self.confirmation(tokens, items),
             Cover::Damaged => items
                 .push(note(tokens, t!("w11-lock-damaged")))
@@ -322,13 +344,17 @@ impl State {
                     &t!("w11-lock-forgot-continue"),
                     button::Kind::Primary,
                     Some(Message::Forgot),
-                ))
-                .into(),
+                )),
             Cover::Locked => self.passcode_form(items),
+        };
+        // The call controls follow the passcode field and its buttons in the Tab order.
+        if let Some(call) = call {
+            body = body.push(call_section(tokens, call));
         }
+        body.into()
     }
 
-    fn passcode_form<'a>(&'a self, items: Column<'a, Message>) -> Element<'a, Message> {
+    fn passcode_form<'a>(&'a self, items: Column<'a, Message>) -> Column<'a, Message> {
         let label = t!("w11-lock-passcode");
         let mut field = text_field(Some(label.as_str()), self.passcode.as_str(), "", |text| {
             Message::Typed(Passcode::new(text))
@@ -360,7 +386,6 @@ impl State {
                 button::Kind::Tertiary,
                 (!self.busy).then_some(Message::Forgot),
             ))
-            .into()
     }
 
     /// What the erase takes, before it is done.
@@ -368,7 +393,7 @@ impl State {
         &'a self,
         tokens: &Tokens,
         items: Column<'a, Message>,
-    ) -> Element<'a, Message> {
+    ) -> Column<'a, Message> {
         let mut items = items
             .push(note(tokens, t!("w11-lock-forgot-explain")))
             .push(note(tokens, t!("w11-lock-forgot-keys")))
@@ -391,7 +416,6 @@ impl State {
                 button::Kind::DestructivePrimary,
                 (!self.busy).then_some(Message::Erase),
             ))
-            .into()
     }
 }
 
@@ -476,6 +500,54 @@ fn ringing_row<'a>(tokens: &Tokens) -> Element<'a, Message> {
     .into()
 }
 
+/// The controls of a call in progress. It names no room and no person: it says whether the
+/// microphone is on, with Mute while it is, and Hang up. A muted microphone offers no way to turn
+/// it back on from the lock screen.
+fn call_section<'a>(tokens: &Tokens, call: ActiveCall) -> Element<'a, Message> {
+    let line = if call.mic_muted {
+        t!("w11-lock-call-muted")
+    } else {
+        t!("w11-lock-call-active")
+    };
+    let mut buttons: Vec<Element<'a, Message>> = Vec::new();
+    if !call.mic_muted {
+        let mute = t!("w11-lock-call-mute");
+        buttons.push(focusable(
+            button::secondary(&mute, Some(Message::MuteMic)),
+            &mute,
+            Some(Message::MuteMic),
+        ));
+    }
+    let hang_up = t!("w11-lock-call-hang-up");
+    buttons.push(focusable(
+        button::destructive_secondary(&hang_up, Some(Message::HangUp)),
+        &hang_up,
+        Some(Message::HangUp),
+    ));
+    column![
+        row![
+            icon(
+                Icon::VoiceCall,
+                tokens.space.x5,
+                tokens.colors.icon_accent_primary
+            ),
+            text(line)
+                .size(tokens.font.size_body_md)
+                .color(tokens.colors.text_primary)
+                .wrapping(Wrapping::WordOrGlyph)
+                .width(Length::Fill),
+        ]
+        .spacing(tokens.space.x3)
+        .align_y(Alignment::Center),
+        row(buttons)
+            .spacing(tokens.space.x2)
+            .align_y(Alignment::Center),
+    ]
+    .spacing(tokens.space.x2)
+    .width(Length::Fill)
+    .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,6 +604,15 @@ mod tests {
         assert_eq!(state.take_intent(), None, "once");
         state.erase_failed();
         assert!(state.forgot && state.erase_failed && !state.busy);
+    }
+
+    #[test]
+    fn the_call_controls_ask_to_mute_and_hang_up() {
+        let mut state = State::default();
+        let _ = state.update(Message::MuteMic);
+        assert_eq!(state.take_intent(), Some(Intent::MuteMic));
+        let _ = state.update(Message::HangUp);
+        assert_eq!(state.take_intent(), Some(Intent::HangUp));
     }
 
     #[test]
