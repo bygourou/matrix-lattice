@@ -122,6 +122,12 @@ impl Lock {
         self.cover().is_some()
     }
 
+    /// Moves the last input back by `by`.
+    #[cfg(test)]
+    pub(super) fn age(&self, by: Duration) {
+        self.activity.age(by);
+    }
+
     /// Whether every account is being erased.
     pub(super) fn erases(&self) -> bool {
         self.phase == Phase::Covered(Cover::Erasing)
@@ -526,7 +532,10 @@ impl App {
     }
 
     /// The window: `content`, or the lock screen over it.
-    pub(super) fn covered_view<'a>(&'a self, content: Element<'a, Message>) -> Element<'a, Message> {
+    pub(super) fn covered_view<'a>(
+        &'a self,
+        content: Element<'a, Message>,
+    ) -> Element<'a, Message> {
         let over = self.lock.cover().map(|cover| {
             let ringing = !self.incoming.is_empty() || self.legacy_ring.is_some();
             self.lock

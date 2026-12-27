@@ -1,0 +1,321 @@
+//! The app lock (17.12): what a locked app shows, says and does.
+
+use core_api::app_lock::{AppLock, LockError, LockLoad, LockPolicy, Passcode};
+use core_api::calls::{CallIntent, CallsEvt};
+
+use super::accounts::two_accounts;
+use super::*;
+use crate::screens::app_lock::{Cover, Message as LockScreen};
+
+/// A store that answers nothing by itself: the tests feed the answers as messages.
+struct NoStore;
+
+impl AppLock for NoStore {
+    fn load(&self) -> LockLoad {
+        LockLoad::Off
+    }
+    fn unlock(&self, _: &Passcode) -> Result<(), LockError> {
+        Err(LockError::Keyring)
+    }
+    fn set(&self, _: &Passcode, _: &Passcode) -> Result<LockPolicy, LockError> {
+        Err(LockError::Keyring)
+    }
+    fn clear(&self, _: &Passcode) -> Result<(), LockError> {
+        Err(LockError::Keyring)
+    }
+    fn set_policy(&self, _: LockPolicy) -> Result<(), LockError> {
+        Err(LockError::Keyring)
+    }
+    fn mark_locked(&self) -> Result<(), LockError> {
+        Ok(())
+    }
+    fn forget(&self) -> Result<(), LockError> {
+        Ok(())
+    }
+}
+
+const ROOM: &str = "!design:lattice.test";
+
+fn lockable(host: Host) -> Host {
+    Host {
+        app_lock: Some(Arc::new(NoStore)),
+        ..host
+    }
+}
+
+fn tell(app: &mut App, message: LockMessage) {
+    let _ = app.update(Message::Lock(message));
+}
+
+fn loaded(app: &mut App, policy: LockPolicy, locked: bool) {
+    tell(
+        app,
+        LockMessage::Loaded(LockLoad::Set {
+            policy,
+            locked,
+            wait: Duration::ZERO,
+        }),
+    );
+}
+
+/// An app on the shell with a room, a passcode set, and open.
+fn open_app(host: Host, policy: LockPolicy) -> App {
+    let mut app = shell_with_room(lockable(host), ROOM);
+    app.extras.on_event(&Event::Extras(ExtrasEvt::Features {
+        request: None,
+        enabled: Vec::new(),
+    }));
+    loaded(&mut app, policy, false);
+    assert!(!app.lock.covers());
+    app
+}
+
+/// Whether `commands` restore a session.
+fn restores(commands: Vec<Command>) -> bool {
+    commands
+        .iter()
+        .any(|cmd| matches!(cmd, Command::Session(SessionCmd::RestoreSession { .. })))
+}
+
+/// Whether `text` is on the screen.
+fn shows(app: &App, text: &str) -> bool {
+    iced_test::simulator(app.view()).find(text).is_ok()
+}
+
+#[tokio::test]
+async fn no_session_is_restored_before_the_lock_is_read() {
+    let (handle, mut endpoint) = CoreHandle::channel();
+    let mut app = App::with_host(Some(handle), lockable(Host::default()));
+    let _ = app.update(Message::Host(HostEvent::ShowWindow));
+    assert!(!restores(sent(&mut endpoint)));
+    loaded(&mut app, LockPolicy::default(), true);
+    assert_eq!(app.lock.cover(), Some(Cover::Locked));
+    assert!(
+        restores(sent(&mut endpoint)),
+        "the sync starts behind the lock"
+    );
+}
+
+#[tokio::test]
+async fn a_known_lock_that_cannot_be_read_stays_closed() {
+    let (handle, mut endpoint) = CoreHandle::channel();
+    let mut app = App::with_host(Some(handle), lockable(Host::default()));
+    tell(
+        &mut app,
+        LockMessage::Loaded(LockLoad::Unreadable { known: true }),
+    );
+    assert_eq!(app.lock.cover(), Some(Cover::Keyring));
+    assert!(!restores(sent(&mut endpoint)));
+    // Read again: it still opens only with the passcode.
+    loaded(
+        &mut app,
+        LockPolicy {
+            at_start: false,
+            ..LockPolicy::default()
+        },
+        false,
+    );
+    assert_eq!(app.lock.cover(), Some(Cover::Locked));
+    assert!(restores(sent(&mut endpoint)));
+}
+
+#[tokio::test]
+async fn an_unreadable_keyring_without_a_known_lock_reads_again_before_a_session_shows() {
+    let mut app = shell_with_room(lockable(Host::default()), ROOM);
+    tell(
+        &mut app,
+        LockMessage::Loaded(LockLoad::Unreadable { known: false }),
+    );
+    assert!(!app.lock.covers(), "the user is not kept out");
+    let _ = app.update(core_event(Event::Session(SessionEvt::Restored {
+        request: RequestId::next(),
+        account: account(),
+    })));
+    assert_eq!(app.lock.cover(), Some(Cover::Checking));
+    tell(&mut app, LockMessage::Loaded(LockLoad::Off));
+    assert!(!app.lock.covers());
+}
+
+#[tokio::test]
+async fn a_locked_app_shows_the_lock_screen_only() {
+    let mut app = open_app(Host::default(), LockPolicy::default());
+    let _ = app.update(Message::Shell(ShellMessage::OpenSettings));
+    assert!(app.overlay.is_some());
+    let name = room_summary(ROOM, Membership::Joined).name;
+    let title = crate::t!("w11-lock-title", app = brand::APP_NAME);
+    assert!(shows(&app, &name));
+    tell(&mut app, LockMessage::Now);
+    assert!(!shows(&app, &name));
+    assert!(shows(&app, &title));
+    tell(&mut app, LockMessage::Unlocked(Ok(())));
+    assert!(shows(&app, &name));
+    assert!(app.overlay.is_some(), "the dialog is still open");
+}
+
+#[tokio::test]
+async fn a_wrong_passcode_keeps_the_lock() {
+    let mut app = open_app(Host::default(), LockPolicy::default());
+    tell(&mut app, LockMessage::Now);
+    tell(
+        &mut app,
+        LockMessage::Unlocked(Err(LockError::Wrong {
+            wait: Duration::ZERO,
+        })),
+    );
+    assert!(app.lock.covers());
+    assert!(shows(&app, &crate::t!("w11-lock-wrong")));
+}
+
+#[tokio::test]
+async fn without_a_passcode_nothing_locks() {
+    let mut app = shell_with_room(lockable(Host::default()), ROOM);
+    tell(&mut app, LockMessage::Loaded(LockLoad::Off));
+    tell(&mut app, LockMessage::Now);
+    let _ = app.update(Message::Host(HostEvent::Lock));
+    let _ = app.update(Message::Host(HostEvent::ToggleWindow));
+    assert!(!app.lock.covers());
+}
+
+#[tokio::test]
+async fn notifications_say_nothing_while_locked() {
+    for hide_notifications in [true, false] {
+        let (host, reports) = host_with_notifications();
+        let mut app = open_app(
+            host,
+            LockPolicy {
+                hide_notifications,
+                ..LockPolicy::default()
+            },
+        );
+        app.room.open(room_summary(ROOM, Membership::Joined));
+        let _ = app.update(Message::WindowEvent(
+            window::Id::unique(),
+            window::Event::Focused,
+        ));
+        tell(&mut app, LockMessage::Now);
+        // The room is open behind the lock, in a focused window: it notifies all the same.
+        let _ = app.update(core_event(notification_event(ROOM, true)));
+        let reports = reports.lock().unwrap();
+        assert_eq!(reports.len(), 1);
+        let text = format!("{:?}", reports[0]);
+        for secret in ["Design", "Alice", "\"hi\""] {
+            assert_eq!(text.contains(secret), !hide_notifications, "{text}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn links_and_clicks_wait_for_the_unlock() {
+    let mut app = open_app(Host::default(), LockPolicy::default());
+    tell(&mut app, LockMessage::Now);
+    let _ = app.update(Message::Host(HostEvent::OpenRoom {
+        account: None,
+        room: ROOM.to_owned(),
+        event: None,
+    }));
+    assert_eq!(app.room.current(), None, "nothing opens behind the lock");
+    tell(&mut app, LockMessage::Unlocked(Ok(())));
+    assert_eq!(app.room.current(), Some(&RoomId::from(ROOM)));
+}
+
+#[tokio::test]
+async fn the_window_locks_when_it_hides_or_is_minimised_as_set() {
+    let policy = LockPolicy {
+        on_hide: false,
+        on_minimise: true,
+        ..LockPolicy::default()
+    };
+    let mut app = open_app(Host::default(), policy);
+    let _ = app.update(Message::Host(HostEvent::ToggleWindow));
+    assert!(!app.lock.covers());
+    tell(&mut app, LockMessage::Minimised(Some(true)));
+    assert!(app.lock.covers());
+
+    let mut app = open_app(Host::default(), LockPolicy::default());
+    tell(&mut app, LockMessage::Minimised(Some(true)));
+    assert!(!app.lock.covers());
+    let _ = app.update(Message::Host(HostEvent::ToggleWindow));
+    assert!(app.lock.covers());
+    let _ = app.update(Message::Host(HostEvent::ToggleWindow));
+    assert!(app.lock.covers(), "showing the window does not open it");
+}
+
+#[tokio::test]
+async fn the_app_locks_after_the_idle_time() {
+    let mut app = open_app(Host::default(), LockPolicy::default());
+    app.lock.age(Duration::from_secs(4 * 60));
+    tell(&mut app, LockMessage::Check);
+    assert!(!app.lock.covers());
+    app.lock.age(Duration::from_secs(2 * 60));
+    // Input that comes first after a sleep does not hide the idle time.
+    let _ = app.update(Message::UserActivity);
+    tell(&mut app, LockMessage::Check);
+    assert!(app.lock.covers());
+}
+
+#[tokio::test]
+async fn an_incoming_call_is_announced_without_a_name() {
+    let mut app = open_app(Host::default(), LockPolicy::default());
+    tell(&mut app, LockMessage::Now);
+    let _ = app.update(core_event(Event::Calls(CallsEvt::Ringing {
+        room: RoomId::from(ROOM),
+        notification: EventId::from("$ring:example.org"),
+        sender: UserId::from("@carol:example.org"),
+        intent: CallIntent::Video,
+        ring: true,
+        expires_at_ms: u64::MAX,
+    })));
+    assert!(shows(&app, &crate::t!("w11-lock-call")));
+    assert!(!shows(&app, &room_summary(ROOM, Membership::Joined).name));
+    tell(&mut app, LockMessage::Screen(LockScreen::Silence));
+    assert!(app.lock.covers());
+    assert_eq!(app.incoming.len(), 1, "it can be answered after the unlock");
+}
+
+#[tokio::test]
+async fn a_forgotten_passcode_signs_every_account_out_then_restarts() {
+    let restarts = Arc::new(Mutex::new(0));
+    let count = Arc::clone(&restarts);
+    let host = Host {
+        restart: Arc::new(move || *count.lock().unwrap() += 1),
+        ..Host::default()
+    };
+    let (mut app, mut a, mut b, key_a, key_b) = two_accounts(host);
+    app.host.app_lock = Some(Arc::new(NoStore));
+    loaded(&mut app, LockPolicy::default(), true);
+    tell(&mut app, LockMessage::EraseAsked(Err("full".to_owned())));
+    assert_eq!(app.lock.cover(), Some(Cover::Locked));
+
+    tell(&mut app, LockMessage::EraseAsked(Ok(())));
+    assert_eq!(app.lock.cover(), Some(Cover::Erasing));
+    for endpoint in [&mut a, &mut b] {
+        assert!(
+            sent(endpoint)
+                .iter()
+                .any(|cmd| matches!(cmd, Command::Session(SessionCmd::Logout { .. })))
+        );
+    }
+    let _ = app.update(Message::Core(
+        key_a,
+        Event::Session(SessionEvt::LoggedOut { request: None }),
+    ));
+    assert_eq!(*restarts.lock().unwrap(), 0, "the second one is awaited");
+    let _ = app.update(Message::CoreStopped(key_b));
+    assert_eq!(*restarts.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn a_server_that_does_not_answer_does_not_stop_the_erase() {
+    let restarts = Arc::new(Mutex::new(0));
+    let count = Arc::clone(&restarts);
+    let host = Host {
+        restart: Arc::new(move || *count.lock().unwrap() += 1),
+        ..Host::default()
+    };
+    let (mut app, _a, _b, ..) = two_accounts(host);
+    app.host.app_lock = Some(Arc::new(NoStore));
+    loaded(&mut app, LockPolicy::default(), true);
+    tell(&mut app, LockMessage::EraseAsked(Ok(())));
+    tell(&mut app, LockMessage::EraseDeadline);
+    assert_eq!(*restarts.lock().unwrap(), 1);
+}

@@ -113,10 +113,10 @@ pub use types::{Message, Overlay, Screen};
 
 use accounts::{AccountKey, Accounts, Slot};
 pub use calls::IncomingAction;
-pub use lock::LockMessage;
 use calls::*;
 use deep_link::*;
 use files::*;
+pub use lock::LockMessage;
 use media::*;
 use subscriptions::*;
 

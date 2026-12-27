@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use core_api::app_lock::{LockError, LockPolicy, Passcode};
 use core_api::crypto::CryptoStatus;
 use core_api::crypto::{BackupStatus, DeviceVerification, RecoveryStatus, SecretString};
 use core_api::rooms::{ChatCategory, NotifyMode, RoomsCmd, RoomsEvt};
@@ -27,6 +28,7 @@ use ui::extensions::{ExtCtx, Extensions};
 use ui::host::{AutostartState, MediaDevice, MediaList, SpellLanguages};
 use ui::screens::extras;
 use ui::screens::user_settings::account;
+use ui::screens::user_settings::app_lock;
 use ui::screens::user_settings::desktop::{self, DesktopHost};
 use ui::screens::user_settings::encryption;
 use ui::screens::user_settings::notifications;
@@ -64,7 +66,7 @@ use steps::*;
 /// error line), the Labs tab (`labs`: the developer switches as stored; `labs_failed`: the reads
 /// fail; `labs_dehydrated_on`: the dehydrated devices switch on, with the state the core reported
 /// (started); `labs_dehydrated_unsupported`: the same with the server not supporting it;
-/// `labs_dehydrated_failed`: the same with the start refused), the Help & About tab (`help`: the version and the copy button; `help_rageshake`: the same with the Bug reporting section; `help_update_available`: the Updates section with a newer version and its restart button; `help_update_failed`: the Updates section after a failed check; `help_long_homeserver`: the Advanced section with a homeserver URL too long for one line), the Security & Privacy tab (`security`: three ignored users;
+/// `labs_dehydrated_failed`: the same with the start refused), the Help & About tab (`help`: the version and the copy button; `help_rageshake`: the same with the Bug reporting section; `help_update_available`: the Updates section with a newer version and its restart button; `help_update_failed`: the Updates section after a failed check; `help_long_homeserver`: the Advanced section with a homeserver URL too long for one line), the Security & Privacy tab (`security`: three ignored users; `security_lock`, `security_lock_off`: the app lock with and without a passcode; `security_lock_form`: a new passcode typed differently the second time; `security_lock_wrong`: the wrong passcode to turn it off;
 /// `security_loading`: no answer yet; `security_empty`: no ignored user; `security_failed`: the
 /// load fails; `security_long`: twelve ignored users; `security_unignoring`: the first user's
 /// unignore is in flight; `security_unignore_failed`: that unignore was refused;
@@ -163,6 +165,10 @@ pub fn page() -> Page {
             "voice_unsupported",
             "voice_failed",
             "security",
+            "security_lock",
+            "security_lock_off",
+            "security_lock_form",
+            "security_lock_wrong",
             "security_loading",
             "security_empty",
             "security_failed",
@@ -282,6 +288,10 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         | "preferences_switched" => Some(Section::Preferences),
         "sidebar" | "sidebar_all_rooms_on" => Some(Section::Sidebar),
         "security"
+        | "security_lock"
+        | "security_lock_off"
+        | "security_lock_form"
+        | "security_lock_wrong"
         | "security_loading"
         | "security_empty"
         | "security_failed"
@@ -378,8 +388,51 @@ fn build(fixture: &str) -> Box<dyn PageView> {
         }
         page.drain();
     }
+    app_lock_fixture(&mut page.state, fixture);
     drive(&mut page, fixture);
     Box::new(page)
+}
+
+/// Sets the app lock of the `security_lock*` fixtures; the others have none.
+fn app_lock_fixture(state: &mut State, fixture: &str) {
+    use app_lock::{Field, FormKind};
+    if !fixture.starts_with("security_lock") {
+        return;
+    }
+    state.set_app_lock(app_lock::Info {
+        supported: true,
+        policy: matches!(fixture, "security_lock" | "security_lock_wrong")
+            .then(LockPolicy::default),
+        tray: true,
+    });
+    let typed = |field, text: &str| {
+        Message::AppLock(app_lock::Message::Typed(
+            field,
+            Passcode::new(text.to_owned()),
+        ))
+    };
+    let messages = match fixture {
+        "security_lock_form" => vec![
+            Message::AppLock(app_lock::Message::Open(FormKind::Set)),
+            typed(Field::New, "1234"),
+            typed(Field::Repeat, "1243"),
+            Message::AppLock(app_lock::Message::Submit),
+        ],
+        "security_lock_wrong" => vec![
+            Message::AppLock(app_lock::Message::Open(FormKind::Clear)),
+            typed(Field::Current, "0000"),
+            Message::AppLock(app_lock::Message::Submit),
+        ],
+        _ => Vec::new(),
+    };
+    for message in messages {
+        let _ = state.update(message);
+    }
+    if fixture == "security_lock_wrong" {
+        state.app_lock_answer(Err(LockError::Wrong {
+            wait: std::time::Duration::ZERO,
+        }));
+    }
 }
 
 /// The address of the adding-an-address fixture.
@@ -420,6 +473,10 @@ fn answer_loads(state: &mut State, fixture: &str) {
     let security = matches!(
         fixture,
         "security"
+            | "security_lock"
+            | "security_lock_off"
+            | "security_lock_form"
+            | "security_lock_wrong"
             | "security_empty"
             | "security_failed"
             | "security_long"
@@ -725,6 +782,7 @@ impl SettingsPage {
                 Intent::OpenRageshake => "intent: open rageshake".to_owned(),
                 Intent::CheckForUpdate => "intent: check for update".to_owned(),
                 Intent::InstallUpdate(version) => format!("intent: install update {version}"),
+                Intent::AppLock(request) => format!("intent: app lock {request:?}"),
                 Intent::RestartApp => "intent: restart app".to_owned(),
             };
             self.log.push(line);

@@ -323,13 +323,12 @@ impl State {
                     Some(Message::Forgot),
                 ))
                 .into(),
-            Cover::Locked => self.passcode_form(tokens, items),
+            Cover::Locked => self.passcode_form(items),
         }
     }
 
     fn passcode_form<'a>(
         &'a self,
-        tokens: &Tokens,
         items: Column<'a, Message>,
     ) -> Element<'a, Message> {
         let label = t!("w11-lock-passcode");

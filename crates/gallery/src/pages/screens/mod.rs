@@ -5,6 +5,7 @@
 use crate::registry::Page;
 
 pub mod app;
+pub mod app_lock;
 pub mod auth;
 pub mod composer;
 pub mod create_room;
@@ -43,6 +44,7 @@ pub mod verification;
 pub fn all() -> Vec<Page> {
     vec![
         auth::page(),
+        app_lock::page(),
         shell::page(),
         app::page(),
         room_list::page(),

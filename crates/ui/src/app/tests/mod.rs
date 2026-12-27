@@ -28,6 +28,7 @@ mod folders;
 mod history;
 mod host;
 mod links;
+mod lock;
 mod media;
 mod prefs;
 mod reminders;
