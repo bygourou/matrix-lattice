@@ -22,3 +22,4 @@ mod-room-tabs-previous = Previous room tab
 mod-room-tabs-close = Close the room tab
 mod-room-tabs-switch = Go to a room tab (9 is the last one)
 mod-room-tabs-key-digits = 1-9
+mod-room-tabs-key-note = Works while the Room tabs feature is on
