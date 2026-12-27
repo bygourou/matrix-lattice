@@ -174,7 +174,10 @@ async fn to_item(
     let event = raw.deserialize().ok()?;
     let sender = event.sender();
     let sent = u64::from(event.origin_server_ts().0);
-    if sender == own || sent < since || was_read(room, own, sent, in_thread(raw)).await {
+    if sender == own
+        || sent < since
+        || was_read(room, own, event.event_id(), sent, in_thread(raw)).await
+    {
         return None;
     }
     let sender = sender.to_owned();
@@ -211,19 +214,29 @@ fn in_thread(raw: &Raw<AnySyncTimelineEvent>) -> bool {
         .is_some_and(|content| content["m.relates_to"]["rel_type"] == "m.thread")
 }
 
-/// Whether `own` read `room` well after `sent` (milliseconds since the Unix epoch), going by the
-/// receipts known locally. A receipt of the main timeline says nothing of a reply `in_thread`. No
-/// request is made.
-async fn was_read(room: &Room, own: &UserId, sent: u64, in_thread: bool) -> bool {
+/// Whether `own` read `event`: a receipt known locally is on it, or came well after `sent`
+/// (milliseconds since the Unix epoch). A receipt of the main timeline says nothing of a reply
+/// `in_thread`. No request is made.
+async fn was_read(
+    room: &Room,
+    own: &UserId,
+    event: &matrix_sdk::ruma::EventId,
+    sent: u64,
+    in_thread: bool,
+) -> bool {
     for kind in [ReceiptType::Read, ReceiptType::ReadPrivate] {
         for thread in [ReceiptThread::Unthreaded, ReceiptThread::Main] {
             if in_thread && thread == ReceiptThread::Main {
                 continue;
             }
-            let Ok(Some((_, receipt))) = room.load_user_receipt(kind.clone(), &thread, own).await
+            let Ok(Some((read_event, receipt))) =
+                room.load_user_receipt(kind.clone(), &thread, own).await
             else {
                 continue;
             };
+            if read_event == event {
+                return true;
+            }
             if receipt
                 .ts
                 .is_some_and(|read| u64::from(read.0) > sent.saturating_add(READ_MARGIN_MS))
@@ -556,6 +569,34 @@ mod tests {
             .map(|item| item.body)
             .collect();
         assert_eq!(shown, ["reply", "new"]);
+    }
+
+    /// Read on another device while this one was offline: the message and its receipt come together.
+    #[tokio::test]
+    async fn message_that_comes_with_our_receipt_on_it_is_not_notified() {
+        let server = MatrixMockServer::new().await;
+        let client = server
+            .client_builder_for_crypto_end_to_end(user_id!("@me:localhost"), device_id!("DEVICE"))
+            .build()
+            .await;
+        let (items, mut received) = mpsc::unbounded_channel();
+        let sink = Sink {
+            generation: Arc::new(AtomicU64::new(1)),
+            current: 1,
+            since: 0,
+            notified: Arc::default(),
+            items,
+        };
+        register(&client, sink).await;
+        let sent = now_ms();
+        let receipt = json!({
+            "type": "m.receipt",
+            "content": {"$last:localhost": {"m.read": {ME: {"ts": sent + 10, "thread_id": "main"}}}}
+        });
+        let last = text("$last:localhost", ALICE, sent, "last");
+        mount_one_sync(&server, "s1", vec![last], vec![receipt]).await;
+        client.sync_once(SyncSettings::default()).await.unwrap();
+        assert!(received.try_recv().is_err());
     }
 
     #[test]
