@@ -316,7 +316,7 @@ impl App {
         if !had_tab {
             return false;
         }
-        self.room.resume(tab.parked.position.take());
+        self.room.resume(&mut tab.parked.position);
         // The list of its threads is what was asked for.
         if self.pending_threads.as_ref() == Some(&room) {
             tab.parked.thread = None;
@@ -393,8 +393,8 @@ impl App {
             if let Some(parked) = tab.parked.composer.take() {
                 tasks.push(self.composer.unpark(parked).map(Message::Composer));
             }
-            if let Some((root, composer)) = tab.parked.thread.take()
-                && self.thread.key().is_none()
+            if self.thread.key().is_none()
+                && let Some((root, composer)) = tab.parked.thread.take()
             {
                 self.thread.hold_read_marker(held);
                 self.thread.open(tab.info.room.clone(), root);

@@ -56,7 +56,7 @@ impl State {
                 self.paginate_request = None;
                 self.list.finish_edge(Edge::Start);
                 self.list.set_has_more(!hit_start, false);
-                Task::none()
+                self.resume_page_done(*hit_start)
             }
             Event::Error {
                 request: Some(request),
@@ -64,7 +64,7 @@ impl State {
             } if Some(*request) == self.paginate_request => {
                 self.paginate_request = None;
                 self.list.finish_edge(Edge::Start);
-                Task::none()
+                self.resume_page_done(true)
             }
             Event::Timeline(TimelineEvt::Focused { request, .. })
                 if self.awaits_focus(*request) =>
@@ -372,6 +372,11 @@ impl State {
             None => Subscription::none(),
         };
         let motion = self.tiles.subscription().map(Message::Tile);
-        Subscription::batch([event::listen_with(file_dropped), picker, motion])
+        Subscription::batch([
+            event::listen_with(file_dropped),
+            picker,
+            motion,
+            self.user_moves(),
+        ])
     }
 }

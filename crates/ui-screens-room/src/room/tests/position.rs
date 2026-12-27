@@ -5,10 +5,11 @@ use super::*;
 
 const DESIGN: &str = "!design:lattice.test";
 
-fn opened(position: Option<Position>) -> State {
+fn opened(mut position: Option<Position>) -> State {
     let mut state = State::default();
     state.open(joined(DESIGN));
-    state.resume(position);
+    state.resume(&mut position);
+    assert_eq!(position, None, "it is taken");
     state
 }
 
@@ -16,7 +17,6 @@ fn at(event: &str) -> Position {
     Position {
         event: EventId::from(event),
         inset: 12.0,
-        focus: None,
     }
 }
 
@@ -59,44 +59,146 @@ fn a_loaded_position_comes_back_without_asking_the_core() {
     );
 }
 
-#[test]
-fn a_position_that_is_not_loaded_is_asked_once() {
-    let mut state = opened(Some(at("$old")));
-    let _ = state.on_diff(rows(&["$one", "$two"]));
-    let asked = focus_requests(&state.take_outbox());
-    let (request, room, event) = asked.first().cloned().expect("a focus request");
-    assert_eq!(event, Some(EventId::from("$old")));
-    let _ = state.on_diff(rows(&["$before", "$old", "$after"]));
-    let _ = state.on_event(&Event::Timeline(TimelineEvt::Focused { request, room }));
-    assert_eq!(
-        state.layout_anchor.as_ref().map(|anchor| anchor.row),
-        Some(1)
-    );
-    assert!(state.resume.is_none());
-    assert!(state.highlighted.is_none(), "it is no jump");
-    assert!(focus_requests(&state.take_outbox()).is_empty());
+/// The request of older messages of `outbox`, if there is one.
+fn page_request(state: &mut State) -> Option<RequestId> {
+    let outbox = state.take_outbox();
+    assert!(focus_requests(&outbox).is_empty(), "it is no jump");
+    outbox.into_iter().find_map(|command| match command {
+        Command::Timeline(TimelineCmd::PaginateBackwards { request, .. }) => Some(request),
+        _ => None,
+    })
+}
+
+fn answer_page(state: &mut State, request: RequestId, hit_start: bool) {
+    let _ = state.on_event(&Event::Timeline(TimelineEvt::Paginated {
+        request,
+        room: RoomId::from(DESIGN),
+        hit_start,
+    }));
+}
+
+/// Ends the glance that runs, if one does.
+fn look(state: &mut State) {
+    let _ = state.update(Message::Looked(state.glances));
 }
 
 #[test]
-fn a_position_that_is_gone_says_nothing() {
+fn a_position_that_is_not_loaded_is_found_in_the_older_messages() {
+    let mut state = opened(Some(at("$old")));
+    let _ = state.on_diff(rows(&["$one", "$two"]));
+    look(&mut state);
+    let request = page_request(&mut state).expect("older messages are asked");
+    // The answer may come before its rows.
+    answer_page(&mut state, request, false);
+    let _ = state.on_diff(ListDiff::PushFront(message_item("$old")));
+    assert!(state.resume.is_none());
+    assert_eq!(
+        state.layout_anchor.as_ref().map(|anchor| anchor.row),
+        Some(0)
+    );
+    // The normal live state: at the bottom again, it is read.
+    assert!(!state.focused && state.list_live);
+    assert!(state.highlighted.is_none());
+    let _ = state.take_outbox();
+    let _ = state.update(Message::JumpToBottom);
+    assert_eq!(marks(&mut state), 1);
+    assert!(state.jump_pills().is_none());
+}
+
+#[test]
+fn a_position_that_is_gone_leaves_the_room_at_its_newest_message() {
     let mut state = opened(Some(at("$old")));
     let _ = state.on_diff(rows(&["$one"]));
-    let (request, ..) = focus_requests(&state.take_outbox())
-        .into_iter()
-        .next()
-        .expect("a focus request");
-    let _ = state.on_event(&Event::Error {
-        request: Some(request),
-        area: Area::Timeline,
-        kind: ErrorKind::NotFound,
-    });
+    look(&mut state);
+    let request = page_request(&mut state).expect("older messages are asked");
+    answer_page(&mut state, request, true);
+    assert!(state.resume.is_some(), "its rows may still come");
+    look(&mut state);
     assert!(state.resume.is_none());
-    let notices = state.take_intents();
+    assert_eq!(marks(&mut state), 1);
+    assert!(state.take_intents().is_empty(), "nothing is said");
+}
+
+#[test]
+fn the_search_of_a_position_ends() {
+    let mut state = opened(Some(at("$old")));
+    let _ = state.on_diff(rows(&["$one"]));
+    let mut pages = 0;
+    while let Some(request) = page_request(&mut state) {
+        pages += 1;
+        assert!(pages < 50, "it goes on for ever");
+        answer_page(&mut state, request, false);
+    }
+    assert!(pages > 1);
+    look(&mut state);
+    assert!(state.resume.is_none());
+}
+
+#[test]
+fn a_jump_cancels_the_way_back() {
+    let moves = [
+        Message::JumpToBottom,
+        Message::JumpToPresent,
+        Message::JumpToUnread,
+    ];
+    for message in moves {
+        let mut state = opened(Some(at("$old")));
+        let _ = state.on_diff(rows(&["$one", "$two"]));
+        let _ = state.update(message.clone());
+        assert!(state.resume.is_none(), "{message:?}");
+    }
+    // The row held in place does not pull a jump back either.
+    let mut state = opened(Some(at("$one")));
+    let _ = state.on_diff(rows(&["$one", "$two"]));
+    assert!(state.layout_anchor.is_some());
+    let _ = state.jump_to(RoomId::from(DESIGN), EventId::from("$two"));
+    assert!(state.layout_anchor.is_none());
+}
+
+#[test]
+fn a_scroll_of_the_user_cancels_the_way_back() {
+    let mut state = opened(Some(at("$old")));
+    let _ = state.on_diff(rows(&["$one", "$two", "$three"]));
+    let _ = state.update(Message::Moved(true));
+    assert!(state.resume.is_some(), "it scrolled something else");
+    // The list leaves its end.
+    let _ = state.list.restore_anchor(0, 0.0);
+    let _ = state.update(Message::Moved(true));
+    assert!(state.resume.is_none());
+    let _ = state.on_diff(ListDiff::PushFront(message_item("$old")));
+    assert!(state.layout_anchor.is_none(), "nothing pulls it back");
+}
+
+#[test]
+fn a_scroll_of_the_user_releases_the_row_held() {
+    let mut state = opened(Some(at("$one")));
+    let _ = state.on_diff(rows(&["$one", "$two"]));
+    let _ = state.update(Message::Moved(false));
+    assert!(state.layout_anchor.is_some(), "a press is no scroll");
+    let _ = state.update(Message::Moved(true));
+    assert!(state.layout_anchor.is_none());
+}
+
+#[test]
+fn a_position_is_not_taken_when_the_room_opens_at_an_event() {
+    let mut state = State::default();
+    let _ = state.jump_to(RoomId::from(DESIGN), EventId::from("$event"));
+    state.open(joined(DESIGN));
+    let mut position = Some(at("$old"));
+    state.resume(&mut position);
+    assert_eq!(position, Some(at("$old")));
+}
+
+#[test]
+fn a_room_left_after_a_jump_opens_again_at_its_live_end() {
+    let (mut state, request) = focus_pending("$target");
+    focused(&mut state, request);
+    let _ = state.take_outbox();
+    state.close();
+    let asked = focus_requests(&state.take_outbox());
     assert!(
-        !notices
-            .iter()
-            .any(|intent| matches!(intent, Intent::JumpNotice(_))),
-        "{notices:?}"
+        matches!(asked.as_slice(), [(_, room, None)] if room.as_str() == DESIGN),
+        "{asked:?}"
     );
 }
 
