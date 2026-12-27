@@ -1522,7 +1522,8 @@ fn covered_while_joining_turns_the_camera_off_once_joined() {
         let _ = state.update(CallMessage::Join(CallIntent::Video));
         let request = join_request(&mut state);
         state.set_covered(true);
-        assert!(state.take_outbox().is_empty());
+        // The join is told at once, so that it does not start the camera at all.
+        assert!(is_camera_off(&state.take_outbox()));
         assert!(state.connecting() && !state.mic_muted());
         if uncovered_first {
             state.set_covered(false);
@@ -1542,6 +1543,7 @@ fn covered_join_that_fails_opens_its_lobby_without_the_camera() {
     let _ = state.update(CallMessage::Join(CallIntent::Video));
     let request = join_request(&mut state);
     state.set_covered(true);
+    assert!(is_camera_off(&state.take_outbox()));
     state.on_event(&network_error(request));
     assert!(state.in_lobby() && !state.lobby_wants_camera());
     assert!(state.take_outbox().is_empty());

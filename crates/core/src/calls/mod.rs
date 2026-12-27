@@ -22,7 +22,7 @@ pub(crate) mod test_support;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use matrix_sdk::Client;
@@ -69,6 +69,10 @@ pub struct CallsHandler {
     /// camera start, and always taken before a call slot: no preview and no call camera start run
     /// at once.
     preview: tokio::sync::Mutex<PreviewSlot>,
+    /// By room whose join runs: whether the camera of that join is still wanted. A join holds the
+    /// locks above until it is done, so a camera turned off meanwhile (the app was locked) is noted
+    /// here: the join then does not start it.
+    joining_cameras: Mutex<BTreeMap<RoomId, Arc<AtomicBool>>>,
     /// The legacy 1:1 call of this device (16.9): its signalling, media and sync handler.
     #[cfg(feature = "calls")]
     legacy: Arc<legacy::driver::LegacyCalls>,
@@ -146,8 +150,20 @@ impl AreaHandler for CallsHandler {
                 mic_muted,
                 camera_on,
             } => {
-                self.join(ctx, request, room, intent, mic_muted, camera_on)
-                    .await;
+                let wanted = self.note_joining(&room);
+                self.join(
+                    ctx,
+                    request,
+                    room.clone(),
+                    intent,
+                    (mic_muted, camera_on),
+                    wanted,
+                )
+                .await;
+                self.joining_cameras
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&room);
             }
             CallsCmd::Leave { request, room } => self.leave(ctx, request, room).await,
             CallsCmd::Decline {
@@ -242,16 +258,30 @@ impl CallsHandler {
             .remove(room_id);
     }
 
-    /// Joins the call of `room`. A room already joined is answered without a second join. The local
-    /// media is sent after the answer.
+    /// Notes that a join of `room` runs. Returns whether its camera is wanted, for
+    /// [`Self::set_camera_on`] to change.
+    fn note_joining(&self, room: &RoomId) -> Arc<AtomicBool> {
+        let mut joining = self
+            .joining_cameras
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let wanted = joining
+            .entry(room.clone())
+            .or_insert_with(|| Arc::new(AtomicBool::new(true)));
+        Arc::clone(wanted)
+    }
+
+    /// Joins the call of `room`, with the microphone muted and the camera on as `media` says (the
+    /// camera only if `camera_wanted` still holds when it is to start). A room already joined is
+    /// answered without a second join. The local media is sent after the answer.
     async fn join(
         &self,
         ctx: &CoreCtx,
         request: RequestId,
         room_id: RoomId,
         intent: CallIntent,
-        mic_muted: bool,
-        camera_on: bool,
+        (mic_muted, camera_on): (bool, bool),
+        camera_wanted: Arc<AtomicBool>,
     ) {
         let Some(client) = ctx.client() else {
             return ctx.error(Area::Calls, Some(request), CallsError::NotLoggedIn.kind());
@@ -285,6 +315,7 @@ impl CallsHandler {
             let ticket = call::JoinTicket {
                 generation: self.generation.fetch_add(1, Ordering::Relaxed),
                 grant_deadline: deadline,
+                camera_wanted,
             };
             let media = JoinMedia {
                 mic_muted,
@@ -333,6 +364,16 @@ impl CallsHandler {
     /// Turns the camera on or off: in the call of `room` when this device is in it (the camera is
     /// published or unpublished, answered with the local media), else the local preview of `room`.
     async fn set_camera_on(&self, ctx: &CoreCtx, request: RequestId, room_id: RoomId, on: bool) {
+        // Before any lock: a join of the room holds them, and must not start its camera any more.
+        if !on
+            && let Some(wanted) = self
+                .joining_cameras
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&room_id)
+        {
+            wanted.store(false, Ordering::Release);
+        }
         // A legacy 1:1 call in this room has its own camera track: it is muted or unmuted there.
         #[cfg(feature = "calls")]
         if self.legacy.set_camera(ctx, request, &room_id, on).await {

@@ -14,6 +14,9 @@
 #[cfg(feature = "calls")]
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::atomic::AtomicBool;
+#[cfg(feature = "calls")]
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
@@ -121,12 +124,15 @@ type DelayId = Arc<StdMutex<Option<String>>>;
 pub(crate) type Slot = AsyncMutex<Option<ActiveCall>>;
 
 /// Which join this is and how long it may run before it writes its membership.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct JoinTicket {
     /// The generation of the call (see [`ActiveCall::generation`]).
     pub generation: u64,
     /// When the steps before the membership give up (see `focus::before`).
     pub grant_deadline: tokio::time::Instant,
+    /// Whether the camera the join was asked for is still wanted: false once a
+    /// [`crate::api::CallsCmd::SetCameraOn`] turned it off while the join ran.
+    pub camera_wanted: Arc<AtomicBool>,
 }
 
 /// Joins the call of `room_id` as this device of `client`, with `intent`, as call `ticket.generation`.
@@ -145,6 +151,7 @@ pub(crate) async fn start(
     let JoinTicket {
         generation,
         grant_deadline,
+        camera_wanted,
     } = ticket;
     #[cfg(not(feature = "calls"))]
     {
@@ -157,6 +164,7 @@ pub(crate) async fn start(
             generation,
             media,
             grant_deadline,
+            camera_wanted,
         );
         Err(CallsError::Live(
             "this build has no calls feature".to_owned(),
@@ -255,8 +263,9 @@ pub(crate) async fn start(
             e2ee,
         );
         // A camera that cannot start or publish leaves the join without video (the logs say why).
+        // One turned off since the join was asked for never starts.
         #[cfg(feature = "calls")]
-        let camera = if media.camera_on {
+        let camera = if media.camera_on && camera_wanted.load(Ordering::Acquire) {
             join_camera(
                 ctx,
                 &live,

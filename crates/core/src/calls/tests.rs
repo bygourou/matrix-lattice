@@ -307,6 +307,36 @@ async fn join_fails_when_the_room_slot_stays_busy() {
     assert_eq!(started.elapsed(), focus::PRE_JOIN_BUDGET);
 }
 
+/// The app is locked while a join runs: the camera it was asked for must not start any more. The
+/// join holds the locks, so the command says so before it waits for them.
+#[tokio::test(start_paused = true)]
+async fn camera_off_while_joining_reaches_the_join() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, _server) = camera_ctx(dir.path(), None).await;
+    let handler = CallsHandler::default();
+    let room = RoomId::from(ROOM);
+    let slot = handler.slot(&room);
+    let _busy = slot.lock().await;
+    let other = handler.note_joining(&RoomId::from("!other:localhost"));
+    let wanted = handler.note_joining(&room);
+
+    // Neither ends while the slot is busy: the note is there without waiting for it.
+    tokio::select! {
+        biased;
+        () = handler.handle(join_cmd(RequestId::next()), &ctx) => panic!("the slot is busy"),
+        _ = set_camera_on(&handler, &ctx, ROOM, false) => {}
+        () = tokio::time::sleep(Duration::from_millis(10)) => {}
+    }
+
+    assert!(!wanted.load(std::sync::atomic::Ordering::Acquire));
+    assert!(other.load(std::sync::atomic::Ordering::Acquire));
+
+    // The note goes with the join: the next one has its camera.
+    handler.handle(join_cmd(RequestId::next()), &ctx).await;
+    let next = handler.note_joining(&room);
+    assert!(next.load(std::sync::atomic::Ordering::Acquire));
+}
+
 /// The homeserver never answers the transport discovery: the join ends with an error, and the
 /// slot of the room is free again for a retry.
 #[cfg(feature = "calls")]

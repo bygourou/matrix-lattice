@@ -293,22 +293,31 @@ impl CallScreen {
         if self.lobby_wants_camera() {
             self.toggle_lobby_camera();
         }
-        // The camera of a pending join is not on in a call yet: it goes off once it is.
+        // The camera of a pending join is not on in a call yet: the join is told not to start it,
+        // and it goes off once the call has it if that came too late.
         self.joining_dark = self.joining.is_some();
+        if self.joining_dark {
+            self.camera_off();
+        }
         if let Some(lobby) = &mut self.joining_lobby {
             lobby.camera_on = false;
         }
         self.stop_video();
     }
 
+    /// Queues the end of the camera.
+    fn camera_off(&mut self) {
+        self.outbox.push(Command::Calls(CallsCmd::SetCameraOn {
+            request: RequestId::next(),
+            room: self.room.clone(),
+            on: false,
+        }));
+    }
+
     /// Queues the end of the camera and of the screen share, those that are on.
     fn stop_video(&mut self) {
         if self.local.camera_on {
-            self.outbox.push(Command::Calls(CallsCmd::SetCameraOn {
-                request: RequestId::next(),
-                room: self.room.clone(),
-                on: false,
-            }));
+            self.camera_off();
         }
         if self.local.screen_sharing {
             self.outbox.push(Command::Calls(CallsCmd::SetScreenShare {
