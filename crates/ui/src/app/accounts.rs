@@ -751,8 +751,11 @@ impl App {
     }
 
     /// Closes both composers and sends what that queues (the drafts, the end of the typing notices)
-    /// to the core of the account shown. Later, they would go to the core of the next one.
+    /// to the core of the account shown. Later, they would go to the core of the next one. What the
+    /// user sent and still waits for its turn goes first.
     fn close_composers(&mut self) {
+        self.composer.send_all_waiting();
+        self.thread_composer.send_all_waiting();
         self.composer.set_room(None);
         self.thread_composer.set_room(None);
         let mut commands = self.composer.take_outbox();

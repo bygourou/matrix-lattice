@@ -178,15 +178,15 @@ impl App {
             }
         }
         let composer_cmds = self.composer.take_outbox();
-        // The composer sends to the open room only: a message it queued is the user's own.
+        // The composer sends to the open room, or ends there what it sent to the one before.
         if composer_cmds.iter().any(|cmd| {
             matches!(
                 cmd,
                 Command::Timeline(
-                    TimelineCmd::SendText { .. }
-                        | TimelineCmd::Reply { .. }
-                        | TimelineCmd::SendAttachment { .. }
-                )
+                    TimelineCmd::SendText { room, .. }
+                        | TimelineCmd::Reply { room, .. }
+                        | TimelineCmd::SendAttachment { room, .. }
+                ) if self.room.current() == Some(room)
             )
         }) {
             self.room.on_own_send();

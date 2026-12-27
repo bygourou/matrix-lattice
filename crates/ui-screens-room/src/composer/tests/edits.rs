@@ -443,7 +443,7 @@ fn a_failed_split_send_restores_a_picture_edited_while_deferred() {
 }
 
 #[test]
-fn leaving_the_room_with_a_deferred_edit_says_the_picture_is_gone() {
+fn leaving_the_room_does_not_stop_a_picture_held_for_a_split_message() {
     let (mut state, id) = with_picture();
     let ticket = edit(&mut state, id);
     let _ = state.take_intents();
@@ -453,10 +453,10 @@ fn leaving_the_room_with_a_deferred_edit_says_the_picture_is_gone() {
     }));
     type_text(&mut state, &"word ".repeat(60));
     send(&mut state);
-    assert!(state.deferred_attachments.is_some());
     let _ = state.take_intents();
     state.set_room(Some(RoomId::from("!other:example.org")));
-    assert_eq!(notices(&mut state), 1, "the lost picture is told");
+    assert_eq!(notices(&mut state), 0, "nothing is lost");
     finish(&mut state, ticket);
-    assert!(files(&mut state).is_empty());
+    assert_eq!(state.splits[0].files.len(), 1);
+    assert!(is_hidden(&state.splits[0].files[0].attachment().data));
 }

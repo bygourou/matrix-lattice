@@ -154,14 +154,14 @@ impl State {
             _ => None,
         };
         let sends = !body.is_empty() || !attachments.is_empty();
-        let mut split_sent = false;
+        let mut parts = VecDeque::new();
         if !body.is_empty() {
             let split = self
                 .split
                 .filter(|_| !matches!(self.mode, Mode::Edit { .. }));
             let rich_html = format == TextFormat::Html && self.editor.is_rich();
             let html_fallback = format == TextFormat::Html && !rich_html;
-            let parts = split.and_then(|settings| {
+            let split = split.and_then(|settings| {
                 let source = if rich_html {
                     self.editor.plain_text()
                 } else if html_fallback {
@@ -176,9 +176,9 @@ impl State {
                 );
                 (parts.len() > 1).then_some((parts, settings.keep_formatting))
             });
-            if let Some((parts, keep_formatting)) = parts {
+            if let Some((texts, keep_formatting)) = split {
                 let mentions = self.editor.mentions_room();
-                for (index, part) in parts.into_iter().enumerate() {
+                for (index, part) in texts.into_iter().enumerate() {
                     let (part_body, part_format) = if format == TextFormat::Html {
                         if rich_html && keep_formatting {
                             (html_text(&part), TextFormat::Html)
@@ -206,10 +206,8 @@ impl State {
                         mentions_room,
                         (&mode, &self.thread),
                     );
-                    self.parts_waiting.push_back(Command::Timeline(command));
+                    parts.push_back(Command::Timeline(command));
                 }
-                split_sent = true;
-                self.send_next_part();
             } else {
                 let emoticons = self.emoticons_in(&body);
                 let mentions_room = self.editor.mentions_room();
@@ -218,14 +216,18 @@ impl State {
                 self.outbox.push(Command::Timeline(command));
             }
         }
-        if !attachments.is_empty() {
-            if split_sent || !self.parts_waiting.is_empty() || self.part_in_flight.is_some() {
-                let held = self.editor.held_attachments();
-                self.deferred_attachments =
-                    Some((room.clone(), held, reply_to, self.thread.clone()));
-            } else {
-                self.send_attachments(&room, attachments, reply_to, self.thread.clone());
-            }
+        if !parts.is_empty() {
+            self.splits.push(SplitSend {
+                room: room.clone(),
+                thread: self.thread.clone(),
+                waiting: parts,
+                in_flight: None,
+                files: self.editor.held_attachments(),
+                reply_to,
+            });
+            self.send_next_part(self.splits.len() - 1);
+        } else if !attachments.is_empty() {
+            self.send_attachments(&room, attachments, reply_to, self.thread.clone());
         }
         if sends && self.thread.is_none() && self.prefs.scroll_to_bottom_on_send {
             self.intents.push(Intent::Sent);
@@ -481,10 +483,16 @@ impl State {
     /// among the files waiting. Without a file (the edit failed) nothing is sent in its place, and
     /// the user is told.
     pub(super) fn edit_done(&mut self, ticket: EditTicket, attachment: Option<Attachment>) {
-        // Held behind the parts of a split message.
-        if let Some((_, files, ..)) = &mut self.deferred_attachments
-            && let Some(at) = files.iter().position(|file| file.waiting() == Some(ticket))
-        {
+        // Held behind the parts of a split message, or left over from one that failed.
+        let split = self.splits.iter_mut().map(|split| &mut split.files);
+        let unsent = self.unsent.iter_mut().map(|unsent| &mut unsent.files);
+        let held = split.chain(unsent).find_map(|files| {
+            let at = files
+                .iter()
+                .position(|file| file.waiting() == Some(ticket))?;
+            Some((files, at))
+        });
+        if let Some((files, at)) = held {
             match attachment {
                 Some(attachment) => files[at].set_rendered(attachment),
                 None => {
@@ -540,30 +548,45 @@ impl State {
             .push(Intent::Notify(t!("mod-image-editor-not-sent", name = name)));
     }
 
-    /// Whether an attached picture has an edit that is not done: it runs, or failed, in the
-    /// composer or among the files held for a split message.
+    /// Whether a picture attached in the composer has an edit that is not done: it runs, or failed.
     pub(super) fn unfinished_edit(&self) -> bool {
         // Any other attachment has bytes: an empty file is refused.
         let unfinished =
             |attachment: &Attachment| attachment.size() == 0 || attachment.waiting.is_some();
-        self.editor
-            .attachments()
-            .iter()
-            .any(|attachment| unfinished(attachment))
-            || self
-                .deferred_attachments
-                .as_ref()
-                .is_some_and(|(_, files, ..)| {
-                    files.iter().any(|file| unfinished(file.attachment()))
-                })
+        self.editor.attachments().iter().any(unfinished)
     }
 
-    /// The session ended: the files not given to the core yet are dropped. They would go out from
-    /// the next account.
-    pub(super) fn drop_waiting_files(&mut self) {
+    /// Queues all that was sent and is not out yet, each without waiting for the one before: the
+    /// account is being left, and nothing it answers is followed any more. Only a picture whose
+    /// edit still runs stays behind (see [`State::drop_unsent`]).
+    pub fn send_all_waiting(&mut self) {
+        for split in std::mem::take(&mut self.splits) {
+            self.outbox.extend(split.waiting);
+            let files = split.files.into_iter();
+            let files = files.map(HeldAttachment::into_attachment).collect();
+            self.send_attachments(&split.room, files, split.reply_to, split.thread);
+        }
+        for file in std::mem::take(&mut self.attachment_waiting) {
+            match file {
+                WaitingFile::Ready(command) => self.outbox.push(command),
+                WaitingFile::Rendering(_) => self.attachment_waiting.push_back(file),
+            }
+        }
+    }
+
+    /// The session ended: what is not given to the core yet is dropped. It would go out from the
+    /// next account.
+    pub(super) fn drop_unsent(&mut self) {
         self.attachment_in_flight = None;
-        if !self.attachment_waiting.is_empty() {
-            self.attachment_waiting.clear();
+        self.attachment_requests.clear();
+        let held = |files: &Vec<HeldAttachment>| !files.is_empty();
+        let files = !self.attachment_waiting.is_empty()
+            || self.splits.iter().any(|split| held(&split.files))
+            || self.unsent.iter().any(|unsent| held(&unsent.files));
+        self.attachment_waiting.clear();
+        self.splits.clear();
+        self.unsent.clear();
+        if files {
             self.intents
                 .push(Intent::Notify(t!("mod-image-editor-signed-out")));
         }
@@ -626,33 +649,34 @@ impl State {
         self.outbox.push(command);
     }
 
-    /// Whether a split message still has parts or held attachments to send.
+    /// Whether a split message written in the open room or thread is still being sent.
     pub(super) fn split_in_progress(&self) -> bool {
-        !self.parts_waiting.is_empty()
-            || self.part_in_flight.is_some()
-            || self.deferred_attachments.is_some()
+        self.splits
+            .iter()
+            .any(|split| Some(&split.room) == self.room.as_ref() && split.thread == self.thread)
     }
 
-    /// Sends the next split part waiting, unless the part sent before is not queued yet. When no
-    /// part is left, the attachments held until the parts are out go.
-    pub(super) fn send_next_part(&mut self) {
-        if self.part_in_flight.is_some() {
+    /// Sends the next part of a split message, unless the part sent before is not queued yet. When
+    /// no part is left, its files go.
+    pub(super) fn send_next_part(&mut self, at: usize) {
+        let Some(split) = self
+            .splits
+            .get_mut(at)
+            .filter(|split| split.in_flight.is_none())
+        else {
             return;
-        }
-        let Some(command) = self.parts_waiting.pop_front() else {
-            if let Some((room, attachments, reply_to, thread)) = self.deferred_attachments.take() {
-                let files = attachments
-                    .into_iter()
-                    .map(HeldAttachment::into_attachment)
-                    .collect();
-                self.send_attachments(&room, files, reply_to, thread);
-            }
+        };
+        let Some(command) = split.waiting.pop_front() else {
+            let split = self.splits.remove(at);
+            let files = split.files.into_iter();
+            let files = files.map(HeldAttachment::into_attachment).collect();
+            self.send_attachments(&split.room, files, split.reply_to, split.thread);
             return;
         };
         if let Command::Timeline(cmd) = &command
             && let Some((request, body)) = Self::timeline_part(cmd)
         {
-            self.part_in_flight = Some(PendingPart {
+            split.in_flight = Some(PendingPart {
                 request,
                 body: body.to_owned(),
             });
@@ -667,60 +691,140 @@ impl State {
         self.outbox.push(command);
     }
 
-    /// The core queued `request`: when it is the part in flight, the next part goes out.
+    /// The split message whose part `request` is in flight.
+    fn split_of(&self, request: &RequestId) -> Option<usize> {
+        self.splits.iter().position(|split| {
+            split
+                .in_flight
+                .as_ref()
+                .is_some_and(|part| &part.request == request)
+        })
+    }
+
+    /// The core queued `request`: when it is a part in flight, the next part goes out.
     pub(super) fn part_queued(&mut self, request: &RequestId) {
-        if self
-            .part_in_flight
-            .as_ref()
-            .is_some_and(|part| &part.request == request)
-        {
-            self.part_in_flight = None;
-            self.send_next_part();
+        if let Some(at) = self.split_of(request) {
+            self.splits[at].in_flight = None;
+            self.send_next_part(at);
         }
     }
 
-    /// The core refused or timed out `request`: stops the remaining parts, tells the user and puts
-    /// the unsent text (and any held attachments) back in the composer. Returns whether `request`
-    /// was the part in flight.
-    pub(super) fn part_failed(&mut self, request: &RequestId) -> bool {
-        let Some(pending) = self.part_in_flight.take_if(|part| &part.request == request) else {
-            return false;
+    /// The core refused or timed out `request`: stops the remaining parts of its message and tells
+    /// the user. The unsent text and the held files go back to the composer (see
+    /// [`State::place_unsent`]). When it shows another room or thread, the text goes to the stored
+    /// draft too, so that it outlives the app.
+    pub(super) fn part_failed(&mut self, request: &RequestId) {
+        let Some(at) = self.split_of(request) else {
+            return;
         };
-        let mut unsent = pending.body;
-        for command in self.parts_waiting.drain(..) {
-            if let Command::Timeline(cmd) = &command
+        let split = self.splits.remove(at);
+        let mut text = split.in_flight.map(|part| part.body).unwrap_or_default();
+        for command in &split.waiting {
+            if let Command::Timeline(cmd) = command
                 && let Some((_, body)) = Self::timeline_part(cmd)
             {
-                if !unsent.is_empty() {
-                    unsent.push_str("\n\n");
-                }
-                unsent.push_str(body);
+                append_text(&mut text, body);
             }
         }
-        self.part_tasks.clear();
-        if let Some((_, attachments, _, _)) = self.deferred_attachments.take() {
-            let restore = self.editor.restore_attachments(attachments);
-            self.text_edited = self.room.is_some();
-            self.part_tasks.push(restore);
+        let shown = self.shows(&split.room, &split.thread);
+        let load = (!shown).then(RequestId::next);
+        if let Some(request) = load {
+            self.outbox.push(Command::Timeline(TimelineCmd::LoadDraft {
+                request,
+                room: split.room.clone(),
+                thread: split.thread.clone(),
+            }));
         }
-        if !unsent.is_empty() {
-            let text = if self.editor.text().trim().is_empty() {
-                unsent
-            } else {
-                let mut current = self.editor.text();
-                current.push_str("\n\n");
-                current.push_str(&unsent);
-                current
-            };
-            self.editor.set_text(&text);
-            self.text_replaced();
-            self.recheck_spelling();
-            self.answer_autocomplete();
-            self.text_changed();
-        }
+        self.unsent.push(Unsent {
+            room: split.room,
+            thread: split.thread,
+            text,
+            files: split.files,
+            load,
+        });
         self.intents
             .push(Intent::Notify(t!("w11-split-send-failed")));
+    }
+
+    /// Whether the composer is on this room and thread.
+    fn shows(&self, room: &RoomId, thread: &Option<EventId>) -> bool {
+        self.room.as_ref() == Some(room) && self.thread == *thread
+    }
+
+    /// The answer to the load of the stored draft a failed message is added to: `Some` with the
+    /// draft, `None` when it could not be read. Returns whether `request` was such a load.
+    pub(super) fn unsent_draft(
+        &mut self,
+        request: &RequestId,
+        stored: Option<Option<&Draft>>,
+    ) -> bool {
+        let Some(at) = self
+            .unsent
+            .iter()
+            .position(|unsent| unsent.load.as_ref() == Some(request))
+        else {
+            return false;
+        };
+        let unsent = &mut self.unsent[at];
+        unsent.load = None;
+        // Shown again meanwhile: it goes to the composer (see `place_unsent`).
+        let shown = self.room.as_ref() == Some(&unsent.room) && self.thread == unsent.thread;
+        let Some(stored) = stored.filter(|_| !shown) else {
+            return true;
+        };
+        let text = std::mem::take(&mut unsent.text);
+        let mut draft = stored.cloned().unwrap_or(Draft {
+            text: String::new(),
+            html: None,
+            kind: DraftKind::NewMessage,
+            attachments: Vec::new(),
+        });
+        if let Some(html) = draft.html.as_mut() {
+            html.push_str(&format!("<p>{}</p>", html_text(&text)));
+        }
+        append_text(&mut draft.text, &text);
+        self.outbox.push(Command::Timeline(TimelineCmd::SaveDraft {
+            room: unsent.room.clone(),
+            thread: unsent.thread.clone(),
+            draft: Some(draft),
+        }));
+        if unsent.files.is_empty() {
+            self.unsent.remove(at);
+        }
         true
+    }
+
+    /// Puts back in the composer what failed to go out from the room and the thread it shows, after
+    /// what is there. Waits for the draft still loading, and for the end of an edit: this is no
+    /// part of it.
+    pub(super) fn place_unsent(&mut self) {
+        if self.draft_request.is_some() || matches!(self.mode, Mode::Edit { .. }) {
+            return;
+        }
+        while let Some(at) = self
+            .unsent
+            .iter()
+            .position(|unsent| unsent.load.is_none() && self.shows(&unsent.room, &unsent.thread))
+        {
+            let unsent = self.unsent.remove(at);
+            if !unsent.files.is_empty() {
+                let restore = self.editor.restore_attachments(unsent.files);
+                self.part_tasks.push(restore.map(Message::Editor));
+                self.text_edited = true;
+            }
+            if !unsent.text.is_empty() {
+                let mut text = self.editor.text();
+                if text.trim().is_empty() {
+                    text.clear();
+                }
+                append_text(&mut text, &unsent.text);
+                self.editor.set_text(&text);
+                self.text_replaced();
+                self.recheck_spelling();
+                self.answer_autocomplete();
+                self.text_changed();
+            }
+        }
     }
 
     /// The command that sends `body` in the current mode: an edit, a reply, or a new text. In a
@@ -893,4 +997,12 @@ impl State {
         self.settle_format();
         self.update_split_preview();
     }
+}
+
+/// Adds `more` to `text`, as a paragraph of its own.
+fn append_text(text: &mut String, more: &str) {
+    if !text.is_empty() {
+        text.push_str("\n\n");
+    }
+    text.push_str(more);
 }

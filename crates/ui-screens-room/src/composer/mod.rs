@@ -125,16 +125,34 @@ pub struct RecordingView {
     pub level: f32,
 }
 
-/// Screen state.
-/// Attachments waiting for the last split part: room, files with their edit state, reply target
-/// and thread root.
-type DeferredAttachments = Option<(
-    RoomId,
-    Vec<HeldAttachment>,
-    Option<EventId>,
-    Option<EventId>,
-)>;
+/// A split message being sent: its parts go out one after another, then its files. It keeps where it
+/// was written, so it goes on whatever room or thread is shown next.
+struct SplitSend {
+    room: RoomId,
+    thread: Option<EventId>,
+    /// The timeline commands of the parts still to be sent, in order.
+    waiting: VecDeque<Command>,
+    /// The part sent and not yet queued, if any.
+    in_flight: Option<PendingPart>,
+    /// The files, held until the last part is queued. The first one answers `reply_to`.
+    files: Vec<HeldAttachment>,
+    reply_to: Option<EventId>,
+}
 
+/// What a split message that failed did not send. It goes back to the composer once this shows the
+/// room and the thread it was written in.
+struct Unsent {
+    room: RoomId,
+    thread: Option<EventId>,
+    /// The text. Empty once it is in the stored draft of the room.
+    text: String,
+    files: Vec<HeldAttachment>,
+    /// The load of the stored draft the text is added to, when the message failed while another
+    /// room or thread was shown.
+    load: Option<RequestId>,
+}
+
+/// Screen state.
 pub struct State {
     /// The room the composer sends to; `None` while no joined room is open.
     room: Option<RoomId>,
@@ -246,14 +264,12 @@ pub struct State {
     split_preview: usize,
     /// Whether the draft is longer than a split part (also in an edit, where it is not split).
     split_exceeds: bool,
-    /// The timeline commands of the parts still waiting to be sent, in order.
-    parts_waiting: VecDeque<Command>,
-    /// The split part sent and not yet queued, if any.
-    part_in_flight: Option<PendingPart>,
+    /// The split messages being sent, at most one for each room or thread.
+    splits: Vec<SplitSend>,
     /// The timeout tasks of the split parts in flight, for the app to run.
     part_tasks: Vec<Task<Message>>,
-    /// Attachments held until the last split part is queued.
-    deferred_attachments: DeferredAttachments,
+    /// What the split messages that failed did not send, until it is back in the composer.
+    unsent: Vec<Unsent>,
     /// The file name of each `SendAttachment` not answered yet, by its request. A refused one
     /// gets a notice naming the file (see [`State::on_event`]).
     attachment_requests: HashMap<RequestId, String>,
@@ -517,10 +533,9 @@ impl State {
             own_user: None,
             split_preview: 0,
             split_exceeds: false,
-            parts_waiting: VecDeque::new(),
-            part_in_flight: None,
+            splits: Vec::new(),
             part_tasks: Vec::new(),
-            deferred_attachments: None,
+            unsent: Vec::new(),
             attachment_requests: HashMap::new(),
             attachment_waiting: VecDeque::new(),
             attachment_in_flight: None,
@@ -752,7 +767,8 @@ impl State {
     }
 
     /// Moves the composer to the (room, thread) pair: the draft of the old pair is saved, then the
-    /// text, the banner and the popups are cleared, and the draft of the new pair is loaded.
+    /// text, the banner and the popups are cleared, and the draft of the new pair is loaded. What
+    /// was sent and is not out yet still goes where it was written.
     fn switch(&mut self, room: Option<RoomId>, thread: Option<EventId>) {
         // Told while the old room is still the current one.
         self.stop_typing();
@@ -768,10 +784,6 @@ impl State {
         self.clear_pills();
         self.recheck_spelling();
         self.mode = Mode::Normal;
-        self.parts_waiting.clear();
-        self.part_in_flight = None;
-        self.part_tasks.clear();
-        self.deferred_attachments = None;
         self.pending_reply = None;
         self.parked_reply = None;
         self.command_error = None;
