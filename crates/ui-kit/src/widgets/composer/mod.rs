@@ -49,6 +49,7 @@ mod attachments;
 mod config;
 mod decorations;
 mod editor;
+mod edits;
 mod format;
 mod history;
 mod input;
@@ -69,16 +70,19 @@ use iced::widget::text_editor::{Action, Cursor, Edit, Motion, Position};
 use iced::{Rectangle, Task};
 
 pub use attachments::{
-    AttachError, Attachment, AttachmentKind, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MAX_TOTAL_BYTES,
+    AttachError, Attachment, AttachmentKind, EditTicket, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS,
+    MAX_TOTAL_BYTES,
 };
 pub use decorations::{CAP as MAX_DECORATIONS, Decoration, DecorationError, Severity, Stroke};
 pub use view::{attachment_remove_id, rule, send_button, toolbar_button, view};
 
-use attachments::{Chip, thumbnail_task, validate};
+use attachments::{Chip, NAME_MAX_CHARS, display_name, thumbnail_task, validate};
 use decorations::{Change, Decorations, change_between};
 use editor::Content;
+pub use edits::EditSource;
 use history::History;
 
+use crate::image_edit::codec::{Refusal, Rendered};
 use crate::widgets::autocomplete;
 use crate::widgets::emoji_picker::data;
 
@@ -136,6 +140,8 @@ pub struct State {
     /// editor then holds its display text, and every edit is applied to the model too.
     rich: Option<rich::RichModel>,
     attachments: Vec<Chip>,
+    /// Whether the pictures have an Edit button (the Image editor mod is on).
+    image_editing: bool,
     /// The id the next attachment gets. Ids are not reused, so a late thumbnail answer cannot
     /// reach another attachment.
     next_id: u64,
@@ -197,6 +203,11 @@ pub enum Message {
     RemoveAttachment(usize),
     /// Remove every attachment (the Cancel button of the attachments).
     ClearAttachments,
+    /// Open the image editor on the attachment `id` (its Edit button).
+    EditAttachment(u64),
+    /// The edited picture of a ticket is ready, or could not be made. Sent by the task that
+    /// [`State::apply_edit`] returns.
+    EditReady(EditTicket, Result<Box<Rendered>, Refusal>),
     /// A left click on a decoration (no drag). Sent by the editor; see [`Out::DecorationClicked`].
     DecorationClicked {
         source: &'static str,
@@ -228,6 +239,14 @@ pub enum Out {
     PasteRequested,
     /// An attachment was refused. The app shows [`AttachError::user_message`].
     AttachmentRejected(AttachError),
+    /// The user asked to edit the picture `id`: the app opens the image editor with
+    /// [`State::edit_source`].
+    EditAttachment(u64),
+    /// An edited picture is ready, or could not be made (`None`), but the message it was in has
+    /// been submitted already: the files waiting for this ticket are sent or given up.
+    EditDone(EditTicket, Option<Attachment>),
+    /// The attachments changed without the user: an edit is ready. The draft is saved again.
+    AttachmentsChanged,
     /// The user clicked a decoration (a left click that did not drag). `anchor` is its
     /// rectangle in window coordinates: the segment of the text it covers, on its line. A popover
     /// opens at its bottom-left corner (`anchor.position() + Vector::new(0.0, anchor.height)`).
@@ -262,6 +281,7 @@ impl State {
             styles: Vec::new(),
             rich: None,
             attachments: Vec::new(),
+            image_editing: false,
             next_id: 0,
             format: TextFormat::Markdown,
             outbox: Vec::new(),

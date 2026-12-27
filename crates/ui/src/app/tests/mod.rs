@@ -27,6 +27,7 @@ mod dialogs;
 mod folders;
 mod history;
 mod host;
+mod image_editor;
 mod links;
 mod media;
 mod prefs;

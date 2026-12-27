@@ -16,6 +16,7 @@ use super::features::{self, StoreState};
 use super::store::ExtrasStore;
 use super::{choices, gif};
 
+mod image_editor;
 mod message_reminders;
 mod room_folders;
 mod text_replace;
@@ -140,6 +141,7 @@ mod_table! {
     choices;
     message_reminders: MessageReminders;
     translate: Translate;
+    image_editor: ImageEditor;
     room_folders: RoomFolders;
 }
 

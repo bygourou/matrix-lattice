@@ -15,6 +15,7 @@ use super::Intent;
 use crate::i18n::tr;
 use crate::theme::Tokens;
 
+pub mod image_editor;
 pub mod message_reminders;
 pub mod room_folders;
 pub mod text_replace;
@@ -224,5 +225,6 @@ mod_table! {
     text_replace: TextReplace;
     message_reminders: MessageReminders;
     translate: Translate;
+    image_editor: ImageEditor;
     room_folders: RoomFolders;
 }

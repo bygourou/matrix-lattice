@@ -10,6 +10,7 @@ mod attach;
 mod commands;
 mod custom_commands;
 mod drafts;
+mod edits;
 mod emoticons;
 mod mentions;
 mod plain_format;

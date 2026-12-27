@@ -91,6 +91,8 @@ pub enum Overlay {
     Extras,
     /// The theme editor: a panel beside the shell, which stays in use (`screens::extras::themes`).
     ThemeEditor,
+    /// The image editor: a picture of the composer, full-window (`screens::extras::mods::image_editor`).
+    ImageEditor,
     /// The image lightbox: a picture of the timeline, full-window (`widgets::media::lightbox`).
     Lightbox,
     /// The video view: a video of the timeline, full-window (`widgets::media::video_player`).

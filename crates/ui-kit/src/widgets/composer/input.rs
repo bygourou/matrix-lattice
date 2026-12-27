@@ -124,6 +124,12 @@ impl State {
                     self.clear_attachments();
                 }
             }
+            Message::EditAttachment(id) => {
+                if self.enabled && self.image_editing && self.edit_source(id).is_some() {
+                    self.outbox.push(Out::EditAttachment(id));
+                }
+            }
+            Message::EditReady(ticket, result) => self.edit_ready(ticket, result),
             Message::DecorationClicked { source, id, anchor } => {
                 if self.enabled {
                     self.outbox
@@ -323,8 +329,12 @@ impl State {
         if body.is_empty() && self.attachments.is_empty() {
             return;
         }
+        let body = body.to_owned();
+        if self.refuse_failed_edit() {
+            return;
+        }
         self.outbox.push(Out::Submit {
-            text: body.to_owned(),
+            text: body,
             format,
             attachments: self.attachments(),
         });

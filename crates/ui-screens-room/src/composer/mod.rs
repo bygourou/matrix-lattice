@@ -29,7 +29,7 @@ use core_api::timeline::{
     Draft, DraftFile, DraftKind, Emoticon, EventItem, EventKey, ImagePack, MessageKind, TextFormat,
     TextKind, TextMessage, TimelineCmd, TimelineContent, TimelineEvt,
 };
-use core_api::{Command, ErrorKind, Event, EventId, MxcUri, RequestId, RoomId, UserId};
+use core_api::{Command, ErrorKind, Event, EventId, MxcUri, RequestId, RoomId, SessionEvt, UserId};
 use iced::widget::{Column, Id, Row, Space, button as iced_button, container, operation};
 use iced::{
     Alignment, Background, Border, Element, Length, Padding, Point, Rectangle, Subscription, Task,
@@ -37,6 +37,7 @@ use iced::{
 
 use crate::display_prefs::DisplayPrefs;
 use crate::host::{SpellChecker, SpellSuggester};
+use crate::image_edit::Edit;
 use crate::model::extensions::{ComposerTarget, ExtCtx, ExtMessage, Extensions};
 use crate::screens::composer;
 use crate::screens::extras;
@@ -48,8 +49,8 @@ use crate::widgets::autocomplete;
 use crate::widgets::button;
 use crate::widgets::composer::rich::{ActionState, ActionStates};
 use crate::widgets::composer::{
-    self as editor, Attachment, Decoration, FormatAction, MAX_DECORATIONS, Out, RichAction,
-    Severity, Stroke,
+    self as editor, Attachment, Decoration, EditSource, EditTicket, FormatAction, MAX_DECORATIONS,
+    Out, RichAction, Severity, Stroke,
 };
 use crate::widgets::emoji_picker;
 use crate::widgets::icon::{self, Icon, IconButtonSize};
@@ -249,7 +250,7 @@ pub struct State {
     /// The `SendAttachment` commands of the files not sent yet, in the order the composer shows
     /// them. The core prepares each file on its own task, so they are sent one after another: the
     /// next goes out once the one before is queued (see [`State::send_next_attachment`]).
-    attachment_waiting: VecDeque<Command>,
+    attachment_waiting: VecDeque<WaitingFile>,
     /// The request of the `SendAttachment` sent and not answered yet, if any.
     attachment_in_flight: Option<RequestId>,
     /// The requests of the slash commands sent and not answered yet. A refusal of one is toasted.
@@ -518,6 +519,25 @@ impl State {
     }
 }
 
+/// A file sent by the user and not given to the core yet.
+enum WaitingFile {
+    /// Its `SendAttachment`.
+    Ready(Command),
+    /// An edited picture that is still being made: it is sent when it is ready, and never before
+    /// (see `State::edit_done`). The files after it wait too, to stay in order.
+    Rendering(RenderingFile),
+}
+
+/// Where an edited picture goes once it is made. There is nothing of the original here.
+struct RenderingFile {
+    ticket: EditTicket,
+    /// The name of the picture, for the notice of a failure.
+    name: String,
+    room: RoomId,
+    in_reply_to: Option<EventId>,
+    thread: Option<EventId>,
+}
+
 /// Why the composer refused a send: the text stays in the editor.
 #[derive(Debug, Clone, PartialEq)]
 enum CommandError {
@@ -702,6 +722,9 @@ pub enum Intent {
     /// A message of an external source, from its popover or its settings: the app hands it to
     /// the source.
     External(extras::Message),
+    /// The Edit button of an attached picture was pressed: the app opens the image editor on
+    /// [`State::image_to_edit`], and gives the result to [`State::apply_image_edit`].
+    EditImage(u64),
     /// A message or files were sent from the room composer, and the Scroll to bottom on send
     /// switch is on: the app scrolls the room timeline to its end. Not pushed for a thread.
     Sent,
@@ -722,6 +745,11 @@ impl State {
     fn switch(&mut self, room: Option<RoomId>, thread: Option<EventId>) {
         // Told while the old room is still the current one.
         self.stop_typing();
+        // The draft keeps no picture whose edit is not done: the original must not come back.
+        if self.unfinished_edit() {
+            self.intents
+                .push(Intent::Notify(t!("mod-image-editor-left-room")));
+        }
         self.save_draft();
         self.invalidate_draft_ticks();
         self.editor.clear();

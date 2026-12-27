@@ -387,6 +387,83 @@ async fn slow_image_upload_with_thumbnail_is_sent() {
     assert_eq!(got.ok(), Some(true));
 }
 
+/// The Image editor mod relies on it: what is sent beside the file (the thumbnail, the blurhash) is
+/// made from the bytes given, so what a box hid cannot come back that way.
+#[tokio::test]
+async fn nothing_but_the_bytes_given_is_uploaded() {
+    let (server, client) = logged_in_room().await;
+    let (_dir, ctx, mut rx) = context(&client);
+    server.mock_room_state_encryption().plain().mount().await;
+    server
+        .mock_media_config()
+        .ok(uint!(10_000_000))
+        .mount()
+        .await;
+    server
+        .mock_authenticated_media_config()
+        .ok(uint!(10_000_000))
+        .mount()
+        .await;
+    server
+        .mock_upload()
+        .ok(mxc_uri!("mxc://localhost/pixel"))
+        .mount()
+        .await;
+    server
+        .mock_room_send()
+        .ok(event_id!("$sent:localhost"))
+        .mount()
+        .await;
+    let reg = Registry::default();
+    let room = RoomId::from(ROOM);
+    let timeline = registry::current(&reg, &ctx, &room).await.unwrap();
+    let (_, diffs) = timeline.subscribe().await;
+    let mut diffs = pin!(diffs);
+    // A black box over most of a grey picture: what an edited screenshot looks like.
+    let edited = RgbImage::from_fn(1200, 900, |x, _| {
+        Rgb(if x > 100 { [0, 0, 0] } else { [90, 90, 90] })
+    });
+    let mut up = upload(RequestId::next(), "edited.png", "image/png");
+    up.bytes = png(&DynamicImage::from(edited));
+    let file = up.bytes.clone();
+    send(&reg, up, &ctx).await;
+    let queued = await_event(&mut rx, TIMEOUT, |evt| {
+        matches!(evt, Event::Timeline(TimelineEvt::Queued { .. }))
+    });
+    assert!(queued.await.is_some());
+    let done = tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let items: Vec<_> = timeline.items().await.iter().cloned().collect();
+            if send_label(&items) == Some("sent") || diffs.next().await.is_none() {
+                return;
+            }
+        }
+    });
+    done.await.unwrap();
+    let requests = server.server().received_requests().await.unwrap();
+    let uploads: Vec<_> = requests
+        .iter()
+        .filter(|request| request.url.path().ends_with("/media/v3/upload"))
+        .map(|request| request.body.clone())
+        .collect();
+    dbg!(
+        requests
+            .iter()
+            .map(|r| (r.method.to_string(), r.url.path().to_owned(), r.body.len()))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(uploads.len(), 2, "the file and its thumbnail");
+    assert!(uploads.contains(&file));
+    for body in uploads {
+        let image = image::load_from_memory(&body).unwrap().into_rgb8();
+        assert!(image.pixels().all(|pixel| pixel.0[0] <= 100));
+        let (width, height) = image.dimensions();
+        for x in width / 4..width {
+            assert!(image.get_pixel(x, height / 2).0[0] < 12);
+        }
+    }
+}
+
 /// Cancels an attachment while its upload is in flight (the server answers after 30 s): the
 /// echo leaves the timeline, and no event is ever sent.
 async fn cancel_during_upload(encrypted: bool, name: &str, mime: &str, bytes: Vec<u8>) {

@@ -115,6 +115,8 @@ feature_table! {
     Translate = "translate", off;
     /// Narrow a message search with from:, in:, has:, before: and after: (local index only).
     SearchFilters = "search-filters", off;
+    /// Crop, rotate, draw on and hide parts of a picture before it is sent.
+    ImageEditor = "image-editor", off;
     /// Group the rooms into the user's own folders, and put labels on them.
     RoomFolders = "room-folders", off;
 }

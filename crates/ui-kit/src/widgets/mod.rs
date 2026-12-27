@@ -17,6 +17,7 @@ pub mod emoji_picker;
 pub mod error_text;
 pub mod focusable;
 pub mod icon;
+pub mod image_surface;
 pub mod input_shield;
 pub mod logo;
 pub mod media;

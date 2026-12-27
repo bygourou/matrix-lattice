@@ -17,6 +17,8 @@ use iced::widget::image::Handle;
 use image::{ImageReader, Limits};
 
 use super::Message;
+use super::edits::Edited;
+use crate::image_edit::codec;
 use crate::t;
 
 /// Attachments per message.
@@ -59,7 +61,14 @@ pub struct Attachment {
     pub mime: String,
     /// The bytes. Shared, so the composer and the app can hold them without copies.
     pub data: Arc<Vec<u8>>,
+    /// Set while the edited picture is being made (see `edits.rs`): there are no bytes yet, and
+    /// never those of the original. The bytes come in [`super::Out::EditDone`].
+    pub waiting: Option<EditTicket>,
 }
+
+/// Names one application of an edit to a picture, across all the composers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct EditTicket(pub(super) u64);
 
 impl Attachment {
     /// An attachment of `data` named `name`, of type `mime`.
@@ -68,6 +77,7 @@ impl Attachment {
             name: name.into(),
             mime: mime.into(),
             data: Arc::new(data),
+            waiting: None,
         }
     }
 
@@ -82,13 +92,13 @@ impl Attachment {
     }
 }
 
-// The bytes are not printed: a log line with a 100 MiB file would be useless.
+// The name and the bytes are private, and are not printed: only the length of the bytes is.
 impl fmt::Debug for Attachment {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Attachment")
-            .field("name", &self.name)
             .field("mime", &self.mime)
             .field("size", &self.size())
+            .field("waiting", &self.waiting)
             .finish()
     }
 }
@@ -119,17 +129,17 @@ impl AttachmentKind {
     }
 }
 
-/// Why an attachment was refused.
+/// Why an attachment was refused. The text of the error is logged: it does not name the file.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AttachError {
     /// The composer is disabled and takes no attachments.
     #[error("the composer is disabled")]
     Disabled,
     /// The attachment has no bytes.
-    #[error("{name} is empty")]
+    #[error("the file is empty")]
     Empty { name: String },
     /// The attachment is larger than [`MAX_ATTACHMENT_BYTES`].
-    #[error("{name} is {size} bytes, more than the {max} allowed")]
+    #[error("the file is {size} bytes, more than the {max} allowed")]
     TooLarge {
         name: String,
         size: usize,
@@ -141,6 +151,9 @@ pub enum AttachError {
     /// The attachments of the message would total more than [`MAX_TOTAL_BYTES`].
     #[error("the attachments would total more than {max} bytes")]
     TotalTooLarge { max: usize },
+    /// The edit of a picture failed: the message waits until it is edited again or removed.
+    #[error("the edit of a picture failed")]
+    EditFailed,
 }
 
 impl AttachError {
@@ -158,6 +171,7 @@ impl AttachError {
             Self::TotalTooLarge { max } => {
                 t!("w5-composer-attach-total-too-large", max = size_label(*max))
             }
+            Self::EditFailed => t!("mod-image-editor-failed-send"),
         }
     }
 }
@@ -192,6 +206,10 @@ pub(super) struct Chip {
     pub(super) name_label: String,
     /// The size, as [`size_label`] writes it.
     pub(super) size_label: String,
+    /// Whether the image editor can open it.
+    pub(super) editable: bool,
+    /// What the image editor did to it.
+    pub(super) edited: Edited,
 }
 
 impl Chip {
@@ -199,12 +217,16 @@ impl Chip {
     pub(super) fn new(id: u64, attachment: Attachment) -> Self {
         let name_label = display_name(&attachment.name, NAME_MAX_CHARS);
         let size_label = size_label(attachment.size());
+        let editable = attachment.kind() == AttachmentKind::Image
+            && codec::is_editable(attachment.data.as_slice());
         Self {
             id,
             attachment,
             thumbnail: None,
             name_label,
             size_label,
+            editable,
+            edited: Edited::No,
         }
     }
 }
@@ -426,6 +448,7 @@ mod tests {
             name: "max.bin".to_owned(),
             mime: "application/octet-stream".to_owned(),
             data,
+            waiting: None,
         };
         assert!(validate(&at_max).is_ok());
         let one_byte = Attachment::new("one", "text/plain", vec![0; 1]);

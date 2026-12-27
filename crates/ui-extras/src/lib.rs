@@ -6,4 +6,4 @@
 
 pub mod extras;
 
-pub(crate) use ui_kit::{i18n, t, theme, widgets};
+pub(crate) use ui_kit::{i18n, image_edit, t, theme, widgets};

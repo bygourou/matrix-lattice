@@ -12,6 +12,10 @@ impl State {
             Out::EditLast => self.intents.push(Intent::EditLast),
             Out::PasteRequested => self.intents.push(Intent::ReadClipboard),
             Out::AttachmentRejected(err) => self.intents.push(Intent::Notify(err.user_message())),
+            Out::EditAttachment(id) => self.intents.push(Intent::EditImage(id)),
+            Out::EditDone(ticket, attachment) => self.edit_done(ticket, attachment),
+            // As for a file added: the draft is saved again.
+            Out::AttachmentsChanged => self.text_edited = self.room.is_some(),
             Out::TextChanged => self.text_changed(),
             Out::DecorationClicked { source, id, anchor } if source == SPELLING => {
                 self.open_spelling(id, anchor);
@@ -422,29 +426,165 @@ impl State {
         thread: Option<EventId>,
     ) {
         for attachment in attachments {
-            let Attachment { name, mime, data } = attachment;
-            let bytes = Arc::try_unwrap(data).unwrap_or_else(|arc| (*arc).clone());
-            let request = RequestId::next();
-            self.attachment_requests.insert(request, name.clone());
-            // The error notice names the file as the user picked it, so only the sent name changes.
-            let (sent_name, bytes) = if self.anonymise_uploads {
-                extras::upload_mods::anonymise(&name, &mime, bytes)
-            } else {
-                (name, bytes)
-            };
-            self.attachment_waiting
-                .push_back(Command::Timeline(TimelineCmd::SendAttachment {
-                    request,
+            let reply = in_reply_to.take();
+            let waiting = match attachment.waiting {
+                Some(ticket) => WaitingFile::Rendering(RenderingFile {
+                    ticket,
+                    name: attachment.name,
                     room: room.clone(),
-                    name: sent_name,
-                    mime,
-                    bytes,
-                    caption: None,
-                    in_reply_to: in_reply_to.take(),
+                    in_reply_to: reply,
                     thread: thread.clone(),
-                }));
+                }),
+                None => {
+                    WaitingFile::Ready(self.send_command(room, attachment, reply, thread.clone()))
+                }
+            };
+            self.attachment_waiting.push_back(waiting);
         }
         self.send_next_attachment();
+    }
+
+    /// The `SendAttachment` of a file, whose answer is awaited from now on.
+    fn send_command(
+        &mut self,
+        room: &RoomId,
+        attachment: Attachment,
+        in_reply_to: Option<EventId>,
+        thread: Option<EventId>,
+    ) -> Command {
+        let Attachment {
+            name, mime, data, ..
+        } = attachment;
+        let bytes = Arc::try_unwrap(data).unwrap_or_else(|arc| (*arc).clone());
+        let request = RequestId::next();
+        self.attachment_requests.insert(request, name.clone());
+        // The error notice names the file as the user picked it, so only the sent name changes.
+        let (sent_name, bytes) = if self.anonymise_uploads {
+            extras::upload_mods::anonymise(&name, &mime, bytes)
+        } else {
+            (name, bytes)
+        };
+        Command::Timeline(TimelineCmd::SendAttachment {
+            request,
+            room: room.clone(),
+            name: sent_name,
+            mime,
+            bytes,
+            caption: None,
+            in_reply_to,
+            thread,
+        })
+    }
+
+    /// The edited picture of `ticket` is ready, in a message submitted before: it takes its place
+    /// among the files waiting. Without a file (the edit failed) nothing is sent in its place, and
+    /// the user is told.
+    pub(super) fn edit_done(&mut self, ticket: EditTicket, attachment: Option<Attachment>) {
+        // Held behind the parts of a split message.
+        if let Some((_, files, ..)) = &mut self.deferred_attachments
+            && let Some(at) = files.iter().position(|file| file.waiting == Some(ticket))
+        {
+            match attachment {
+                Some(attachment) => files[at] = attachment,
+                None => {
+                    let file = files.remove(at);
+                    self.edited_not_sent(&file.name);
+                }
+            }
+            return;
+        }
+        let place = self
+            .attachment_waiting
+            .iter()
+            .position(|file| matches!(file, WaitingFile::Rendering(file) if file.ticket == ticket));
+        let Some(at) = place else {
+            return;
+        };
+        let Some(WaitingFile::Rendering(file)) = self.attachment_waiting.remove(at) else {
+            return;
+        };
+        match attachment {
+            Some(attachment) => {
+                let command =
+                    self.send_command(&file.room, attachment, file.in_reply_to, file.thread);
+                self.attachment_waiting
+                    .insert(at, WaitingFile::Ready(command));
+            }
+            None => {
+                self.edited_not_sent(&file.name);
+                // The next file of the message is then the one that answers.
+                if let Some(reply) = file.in_reply_to
+                    && let Some(next) = self.attachment_waiting.get_mut(at)
+                {
+                    match next {
+                        WaitingFile::Ready(Command::Timeline(TimelineCmd::SendAttachment {
+                            in_reply_to,
+                            ..
+                        }))
+                        | WaitingFile::Rendering(RenderingFile { in_reply_to, .. }) => {
+                            in_reply_to.get_or_insert(reply);
+                        }
+                        WaitingFile::Ready(_) => {}
+                    }
+                }
+            }
+        }
+        self.send_next_attachment();
+    }
+
+    /// Tells the user that a picture could not be edited, so it was not sent.
+    fn edited_not_sent(&mut self, name: &str) {
+        self.intents
+            .push(Intent::Notify(t!("mod-image-editor-not-sent", name = name)));
+    }
+
+    /// Whether an attached picture has an edit that is not done: it runs, or failed.
+    pub(super) fn unfinished_edit(&self) -> bool {
+        // Any other attachment has bytes: an empty file is refused.
+        self.editor
+            .attachments()
+            .iter()
+            .any(|attachment| attachment.size() == 0)
+    }
+
+    /// The session ended: the files not given to the core yet are dropped. They would go out from
+    /// the next account.
+    pub(super) fn drop_waiting_files(&mut self) {
+        self.attachment_in_flight = None;
+        if !self.attachment_waiting.is_empty() {
+            self.attachment_waiting.clear();
+            self.intents
+                .push(Intent::Notify(t!("mod-image-editor-signed-out")));
+        }
+    }
+
+    /// Shows or hides the Edit buttons of the attached pictures (the Image editor mod).
+    pub fn set_image_editing(&mut self, on: bool) {
+        self.editor.set_image_editing(on);
+    }
+
+    /// The attachment `id` for the image editor. `None` when it is gone.
+    pub fn image_to_edit(&self, id: u64) -> Option<EditSource> {
+        self.editor.edit_source(id)
+    }
+
+    /// The id of the attachment just added, if the image editor can open it.
+    pub fn last_editable(&self) -> Option<u64> {
+        self.editor.last_editable()
+    }
+
+    /// Applies the edits made to the attachment `id`. The task makes the edited file; the message
+    /// can be sent before it ends. `None` when the attachment is gone.
+    pub fn apply_image_edit(&mut self, id: u64, edit: Arc<Edit>) -> Option<Task<Message>> {
+        let task = self.editor.apply_edit(id, edit)?.map(Message::Editor);
+        self.drain();
+        let draft = if std::mem::take(&mut self.text_edited) {
+            self.draft_request = None;
+            self.schedule_draft()
+        } else {
+            Task::none()
+        };
+        Some(Task::batch([task, draft]))
     }
 
     /// The core answered `request`: when it is the file in flight, the next file goes out.
@@ -462,7 +602,11 @@ impl State {
         if self.attachment_in_flight.is_some() {
             return;
         }
-        let Some(command) = self.attachment_waiting.pop_front() else {
+        // An edited picture that is not ready holds the ones after it.
+        if !matches!(self.attachment_waiting.front(), Some(WaitingFile::Ready(_))) {
+            return;
+        }
+        let Some(WaitingFile::Ready(command)) = self.attachment_waiting.pop_front() else {
             return;
         };
         if let Command::Timeline(TimelineCmd::SendAttachment { request, .. }) = &command {
@@ -650,7 +794,7 @@ impl State {
     }
 
     /// The request and text of a timeline command a split part can be, `None` for the others.
-    fn timeline_part(cmd: &TimelineCmd) -> Option<(RequestId, &str)> {
+    pub(super) fn timeline_part(cmd: &TimelineCmd) -> Option<(RequestId, &str)> {
         match cmd {
             TimelineCmd::SendText { request, body, .. }
             | TimelineCmd::Reply { request, body, .. }

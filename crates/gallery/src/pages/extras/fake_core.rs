@@ -48,6 +48,11 @@ impl FakeExtrasCore {
         &self.state
     }
 
+    /// The state of the screen, for a page that opens something its messages open with a task.
+    pub fn state_mut(&mut self) -> &mut State {
+        &mut self.state
+    }
+
     /// Opens the settings page of a mod.
     pub fn open(&mut self, page: mods::Page) {
         self.apply(Message::SelectPage(SettingsPage::Mod(page)));
@@ -68,6 +73,8 @@ impl FakeExtrasCore {
     /// Answers the queued commands until nothing is left: an answer can queue a command. An intent
     /// that opens or closes the extras dialog does so here too.
     fn settle(&mut self) {
+        // The app makes the previews of the image editor with tasks: the gallery runs none.
+        self.state.image_editor_mut().settle();
         loop {
             for intent in self.state.take_intents() {
                 self.log.push(format!("intent: {intent:?}"));
@@ -130,7 +137,10 @@ pub fn refused(request: RequestId) -> Event {
 
 impl PageView for FakeExtrasCore {
     fn view(&self) -> Element<'_, PageMsg> {
-        if self.dialog {
+        if let Some(editor) = self.state.mods().image_editor.view() {
+            // Over the whole window, as the app shows it.
+            editor.map(|message| PageMsg::new(Message::from(message)))
+        } else if self.dialog {
             self.state.overlay_view().map(PageMsg::new)
         } else {
             self.state.view().map(PageMsg::new)

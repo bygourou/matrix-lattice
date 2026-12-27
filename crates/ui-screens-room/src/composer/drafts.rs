@@ -40,7 +40,9 @@ impl State {
     /// [`DRAFT_FILES_MAX_BYTES`] in all, none are kept (the text is): the user is told once per
     /// composer.
     pub(super) fn draft_files(&mut self) -> Vec<DraftFile> {
-        let attachments = self.editor.attachments();
+        let mut attachments = self.editor.attachments();
+        // A picture whose edit is not done has no bytes; it is saved once it has.
+        attachments.retain(|attachment| attachment.size() > 0);
         let total: usize = attachments.iter().map(Attachment::size).sum();
         if total > DRAFT_FILES_MAX_BYTES {
             if !self.draft_files_notified {

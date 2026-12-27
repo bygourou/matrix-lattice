@@ -625,6 +625,19 @@ pub enum Intent {
         /// Whether the background is blurred.
         blurred: bool,
     },
+    /// The Image editor mod has a picture open: the app shows it over the whole window.
+    OpenImageEditor,
+    /// The image editor closed: the composer it was opened from takes the keys again.
+    CloseImageEditor(autocorrect::ComposerSlot),
+    /// The user ended the edits of a picture: the app gives them to its composer.
+    ApplyImageEdit {
+        /// The composer the picture is in.
+        slot: autocorrect::ComposerSlot,
+        /// The attachment.
+        id: u64,
+        /// What to do to the picture, from what it was at first.
+        edit: std::sync::Arc<crate::image_edit::Edit>,
+    },
     /// The Themes mod opened its editor: the app shows it beside the shell, in place of the dialog
     /// it was opened from.
     OpenThemeEditor,
@@ -1172,6 +1185,11 @@ impl State {
     /// The mods of `mods.rs`, for the entries they add to the menus and the bars.
     pub fn mods(&self) -> &mods::Mods {
         &self.mods
+    }
+
+    /// The Image editor mod, for the app to close it.
+    pub fn image_editor_mut(&mut self) -> &mut mods::image_editor::State {
+        &mut self.mods.image_editor
     }
 
     /// The Translate mod, for the app to tell it what its messages say now.

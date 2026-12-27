@@ -315,7 +315,7 @@ impl State {
     pub(super) fn submit_rich(&mut self) {
         // Spaces and line breaks only are nothing to send, as in the Markdown path (which trims).
         let blank = self.plain_text().trim().is_empty();
-        if blank && self.attachments.is_empty() {
+        if (blank && self.attachments.is_empty()) || self.refuse_failed_edit() {
             return;
         }
         let body = if blank {

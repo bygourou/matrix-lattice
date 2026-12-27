@@ -242,10 +242,24 @@ impl App {
                 self.report_geometry();
                 Task::none()
             }
-            Message::ClipboardImage(Some(png)) => self
-                .composer
-                .add_attachment(Attachment::new("clipboard.png", "image/png", png))
-                .map(Message::Composer),
+            Message::ClipboardImage(Some(png)) => {
+                let before = self.composer.last_editable();
+                let added = self
+                    .composer
+                    .add_attachment(Attachment::new("clipboard.png", "image/png", png))
+                    .map(Message::Composer);
+                // Refused, the picture before it is still the last one.
+                match self.composer.last_editable() {
+                    Some(id)
+                        if Some(id) != before
+                            && self.overlay.is_none()
+                            && self.extras.mods().image_editor.opens_on_paste() =>
+                    {
+                        Task::batch([added, self.edit_image(ComposerSlot::Room, id)])
+                    }
+                    _ => added,
+                }
+            }
             Message::FilesRead(read, failed) => {
                 if !failed.is_empty() {
                     let names = failed.join(", ");
@@ -493,10 +507,20 @@ impl App {
                 }
                 Task::none()
             }
-            // The panel of the theme editor keeps the focus: the fields beside it are not reached.
-            Message::FocusCycle { backward } if self.overlay == Some(Overlay::ThemeEditor) => {
+            // The panel of an editor keeps the focus: the fields beside or under it are not reached.
+            Message::FocusCycle { backward }
+                if matches!(
+                    self.overlay,
+                    Some(Overlay::ThemeEditor | Overlay::ImageEditor)
+                ) =>
+            {
                 use iced::advanced::widget::operation::{focusable, scope};
-                let panel = iced::widget::Id::new(screens::extras::themes::editor::PANEL);
+                let panel = if self.overlay == Some(Overlay::ImageEditor) {
+                    screens::extras::mods::image_editor::PANEL
+                } else {
+                    screens::extras::themes::editor::PANEL
+                };
+                let panel = iced::widget::Id::new(panel);
                 if backward {
                     iced::advanced::widget::operate(scope(
                         panel,
@@ -518,6 +542,10 @@ impl App {
             }
             Message::Escape { captured } => {
                 // One level per press: the open dialog, else the search, else the create form.
+                // On the picture being edited, it gives up the drag that runs.
+                if self.overlay == Some(Overlay::ImageEditor) && captured {
+                    return Task::none();
+                }
                 if self.overlay.is_some() {
                     return self.route(Message::CloseOverlay);
                 }
@@ -650,6 +678,13 @@ impl App {
                     Some(Overlay::Extras) => {
                         self.extras.overlay_closed();
                         self.overlay = None;
+                    }
+                    // The editor decides: it asks about changes.
+                    Some(Overlay::ImageEditor) => {
+                        return self
+                            .extras
+                            .update(screens::extras::mods::image_editor::Message::Leave.into())
+                            .map(Message::Extras);
                     }
                     // The editor decides: it closes its picker first, and asks about changes.
                     Some(Overlay::ThemeEditor) => {
