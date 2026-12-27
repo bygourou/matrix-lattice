@@ -30,6 +30,8 @@
 #   click "text" [nth]          click a text (exact, else containing); nth picks one
 #   click X Y                   click a point (icon buttons: take X Y from the tree)
 #   rclick "text" [nth]          right-click a text (or rclick X Y), e.g. a room row
+#   mclick "text" [nth]          middle-click a text (or mclick X Y), e.g. a room row or its tab
+#   cclick "text" [nth]          click a text with Ctrl held (or cclick X Y)
 #   hover "text" [nth]          rest the pointer on a text (or hover X Y), list what appeared
 #   drag X1 Y1 X2 Y2           press, move in 5 steps, release
 #   click "#input" [nth]        focus a text input
