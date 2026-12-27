@@ -615,3 +615,28 @@ fn the_shown_tab_comes_back_after_an_expired_session() {
     assert_eq!(app.screen, Screen::Auth);
     assert_eq!(app.tabs[&key_a].to_save(), saved(&[A, B], Some(B)));
 }
+
+#[test]
+fn an_expired_session_leaves_the_file_in_one_place() {
+    let (mut app, mut endpoint_a, _endpoint_b, key_a, _) = two_accounts(Host::default());
+    let _ = app.update(room_list_diff(reset(&[A])));
+    let _ = app.update(features(vec![FeatureId::RoomTabs]));
+    answer_read(&mut app, &mut endpoint_a, SavedTabs::default());
+    click(&mut app, A);
+    attach(&mut app, "a.txt");
+    let _ = app.update(Message::Core(
+        key_a,
+        Event::Session(SessionEvt::SoftLogout {
+            request: None,
+            account: super::dialogs::account(),
+            oidc: false,
+        }),
+    ));
+    let tabs = app.tabs.get_mut(&key_a).expect("its tabs");
+    assert_eq!(tabs.parked_bytes(), 1, "the tab keeps the file");
+    assert_eq!(app.composer.room(), None);
+    assert!(
+        app.composer.park(usize::MAX).is_none(),
+        "the composer does not"
+    );
+}

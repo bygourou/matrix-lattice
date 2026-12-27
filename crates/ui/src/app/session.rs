@@ -10,6 +10,8 @@ impl App {
             Some(AuthOutcome::ShowAuth) => {
                 // The session may only have expired: the same user signs in again.
                 self.leave_tabs();
+                // The tab keeps the files: left in the composer too, they would be sent twice.
+                self.leave_composers();
                 self.screen = Screen::Auth;
                 self.overlay = None;
                 self.extras.overlay_closed();
@@ -17,7 +19,6 @@ impl App {
                 self.incoming_toasts.clear();
                 self.room.reset_account();
                 self.thread.reset_account();
-                self.thread_composer.set_room(None);
                 self.dialogs.quick_switcher.close();
                 self.pending_summary = None;
                 self.switcher_room = None;

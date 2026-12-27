@@ -756,6 +756,13 @@ impl App {
     fn close_composers(&mut self) {
         self.composer.send_all_waiting();
         self.thread_composer.send_all_waiting();
+        self.leave_composers();
+    }
+
+    /// Closes both composers, as [`Self::close_composers`] does, but what the user sent and still
+    /// waits for its turn stays in them. For an expired session, whose core can send nothing: each
+    /// part or file fails in its turn, and is told or given back.
+    pub(super) fn leave_composers(&mut self) {
         self.composer.set_room(None);
         self.thread_composer.set_room(None);
         let mut commands = self.composer.take_outbox();
