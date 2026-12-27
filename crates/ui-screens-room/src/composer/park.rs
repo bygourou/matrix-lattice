@@ -102,7 +102,9 @@ impl State {
             }
             return thumbnails.map(Message::Editor);
         };
-        self.cancel_load();
+        self.forget_load();
+        // The draft of the room comes after the edit.
+        self.draft_waits = true;
         self.mode = parked.mode;
         self.clear_pills();
         self.editor.set_rich(edit.html.is_some());

@@ -31,6 +31,12 @@ fn an_edit_comes_back_with_its_text() {
     let draft = Some(new_message("draft"));
     let _ = state.on_event(&draft_answer(request, &room(), None, draft));
     assert_eq!(state.text(), text);
+    // It comes once the edit is over.
+    let _ = state.update(Message::CancelMode);
+    let request = load_request(&mut state);
+    let draft = Some(new_message("draft"));
+    let _ = state.on_event(&draft_answer(request, &room(), None, draft));
+    assert_eq!(state.text(), "draft");
 }
 
 #[test]

@@ -219,6 +219,9 @@ pub struct State {
     parked_files: bool,
     /// The files changed while the draft was loading: it is saved again once it is there.
     save_after_load: bool,
+    /// An edit took the place of a draft, which is stored: it is loaded when the edit ends (see
+    /// [`State::draft_after_edit`]).
+    draft_waits: bool,
     /// A tab keeps what the composer holds: the switch that follows loses nothing (see
     /// [`State::park`]).
     leaves_parked: bool,
@@ -521,6 +524,7 @@ impl State {
             parked_reply: None,
             parked_files: false,
             save_after_load: false,
+            draft_waits: false,
             leaves_parked: false,
             draft_generation: 0,
             draft_files_notified: false,
@@ -806,6 +810,7 @@ impl State {
         self.recheck_spelling();
         self.mode = Mode::Normal;
         self.forget_load();
+        self.draft_waits = false;
         self.command_error = None;
         // The popup, the picker and the attach menu belong to the old room's draft.
         self.autocomplete = autocomplete::State::default();
@@ -1016,6 +1021,7 @@ impl State {
             self.command_error = Some(CommandError::EditWithAttachments);
             return Task::none();
         }
+        self.draft_before_edit();
         self.mode = Mode::Edit {
             key: event.key.clone(),
         };

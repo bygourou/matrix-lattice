@@ -8,8 +8,9 @@ impl State {
         let Some(room) = self.room.clone() else {
             return;
         };
-        // Not filled yet, nor changed by the user: the stored draft is the right one.
-        if self.draft_request.is_some() && self.mode == Mode::Normal && self.editor.is_empty() {
+        // Not filled yet, nor changed by the user: the stored draft is the right one, whether a
+        // reply was started meanwhile or not.
+        if self.draft_request.is_some() && self.editor.is_empty() {
             return;
         }
         // In rich mode the draft keeps the plain text and the HTML, so that it reopens as rich text.
@@ -109,6 +110,26 @@ impl State {
         }));
     }
 
+    /// An edit starts, in place of what the composer holds: that is stored now. A draft still
+    /// loading is stored already.
+    pub(super) fn draft_before_edit(&mut self) {
+        if matches!(self.mode, Mode::Edit { .. }) {
+            return;
+        }
+        let loading = self.draft_request.is_some();
+        self.draft_waits = loading || !self.editor.is_empty() || self.mode != Mode::Normal;
+        self.save_draft();
+        self.invalidate_draft_ticks();
+        self.forget_load();
+    }
+
+    /// An edit ended: the draft it took the place of comes back.
+    pub(super) fn draft_after_edit(&mut self) {
+        if std::mem::take(&mut self.draft_waits) {
+            self.load_draft();
+        }
+    }
+
     /// Forgets the draft load still in flight and all that waits for it.
     pub(super) fn forget_load(&mut self) {
         self.draft_request = None;
@@ -132,9 +153,9 @@ impl State {
     }
 
     /// Applies the answer to a draft load. The text and the files fill the composer only while it
-    /// still shows that pair, it is empty and no reply or edit is in progress. A reply draft keeps
-    /// its reply as pending. Any other answer just ends the wait. The task decodes the thumbnails
-    /// of the files restored.
+    /// still shows that pair, it is empty and no edit is in progress. A reply draft keeps its reply
+    /// as pending, unless the user started another one meanwhile. Any other answer just ends the
+    /// wait. The task decodes the thumbnails of the files restored.
     pub(super) fn draft_loaded(
         &mut self,
         request: RequestId,
@@ -146,22 +167,23 @@ impl State {
             return Task::none();
         }
         self.draft_request = None;
-        let parked = self.parked_reply.take();
+        // The reply started meanwhile, else the one of the tab.
+        if let Some(reply) = self.parked_reply.take()
+            && self.mode == Mode::Normal
+        {
+            self.mode = reply;
+        }
         let parked_files = std::mem::take(&mut self.parked_files);
         // Saved by the update this ends.
         self.text_edited |= std::mem::take(&mut self.save_after_load);
         let Some(draft) = draft else {
-            // A reply with nothing written yet has no draft.
-            if let Some(reply) = parked {
-                self.mode = reply;
-            }
             return Task::none();
         };
         let shown = self.room.as_ref() == Some(room) && self.thread == *thread;
         if !shown
             || !self.editor.is_empty()
             || (!parked_files && !self.editor.attachments().is_empty())
-            || self.mode != Mode::Normal
+            || matches!(self.mode, Mode::Edit { .. })
         {
             return Task::none();
         }
@@ -181,22 +203,11 @@ impl State {
         self.text_replaced();
         self.recheck_spelling();
         self.answer_autocomplete();
-        if let DraftKind::Reply(event) = &draft.kind {
-            match parked {
-                // Its message need not be loaded: the tab kept what the banner shows.
-                Some(Mode::Reply {
-                    event: parked,
-                    sender,
-                    excerpt,
-                }) if &parked == event => {
-                    self.mode = Mode::Reply {
-                        event: parked,
-                        sender,
-                        excerpt,
-                    };
-                }
-                _ => self.pending_reply = Some(event.clone()),
-            }
+        // With a reply already there, its message need not be loaded: the banner is known.
+        if let DraftKind::Reply(event) = &draft.kind
+            && self.mode == Mode::Normal
+        {
+            self.pending_reply = Some(event.clone());
         }
         if parked_files {
             return Task::none();

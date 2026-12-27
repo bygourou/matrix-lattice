@@ -235,7 +235,8 @@ impl State {
             self.intents.push(Intent::Sent);
         }
         // The message replaces the draft it was written in. An edit never had one.
-        if !matches!(self.mode, Mode::Edit { .. }) {
+        let editing = matches!(self.mode, Mode::Edit { .. });
+        if !editing {
             self.outbox.push(Command::Timeline(TimelineCmd::SaveDraft {
                 room,
                 thread: self.thread.clone(),
@@ -257,6 +258,9 @@ impl State {
         self.more_open = false;
         self.command_error = None;
         self.stop_typing();
+        if editing {
+            self.draft_after_edit();
+        }
     }
 
     /// The body and the format of a message whose mention pills become links, or `None` when the
@@ -998,6 +1002,7 @@ impl State {
             self.text_replaced();
             self.recheck_spelling();
             self.stop_typing();
+            self.draft_after_edit();
         }
         self.settle_format();
         self.update_split_preview();
