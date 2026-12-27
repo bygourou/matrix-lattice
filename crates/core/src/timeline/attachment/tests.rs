@@ -409,11 +409,11 @@ async fn nothing_but_the_bytes_given_is_uploaded() {
         .ok(mxc_uri!("mxc://localhost/pixel"))
         .mount()
         .await;
-    server
+    let own = client.user_id().unwrap().to_owned();
+    let (sent, mock) = server
         .mock_room_send()
-        .ok(event_id!("$sent:localhost"))
-        .mount()
-        .await;
+        .ok_with_capture(event_id!("$sent:localhost"), own);
+    mock.mount().await;
     let reg = Registry::default();
     let room = RoomId::from(ROOM);
     let timeline = registry::current(&reg, &ctx, &room).await.unwrap();
@@ -440,18 +440,26 @@ async fn nothing_but_the_bytes_given_is_uploaded() {
         }
     });
     done.await.unwrap();
+    let event = tokio::time::timeout(TIMEOUT, sent)
+        .await
+        .expect("the edited attachment is sent in time")
+        .expect("the edited attachment reached the server");
+    let event = serde_json::to_value(&event).expect("the event serialises");
+    let expected = image_meta(&file).expect("the edited picture has metadata");
+    let info = &event["content"]["info"];
+    assert_eq!(info["size"], json!(file.len()));
+    assert_eq!(info["w"], json!(expected.width));
+    assert_eq!(info["h"], json!(expected.height));
+    match &expected.blurhash {
+        Some(blurhash) => assert_eq!(info["xyz.amorgan.blurhash"], json!(blurhash)),
+        None => assert!(info.get("xyz.amorgan.blurhash").is_none()),
+    }
     let requests = server.server().received_requests().await.unwrap();
     let uploads: Vec<_> = requests
         .iter()
         .filter(|request| request.url.path().ends_with("/media/v3/upload"))
         .map(|request| request.body.clone())
         .collect();
-    dbg!(
-        requests
-            .iter()
-            .map(|r| (r.method.to_string(), r.url.path().to_owned(), r.body.len()))
-            .collect::<Vec<_>>()
-    );
     assert_eq!(uploads.len(), 2, "the file and its thumbnail");
     assert!(uploads.contains(&file));
     for body in uploads {
